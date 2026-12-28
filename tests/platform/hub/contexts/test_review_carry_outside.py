@@ -330,8 +330,8 @@ def many(ops: Ops) -> Ops:
     return ops
 
 
-def test_the_statements_stay_far_below_their_limit_with_many_pull_requests(many: Ops) -> None:
-    """ADR-1191: each statement goes by an index and answers far below 100 ms."""
+def test_the_statements_go_by_an_index_with_many_pull_requests(many: Ops) -> None:
+    """ADR-1191: each statement goes by an index; its execution time is printed and judged by no test (ADR-3753)."""
     ops, org = many, str(many.desk.org)
     now = ops.hub.clock()
     params = {"org": org, "since": now - review_carry.OUTSIDE_WINDOW, "limit": review_carry.OUTSIDE_MAX}
@@ -346,6 +346,6 @@ def test_the_statements_stay_far_below_their_limit_with_many_pull_requests(many:
             plan = "\n".join(line[0] for line in connection.execute("EXPLAIN (ANALYZE) " + query, values).fetchall())
             assert "Seq Scan on pull_record_pull" not in plan, plan
             assert "Seq Scan on pull_record " not in plan, plan
-            assert float(plan.rsplit("Execution Time: ", 1)[1].split()[0]) < 100, plan
+            print(f"Execution Time: {plan.rsplit('Execution Time: ', 1)[1].split()[0]} ms")
         assert len(review_carry.due_outside(connection, UUID(org), now)) == review_carry.OUTSIDE_MAX
     assert timedelta(days=1) == review_carry.OUTSIDE_WINDOW

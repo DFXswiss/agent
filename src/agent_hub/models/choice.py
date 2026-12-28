@@ -462,12 +462,14 @@ def _family_model(
 ) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model, its
     accesses `_family_access` judged as those of a catalog model (`_own`, `_operator`, `_crossing` with the fallback
-    settings `crossing`, `_summary`); an access the family does not have is `not_offered`, the family's table names no
-    output limit (null), and the list prices are the catalog's, null for a model it does not name."""
+    settings `crossing`, `_summary`); an access the family does not have, or whose provider does not run the model
+    (`programs.FamilyModel.kinds`, as a catalog model outside the kind's `allowed` list), is `not_offered`, the
+    family's table names no output limit (null), and the list prices are the catalog's, null for a model it does not
+    name."""
     priced = catalog.models().get(item.model_id)
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
-        if kind not in accesses:
+        if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
             found.append(_own(connection, accesses["user"], item.model_id, now, accesses[kind], program=family))

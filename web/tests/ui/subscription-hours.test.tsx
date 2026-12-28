@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange } from '../../src/core/subscriptions/summary';
+import { HISTORY_RANGES, historyRange } from '../../src/core/subscriptions/summary';
 import { HOUR_MS, hoursTarget, hoursWindow, zoneMinute } from '../../src/core/subscriptions/hours';
 import { KIND } from '../../src/core/credentials/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -62,6 +62,18 @@ const SUB = '0190f000-0000-7000-8000-000000000501';
 /** The span of the default range (24 h) at the app's clock (`NOW`, ten minutes into an hour: 24 hours and the one
  *  that holds now). */
 const DAY = hoursWindow(historyRange('24h'), NOW, zoneMinute(NOW));
+/** The order the hub names while it makes the hours (SUB-HOURS-ORDER). */
+const ORDER = 'b'.repeat(22);
+
+/** The span a request of the hours names in its query. */
+function spanOf(target: string) {
+  const query = new URL(target, 'https://hub.invalid').searchParams;
+  return {
+    since: Date.parse(query.get('since')!),
+    until: Date.parse(query.get('until')!),
+    minute: Number(query.get('minute')),
+  };
+}
 
 /** The hub's hours of `span`: per line of the course (the page lists one subscription, in "DFX Workspace") the tokens
  *  of the hour at each index, 0 for the others, and, when it has any, the user's own use of other subscriptions; every
@@ -379,6 +391,135 @@ describe('the token use per hour', () => {
     );
     expect(await first()).toBe('99');
     expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+  });
+
+  it.each(HISTORY_RANGES.map((range) => range.id))(
+    'ends with the bars of %s after one passing failure of its first request',
+    async (id) => {
+      const t = await world();
+      const range = historyRange(id);
+      const span = hoursWindow(range, NOW, zoneMinute(NOW));
+      let failed = false;
+      t.client.on(HOURS, (_body, target) => {
+        if (!failed) {
+          failed = true;
+          throw new HubError('unavailable', 503);
+        }
+        return hours(spanOf(target));
+      });
+      mount(t, [{ path: '/subscriptions', element: <HoursChart range={range} /> }], '/subscriptions');
+      const section = await screen.findByTestId('subscriptions.hours');
+      const chart = await within(section).findByTestId('uplot');
+      expect(chart).toHaveAttribute('data-points', String(Math.ceil((span.until - span.since) / HOUR_MS)));
+      expect(chart.getAttribute('data-values')!.split(',')[0]).toBe('1250');
+      expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+      expect(t.client.of(HOURS).map((call) => call.target)).toEqual([hoursTarget(span), hoursTarget(span)]);
+    },
+  );
+
+  it('asks again with the same order after a failure of the network on a later request', async () => {
+    const t = await world();
+    const answers: unknown[] = [{ order: { id: ORDER, state: 'waiting' } }, new HubError('unavailable', 0), hours()];
+    t.client.on(HOURS, () => {
+      const next = answers.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    const named = `${hoursTarget(DAY)}&order=${ORDER}`;
+    expect(t.client.of(HOURS).map((call) => call.target)).toEqual([hoursTarget(DAY), named, named]);
+  });
+
+  it('goes on after a pause that ends long after its time, as in a tab in the background', async () => {
+    const t = await world();
+    t.client.on(HOURS, () => {
+      if (t.client.of(HOURS).length > 1) return hours();
+      // the read pauses 100 ms for its order; meanwhile the page does not run for 90 s
+      setTimeout(() => vi.setSystemTime(Date.now() + 90_000), 20);
+      return { order: { id: ORDER, state: 'waiting' } };
+    });
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    expect(t.client.of(HOURS).map((call) => call.target)).toEqual([
+      hoursTarget(DAY),
+      `${hoursTarget(DAY)}&order=${ORDER}`,
+    ]);
+  });
+
+  it('shows nothing of the read of the range before when the range changes while that read waits for its order', async () => {
+    const t = await world();
+    const ofDay = (target: string) => target.startsWith(hoursTarget(DAY));
+    t.client.on(HOURS, (_body, target) =>
+      ofDay(target) ? { order: { id: ORDER, state: 'waiting' } } : hours(spanOf(target)),
+    );
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(t.client.of(HOURS).length).toBeGreaterThan(1)); // the read of 24 h asks by its order
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.7d'));
+    await waitFor(() => expect(section).toHaveAttribute('data-range', '7d'));
+    expect(await within(section).findByTestId('uplot')).toBeVisible();
+    // the read of 24 h was replaced: it asks for nothing more, and its end (`unavailable`) is not shown
+    const day = () => t.client.of(HOURS).filter((call) => ofDay(call.target)).length;
+    const asked = day();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(day()).toBe(asked);
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    expect(within(section).getByTestId('uplot')).toBeVisible();
+  });
+
+  it('shows the failure of work that fails every time with its code, though the hub follows each one with a new order', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
+    // the hub hands a failed order out once and answers the next request that names it with a new order
+    t.client.on(HOURS, () => {
+      const asked = t.client.of(HOURS).length;
+      if (asked % 2 === 0) throw new HubError('internal_error', 500);
+      return { order: { id: `order-${asked}`, state: 'waiting' } };
+    });
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500); // five orders and their pauses, and four times 250 ms
+    });
+    const failed = await within(section).findByTestId('subscriptions.hours.failed');
+    expect(failed).toHaveAttribute('data-code', 'internal_error');
+    expect(t.client.of(HOURS)).toHaveLength(10); // five orders and five failures, the last one shown
+  });
+
+  it('shows a failure that lasts with its code and the reload, and keeps the bars read before', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
+    let down = false;
+    t.client.on(HOURS, () => {
+      if (down) throw new HubError('unavailable', 503);
+      return hours();
+    });
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('uplot')).toBeVisible();
+    // the hub fails from the next refresh on: its read asks again for some seconds before it says so
+    down = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS + 2000);
+    });
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500);
+    });
+    const failed = await within(section).findByTestId('subscriptions.hours.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('Token use per hour: the series could not be loaded (unavailable).');
+    expect(t.client.of(HOURS)).toHaveLength(6); // the first read, then the refresh and its four repeats
+    expect(within(section).getByTestId('uplot')).toBeVisible();
+    down = false;
+    fireEvent.click(within(section).getByTestId('subscriptions.hours.reload'));
+    await waitFor(() => expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull());
+    expect(within(section).getByTestId('uplot')).toBeVisible();
   });
 
   it('keeps the positions and colours of the lines of the course', async () => {

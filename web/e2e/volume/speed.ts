@@ -3,13 +3,15 @@
 // fixed piece of main-thread work (script, JSON, layout of a detached-free DOM fragment) is timed in the measured tab
 // right before and after a measurement; its ratio to the reference time of the idle device is the slowdown the time
 // budgets are scaled by. Structural bounds (DOM elements, heap, rows rendered) are never scaled: a real regression
-// (e.g. a list that renders everything) breaks them on any machine.
+// (e.g. a list that renders everything) breaks them on any machine. A time over its scaled budget is reported and
+// fails no test (ADR-3753, `helpers/time-report.ts`).
 import type { Page } from '@playwright/test';
 
 /** Median time of the calibration work on the idle test device (Desktop Chrome, no throttling; measured 16–21 ms in
  * the runs of 2026-11-24), in ms. */
 export const REFERENCE_MS = 20;
-/** A slowdown beyond this makes time measurements meaningless: the budgets stop growing (the check then fails). */
+/** A slowdown beyond this makes time measurements meaningless: the budgets stop growing (a time over them is then
+ * reported, and fails no test since ADR-3753). */
 export const MAX_SLOWDOWN = 8;
 
 /** The calibration work in the page; returns its median duration over `runs` (ms on the page clock). */

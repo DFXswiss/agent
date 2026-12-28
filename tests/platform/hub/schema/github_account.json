@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["account_id", "bigint"],
+    ["named_at", "timestamp with time zone"],
+    ["confirmed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the GitHub account of a person's own record (ADR-3726, migration 20261228123000_person_acts)"
+    ],
+    "writer": [
+      "named by the person's client, confirmed by the central executor, never deleted (E-66, migration 20261228123000_person_acts)"
+    ]
+  }
+}

@@ -51,5 +51,6 @@
       "relayed": false,
       "held": null
     }
-  ]
+  ],
+  "agent_program_choice": true
 }

@@ -10,7 +10,8 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
 - `time_limit`: GitHub's IDs of the check runs the time limit of their job stopped. GitHub concludes such a run like one
   a person cancelled; only its annotation says why (`agent_hub.coordinator.checks.time_limited`).
 - `ignores`: the rows of the list of test runs the pull request ignores and may not, as `[row, reason]`
-  (`agent_hub.automerge.ignores`, ADR-3374); only there when it ignores one longer than `develop` does.
+  (`agent_hub.automerge.ignores`, ADR-3374); only there when it ignores one longer than `develop` does. `light` beside
+  it is what the light checks alone say, without that verdict (`ignores.LIGHT_KEY`).
 
 It holds names and IDs of checks, which `hub.core_check` keeps as well, and names of rows of a list the hub keeps
 (E-67).

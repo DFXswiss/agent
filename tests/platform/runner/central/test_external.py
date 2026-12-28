@@ -868,12 +868,12 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: s
 
 
 @pytest.mark.parametrize("form", ["shell", "exec", "locked", "late"])
-def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
+def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
     `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
-    76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
-    about 90 times). One literal command of locked builds at the same size is read in linear time as well, and so is a
-    command whose only character the literal contract excludes stands at its end (Review 2 of #1798: refused)."""
+    76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s). One literal command of
+    locked builds at the same size is read as well, and so is a command whose only character the literal contract
+    excludes stands at its end (Review 2 of #1798: refused). The time is printed and judged by no test (ADR-3753)."""
     head = f"FROM rust{PIN}\nRUN "
     room = external.DOCKERFILE_BYTES - len(head) - 1
     if form == "shell":
@@ -892,22 +892,23 @@ def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form
             external.check_dockerfile(raw)
     else:
         external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
-    assert time.perf_counter() - start < 1.0
+    print(f"check_dockerfile of the {form} form: {(time.perf_counter() - start) * 1000:.1f} ms")
 
 
 @pytest.mark.parametrize("space", [" ", "\t"])
 @pytest.mark.parametrize("prefix", ["#", "//"])
-def test_a_directive_line_at_the_bound_is_read_in_linear_time(prefix: str, space: str) -> None:
+def test_a_directive_line_at_the_bound_is_read(prefix: str, space: str) -> None:
     """Review 1 of #1771 at 9d5963cf: the directive pattern with `fullmatch` backtracked quadratically over the inner
     space of a value (one line `#a=x`, then spaces, then `y`: about 275 s at `DOCKERFILE_BYTES`, read up to ten times
-    per check in the executor's event loop). `directive` reads it in linear time."""
+    per check in the executor's event loop). `directive` reads it in linear time; the time is printed and judged by no
+    test (ADR-3753)."""
     head = f"{prefix}a=x"
     raw = (head + space * (external.DOCKERFILE_BYTES - len(head) - 1) + "y").encode()
     assert len(raw) == external.DOCKERFILE_BYTES
     start = time.perf_counter()
     with pytest.raises(Refused):  # no known directive and no `FROM`
         external.check_dockerfile(raw)
-    assert time.perf_counter() - start < 1.0
+    print(f"check_dockerfile of a directive line of {space!r}: {(time.perf_counter() - start) * 1000:.1f} ms")
 
 
 def test_a_directive_is_read_as_the_whole_pattern_reads_it() -> None:

@@ -441,7 +441,8 @@ describe('My subscriptions: the overview', () => {
     across(t, requests, orgs);
     const good = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     return () => t.client.on(SUMMARY, good);
   };
@@ -679,7 +680,8 @@ describe('My subscriptions: the overview', () => {
       const held = new Promise<void>((done) => (release = done));
       t.client.on(SUMMARY, async (body: unknown, target: string) => {
         await held;
-        if (fails) throw new HubError('unavailable', 503);
+        // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+        if (fails) throw new HubError('unavailable', 200);
         return older(body, target);
       });
       await minute();
@@ -968,7 +970,8 @@ describe('All subscriptions: the rows of the list', () => {
     await act(() => new Promise<void>((done) => setTimeout(done, 50)));
   };
   const unavailable = () => {
-    throw new HubError('unavailable', 503);
+    // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+    throw new HubError('unavailable', 200);
   };
   const UNKNOWN = 'It is not known right now whether a subscription is waiting for your login or check.';
 

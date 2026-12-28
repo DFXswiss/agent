@@ -130,9 +130,9 @@
   6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
   and the runner names it to the guest, which runs exactly it or refuses (`agent_runner.sessions.desired`).
   `program` with it for a further program (`agent_hub.agents.programs.state_entry`, rule E-76): the model the session
-  runs (`model_id`, the family's named default for a task without a model, `programs.session_model`; null only for a
-  family without one; `model_id_pref` and `model_required` follow it, never the
-  owner's default of the first program), the family's allow-list (`models_allowed`) and the tool lists
+  runs (`model_id`: a subagent's requested model, its owner's subagent setting, its task's model, else the family's one,
+  `programs.session_model`; null only for a family without one; `model_id_pref` and `model_required` follow it, never
+  the owner's default of the first program), the family's allow-list (`models_allowed`) and the tool lists
   (`permitted_kinds`, `disabled_tools`) - the runner carries them to the relay form and the guest's start.
   `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
   true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
@@ -372,13 +372,19 @@ def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     return marks.held(request.connection, ids)
 
 
-def _program(item: dict[str, Any], program: str | None, family: str | None, models: Sequence[str | None]) -> None:
+def _program(
+    item: dict[str, Any],
+    program: str | None,
+    family: str | None,
+    models: Sequence[str | None],
+    kind: str | None = None,
+) -> None:
     """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
-    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists. `models`: the
-    models named for the session (`access.PROGRAM_MODELS`, `programs.session_model`)."""
+    model - `model_id_pref` and `model_required` follow it -, the family's allow-list for the access kind `kind` and the
+    tool lists. `models`: the models named for the session (`access.PROGRAM_MODELS`, `programs.session_model`)."""
     if program is None or family is None or program not in programs.PROGRAM_TOOLS:
         return
-    item["program"] = programs.state_entry(program, family, *models)
+    item["program"] = programs.state_entry(program, family, *models, kind=kind)
     item["model_id_pref"] = item["program"]["model_id"]
     item.pop("model_required", None)
     if item["model_id_pref"] is not None:
@@ -430,7 +436,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
     item.update({} if row[23] is None else {"agent_program": row[23]})
-    _program(item, row[23], row[24], row[25])
+    _program(item, row[23], row[24], row[25], row[29])
     if row[6] == 0:
         # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
         # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
@@ -473,7 +479,9 @@ SESSIONS_SQL = (
     f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id),"
     # the running VM the hub named with the placement, until the session's VM is known (ADR-3028)
     " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
-    " AND v.state = 'running' AND s.vm_id IS NULL)"
+    " AND v.state = 'running' AND s.vm_id IS NULL),"
+    # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
+    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id))"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

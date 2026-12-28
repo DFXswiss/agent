@@ -12,7 +12,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import holds, hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, ignores, review_columns
 from agent_hub.automerge.rules import checks, draft_hold
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
@@ -76,6 +76,37 @@ def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, li
     unjudged = facts.assessment_of(draft, NOW, {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "pending"}})
     assert unjudged.light == ("failed" if red else "pending")  # a missing verdict lets nothing pass
     assert (unjudged.heavy_rows_open, unjudged.heavy_rows_unjudged) == (False, True)
+
+
+@pytest.mark.parametrize("rows_open", [False, True])
+@pytest.mark.parametrize(
+    ("red", "state", "missing", "light"),
+    [
+        (False, "success", False, "passed"),
+        (False, "pending", False, "pending"),
+        (False, "pending", True, "missing"),
+        (True, "failure", False, "failed"),
+    ],
+)
+def test_a_refused_row_is_no_light_check(*, red: bool, state: str, missing: bool, light: str, rows_open: bool) -> None:
+    """ADR-3374 with ADR-3478: the verdict holds Ready and the merge and is named, and the light checks are judged
+    without it. Red before: `failed` in each case, so a re-run of green checks was planned and no start was."""
+    kept: dict[str, Any] = {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "failure"}} if rows_open else {}
+    built = hubfacts.Built(HEAD, "develop", {"checks": state, "red_checks": red, **kept}, hubfacts.Checked(True))
+    after = ignores.with_reasons(built, [["web", ignores.OWN], ["hub", ignores.CLOSED], ["web 2", ignores.OWN]]).facts
+    draft = replace(CLASSED, checks=after["checks"], red_checks=after["red_checks"], light_missing=missing, draft=True)
+    found = facts.assessment_of(draft, NOW, after)
+    assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == (light, True, False)
+    assert found.ignores_refused == (ignores.OWN, ignores.CLOSED)
+    assert (found.ready_allowed, found.merge_allowed) == (False, False)
+
+
+def test_an_entry_that_did_not_read_holds_the_head_and_names_no_refusal() -> None:
+    built = hubfacts.Built(HEAD, "develop", {"checks": "success", "red_checks": False}, hubfacts.Checked(True))
+    after = ignores.with_reasons(built, [["a.csv", ignores.UNREAD]]).facts
+    found = facts.assessment_of(replace(CLASSED, checks=after["checks"], red_checks=False), NOW, after)
+    assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == ("pending", False, True)
+    assert (found.ignores_refused, found.merge_allowed) == ((), False)
 
 
 def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None:

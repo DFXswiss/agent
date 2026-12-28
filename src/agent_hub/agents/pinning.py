@@ -5,12 +5,15 @@
   `model_id`; without them the task takes its workgroup's default with its model (`agent_hub.agents.defaults
   .for_creator`: an admin-set default, else the creator's current access among those of the first and the second agent
   program, chosen now (`agent_hub.agents.choice`) and stored with `by_hub`, so that a subagent takes part in the same
-  choice) - a `model_id` the request names replaces the default's model and decides the program chosen. A combination
-  that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all three fields or none),
-  a model outside it the pointer `/model_id`; a combination whose use waits for the owner (`combinations.OPEN`)
-  `409 combination_unavailable` with the reason `owner_decision_open`. Every session type runs the first and the second
-  agent program (`combinations.FULL_PROGRAMS`): an ordinary task, a captured one, an analysis, a task handled by an
-  orchestrator session, a window of the agent tool (`start`, KONZEPT E-56, ADR-544: both programs have a terminal) and
+  choice) - a `model_id` the request names replaces the default's model and decides the program chosen; where the
+  default it got does not run that model, an admin-set default included, the model's family decides the program with
+  the default's access kind, exactly as a request naming that combination would get it (`of_model`, for both programs
+  alike). A combination that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all
+  three fields or none), a model no row of its family with that access kind runs the pointer `/model_id`; a
+  combination whose use waits for the owner (`combinations.OPEN`) `409 combination_unavailable` with the reason
+  `owner_decision_open`. Every session type runs the first and the second agent program
+  (`combinations.FULL_PROGRAMS`): an ordinary task, a captured one, an analysis, a task handled by an orchestrator
+  session, a window of the agent tool (`start`, KONZEPT E-56, ADR-544: both programs have a terminal) and
   the hosted orchestrator (ADR-320). All of them but an ordinary task do not run the third program: naming it is refused
   at `/agent_program` - for a window, which that program gives no terminal, `409 combination_unavailable` with the
   reason `terminal_window` -, and a workgroup default of the third program gives them the creator's current access
@@ -34,7 +37,10 @@
   fallback settings and the task's consent never move it. While the feature is off a task pinned to the first agent
   program runs as before, and one pinned to another program fails `combination_unavailable` (`feature_off`).
 - **The model** (`check_model`, `PUT /v1/tasks/{task}/model`): only a model of the pinned combination
-  (`combinations.model_allowed`), else `409 combination_fixed`; clearing the model is always allowed.
+  (`combinations.model_allowed`), else `409 combination_fixed`; clearing the model is always allowed. This holds for
+  a task of either program, also one whose sessions never ran a turn: the trigger `task_combination_fixed` refuses
+  every change of the pin, so a model of another program needs a new task (the refusal's `next` of the agent tool and
+  the web's text say so).
 """
 
 from __future__ import annotations
@@ -54,7 +60,10 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
-PINNED = "SELECT agent_program, provider_family, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s"
+PINNED = (
+    "SELECT agent_program, provider_family, access_kind, by_hub, model_by_default FROM hub.task_combination"
+    " WHERE task_id = %s"
+)
 COMBINATION_SQL = (
     "(SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
@@ -97,6 +106,39 @@ def refused_fields(requested: Requested, switches: Switches) -> None:
     raise HubError("request_invalid", detail={"pointers": named})
 
 
+def family_of(catalog: ModelCatalog, model: str) -> str | None:
+    """The provider family of a model a request names: a further program's family by its table
+    (`programs.FAMILY_MODELS`), `claude` for a model the catalog allows for a Claude access, `openrouter` for one it
+    allows for DFX access only; None for any other."""
+    further = next((family for family in programs.FAMILY_MODELS if programs.allows(family, model)), None)
+    if further is not None:
+        return further
+    if any(model in catalog.allowed.get(kind, ()) for kind in (combinations.SUBSCRIPTION, combinations.API_KEY)):
+        return combinations.CLAUDE
+    return combinations.OPENROUTER if model in catalog.allowed.get(combinations.PLATFORM, ()) else None
+
+
+def of_model(
+    catalog: ModelCatalog, default: Combination, model: str | None, among: frozenset[str] | None
+) -> Combination:
+    """The combination of a new task whose request names `model` and no combination, where the default it got
+    (`default`: its workgroup's admin-set default, or the creator's current access) does not run that model: the row of
+    the model's family with the default's access kind, as a request that names that combination gets it - the model
+    decides the program for both programs alike (ADR-1027 section 5, amendment of 2026-12-28). `among`: the programs
+    the task may run (None: every one). `400 request_invalid` at `/model_id` when the model has no such row, the task
+    may not run its program, or the access kind does not run the model."""
+    family = None if model is None else family_of(catalog, model)
+    found = next(
+        (row for row in combinations.ALLOWED if row.family == family and row.kind == default.kind),
+        None,
+    )
+    if found is None or (among is not None and found.program not in among):
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
+    if not combinations.model_allowed(catalog, found, model):
+        raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
+    return found
+
+
 @dataclass(frozen=True)
 class Creator:
     """Who creates a task and what resolves their current access (`defaults.within`)."""
@@ -107,6 +149,10 @@ class Creator:
     """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.within`)."""
     now: datetime | None = None
     """The hub's time of the request, by which the hub judges the accesses it chooses among (`agents.choice`)."""
+    handling: str | None = None
+    """How the task is handled, whose role model it gets (`choice.Asked.handling`); None: it gets none."""
+    starts: bool = False
+    """The task starts with its creation (`choice.Asked.starts`)."""
 
 
 def for_new_task(
@@ -140,6 +186,7 @@ def for_new_task(
             raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         # a field the request leaves out is no known value: `checked` names it among the pointers
         combination, chosen = defaults.checked(catalog, {**requested.values, "model_id": model_id})
+        defaulted = False
         if orchestrator and combination.kind != combinations.SUBSCRIPTION:
             raise HubError("request_invalid", detail={"pointers": ["/access_kind"]})
     else:
@@ -153,12 +200,15 @@ def for_new_task(
             now=creator.now,
             model=model_id,
             window=window,
+            handling=creator.handling,
+            starts=creator.starts,
         )
         chosen = model if model_id is None else model_id
+        defaulted = model_id is None and model is not None
         if not combinations.model_allowed(catalog, combination, chosen):
-            raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
+            combination = of_model(catalog, combination, chosen, programs)
     combinations.refuse_open(combination)
-    return combination, chosen
+    return replace(combination, defaulted=defaulted), chosen
 
 
 FIRST = Combination(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
@@ -177,6 +227,13 @@ def _hosted(
     from agent_hub.agents import hosted_choice  # noqa: PLC0415 - its rules import this module
 
     combination, model = defaults.of(connection, wg)
+    if combination in (FIRST, SECOND) and model_id is not None:
+        # a model of the other program decides it here as for every new task (`of_model`)
+        combination = (
+            combination
+            if combinations.model_allowed(catalog, combination, model_id)
+            else of_model(catalog, combination, model_id, combinations.FULL_PROGRAMS)
+        )
     if combination not in (FIRST, SECOND):
         if model_id is not None:
             second = programs.allows(combinations.OPENAI, model_id)
@@ -190,15 +247,24 @@ def _hosted(
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
-    return combination, chosen
+    return replace(combination, defaulted=model_id is None and model is not None), chosen
 
 
 def store(connection: Connection, task_id: UUID, combination: Combination, now: datetime) -> None:
     """Write the row of a new task's combination (in the transaction that creates the task)."""
     connection.execute(
-        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at, by_hub)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (task_id, combination.program, combination.family, combination.kind, now, combination.by_hub),
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at, by_hub,"
+        " access_key, model_by_default) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            task_id,
+            combination.program,
+            combination.family,
+            combination.kind,
+            now,
+            combination.by_hub,
+            combination.access,
+            combination.defaulted,
+        ),
     )
 
 
@@ -209,7 +275,7 @@ def of_task(connection: Connection, task_id: UUID | str) -> Combination | None:
         connection, (PINNED, str(task_id)), lambda: connection.execute(PINNED, (task_id,)).fetchone()
     )
     found = None if row is None else combinations.find(row[0], row[1], row[2])
-    return None if row is None or found is None else replace(found, by_hub=bool(row[3]))
+    return None if row is None or found is None else replace(found, by_hub=bool(row[3]), defaulted=row[4])
 
 
 @dataclass(frozen=True)

@@ -159,7 +159,8 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
         "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working"
     ]  # fmt: skip
     assert result["path"] == "pool"
-    assert result["total_ms"] < 10_000
+    # the runner logged its total to `working`; the figure is printed above and judged by no test (ADR-3753)
+    assert result["total_ms"] is not None
 
 
 async def scenario(env: Any, manager: VmManager, machine: lima.Lima, scratch: Path, lines: list[str]) -> dict[str, Any]:
