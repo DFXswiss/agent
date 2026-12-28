@@ -11,7 +11,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - A placed start (ML-18, `agent_hub.workplace.store.dispatch`) carries it as well since the follow-up of the reviews of #2233.
   Its `reason` (`turn`, `busy`, `disk`, `refused` or `ineligible`) was judged over every eligible device of the workgroup, and the sentence says so.
   `disk`, `memory`, `cores` and `short` stay the caller's device's, each figure null where the judgement read none of the caller (its `turn`, or a caller that is no candidate of its workgroup).
-  The field is the same optional one, so no answer valid before becomes invalid; until `work_vm_anywhere` is on no answer takes this path.
+  The field is the same optional one, so no answer valid before becomes invalid; while `work_vm_anywhere` is off no answer takes this path.
 - The figures come from the rows the judgement read already: no statement more on the route (ADR-1191).
 - The runner passes it on and judges nothing (rule E-76): it keeps the last `held_back` of its ticket, writes its reason as `held_back=<reason>` into `runner.workvm start_phases` and `runner.alert workvm_start_wait` (the hub's `refused` keeps the reason of the device's own check), and shows the sentence to the session in place of "Waiting for central VM assignment".
   A reason outside `^[a-z][a-z0-9_]{0,63}$` is not written into a log line.
