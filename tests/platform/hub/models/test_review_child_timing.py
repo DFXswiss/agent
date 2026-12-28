@@ -169,10 +169,14 @@ def _load(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) 
     quiet(migrated_db, *SEEDED, "hub.log_query")
 
 
+KEYED = {"session": "task_id", "task_combination": "task_id", "session_combination": "session_id"}
+"""The tables the outside check of a log query reads, each with the key it looks its rows up by."""
+
+
 def _keyed_lookups(connection: Any, task: str) -> None:
     """The plan of `loki.service.OUTSIDE` reads the task's sessions by its index and the two combinations by their
-    primary keys: no sequential scan of `hub.session`, `hub.task_combination` or `hub.session_combination` (ADR-1191
-    section 6, #2271)."""
+    primary keys: it reads each of the three tables, and every read has the key of `KEYED` in its index condition, so
+    none is a sequential scan or an index read whole (ADR-1191 section 6, #2271)."""
     params = {
         "task": UUID(task),
         "ended": list(loki_service.ENDED),
@@ -180,13 +184,13 @@ def _keyed_lookups(connection: Any, task: str) -> None:
         "kinds": list(loki_service.PERMITTED_ACCESS),
         "families": sorted(LOG_PROVIDERS),
     }
-    scanned = [
-        node.get("Relation Name")
-        for node in _plan(connection, loki_service.OUTSIDE, params)
-        if node.get("Node Type") == "Seq Scan"
-        and node.get("Relation Name") in ("session", "task_combination", "session_combination")
-    ]
-    assert scanned == [], scanned
+    nodes = _plan(connection, loki_service.OUTSIDE, params)
+    for table, key in KEYED.items():
+        reads = [node for node in nodes if node.get("Relation Name") == table]
+        assert reads, (table, nodes)
+        for node in reads:
+            # a bitmap heap scan carries the condition of its index scan as its recheck condition
+            assert f".{key} = " in str(node.get("Index Cond") or node.get("Recheck Cond")), node
 
 
 def test_the_outside_check_of_a_log_query_scans_no_session_and_no_combination(
