@@ -975,7 +975,7 @@ def test_a_second_conflict_is_decided_as_the_first(store_dsn: str, kind: str, ow
         marked = without_tokens(kind, renewal.RELOGIN)
         provider.during = lambda: scene.store_login(marked, 2)
         conflict = (409, {"error": "version_conflict", "detail": {"expected": 2}})
-        failing = [conflict, (503, {"error": "unavailable"})]
+        failing: list[tuple[int, dict[str, Any]]] = [conflict, (503, {"error": "unavailable"})]
         (scene.env.hub if scene.primary else scene.hub).put_refusals.extend(failing)
         await scene.tick(NOW)
         assert (version_of(scene), provider.asked) == (2, 1)

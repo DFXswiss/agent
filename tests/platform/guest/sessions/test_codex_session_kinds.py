@@ -1794,6 +1794,7 @@ def test_a_start_without_its_thread_ends_the_session(
     context: ControlContext,
     monkeypatch: pytest.MonkeyPatch,
     fake_system: Any,
+    *,
     program: str,
     thread: str,
 ) -> None:
