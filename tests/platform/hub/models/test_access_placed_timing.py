@@ -240,7 +240,7 @@ def _judge_reads(
     assert scanned["after: access.PLACED_SINCE"] == [], scanned
 
 
-LOOKUPS = {
+LOOKUPS: dict[str, dict[str, tuple[str, ...]]] = {
     "after: access.PLACED": {"session_access": ("(session_id = s.id)",)},
     "after: access.PLACED_SINCE": {
         "session_access": ("(key = k.key)", " > k.since)"),
