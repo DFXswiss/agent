@@ -742,6 +742,8 @@ class SessionManager:
     _found: set[str] = field(default_factory=set, init=False)
     """The sessions that ran when this control process started and that ``reattach`` has not reached yet."""
     _stopping: set[str] = field(default_factory=set, init=False)
+    _rerunning: set[str] = field(default_factory=set, init=False)
+    """The sessions of the first program whose agent ``_rerun`` is replacing."""
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
@@ -2123,21 +2125,26 @@ class SessionManager:
                 return False
             running.stopped = True  # its watcher must not report the end as an exit of the agent
             del self._running[session_id]
+            self._rerunning.add(session_id)  # the start-up hook leaves it alone meanwhile (`_handled`)
             start = replace(change(running.start, session), token=new_token())
-        self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        self.tmux.kill_session(tmux.session_name(session_id))
-        self._emit("agent_ended", session_id)
-        with self._lock:
-            session = self.context.state.session(session_id)
-            if session is None or session.state != state or session_id in self._stopping:
-                return False
-            if sentence is not None:
-                self._add_notice(session_id, sentence)
-            renewed = replace(session, token_sha256=_token_sha256(start.token))
-            with self.context.journal.transaction() as db:
-                self.context.state.save_session(renewed, db)
-            if not self._launch(renewed, start, first=False):
-                return False
+        try:
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+            self.tmux.kill_session(tmux.session_name(session_id))
+            self._emit("agent_ended", session_id)
+            with self._lock:
+                session = self.context.state.session(session_id)
+                if session is None or session.state != state or session_id in self._stopping:
+                    return False
+                if sentence is not None:
+                    self._add_notice(session_id, sentence)
+                renewed = replace(session, token_sha256=_token_sha256(start.token))
+                with self.context.journal.transaction() as db:
+                    self.context.state.save_session(renewed, db)
+                if not self._launch(renewed, start, first=False):
+                    return False
+        finally:
+            with self._lock:
+                self._rerunning.discard(session_id)
         self._emit("agent_starting", session_id)
         return True
 
@@ -2598,6 +2605,7 @@ class SessionManager:
             or session_id in self._codex
             or session_id in self._starts
             or session_id in self._stopping
+            or session_id in self._rerunning
         )
 
     def _reattach(self, session_id: str) -> str | None:

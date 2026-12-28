@@ -122,6 +122,45 @@ def test_reload_stops_when_the_session_turned_meanwhile(
     assert not manager.reload(SESSION, (CONFIG,), SENTENCE)
 
 
+@pytest.mark.parametrize("starting", [True, False])
+def test_the_start_up_hook_leaves_an_agent_alone_that_is_being_replaced(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    tmux_runner: TmuxRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    starting: bool,
+) -> None:
+    """The control process serves requests before its start-up hook: watching the session again while its agent is
+    replaced would find the closed pane and end it ``agent_exited``. `test_codex_session_kinds` has the same for the
+    second program."""
+    started_idle(manager, context)
+    if starting:
+        set_session(context, state="agent_starting")
+    replaced, found = manager._running[SESSION], list[dict[str, str]]()
+    monkeypatch.setattr(fake_system, "stop_unit", lambda name: found.append(manager.reattach()))
+    assert manager.restart(SESSION) if starting else manager.reload(SESSION, (CONFIG,), SENTENCE)
+    assert found == [{}]
+    assert manager._running[SESSION] is not replaced
+    assert manager._running[SESSION].start is not None  # the new run, not one attached again
+    assert tmux_runner.subcommands().count("new-session") == 2
+    assert manager._rerunning == set()
+
+
+def test_an_agent_whose_replacement_failed_is_left_to_the_start_up_hook(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started_idle(manager, context)
+
+    def broken(_name: str) -> None:
+        raise OSError("no process")
+
+    monkeypatch.setattr(fake_system, "stop_unit", broken)
+    with pytest.raises(OSError, match="no process"):
+        manager.reload(SESSION, (CONFIG,), SENTENCE)
+    assert manager.reattach() == {SESSION: "watched"}
+
+
 def record_orchestrator(context: ControlContext, session_id: str, phase: str = "claimed") -> None:
     """This VM's orchestrator record (``guest_meta``), as the claim or an import writes it."""
     record = orchestrator.Record(session_id, phase, {"pairing_id": PAIRING_ID})
