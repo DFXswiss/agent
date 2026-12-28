@@ -145,7 +145,9 @@ class App:
 
 
 def file(name: str = "src/a.py", patch: str | None = PATCH, status: str = "modified", **more: Any) -> dict[str, Any]:
-    return {"filename": name, "status": status, "changes": 2, **more} | ({} if patch is None else {"patch": patch})
+    signs = [line[:1] for line in (patch or "").split("\n")]
+    counts = {"additions": signs.count("+"), "deletions": signs.count("-"), "changes": 2}
+    return {"filename": name, "status": status, **counts, **more} | ({} if patch is None else {"patch": patch})
 
 
 @pytest.fixture
@@ -507,6 +509,21 @@ def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
     assert judge(app).proof == "patch"
     app.blobs(("logo.png", MAIN, "3"))  # develop changed it as well
     assert judge(app).reason == "own_change"
+
+
+@pytest.mark.parametrize("cut", [OTHER, HEAD], ids=["reviewed", "new"])
+@pytest.mark.parametrize("count", ["additions", "deletions"])
+def test_a_cut_patch_counts_as_none(app: App, cut: str, count: str) -> None:
+    """The patch of one head ends after the reviewed hunk, though GitHub counts one more line: the texts of the merge
+    bases place the hunk, and only the count tells of the line by hand after it."""
+    for ref, digit in ((OLD_BASE, "1"), (MAIN, "1"), (OTHER, "2"), (HEAD, "3")):
+        app.blobs(("src/a.py", ref, digit))
+        app.content("src/a.py", ref, "a\nb\nend\n")
+    assert judge(app).proof == "patch"
+    app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file(**{count: 2}))
+    assert judge(app).reason == "own_change"
+    app.blobs(("src/a.py", HEAD, "2"))  # the same blob at both heads needs no patch
+    assert judge(app).proof == "patch"
 
 
 def test_a_renamed_file_is_the_same_only_with_the_same_content(app: App) -> None:

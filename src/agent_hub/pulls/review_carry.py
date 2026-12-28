@@ -245,10 +245,20 @@ class Later(Exception):
 def _file(item: object) -> own_change.File:
     """A file of GitHub's comparison."""
     found = item if isinstance(item, dict) else {}
-    name, status, previous, patch = (found.get(key) for key in ("filename", "status", "previous_filename", "patch"))
+    name, status, previous = (found.get(key) for key in ("filename", "status", "previous_filename"))
     if not isinstance(name, str) or not isinstance(status, str) or not isinstance(previous, str | None):
         raise Unproven(UNREADABLE)
-    return own_change.File(name, status, previous, patch if isinstance(patch, str) else None)
+    return own_change.File(name, status, previous, _patch(found))
+
+
+def _patch(found: dict[str, Any]) -> str | None:
+    """The patch of a file of GitHub's comparison, None without one and for one that does not hold every added and
+    removed line the answer counts for the file: a cut patch says nothing of what follows."""
+    patch = found.get("patch")
+    if not isinstance(patch, str):
+        return None
+    signs = [line[:1] for line in patch.split("\n")]
+    return patch if (signs.count("+"), signs.count("-")) == (found.get("additions"), found.get("deletions")) else None
 
 
 class Reads:
