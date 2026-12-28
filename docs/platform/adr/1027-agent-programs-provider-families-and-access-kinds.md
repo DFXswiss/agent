@@ -676,13 +676,16 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    Their
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
-   The quota of the subscription login is read only by a central executor that measures the owner, never by a device that provides VMs (`quota.program_quota`, 05-runner.md §10.6).
-   Without a central executor nothing reads it and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
-   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor ([ADR-538](538-a-runner-is-only-hardware.md) §1: the central executor runs on the hub host).
-   Reason: decision A below covers only the opening of the two kinds on the direct path, login and renewal, and allows no further extension of the deviation (condition 4).
-   The hub refuses a reading of the family from any other device (`agent_hub.usage.binding.family_refused`).
+   The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
+   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
+   With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
+   That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
+   Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
+   A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
+   *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
+   Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
-   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
+   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a device that holds that key and renewed and measured by the device the hub elects, a central executor once one is eligible ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
    *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
    *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*

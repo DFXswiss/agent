@@ -5,7 +5,7 @@
 owner that is due:
 
 - **who**: owners named in `quota_poll_owners` of the last desired state (the hub names this device only when it is
-  the online eligible device with the smallest ID; the election is authoritative - the owner's sessions may run on
+  the online eligible device with the newest runner; the election is authoritative - the owner's sessions may run on
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
@@ -39,9 +39,9 @@ owner that is due:
   records and the second program's logins. While that renewal fails for a passing reason nothing is reported and what
   was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading settles, then with
   its round. A login without a refresh token, and every login on an ordinary runner or towards an older hub, is
-  reported at its first `401`. A renewal this device stored is written whatever its role is now: the row is the only
-  copy of the rotated refresh token. A record the provider refused to renew holds no token any more: its need is
-  reported once per version and day.
+  reported at its first `401`. A renewal this device stored is written whatever its role is now, and also after the hub
+  named another device for the owner (`write_moved`): the row is the only copy of the rotated refresh token. A record
+  the provider refused to renew holds no token any more: its need is reported once per version and day.
 """
 
 from __future__ import annotations
@@ -217,6 +217,7 @@ class SubscriptionPoller:
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
+        await self.write_moved({owner for owner, _ in polled}, now)
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             state = await self._of_record(owner, state)
@@ -230,6 +231,20 @@ class SubscriptionPoller:
                 elif now < state.next_at:
                     continue
             await self.poll(owner, state, now, version)
+
+    async def write_moved(self, polled: set[str], now: float) -> None:
+        """Write the stored renewals of the owners this device does not poll (any more), without asking the provider
+        (module docstring); one that breaks waits like a failed one (`Renewer.write`) and never stops the others or the
+        readings."""
+        if not accepts_renewal(self.desired):
+            return
+        for waiting in await renewal.pending_primaries(self.context):
+            if waiting.owner in polled:
+                continue  # `renew_due`
+            try:
+                await self.renewals().write(waiting, now)
+            except Exception as exc:
+                self.line(f"renewal_write_failed owner={waiting.owner} error={type(exc).__name__}")
 
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:

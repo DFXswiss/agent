@@ -6,13 +6,10 @@ its credentials are handled exactly like the first program's, so its quota is re
 of the same logins, `program_renewal.ProgramRenewer`) reads the usage endpoint `config.PROGRAM_USAGE_URL` for every
 record that is due - every `openai_subscription` record of an owner is measured alike, each by its ID:
 
-- **where**: only on a central executor (`agent_runner.central.role.acting` by the desired state; ADR-538 section 1:
-  the central executor runs on the hub host). On any other device - every device that provides VMs - the poller reads
-  nothing: it never opens the login, never fetches its record for a read and never asks the endpoint (rule E-62;
-  decision of 2026-12-22, variant B, ADR-1027: decision A of KONZEPT E-78 allows no further extension). The hub
-  refuses such a reading from any other device as well (`agent_hub.usage.binding.family_refused`). Without a central
-  executor nothing reads that quota and the hub keeps no quota limit of it; limits come from the provider's `429`
-  answers;
+- **where**: on the device the hub elected for the owner, as the first program's quota: a central executor wherever one
+  is eligible, else the owner's elected online device (`agent_hub.usage.polling`, one election for both programs). A hub
+  that takes the reading from every device it elects says so (`subscriptions.family_elected`, `here`); an older hub
+  refuses it from any device but a central executor, so towards it only a central executor reads;
 - **who**: the owners named in `quota_poll_owners` of the last desired state (the hub's one election of the device that
   measures and renews an owner's subscriptions, `agent_hub.usage.polling`), and of each every record this device
   caches: the one of `credentials.cache` (fetched from the hub at most once per `POLL_S` when it is not cached here)
@@ -207,6 +204,15 @@ def by_id(desired: Mapping[str, Any] | None) -> bool:
     return _level(desired) >= RECORDS_API
 
 
+def here(context: Any, desired: Mapping[str, Any] | None) -> bool:
+    """This device reads the quota the hub elects it for (module docstring, "where"): towards a hub that takes the
+    reading from every device it elects, else only as a central executor (`agent_runner.central.role.acting`)."""
+    found = None if desired is None else desired.get("subscriptions")
+    if isinstance(found, Mapping) and found.get("family_elected") is True:
+        return True
+    return role.acting(context, desired)
+
+
 def by_account(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes the account of a reading (`subscriptions.api >= ACCOUNT_API`, module docstring)."""
     return _level(desired) >= ACCOUNT_API
@@ -259,8 +265,8 @@ class ProgramQuotaPoller:
     """The hub takes the account of a reading (`by_account` of the last `tick`)."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
-    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
-    """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = here
+    """Whether this device reads the quota of the owners the desired state names it for (`here`);
     only then does the poller read (module docstring, "where")."""
     settle: Callable[[Subscription, float, int | None], Awaitable[Outcome]] | None = None
     """Takes every settled reading (module docstring, "need") and says what became of a refused one."""
