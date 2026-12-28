@@ -42,9 +42,10 @@ describe('a long notification list', () => {
     for (let step = 0; step < 60; step += 1) {
       if (screen.queryByTestId('notifications.list.older') === null) break;
       const before = reads();
+      // outside of the `act` below, in which React would run no effect before the step (`reach.ts`)
+      readOn('notifications.list');
+      // a live row arrives while the page loads
       await act(async () => {
-        readOn('notifications.list');
-        // a live row arrives while the page loads
         live += 1;
         receive(
           w.store,
