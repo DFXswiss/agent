@@ -281,6 +281,12 @@ MIGRATIONS_UNREAD = "migrations_unread"
 """The kept fact, only ever `True`, of a build whose `migrations` is `failure` because the checks of the head or the
 migration series of the base did not read, not because a migration failed: the status of a resting task
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
+CHANGES_BY = "changes_by"
+"""The kept fact with GitHub's IDs of the reviews that request changes now, absent while none does: the coordinator orders
+each request once (`agent_hub.coordinator.finish`). No part of auto-merge's facts key or decision (`facts_of`)."""
+CHANGES_UNREAD = "changes_unread"
+"""The kept fact, only ever `True`, of a build whose `changes_requested` is true because the reviews did not read, not
+because someone requests changes. No part of auto-merge's facts key or decision (`facts_of`)."""
 MERGEABLE_UNREAD = "mergeable_unread"
 """The kept fact, only ever `True`, of a build whose `mergeable` is false because GitHub had not computed yet whether it
 can merge the open pull request, which is no draft (`uncomputed`), also after the waits of `MERGEABLE_WAITS`. No merge
@@ -1396,12 +1402,24 @@ async def _check_facts(
     return facts, Checked(both is not None, merged)
 
 
-async def _approvals(read: Any, repo: str, number: int, head: str) -> tuple[bool, int]:
+def _changes_by(raws: Iterable[Any]) -> dict[str, Any]:
+    """`CHANGES_BY`: the reviews behind `reviews.changes_requested`."""
+    newest: dict[str, tuple[str, int]] = {}
+    for raw in raws:
+        review = reviews.review_of(raw)
+        if review is not None and review[1] in reviews.DECISIVE:
+            newest[review[0] or ""] = (review[1], int(raw["id"]))
+    found = sorted(ident for state, ident in newest.values() if state == "CHANGES_REQUESTED")
+    return {CHANGES_BY: found} if found else {}
+
+
+async def _approvals(read: Any, repo: str, number: int, head: str) -> dict[str, Any]:
     """`changes_requested` and `approvals` (`automerge._review_facts` without `criteria`): the approvers who may write
     the repository, at most `MAX_APPROVALS`. The merge account's own login is sealed for the hub, so no GitHub App
-    (`[bot]`) counts as an approver; unread: true and 0."""
+    (`[bot]`) counts as an approver; unread: true and 0, with `CHANGES_UNREAD`. `CHANGES_BY` names who requests."""
     try:
-        found = [reviews.review_of(raw) for raw in await read.items(f"/repos/{repo}/pulls/{number}/reviews")]
+        raws = list(await read.items(f"/repos/{repo}/pulls/{number}/reviews"))
+        found = [reviews.review_of(raw) for raw in raws]
         kept = [review for review in found if review is not None]
         requested = reviews.changes_requested(kept)
         approvers = sorted(login for login in reviews.approvals_of(kept, head) if not login.endswith("[bot]"))
@@ -1415,8 +1433,8 @@ async def _approvals(read: Any, repo: str, number: int, head: str) -> tuple[bool
             counted += reviews.writes(permission)
     except GitHubAppError as error:
         _swallow(error)
-        return True, 0
-    return requested, min(counted, MAX_APPROVALS)
+        return {"changes_requested": True, "approvals": 0, CHANGES_UNREAD: True}
+    return {"changes_requested": requested, "approvals": min(counted, MAX_APPROVALS), **_changes_by(raws)}
 
 
 def _ms(value: datetime) -> str:
@@ -1789,7 +1807,7 @@ async def build(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
-    facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
+    facts.update(await _approvals(read, repo, number, head))
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
@@ -2890,7 +2908,8 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
         kept = readied.kept(connection, key, times, drafted, aged)
-    unread, apart = (LIGHT_UNREAD, MIGRATIONS_UNREAD, MERGEABLE_UNREAD), (GITHUB_MERGE, FORK_APPROVAL, release_hold.KEY)
+    unread = (LIGHT_UNREAD, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_UNREAD)
+    apart = (GITHUB_MERGE, FORK_APPROVAL, release_hold.KEY)
     if kept is None or not readied.carriable(kept, unread, apart):
         return False
     holding, known = HELD.set(job.held), TIPS.set(job.tips)
@@ -3339,10 +3358,10 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         holds.AFTER_PULLS,
         mergerules.KEY,
     )
-    for name in (*alone, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, *kept_apart):
-        # the Ready rule's, the light start's, a resting task's, the release executor's, the tree's or the release
-        # page's alone: never part of auto-merge's key or decision; of the named earlier pull requests only
-        # `earlier_open` is, and the setting of the merge is a condition, no fact (`selfmerge.review2_after`)
+    for name in (*alone, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_BY, CHANGES_UNREAD, *kept_apart):
+        # the Ready rule's, the light start's, a resting task's, the coordinator's, the release executor's, the tree's
+        # or the release page's alone: never part of auto-merge's key or decision; of the named earlier pull requests
+        # only `earlier_open` is, and the setting of the merge is a condition, no fact (`selfmerge.review2_after`)
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

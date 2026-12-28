@@ -24,8 +24,8 @@ the hub included, ends in the whole build as before:
 - **The merge commit has no word of its own**: GitHub may make another merge commit of the same head and base at the
   Ready. Neither the old nor the new one, also when they are the same, may have a check or a workflow run of its own:
   one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The
-  mirror answers this only once the ledger looked `mirrored.PROVEN_S` beyond the Ready, so right after it GitHub is asked
-  for the check runs, the statuses and the workflow runs of each of the two.
+  mirror answers this only once the ledger looked `mirrored.PROVEN_S` beyond the Ready, so right after it GitHub is
+  asked for the check runs, the statuses and the workflow runs of each of the two.
 
 The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
 A pull request that goes back to draft is always built: who holds it is another fact.
