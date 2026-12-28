@@ -805,17 +805,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // Reset where the prototype shows it: while a filter or an order is chosen
   const filtered = state !== null || search !== '' || kind !== '' || sort !== null;
   const states = counts.states;
-  // the number of "Show all": the hub's devices while no search, state or kind narrows them (an order alone changes no
-  // count); with one, the matches only where the page knows them exactly - it holds every device of the hub, or the
-  // state alone is chosen and the hub counts that state - and else no number, never the count of the cut list
+  // the number of "Show all", always one the hub counted (CONTRIBUTING.md: the client computes no count): its devices
+  // while no search, state or kind narrows them (an order alone changes no count); with the state alone, the hub's
+  // count of that state (`summary.states`); with a search or a kind, or from an older hub without the states, no
+  // number - whether the hub cut the list or not, never the length of the page's own rows
   const narrowed = state !== null || search.trim() !== '' || kind !== '';
-  const matches = !narrowed
-    ? null
-    : fleet.devices_truncated !== true
-      ? rows.length
-      : search.trim() === '' && kind === '' && state !== null
-        ? (states?.[state] ?? null)
-        : null;
+  const matches = search.trim() === '' && kind === '' && state !== null ? (states?.[state] ?? null) : null;
   // "Show all" while the full list holds more than the page shows: more rows than `LANDING_ROWS`, or more devices (or
   // matches) at the hub than the page holds; else the plain way to the full list, which every fleet keeps for its
   // filter "needs attention" and its orders by hardware (Review 2 of #3035)
