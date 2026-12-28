@@ -697,10 +697,12 @@ def test_a_head_left_or_closed_meanwhile_gets_no_repeated_start(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
-    """Both when the next start is not planned yet and when it is planned and waits for its pass."""
+    """Both when the next start is not planned yet and when it is planned and waits for its pass. A task leads the pull
+    request, so the light checks of the new head wait for its Review 1 (`prflow.unled`)."""
     now = datetime.now(UTC)
     for planned in (False, True):
         scene = _scene(writer, owner, AGENT)
+        lead(owner, scene)
         _facts(owner, scene)
         decide(writer, review(scene, at=now), FLOW, now=now)
         dispatcher = Refusing(_quota())

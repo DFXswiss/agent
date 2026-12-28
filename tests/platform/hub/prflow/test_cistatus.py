@@ -716,19 +716,33 @@ def test_the_entry_ends_once_no_start_follows(clock: FixedClock, case: tuple[str
         assert shown(99, dataclasses.replace(head, start=start)).state == "pending"
 
 
-def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(clock: FixedClock) -> None:
-    """GitHub accepted the first workflow of the start and refused the second one."""
-    now = clock()
-    start = cistatus.Start(now, now, ("claimed", "refused:github_403"))
+@pytest.mark.parametrize("outcome", ["refused:github_403", "done"])
+def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(clock: FixedClock, outcome: str) -> None:
+    """GitHub accepted the first workflow of the start and refused the second one. The kept refusal does not name its
+    workflow, so the run of either one may still come for ten minutes."""
+    now, late = clock(), clock() + timedelta(minutes=10.1)
+    start = cistatus.Start(now, now, ("claimed", outcome))
     head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
+    states = []
+    for at in (now, now + timedelta(minutes=10), late):
+        entry = cistatus.desired(head, [], at, PAGE_URL)
+        assert entry is not None
+        states.append(entry.state)
+    assert states == ["pending", "pending", "error"]
     green = cistatus.Run(901, "ci.yml", "completed", "success", now, "workflow_dispatch")
     url = "https://github.com/DFXswiss/agent/actions/runs/901"
-    ended = Entry("error", "ended without a result: static.yml", url, 901)
-    assert cistatus.desired(head, [green], now, PAGE_URL) == ended
     waits = Entry("pending", "waits for the run of static.yml", url, 901)
-    sent = dataclasses.replace(head, start=cistatus.Start(now, now, ("claimed", "done")))
-    assert cistatus.desired(sent, [green], now, PAGE_URL) == waits
-    assert cistatus.desired(sent, [green], now + timedelta(minutes=11), PAGE_URL) == ended
+    assert cistatus.desired(head, [green], now, PAGE_URL) == waits
+    ended = Entry("error", "ended without a result: static.yml", url, 901)
+    assert cistatus.desired(head, [green], late, PAGE_URL) == ended
+
+
+def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(clock: FixedClock) -> None:
+    now = clock()
+    start = cistatus.Start(now, now, ("claimed", "refused:not_found"))
+    head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
+    entry = cistatus.desired(head, [], now, PAGE_URL)
+    assert entry == Entry("error", "not started: the start was refused (not_found)", PAGE_URL)
 
 
 @pytest.mark.parametrize("state", ["merged", "closed"])

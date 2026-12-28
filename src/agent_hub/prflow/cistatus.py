@@ -463,7 +463,9 @@ def _own_runs(head: Head, runs: Iterable[Run]) -> list[Run]:
 def _over(head: Head, now: datetime) -> bool:
     """No start follows the newest one of the head, which was carried out or refused: the planner records none after it
     (`plan._light`), or did not within `SPARE` of when it could. A person's hold keeps it from planning, so nothing is
-    over then."""
+    over then. The planner records a recovery only on fresh facts of the head: while they are out of date for longer
+    than the wait, the entry is an `error` although the recovery may still come, and that start sets it back to
+    `pending`."""
     start = head.start
     if start is None or start.ran_at is None or head.held or "stale" in start.outcomes:
         return False
@@ -471,7 +473,7 @@ def _over(head: Head, now: datetime) -> bool:
     if start.repeats:
         return passed > plan.UNSENT_WAIT_MAX + SPARE
     if light.manual_retry(head.repo):  # no recovery follows: only a run that may still come is waited for
-        return passed > NO_RUN or (start.refused is not None and not start.unclear)
+        return passed > NO_RUN or start.ran_nothing(len(head.workflows))
     return passed > timedelta(seconds=plan.CI_WAIT_SECONDS) + SPARE  # the recovery is a start of its own by then
 
 
