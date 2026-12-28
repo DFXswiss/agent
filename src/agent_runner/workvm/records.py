@@ -317,27 +317,37 @@ async def claim_placed(db: Any, vm: WorkVm, reason: str) -> bool:
     return bool(rows)
 
 
-async def starts(db: Any, placement: str, attempt: str) -> bool:
-    """`started` of the attempt is about to be sent, so from now on the hub may count the VM as running: no proof and no
-    time holds for its disk. False: the VM went meanwhile, or its placement ended."""
+async def starts(db: Any, workvm_id: str, attempt: str) -> bool:
+    """`started` of the attempt is about to be sent for this VM, so from now on the hub may count it as running: no
+    proof and no time holds for its disk. False: the VM went meanwhile, or its placement ended."""
     rows = await _rows(
         db,
         "UPDATE runner.workvm SET kept_until = NULL, disk_proof = NULL, started_attempt = %s"
-        " WHERE placement = %s AND state NOT IN ('deleting', 'deleted')"
+        " WHERE id = %s AND placement IS NOT NULL AND state NOT IN ('deleting', 'deleted')"
         f" AND coalesce(disk_proof, '{UNSTARTED}') = '{UNSTARTED}' RETURNING id",
-        (attempt, placement),
+        (attempt, workvm_id),
     )
     return bool(rows)
 
 
-async def prove(db: Any, placement: str, proof: str) -> None:
-    """The disk of the placement may go for `proof`. The end of a placement stands over every other proof."""
-    rule = "true" if proof == ENDED else "disk_proof IS NULL"
+async def prove(db: Any, workvm_id: str, proof: str) -> None:
+    """The disk of this one VM of a placement may go for `proof` (`UNSTARTED`, `GONE`): what was found of one VM says
+    nothing of the next one of its placement, which may run already."""
     await _rows(
         db,
-        "UPDATE runner.workvm SET disk_proof = %(proof)s WHERE placement = %(placement)s AND state <> 'deleted'"
-        f" AND disk_proof IS DISTINCT FROM %(proof)s AND {rule} RETURNING id",
-        {"proof": proof, "placement": placement},
+        "UPDATE runner.workvm SET disk_proof = %s"
+        " WHERE id = %s AND placement IS NOT NULL AND state <> 'deleted' AND disk_proof IS NULL RETURNING id",
+        (proof, workvm_id),
+    )
+
+
+async def ended(db: Any, placement: str) -> None:
+    """The hub ended the placement (`ENDED`), and with it every VM of it here; that stands over every other proof."""
+    await _rows(
+        db,
+        f"UPDATE runner.workvm SET disk_proof = '{ENDED}' WHERE placement = %s AND state <> 'deleted'"
+        f" AND disk_proof IS DISTINCT FROM '{ENDED}' RETURNING id",
+        (placement,),
     )
 
 
@@ -348,10 +358,11 @@ async def named(db: Any, placement: str, state: str, attempt: str, until: dateti
     - `running`: no time and no proof counts.
     - `stopped`: that attempt is over, so its time counts.
     - Any other state names the time of the stop before the attempt. It may be older than a `started` whose answer never
-      came, so it brings no time back for that attempt, only for one the hub made after it; a time the row still has
-      only moves on.
+      came, so it brings no time back; a time the row still has only moves on.
 
-    Only a later time than the stored one changes the row."""
+    Only a later time than the stored one changes the row. `started_attempt` is no more than the lower bound of what
+    counts: a runner of before the column may have sent `started` of a later attempt, so no rule takes it for the last
+    one. A restart leaves it, because without it a word from before an uncertain start would count again."""
     values = {"placement": placement, "attempt": attempt, "until": until}
     living = "coalesce(started_attempt, '') <= %(attempt)s"
     living += f" AND coalesce(disk_proof, '{UNSTARTED}') = '{UNSTARTED}'"
@@ -361,12 +372,11 @@ async def named(db: Any, placement: str, state: str, attempt: str, until: dateti
     else:
         if state != "stopped" and until is None:
             return
-        change = "kept_until = greatest(kept_until, %(until)s::timestamptz), disk_proof = NULL"
-        none_yet = "kept_until IS NULL" + ("" if state == "stopped" else " AND started_attempt < %(attempt)s")
-        rule = (
-            f"(kept_until < %(until)s::timestamptz OR (%(until)s::timestamptz IS NOT NULL AND {none_yet})"
-            " OR disk_proof IS NOT NULL)"
-        )
+        time = "greatest(kept_until, %(until)s::timestamptz)"
+        if state != "stopped":
+            time = f"CASE WHEN kept_until IS NOT NULL THEN {time} END"
+        change = f"kept_until = {time}, disk_proof = NULL"
+        rule = f"(kept_until IS DISTINCT FROM {time} OR disk_proof IS NOT NULL)"
     await _rows(
         db,
         f"UPDATE runner.workvm SET {change}"

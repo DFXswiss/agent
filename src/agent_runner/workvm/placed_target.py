@@ -43,10 +43,10 @@ after the hub confirmed the end of the placement, or once the last time the hub 
   the VM (`unstarted`, from its first row on until `started` is about to be sent or this daemon ends), or Lima has the
   instance no more (`gone`).
 - An order `placed` or `accepted` may be older than the `started` whose answer was lost. It names the time of the stop
-  before that start, so it brings no time back for that attempt or an older one (`WorkVm.started_attempt`,
-  `records.named`): only the word `stopped` of the attempt, or an attempt after it, does. After a start without an
-  answer the disk therefore stays until the hub settled that start: `refused` is answered `stopped` with the time, or
-  the next list says `running` and the device asks (`_left`).
+  before that start, so it brings no time back (`records.named`): only the word `stopped` does, of that attempt or a
+  later one (`WorkVm.started_attempt`). After a start without an answer the disk therefore stays until the hub settled
+  that start: `refused` is answered `stopped` with the time, or the next list says `running` and the device asks
+  (`_left`).
 - The end is confirmed by a report that finds the placement ended or unknown, by a list that names it no more, and by
   the answer to `ending`: this device can serve the VM no more and asks for its end. The hub decides that under the lock
   a stop and a resume take, so it never ends a placement stopped or resumed meanwhile, and answers it as it is.
@@ -372,7 +372,7 @@ class PlacedTarget:
         """Delete a VM without an owner. That the last list names its placement no more is the hub's word on its end and
         is stored first; whether the disk of one still listed goes, the guard says (`WorkVms._disk_goes`)."""
         if vm.placement is not None and vm.placement not in self.listed:
-            await records.prove(self.workvms.deps.db, vm.placement, records.ENDED)
+            await records.ended(self.workvms.deps.db, vm.placement)
         await self.workvms.delete(vm, reason="placement_ended")
         self.workvms.last_call.pop(vm.id, None)  # a call that ended after the VM went had set it again
 
@@ -419,10 +419,10 @@ class PlacedTarget:
 
     async def _named(self, placement: str, state: str, until: Any) -> None:
         """Store what the hub said of the placement at the attempt its reports name, before anybody acts on it: its end
-        (`records.prove`), or what holds for the time of its disk (`records.named`)."""
+        (`records.ended`), or what holds for the time of its disk (`records.named`)."""
         db, attempt = self.workvms.deps.db, self.attempts.get(placement) or ""
         if state in OVER:
-            await records.prove(db, placement, records.ENDED)
+            await records.ended(db, placement)
         else:
             await records.named(db, placement, state, attempt, None if until is None else parse_time(until))
 
@@ -510,7 +510,7 @@ class PlacedTarget:
             if state in OVER or state == STOPPED:
                 self._end(placement, state)
             raise OperationFailed("workvm_unavailable")
-        await records.prove(self.workvms.deps.db, placement, records.UNSTARTED)
+        await records.prove(self.workvms.deps.db, left.id, records.UNSTARTED)
         await self.workvms.delete(left, reason=RESTART)
         if await self._row(placement) is not None:
             raise OperationFailed("workvm_unavailable")
@@ -669,7 +669,7 @@ class PlacedTarget:
             now = self.workvms.deps.now
             self.calls.add(fields, org=holder.org_id, shell=shell, scratch=scratch, spawn=spawn, hold=held, now=now)
             # both before it is sent: a lost answer leaves it running at the hub, where no time of its disk counts
-            if not await records.starts(self.workvms.deps.db, placement, self.attempts.get(placement) or ""):
+            if not await records.starts(self.workvms.deps.db, vm.id, self.attempts.get(placement) or ""):
                 raise OperationFailed("workvm_unavailable")  # its VM went, or its placement ended, meanwhile
             self.begun.add(placement)
             state = await self._report(placement, "started")

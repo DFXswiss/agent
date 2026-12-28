@@ -1872,7 +1872,7 @@ class WorkVms:
             cause = "instance_present"
         else:
             if vm.placement is not None:
-                await records.prove(self.deps.db, vm.placement, records.GONE)
+                await records.prove(self.deps.db, vm.id, records.GONE)  # a newer VM of the placement may run already
             return None
         self.deps.log(f"runner.workvm deletion_held step={step} {subject} cause={cause}")
         return cause
@@ -4151,10 +4151,11 @@ class WorkVms:
     def _disk_goes(self, vm: WorkVm) -> bool:
         """The one guard of every deletion of a row with a placement (13-work-vm.md section 12.2d), asked before the row
         is marked (`_mark_deleting`) and again before its instance is deleted (`_remove`). Whoever deletes needs to know
-        nothing of the rule: the guard goes by the row alone and is closed unless the row holds a proof. A read or a
+        nothing of the rule: the guard is closed unless the row holds a proof, or its slot was retired. A read or a
         write that failed, and whatever is not known, leaves none, so the disk stays and the next list asks again.
 
-        - `disk_proof`: the hub ended the placement, no `started` was sent for the VM, or its instance is gone.
+        - `disk_proof`: the hub ended the placement (`records.ended`), or, of this very VM (`records.prove`), no
+          `started` was sent or its instance is gone.
         - `kept_until`: the last time the hub named is over. It is empty from before `started` is sent until the hub
           names the time of a stop after it (`records.named`), so no start without an answer goes by an older one. It
           counts neither before this daemon followed a list (`placed_judged`) nor while the target works on the

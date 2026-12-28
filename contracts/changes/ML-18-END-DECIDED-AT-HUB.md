@@ -13,7 +13,8 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
   After a restart of its runner no stored time counts before the first list, so while the hub stays unreachable then the disk stays.
 - The target stores why a disk may go, and one guard asks for that proof before every deletion: the hub ended the placement, no `started` was sent for the VM, its instance is gone, or the last `kept_until` is over.
   A word of the hub that could not be stored, or a lookup that failed, leaves the disk for the next list.
-- An order `placed` or `accepted` that names the attempt of the last `started`, or an older one, brings no `kept_until` back: it may be from before a start whose answer was lost.
+- An order `placed` or `accepted` brings no `kept_until` back to a disk that has none: it may be from before a start whose answer was lost.
+  The hub's `stopped` names the time again, in its answer to the refused start or in the next list.
 - `workvm_disk_reclaim_mib` of the heartbeat leaves out the disks kept that way, because no start takes them back.
 - A desired state without the section `work_placements` ends no placement on the target; an empty list ends all, as before.
 - **Deploy order: the hub first, then the runners.**
