@@ -501,18 +501,8 @@ def test_a_run_at_the_catalogs_maxima_holds_the_locks_briefly(desk: Desk, monkey
         fired += 1
     thread.join(600)
     assert failures == []
-    figures = (totals, holds, others)
-    over, done = _report(desk, story, fired, figures)
+    done = _report(desk, story, fired, (totals, holds, others))
     assert done >= FIRES - 1
-    names = ("run transaction", "locks held", "other member's PUT fields")
-    slow = [
-        f"{name}: longest {max(times) * 1000:.1f} ms"
-        for name, times in zip(names, figures, strict=True)
-        if max(times) >= BOUND
-    ]
-    if over:
-        slow.append(f"requests and statements over 100 ms by the hub's figures: {over}")
-    overrun.report("maxima", slow)
 
 
 CHILD_HISTORY = 100
@@ -691,9 +681,10 @@ def test_the_reads_of_children_done_hold_the_bound_at_the_most_children(desk: De
 Figures = tuple[list[float], list[float], list[float]]
 
 
-def _report(desk: Desk, story: str, fired: int, figures: Figures) -> tuple[int, int]:
-    """Print the figures of the maxima's measurement; the requests and statements over 100 ms by the hub's own figures,
-    and the runs that acted."""
+def _report(desk: Desk, story: str, fired: int, figures: Figures) -> int:
+    """Print the figures of the maxima's measurement and report each time over the bound, never a failure (ADR-3753,
+    `overrun.py`): the longest run transaction, lock hold and other member's request, and the requests and statements
+    over 100 ms by the hub's own figures; the runs that acted."""
     totals, holds, others = (sorted(times) for times in figures)
     found = timing.TIMINGS.snapshot()
     over = sum(item.over for item in found.routes) + sum(item.over for item in found.statements)
@@ -707,4 +698,13 @@ def _report(desk: Desk, story: str, fired: int, figures: Figures) -> tuple[int, 
         f" {others[len(others) // 2] * 1000:.1f}, p99 {others[int(len(others) * 0.99) - 1] * 1000:.1f}, slowest"
         f" {others[-1] * 1000:.1f} ms; hub longest statement {longest_statement * 1000:.1f} ms, over 100 ms {over}"
     )
-    return over, int(done)
+    names = ("run transaction", "locks held", "other member's PUT fields")
+    slow = [
+        f"{name}: longest {times[-1] * 1000:.1f} ms"
+        for name, times in zip(names, (totals, holds, others), strict=True)
+        if times[-1] >= BOUND
+    ]
+    if over:
+        slow.append(f"requests and statements over 100 ms by the hub's figures: {over}")
+    overrun.report("maxima", slow)
+    return int(done)
