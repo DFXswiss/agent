@@ -2,7 +2,7 @@
 // the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
 // person changed is written: what another device set while the form was open stays, and the form shows it after a save.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
 import { isPlatformOperator } from '../../core/platform/admin';
@@ -17,7 +17,7 @@ import { useFocusReturn } from './focusReturn';
 import { OrgChecks } from './OrgChecks';
 import { failureCode, useRefusal } from './refusal';
 import { useOrgNames } from './orgNames';
-import { type Doubt, joined, NO_DOUBT, type UseStart, type Writes } from './writes';
+import { type Doubt, joined, NO_DOUBT, sinceRound, type UseStart, type Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -126,7 +126,7 @@ export function UseEditor({
   writes,
 }: {
   readonly id: string;
-  /** The use the form opens with, and what of it is in doubt; a later one changes nothing the person sees or chose. */
+  /** The use the form opens with, and what of it is in doubt; a later one changes no choice the person sees or made. */
   readonly from: UseStart;
   /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
    *  told there, as the form itself can say it no more. */
@@ -141,16 +141,21 @@ export function UseEditor({
   const operator = isPlatformOperator(platform, userId);
   // what the choices started from: only a choice changed against it is written (`setSubscriptionUse`)
   const [seen, setSeen] = useState(use);
-  // the choices whose write has no answer: the hub may hold them
-  const [doubt, setDoubt] = useState(open);
+  // the choices whose write had no answer when the form started, or got none for an own save: the hub may hold them
+  const [left, setLeft] = useState(open);
   const [round, setRound] = useState(opened);
+  // the save this form sent, while it runs: it leaves nothing in doubt before it ended
+  const [own, setOwn] = useState<Doubt | null>(null);
+  // with them what the other saves of the subscription do, also while this form is open; the choices stay as they are
+  const doubt = joined(left, sinceRound(useSyncExternalStore(writes.subscribe, writes.useSaves), round, own));
   // the choices the person toggled in this form, also back again, and never what "Only measure" stands for: of the ones
   // in doubt only these are written
   const [touched, setTouched] = useState(NO_DOUBT);
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off, also while
-  // it is only in doubt
-  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs, ...doubt.orgs])];
-  const showPool = operator || seen.pool || doubt.pool;
+  // it is only in doubt; one the person toggled stays once the doubt is over, as it is saved
+  const mark = joined({ pool: seen.pool, orgs: seen.orgs }, doubt, touched);
+  const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...mark.orgs])];
+  const showPool = operator || mark.pool;
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
@@ -169,7 +174,7 @@ export function UseEditor({
   const start = (now: SubscriptionUse) => {
     const next = writes.useStart(now);
     setSeen(now);
-    setDoubt(next.doubt);
+    setLeft(next.doubt);
     setRound(next.round);
     setTouched(NO_DOUBT);
     setShared(now.pool || now.orgs.length > 0);
@@ -192,11 +197,17 @@ export function UseEditor({
     const wanted = shared ? { pool, orgs: chosen } : null;
     const mine = wanted ?? { pool: false, orgs: [] };
     const changed: Doubt = { pool: mine.pool !== seen.pool, orgs: apart(mine.orgs, seen.orgs) };
-    // also what another form of the subscription sent since this one opened
-    const unsure = joined(doubt, writes.useSince(round));
-    const sent = joined(unsure, changed);
+    // also what another form of the subscription sent just now
+    const unsure = joined(left, sinceRound(writes.useSaves(), round));
     // "Only measure" decides every choice while it is the one that is saved
-    const from = assumed(seen, unsure, wanted === null ? unsure : touched, mine);
+    const decided = wanted === null ? unsure : touched;
+    const from = assumed(seen, unsure, decided, mine);
+    // a choice in doubt the person left alone is not written, so this save leaves nothing of it in doubt
+    const sent = joined(changed, {
+      pool: unsure.pool && decided.pool,
+      orgs: unsure.orgs.filter((org) => decided.orgs.includes(org)),
+    });
+    setOwn(sent);
     try {
       start(await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)));
       setState({ kind: 'saved' });
@@ -205,7 +216,8 @@ export function UseEditor({
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
       returnFocus();
-      if (writes.leavesDoubt(error)) setDoubt(sent);
+      setOwn(null);
+      if (writes.leavesDoubt(error)) setLeft(joined(left, sent));
       // refused for what another device set meanwhile, which the list does not say yet
       if (error instanceof UseChanged) start(error.use);
       // too many with what another device added: the choices stay, and the form opens with the current use next time
