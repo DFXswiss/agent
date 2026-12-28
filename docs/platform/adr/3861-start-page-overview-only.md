@@ -64,8 +64,10 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    The page asks for the smallest page of the two lists it counts (`limit=1`) and takes the hub's `total`; the tasks come from the counters `GET /v1/orgs/{org}/tasks/counts`.
    No route is added or changed.
    The bars of the tokens per hour read one of two routes, never both: with `workspace_usage` on and an active organization `GET /v1/orgs/{org}/usage/hours`, otherwise `GET /v1/me/subscriptions/usage/hours`.
-   An unchanged handler says nothing about its time, and the page asks its charts' routes for periods up to 90 days, so the routes named here, those that the page's own parts and its composer read, were measured at the hub on 2026-12-28 ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the rows are in `docs/platform/measurements/response-times/`.
-   What the frame around every page reads (the navigation, the event stream) and what sending a task writes is not part of this list.
+   An unchanged handler says nothing about its time, and the page asks its charts' routes for periods up to 90 days, so the routes listed below were measured at the hub on 2026-12-28 ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); their rows are in `docs/platform/measurements/response-times/`.
+   The list has the reads found on that day by following the client's code from `HomeScreen` and `HomeNetFreeScreen`; it does not claim to be complete.
+   It leaves out every write, what the frame around every page reads by itself (the navigation, the event stream), and the other addresses the client tries only with an older hub.
+   For the two routes of the hours and for `GET /v1/me/subscriptions/summary` the row holds a single run (1.4, 1.5 and 0.8 ms), because the tool that gave the higher figures here, `measurements/usage-days/measure.py`, enters no rows.
    The slowest request of each chart route over the page's six periods:
    - `GET /v1/orgs/{org}/usage/hours` 17.4 ms and `GET /v1/me/subscriptions/usage/hours` 19.2 ms, with up to ten readers at once (`measurements/usage-days/measure.py`).
    - `GET /v1/me/subscriptions/summary` 19.0 ms, by the same tool.
@@ -78,9 +80,11 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    - The counts: `GET /v1/orgs/{org}/tasks/counts` 27.5 ms, `GET /v1/orgs/{org}/deploy-attention` 6.0 ms, `GET /v1/me/attention/summary` 2.3 ms and `GET /v1/me/open-steps` 1.9 ms.
    - The names of the organization: `GET /v1/scopes/{scope_id}/events` 2.5 ms.
    - The reader's subscriptions: the list `GET /v1/me/subscriptions` 4.7 ms, and to open its records `GET /v1/subscriptions/{id}` 0.8 ms, `GET /v1/wraps` 1.7 ms, `GET /v1/orgs/{org}/log` 2.6 ms and `GET /v1/platform/log` 2.2 ms.
+     Reading that log also starts the client's background jobs, which run at sign-in and every ten minutes as well: `GET /v1/orgs/{org}/catch-up` 40.2 ms, `GET /v1/orgs/{org}` 5.5 ms, `GET /v1/me/agents` 2.6 ms and `GET /v1/me` 2.0 ms, and `GET /v1/vault/items` 3.4 ms only when the person's credential key was replaced.
    - The line of the milestones, only with `start_net_free` off: `GET /v1/orgs/{org}/milestones` 3.3 ms.
-   - The composer, only with `start_net_free` off and while it is open: `GET /v1/orgs/{org}/models` 8.8 ms, `GET /v1/me/github-identities` 5.6 ms, `GET /v1/workgroups/{wg}` 4.4 ms (only with `multi_agent` on), `GET /v1/modes` 4.1 ms and `GET /v1/orgs/{org}/task-handling` 1.9 ms (only with `task_handling` on).
-     Once its text names GitHub it also reads `GET /v1/me/credentials` and `GET /v1/me/credentials/{kind}`, 1.1 ms each.
+   - The composer, only with `start_net_free` off and while it is open: `GET /v1/orgs/{org}/models` 8.8 ms, `GET /v1/me/github-identities` 5.6 ms and for each identity in it `GET /v1/github-identities/{id}` 2.3 ms, `GET /v1/workgroups/{wg}` 4.4 ms (with `multi_agent` on, and when a task is sent), `GET /v1/modes` 4.1 ms and `GET /v1/orgs/{org}/task-handling` 1.9 ms (only with `task_handling` on).
+     Once its text names GitHub or its GitHub suggestion is used it also reads `GET /v1/me/credentials` and `GET /v1/me/credentials/{kind}`, 1.1 ms each, and without a GitHub connection `GET /v1/me/devices` 1.6 ms; connecting there follows its request with `GET /v1/device-requests/{id}` 1.0 ms.
+     When an admin sends a task to a workgroup without a device, it can also read `GET /v1/workgroups/{wg}/device-candidates` 14.8 ms.
      This decision leaves the composer and its reads as they were.
 
    The page no longer calls `GET /v1/orgs/{org}/tasks`, and no title of a task is fetched and opened for it.
