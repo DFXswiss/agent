@@ -375,6 +375,50 @@ def test_a_late_request_of_an_older_attempt_changes_nothing(scene: Moves) -> Non
     assert placements(scene, session) == [(scene.room.id, "placed", None)]
 
 
+@pytest.mark.parametrize("repeated", [True, False], ids=["repeated", "source-restarted"])
+@pytest.mark.parametrize("before", [False, True], ids=["first-resume", "after-a-resume"])
+def test_a_resume_given_up_while_its_target_is_offline_starts_nothing_later(
+    scene: Moves, before: bool, repeated: bool
+) -> None:
+    """The first resume is on its way. The repeated one finds the target offline - a source that restarted no longer
+    knows of it and repeats none - and the stop gives both up, so the first one starts nothing once the target is back.
+    The next resume does, under a name of its own."""
+    session, placement, until = stopped(scene)
+    if before:
+        assert act(scene, "resume", placement)[0] == "placed"
+        assert act(scene, "stop", placement)[0] == "stopped"
+    known = attempt(scene, placement)
+    scene.desk.offline(scene.room)
+    if repeated:
+        assert late(scene, "resume", placement, known) == ("stopped", until, TARGET_OFFLINE)
+        assert attempt(scene, placement) == known
+    assert late(scene, "stop", placement, known) == ("stopped", until, None)
+    given_up = attempt(scene, placement)
+    assert given_up not in {None, known}
+    online(scene, 60)
+    assert late(scene, "resume", placement, known) == ("stopped", until, None)
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert placements(scene, session) == [(scene.room.id, "stopped", None)]
+    assert late(scene, "resume", placement, given_up) == ("placed", until, None)
+    assert attempt(scene, placement) not in {None, known, given_up}
+
+
+def test_a_resume_that_arrives_just_before_its_stop_is_stopped_by_its_own_name(scene: Moves) -> None:
+    """The other order of the same two: the repeated resume found the target offline, the target came back, and the
+    first resume starts the disk before the stop. The stop learns that attempt and ends it, and a third delivery of the
+    resume starts nothing."""
+    _session, placement, until = stopped(scene)
+    scene.desk.offline(scene.room)
+    assert late(scene, "resume", placement, None) == ("stopped", until, TARGET_OFFLINE)
+    online(scene, 1)
+    assert late(scene, "resume", placement, None) == ("placed", until, None)
+    started = attempt(scene, placement)
+    assert late(scene, "stop", placement, None) == ("placed", until, None)
+    assert late(scene, "stop", placement, started) == ("stopped", until, None)
+    assert late(scene, "resume", placement, None) == ("stopped", until, None)
+    assert reported(scene, scene.room, placement, "accepted", started).json() == {"state": "stopped"}
+
+
 @pytest.mark.parametrize("event", ["accepted", "refused", "alive", "started", "ended"])
 @pytest.mark.parametrize("state", ["placed", "accepted", "running"])
 def test_a_late_report_of_an_older_attempt_changes_nothing(scene: Moves, state: str, event: str) -> None:
@@ -620,6 +664,8 @@ def test_a_stopped_vm_takes_disk_but_no_ram_and_no_cpu(scene: Moves) -> None:
     assert promised(before) == (charged, 0, 0)
     online(scene, 1200)
     measured = scene.now() - timedelta(seconds=30)
+    assert promised(measured) == (0, 0, 0)
+    assert act(scene, "stop", placement)[0] == "stopped"  # repeated it names a new attempt and promises nothing
     assert promised(measured) == (0, 0, 0)
     assert act(scene, "resume", placement)[0] == "placed"
     assert promised(measured) == (charged, memory, 1)

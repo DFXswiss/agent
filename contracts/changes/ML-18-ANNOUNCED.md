@@ -27,4 +27,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   Until now the new runner deleted it as a VM that had served, while the hub still counted the disk as kept.
 - A resume that fails on the target leaves the time of the stop there as it was, as the hub does with `kept_until`.
   Until now the target counted its keep time anew, so one that could not reach the hub kept the disk for longer.
+- `POST /v1/device/work-placements/cancel` with `stop` for a placement that is stopped already answers a new `resumed_at`, one millisecond on, and changes nothing else.
+  A resume sent before that stop and delivered after it names an older attempt then and starts nothing, also when the target was offline in between.
+  A runner of before takes the new value from the answer like every other one, and a runner of this release works with a hub of before as until now.
 - A target whose end of the stream the hub refuses `busy` opens it again every 2 s for as long as the source's end waits for it (60 s), where the source heard `unpaired` before and began a new stream.

@@ -25,7 +25,9 @@ that the placement ended.
 - **Attempts** (`_act`): every resume is an attempt the hub names (`resumed_at`), kept in the record. A stop and a
   resume name the newest one this device knows; one that names an older attempt changes nothing at the hub, however
   late it arrives, and its answer names the newer one, with which it is asked once more. A resume without an answer
-  may still arrive, so it is repeated until the hub answers and only then stopped (`unheard`).
+  may still arrive, so it is repeated until the hub answers and only then stopped (`unheard`). The stop of a VM the hub
+  holds stopped names the attempt anew there, so a resume that arrives after it starts nothing: also when the target was
+  offline for the repeated one, or when this daemon ended meanwhile and its `unheard` with it.
 - **End** (`end`): every end of the VM - release, session, task - tells the hub (`CANCEL`), which has the
   target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again.
   A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).

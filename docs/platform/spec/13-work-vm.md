@@ -1412,6 +1412,7 @@ machine-id at first boot (cloud-init new instance-id).
   The row is written before the hub is asked (`stopping`, then `starting` with `stopped_at` set), so after a crash or without an answer the pass or the next call tells the hub to stop again.
   The row keeps the newest resume the hub named (`remote_resumed_at`), and every stop and resume names it: one that arrives late changes nothing.
   A resume without an answer is repeated until the hub answers it, and only then the VM is stopped.
+  That stop names the attempt anew at the hub also when the placement is stopped already, so a resume that arrives after it starts no VM: neither when the target was offline for the repeated one, nor when this device restarted meanwhile.
   The 180 s bound only the wait of that caller: a caller that stops waiting tells the hub `stop`, and the next call starts the VM again.
   The device asks with the ticket of the session that requested the VM, which the hub answers while that session is suspended as well (03-api.md §6.1), so another session of the task can start the VM.
   A job a stop that was cut off left open is `lost` once the VM is stopped.

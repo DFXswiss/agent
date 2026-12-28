@@ -18,6 +18,7 @@ All changes are additive; this part is the hub's, the runner's is [ML-18-STOPPED
   `work_placements` and the answers of a stop and a resume carry it, and the report, the stop and the resume take it as an optional field.
   A report of an older attempt changes nothing and answers `stopped` until the placement ended; a stop or a resume of an older attempt changes nothing and answers the placement as it is.
   A source that got no answer to its resume repeats it with the same value until it has one, and only then stops the VM.
+  A repeated stop moves the value on without a resume (contracts/changes/ML-18-ANNOUNCED.md).
 - A resume never moves to another device, although a start may take any: the disk is on this one.
 - The runner's part is released only after every hub runs this one: an older hub leaves a stopped placement out of `work_placements`, so the target would delete its disk.
   A return to such a hub after that loses the kept disks.
