@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1049 modules; 536 modules decide nothing (their line in the module table names why).
+603 items in 1051 modules; 538 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -4904,6 +4904,8 @@ covers that.
   - Items: none - fixed configuration of the second agent program and its stdio transport (ADR-1027)
 - Module: `src/agent_guest/codex_stdio.py`
   - Items: GU-04
+- Module: `src/agent_guest/codex_terminal.py`
+  - Items: none - carries the second agent program's terminal client to the running conversation over a local socket (ADR-544)
 - Module: `src/agent_guest/config.py`
   - Items: GU-16, GU-26, GU-29
 - Module: `src/agent_guest/contentfree.py`
@@ -5185,6 +5187,8 @@ covers that.
   - Items: AD-04
 - Module: `src/agent_guest/state.py`
   - Items: none - carries out assignment
+- Module: `src/agent_guest/terminal_pane.py`
+  - Items: none - opens and closes the terminal pane of a session of the second agent program (ADR-544)
 - Module: `src/agent_guest/ticker.py`
   - Items: none - thread scheduling mechanic
 - Module: `src/agent_guest/tmux.py`

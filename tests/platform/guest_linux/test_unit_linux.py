@@ -10,15 +10,20 @@ import json
 import os
 import pwd
 import shlex
+import shutil
 import subprocess
 import textwrap
 import uuid
+from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from agent_guest import codex_terminal
 from agent_guest.sandbox import unit
 from agent_guest.sandbox.selftest import ThrowawaySessions
+from agent_guest.sessions import LinuxSystem
 
 from .conftest import LAUNCHER, SANDBOX_DIR, Guest
 
@@ -185,6 +190,160 @@ def test_the_second_programs_unit_keeps_protected_names_and_its_configuration_re
             assert Path(f"{base}/{name}").read_text() == "original\n"
     finally:
         sessions.remove()
+
+
+SCREEN = textwrap.dedent(
+    """
+    import json, os, socket, sys
+    sys.path.insert(0, sys.argv[1])
+    import probe
+    base, screen = sys.argv[2:4]
+
+    def attach():
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(screen)
+            client.sendall(b"GET / HTTP/1.1\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Key: a2V5\\r\\n\\r\\n")
+            return client.recv(12).decode()
+
+    tries = {
+        "attach": attach,
+        "own_state": lambda: probe._write(f"{base}/terminal/state.json"),
+        "own_config": lambda: probe._write(f"{base}/terminal/config.toml"),
+        "workspace": lambda: probe._write(f"{base}/work/notes.md"),
+        "home": lambda: probe._write(f"{base}/home/notes.md"),
+        "program_state": lambda: probe._write(f"{base}/codex/state.json"),
+        "platform": lambda: probe._connect("127.0.0.1", 7700),
+        "internet": lambda: probe._connect("1.1.1.1", 443),
+    }
+    out = {name: probe.observe(check) for name, check in tries.items()}
+    out["env"] = sorted(os.environ)
+    print(json.dumps(out))
+    """
+)
+BOUNDS = textwrap.dedent(
+    """
+    cgroup = open("/proc/self/cgroup").read().strip().split("::", 1)[1]
+    print(*(open(f"/sys/fs/cgroup{cgroup}/{name}").read().strip() for name in ("memory.max", "pids.max")))
+    """
+)
+"""The bounds of the unit as the kernel holds them. Landlock hides the control groups from the client as from a session,
+so they are read without that layer, as `test_unit_properties_take_effect` reads those of a session's unit."""
+
+
+class Silent:
+    """A program that says nothing, and a session that takes nothing: what the endpoint needs to answer an upgrade."""
+
+    def write(self, data: bytes) -> None: ...
+
+    def read(self, size: int, timeout: float) -> bytes:
+        return b""
+
+    def close(self) -> None: ...
+
+    def submit(self, typed: codex_terminal.Typed) -> bool:
+        return False
+
+    def interrupt(self) -> bool:
+        return False
+
+    def opened(self) -> None: ...
+
+    def initialized(self) -> None: ...
+
+    def recorded(self) -> bool:
+        return False
+
+
+@pytest.fixture
+def shown(guest: Guest) -> Iterator[unit.SessionSpec]:
+    """A session of the second program whose terminal client can start: its socket is the guest's own endpoint, opened
+    under the umask of the control service (``UMask=0077``), and no test sets a mode here."""
+    sessions = ThrowawaySessions("codex")
+    opened: list[codex_terminal.Endpoint] = []
+    try:
+        sessions.create()
+        entry = pwd.getpwnam(sessions.user)
+        home = Path(unit.terminal_home(sessions.own))
+        home.mkdir()
+        os.chown(home, entry.pw_uid, entry.pw_gid)
+        (home / unit.CODEX_CONFIG_TARGET).touch()
+        Path(unit.terminal_config_source(sessions.own)).write_text("")
+        silent = Silent()
+        place = unit.terminal_socket(sessions.own)
+        opened.append(codex_terminal.Endpoint(place, entry.pw_uid, codex_terminal.Tap(silent), silent))
+        before = os.umask(0o077)
+        try:
+            opened[0].open()
+        finally:
+            os.umask(before)
+        spec = unit.SessionSpec(
+            session_id=sessions.own,
+            token="T" * 43,
+            python=guest.python,
+            lib_dynload=guest.lib_dynload,
+            exec_paths=guest.exec_paths,
+            agent="codex",
+            codex=guest.claude,
+            launcher=str(LAUNCHER),
+        )
+        yield replace(spec, terminal=True)
+    finally:
+        for endpoint in opened:
+            endpoint.close()
+        shutil.rmtree(unit.terminal_sockets(sessions.own), ignore_errors=True)
+        sessions.remove()
+
+
+def test_the_second_programs_terminal_client_reaches_its_socket_and_nothing_else(
+    shown: unit.SessionSpec, guest: Guest
+) -> None:
+    """ADR-544 "Both agent programs": the terminal client runs in a unit of its own as the session's user. It reaches
+    the session over the one socket of its directory; it has no network, no token, and writes only its own state."""
+    base, place = f"/srv/sessions/{shown.session_id}", unit.terminal_socket(shown.session_id)
+    program = [guest.python, "-I", "-c", SCREEN, str(Path(shown.launcher).parent), base, place]
+    command = unit.launcher_command(shown, program, extra_exec=[guest.python], extra_ro=[str(SANDBOX_DIR)])
+    result = run_unit(unit.systemd_run(shown, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout)
+    assert (seen["attach"], seen["own_state"]) == ("HTTP/1.1 101", "ok")
+    for name in ("own_config", "workspace", "home", "program_state"):
+        assert seen[name] in ("errno:EACCES", "errno:EROFS"), (name, seen[name])
+    for name in ("platform", "internet"):
+        assert seen[name].startswith("errno:"), (name, seen[name])  # not even a socket of that family
+    assert set(seen["env"]) - SYSTEMD_ENV == {key for key, _ in unit.environment(shown)}
+    command = [guest.python, "-I", "-c", BOUNDS]
+    result = run_unit(unit.systemd_run(shown, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [str(512 * 1024**2), "64"]
+
+
+@pytest.mark.parametrize("end", [["stop"], ["kill", "--signal=KILL"]], ids=["stopped", "killed"])
+def test_a_terminal_client_whose_session_ends_reports_success_and_the_session_no_longer_runs(
+    shown: unit.SessionSpec, guest: Guest, end: list[str]
+) -> None:
+    """systemd ends the client with its session's unit (``BindsTo``), and ``systemd-run`` then returns 0, as for a
+    person who left. The guest tells the two apart by the session's unit (``System.unit_active``), which is not active
+    any more when the client has ended."""
+    system = LinuxSystem()
+    session = unit.UNIT_PREFIX + shown.session_id
+    client = f"agent-unit-test-{uuid.uuid4().hex}"
+    waits = [guest.python, "-I", "-c", "print('ready', flush=True); import time; time.sleep(600)"]
+    bound = [part for part in unit.terminal_command(shown, shown.session_id) if part.startswith(("BindsTo=", "After="))]
+    assert f"BindsTo={session}.service" in bound
+    command = unit.launcher_command(shown, waits, extra_exec=[guest.python])
+    argv = unit.systemd_run(shown, command, unit_name=client, mode="pipe", extra_properties=bound)
+    started = run_unit(["systemd-run", f"--unit={session}", "--collect", "--quiet", "/usr/bin/sleep", "600"])
+    assert started.returncode == 0, started.stderr
+    try:
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True) as running:
+            assert running.stdout is not None
+            assert running.stdout.readline() == "ready\n"
+            assert system.unit_active(session)
+            assert run_unit(["systemctl", *end, session]).returncode == 0
+            assert running.wait(60) == 0
+        assert not system.unit_active(session)
+    finally:
+        run_unit(["systemctl", "stop", client, session])
 
 
 def test_residual_risk_the_loader_can_start_python_inside_the_unit(spec: unit.SessionSpec, guest: Guest) -> None:

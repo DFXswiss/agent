@@ -2701,9 +2701,11 @@ names its own in `combination_detail` (below).
   A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
   decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
   does not apply to them.
-  A window (`start`, E-56) runs only `claude-code`, the one program with a terminal: another
-  known program is `409 combination_unavailable` with `detail.reason` `terminal_window`, and a default of another
-  program does not apply to it.
+  A window (`start`, E-56) and a task handled by an orchestrator session run the same two programs.
+  For a window `antigravity-cli`, which has no terminal, is `409 combination_unavailable` with `detail.reason` `terminal_window`, and its default does not apply to it.
+  The hosted orchestrator (`orchestrator`, ADR-320) runs the same two programs with the access kind `subscription` only (`400 request_invalid` at `/access_kind`).
+  Without a named combination it takes the workgroup's default when that is a subscription of one of the two, else the program of the `model_id` it names, else the program with the freer subscription in the organizations of its owner.
+  `codex-app-server` chosen like this is pinned; for `claude-code` the task stays without a combination.
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
   `combination {agent_program, provider_family, access_kind, model_id}`.
 - **Fixed.**
@@ -4992,9 +4994,9 @@ subagent that runs on the executor model; a subagent below one whose request nam
 With the agent combinations of §4.6.8 (ADR-1027; ADR-1012 §7, the owner's decisions of 2026-12-13): (a) a task that
 names no `model_id` takes the model of its workgroup's default combination when that names one - a choice, as
 ADR-1027 stores it -, and the role model of its handling only when it gets no model at all; (b) an `orchestrator` task
-runs only `claude-code`, like a captured task: `POST /v1/tasks` with `orchestrator` (named or preselected) and another
-`agent_program` is `400 request_invalid` at `/agent_program`, a workgroup default of another program gives it
-`claude-code`, and `PUT /v1/tasks/{task}/handling` with `orchestrator` for a task pinned to another program is `409
+runs `claude-code` and `codex-app-server`, like a captured task: `POST /v1/tasks` with `orchestrator` (named or preselected) and
+`antigravity-cli` is `400 request_invalid` at `/agent_program`, a workgroup default of that program gives it
+`claude-code`, and `PUT /v1/tasks/{task}/handling` with `orchestrator` for a task pinned to that program is `409
 combination_unavailable` with `detail.reason: "profile"` (`session` and `todo` take any program); (c) a role model and
 the executor model are stored only where the task's combination allows the model (`model_allowed` of §4.6.8), else
 none - a task pinned to `codex-app-server`, or to `openrouter`/`platform`, gets no Claude role model.
@@ -5942,6 +5944,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub reads it in one statement driven from the open core pull requests of the listed sessions' organizations, so its cost follows their number, not the number of sessions.
     The runner passes them as `pull_repos` of §7.1, so the guest of a new VM does not tell the session to open a pull request its task has (runner raise `PR-2444`).
     `agent_program` while the session's task is pinned to a combination (ADR-1027 §6, §4.6.8): the program every start and resume of the session names to the guest, which runs exactly it or refuses;
+    `guest_change` for a window of the second agent program (ADR-544 "Both agent programs"): the guest contract change the guest of the session's VM must hold; the runner starts the session in no other VM and fails the start with `combination_unavailable` when a VM made for it lacks the change;
     `logs_read: true` once `hub.log_query` holds an attempt of the session's task with outcome `ok` or none yet (LOKI-01, ADR-775 §3): the hub orders no model access outside the permitted one for a session of that task (ADR-818), and the runner's check refuses such an order (`access_refused` `logs_read`);
     the record is never deleted, so the mark outlives the task's close, the runner's wipe of a closed task and a move to another device.
     ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371);

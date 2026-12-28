@@ -1725,12 +1725,12 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   beside the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
   model of the workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of
   the task's handling (§8.6, ADR-1012 §4 and §7), else the person's default of §8.2; an orchestrator task whose
-  workgroup default is another program, or a combination sent of the first program's families - the organization's
+  workgroup default is the third program, or a combination sent of the first program's families - the organization's
   model, else the person's default (the hub takes no default's model for a named combination); a combination of
   another program - "the default model of the agent program".
-  "Orchestrator session" runs only Claude Code
-  (ADR-1012 §7): while it is chosen the field "Agent" offers only Claude Code's rows, and a workgroup default or a pick
-  of another program sends no combination ("your current access"), so the hub gives the task the first program.
+  "Orchestrator session" runs the first and the second agent program
+  (ADR-1012 §7): while it is chosen the field "Agent" offers only the rows of these two (`fullProgram`), and a workgroup default or a pick
+  of the third program sends no combination ("your current access"), so the hub gives the task the first program.
   Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
   no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
   `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
@@ -2618,6 +2618,10 @@ will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, a
 composer (WEB-04), an analysis or the hosted orchestrator started an agent.
 The plain link of a task opens Details
 (§5.2b).
+The tab exists for every agent program that runs in a terminal, so for the first and the second alike (`terminalTab` of
+`core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
+link of the orchestrator's page.
+Only a task of the third program has no such tab and opens the chat.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
@@ -5396,9 +5400,9 @@ the client shows nothing of this section and sends no `handling`.
   handling", saved at once (`PUT /v1/tasks/{task}/handling`; a reader sees its label and value; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
   session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` with reason `profile` -
-  a task pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - as "Only a
-  task on Claude Code can be handled by an orchestrator session." / "Nur ein Task mit Claude Code kann von einer
-  Orchestrator-Session bearbeitet werden."; for such a task, pinned while `multi_agent` is on, the option "Orchestrator
+  a task pinned to the third agent program never becomes an orchestrator task, ADR-1012 §7 - as "The agent program of
+  this task cannot run an orchestrator session." / "Das Agentenprogramm dieses Tasks kann keine Orchestrator-Session
+  ausführen."; for such a task, pinned while `multi_agent` is on, the option "Orchestrator
   session" is shown but cannot be chosen, with that sentence).
   The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
@@ -5407,7 +5411,7 @@ the client shows nothing of this section and sends no `handling`.
   five fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`),
   preselected handling (the three options) and preselected working modes (none or the coordinator, by the title of `GET /v1/modes`; not shown for a hub that does not answer them) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
   model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
-  runs that model; an orchestrator session always runs Claude Code) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
+  runs that model) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
   ID only while that list cannot name it); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered.
   A calm page (§12.3c): five fields, no list.
