@@ -3,19 +3,22 @@
 `runner.operation` (the bound of ADR-1191 for every statement).
 
 Volume: `ROWS` succeeded operations of other tasks and of the measured task over `REPOS` repositories (the measured one
-among them) and `NUMBERS` pull request numbers each, every repository with every type - `github.update_issue`,
-`github.get_pull_request`, `github.get_issue` and `github.create_pull_request` that observe a state, and other
-operations beside them.
+among them) and the pull request numbers 1 to `NUMBERS`, each number in one repository, every repository with every
+type - `github.update_issue`, `github.get_pull_request`, `github.get_issue` and `github.create_pull_request` that
+observe a state, and other operations beside them.
 Then the measured branch: the task opened #9001 on it, read it `READS` times (`github.get_pull_request` of its head,
 one in ten by another task, `github.update_issue` without `state` beside them; the oldest `STATED` reads with `state`,
 the newer ones without it, as rows written before the plain result kept it), closed it and opened #9002 on the branch.
-So the probe of the reads of #9001 walks every newer read without `state`, and #9001 is a candidate of hundreds of rows.
+So the probe of the reads of #9001 walks every newer read without `state`, and #9001 is a candidate of two thirds of
+the `READS` rows.
 
-Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names the new pull request for
-the measured task, and the one with `others` that finds only the closed #9001 of the other task, each call at most
-`BOUND_MS`. The plan of both reads the newest observation of each candidate number by the two indexes of runner
-migration `20261224091000_operation_pull_state`. The test marked `timing` holds the bound. The test of every run
-(ADR-3753) judges the same answers and plans on the smaller volume `PLANNED`, no time."""
+Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names #9002, the task's newest
+and open one, and the one with `others`, whose only candidate is the closed #9001 and which therefore names none, each
+call at most `BOUND_MS`. The plan of both reads the newest observation of a candidate number by the two indexes of
+runner migration `20261224091000_operation_pull_state`, for the four operation types above. Not judged is how it finds
+the candidates and how it reads the outcome of a pull request (`runner.pr_outcome`, empty here). The test marked
+`timing` holds the bound. The test of every run (ADR-3753) judges the same answers and plans on the smaller volume
+`PLANNED`, no time."""
 
 from __future__ import annotations
 
@@ -42,7 +45,7 @@ READS = 900
 STATED = 300
 ROUNDS = 20
 PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "READS": 180, "STATED": 60, "ROUNDS": 1}
-"""The volume of the test of every run: the planner takes the two indexes as at the volume above."""
+"""The volume of the test of every run, whose plans must meet the same conditions (`_newest_by_number`)."""
 BOUND_MS = 100.0
 BRANCH = "measured/reused"
 SEED = (
@@ -51,15 +54,16 @@ SEED = (
     " %(wg)s::uuid, %(org)s::uuid, (ARRAY['github.update_issue', 'github.get_pull_request', 'github.get_issue',"
     " 'github.create_pull_request', 'github.push', 'github.comment'])[1 + mod(i / %(repos)s, 6)], 'succeeded',"
     " jsonb_build_object('repo', CASE WHEN mod(i, %(repos)s) = 0 THEN %(repo)s::text"
-    " ELSE 'Owner/Seed' || mod(i, %(repos)s) END, 'number', mod(i, %(numbers)s),"
+    " ELSE 'Owner/Seed' || mod(i, %(repos)s) END, 'number', number,"
     " 'state', CASE WHEN mod(i, 3) = 0 THEN 'closed' ELSE 'open' END,"
-    " 'head', 'seed/' || mod(i, %(numbers)s), 'branch', 'seed/' || mod(i, %(numbers)s)),"
-    " jsonb_build_object('number', mod(i, %(numbers)s), 'state', CASE WHEN mod(i, 5) = 0 THEN 'closed' ELSE 'open' END,"
-    " 'pull_request', true, 'head', jsonb_build_object('ref', 'seed/' || mod(i, %(numbers)s))),"
-    " %(start)s::timestamptz + make_interval(secs => i) FROM generate_series(1, %(rows)s) AS i"
+    " 'head', 'seed/' || number, 'branch', 'seed/' || number),"
+    " jsonb_build_object('number', number, 'state', CASE WHEN mod(i, 5) = 0 THEN 'closed' ELSE 'open' END,"
+    " 'pull_request', true, 'head', jsonb_build_object('ref', 'seed/' || number)),"
+    " %(start)s::timestamptz + make_interval(secs => i)"
+    " FROM (SELECT i, 1 + mod(i, %(numbers)s) AS number FROM generate_series(1, %(rows)s) AS i) numbered"
 )
 """The volume (module docstring), older than every measured operation: the type follows `i / REPOS`, so every
-repository (`mod(i, REPOS)`) gets every type."""
+repository (`mod(i, REPOS)`) gets every type. Numbers start at 1, as those of GitHub do."""
 MEASURED = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
     " SELECT gen_random_uuid(), %(session)s::uuid, (CASE WHEN mod(i, 10) = 0 THEN %(other)s ELSE %(task)s END)::uuid,"
@@ -124,9 +128,10 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
 
 
 def _newest_by_number(plan: str) -> None:
-    """The newest observation of a candidate, one read per operation type that observes a state: each walks its index
-    backward from the instant asked for, entered by the candidate's repository and number (`Index Cond`), not by the
-    repository alone, which reads every operation of it."""
+    """The newest observation of a candidate, one read for each of the four operation types that observe a state: each
+    walks its index backward from the instant asked for, entered by the candidate's repository and number
+    (`Index Cond`), not by the repository alone, which reads every operation of it. The fifth observation, the outcome
+    of a pull request (`runner.pr_outcome`), is none of them and not judged."""
     lines = plan.splitlines()
     found = []
     for number, line in enumerate(lines[:-1]):
@@ -152,8 +157,8 @@ async def plans(ck: Any, now: datetime) -> list[str]:
 
 
 def _found(rig: Rig) -> dict[str, list[float]]:
-    """The measured branch's pull request for the task and for another one, by their answers and their plans; the ms of
-    every call of both."""
+    """The measured branch's pull request by the task's own operations and by those of other tasks, judged by the
+    answers and the plans; the ms of every call of both."""
     times: dict[str, list[float]] = {}
 
     async def body(env: Any) -> None:
