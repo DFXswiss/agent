@@ -792,6 +792,8 @@ def runs_of_vms(vms: WorkVms) -> Runs:
 class FailingSource:
     """A source whose placement fails before any result (the hub away for good, a refused admission)."""
 
+    unstarted = True
+
     async def run(self, run_id: str, order: Any, exported: Path, **_kwargs: Any) -> dict[str, Any]:
         from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
 
@@ -808,7 +810,8 @@ def test_a_placement_that_fails_ends_the_run_start_failed_and_runs_nothing(scene
     with pytest.raises(OperationFailed) as failed:
         play(scene, FakeHub(choose=lambda refused: DEVICE_B), params=params, failing_source=True)
     assert (failed.value.code, failed.value.retryable) == ("timeout", True)
-    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "start_failed")]
+    kept = rows(scene[DEVICE_A], "SELECT state, result->>'reason', result->'unstarted' FROM runner.test_run")
+    assert kept == [("error", "start_failed", True)]
     assert scene[DEVICE_A].world.started == scene[DEVICE_B].world.started == []
 
 

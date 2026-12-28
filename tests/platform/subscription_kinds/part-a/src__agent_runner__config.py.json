@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/config.py",
+  "why": "The environment of the device has a setting for one provider only.",
+  "found": {
+    "provider": 2
+  }
+}

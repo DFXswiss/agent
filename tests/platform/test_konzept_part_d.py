@@ -24,14 +24,14 @@ DASH = "\N{EN DASH}"
 TABLE_ANCHOR = '<a id="d-offen"></a>'
 FIRST = "Regel / Stelle"
 ENTRY = f"- {FIRST}:"
-RULE_HEADING_RE = re.compile(r"^### (E-\d{2}) " + DASH + r" \S", re.MULTILINE)
+RULE_HEADING_RE = re.compile(r"^### (E-\d{2,3}) " + DASH + r" \S", re.MULTILINE)
 # "KONZEPT part D, row E-62 Telegram-Brücke)" - the name runs up to the closing parenthesis, comma, semicolon, table
 # cell or end of the line. A mention wrapped over lines of one paragraph is matched after `unwrap`, so the name is the
 # same on one line or on several, and never runs on into the next paragraph, list item, heading or table row.
-NAMED_ROW_RE = re.compile(r"KONZEPT part D, row (E-\d{2}) ([^);,|\n]+)")
+NAMED_ROW_RE = re.compile(r"KONZEPT part D, row (E-\d{2,3}) ([^);,|\n]+)")
 # A line break inside a paragraph: the next line is no blank line and starts no list item, heading, quote or table row.
 WRAP_RE = re.compile(r"(?<=\S)[ \t]*\n[ \t]*(?![\s|#>*+-]|\d+\. )")
-ROW_RULE_RE = re.compile(r"\[(E-\d{2})\]\(#e-\d{2}\)")
+ROW_RULE_RE = re.compile(r"\[(E-\d{2,3})\]\(#e-\d{2,3}\)")
 UMSETZUNG = "\n- **Umsetzung:**"
 
 
