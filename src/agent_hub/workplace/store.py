@@ -4,9 +4,9 @@ muessen austauschbar sein, es muss vollstaendig egal sein auf welchem geraet die
 
 Behind the switch `work_vm_anywhere` (`agent_hub.features.WORK_VM_ANYWHERE`, its environments in
 `src/agent_hub/features.json`) a work start of kind `work` - the work VM and the browser VM of a session, a subagent's
-as well - is no longer bound to the session's device. The hub judges every eligible device of the task's workgroup with the
-same checks, the session's own device as one candidate among the others (`admit`), and places the start on the first
-device by the occupancy order of ADR-1452 that has room: one row of `hub.work_placement` (migration
+as well - is no longer bound to the session's device. The hub judges every eligible device of the task's workgroup with
+the same checks, the session's own device as one candidate among the others (`admit`), and places the start on the
+first device by the occupancy order of ADR-1452 that has room: one row of `hub.work_placement` (migration
 `20261222222426_work_placement`), and the ticket's grant names that device, which books its RAM and disk there like
 every grant. No session or task moves to place one of its VMs (ADR-1774 section 3): `rebalance.consider` is not called
 on this path. The module stands on its own: it reads and writes only `hub.work_start`, `hub.work_placement` and what
