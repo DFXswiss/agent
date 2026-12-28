@@ -103,6 +103,12 @@ def test_many_lanes_are_answered_as_the_guard_answers() -> None:
         assert hub._title_model(body) == guard._title_model(body)
 
 
+FENCE = hub._FENCE.pattern
+LANE_HEADER = hub._LANE_HEADER.pattern
+"""The texts of the two patterns `CountedPattern` counts more of, taken before `work_of` replaces the patterns of the
+hub's module: the `pattern` of a replaced one is the compiled pattern and equals no text."""
+
+
 class Work:
     """What a parser did: its calls, the characters it searched and the list elements it copied or compared."""
 
@@ -160,12 +166,12 @@ class CountedPattern:
 
         def used(text: str, *rest: Any) -> Any:
             self.work.done += len(text)
-            if self.pattern.pattern == hub._FENCE.pattern:
+            if self.pattern.pattern == FENCE:
                 close = text.rfind("\n```")
                 openings = re.finditer(r"```json\s*\n", text)
                 self.work.done += sum(len(text) - found.end() for found in openings if found.end() - 1 > close)
             found = method(text, *rest)
-            header = self.pattern.pattern == hub._LANE_HEADER.pattern
+            header = self.pattern.pattern == LANE_HEADER
             return CountedMatch(found, self.work) if header and found is not None else found
 
         return used
