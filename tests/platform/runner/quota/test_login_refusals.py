@@ -12,7 +12,7 @@ import pytest
 
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login import unattended
-from agent_runner.quota import program_renewal
+from agent_runner.quota import program_renewal, refusals
 from agent_runner.quota.renewal import EARLY_RETRY_S, RENEW_BEFORE_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
@@ -814,6 +814,11 @@ async def replace_login(scene: Scene) -> None:
     await cache.fetch(scene.env.context, scene.owner, scene.record_kind, gone=old)
 
 
+def at_hub(scene: Scene) -> dict[str, Any]:
+    """The login's sealed record as the hub holds it (`hub.opened` opens only what the device wrote)."""
+    return scene.hub.served[scene.id].record
+
+
 def answer_with(scene: Scene, handler: Callable[[httpx.Request], Coroutine[None, None, httpx.Response]]) -> None:
     def client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -839,21 +844,83 @@ def test_an_answer_for_a_replaced_login_says_nothing_about_the_one_in_its_place(
                 await replace_login(scene)
             return provider.handler(request)
 
-        async def said() -> list[dict[str, Any]]:
-            """Every item but those that name the old record by its ID."""
-            return [item for item in await quota_items(scene.env) if item.get("subscription_id") != old]
+        answer_with(scene, handler)
+        await scene.tick(NOW)
+        assert (provider.reads, provider.asked, await items_without(scene, old)) == (["access-0"], 0, [])
+        await scene.tick(NOW + 1)
+        assert (provider.reads, provider.asked) == (["access-0", "access-new"], 0)
+        found = await items_without(scene, old)
+        assert any("windows" in item for item in found)
+        assert not any("need" in item for item in found)
+        assert at_hub(scene)["header"]["version"] == 1  # never written by the device
+
+    run(store_dsn, kind, ALICE, body)
+
+
+async def items_without(scene: Scene, record_id: str) -> list[dict[str, Any]]:
+    """Every item but those that name the record `record_id`."""
+    return [item for item in await quota_items(scene.env) if item.get("subscription_id") != record_id]
+
+
+@PRIMARY_LOGIN
+def test_a_refused_renewal_says_nothing_about_the_login_that_took_its_place_meanwhile(
+    store_dsn: str, kind: str
+) -> None:
+    """Another record at the same version is cached while the provider refuses the renewal of the old login: the new one
+    gets neither its need nor its mark, is read at the next tick and has a renewal of its own."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        old = scene.id
+        provider.refused.add("access-new")
+        provider.renewals.append(DENIED)
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and scene.id == old:
+                await replace_login(scene)
+            return provider.handler(request)
 
         answer_with(scene, handler)
         await scene.tick(NOW)
-        assert (provider.reads, provider.asked, await said()) == (["access-0"], 0, [])
+        assert scene.id != old
+        assert (provider.reads, provider.asked) == (["access-0"], 1)
+        assert await items_without(scene, old) == []
+        assert (await refusals.known(scene.env.context, scene.id)).refused is None
+        assert at_hub(scene)["header"]["version"] == 1  # never written by the device
         await scene.tick(NOW + 1)
-        assert (provider.reads, provider.asked) == (["access-0", "access-new"], 0)
-        found = await said()
+        assert (provider.reads, provider.asked) == (["access-0", "access-new"], 2)
+        await scene.tick(NOW + 2)
+        assert provider.reads[-1] == "access-1"
+        found = await items_without(scene, old)
         assert any("windows" in item for item in found)
         assert not any("need" in item for item in found)
-        assert scene.hub.opened(scene.id)["refresh_token"] == "refresh-new"
 
     run(store_dsn, kind, ALICE, body)
+
+
+def test_a_401_without_a_renewal_says_nothing_about_the_login_that_took_its_place_meanwhile(store_dsn: str) -> None:
+    """The first program's primary login: its answer is judged by the owner, the second program's by the record. The
+    refused login has no refresh token, and another one is cached after its answer was compared with the cache."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        old, renewable = scene.id, scene.first.renewable
+
+        async def replaced(owner: str, version: int) -> Any:
+            found = await renewable(owner, version)
+            if provider.reads and scene.id == old:
+                await replace_login(scene)
+            return found
+
+        scene.first.renewable = replaced  # type: ignore[method-assign]
+        await scene.tick(NOW)
+        assert scene.id != old
+        assert (provider.reads, provider.asked, await quota_items(scene.env)) == (["access-0"], 0, [])
+        assert (await refusals.known(scene.env.context, scene.id)).refused is None
+        await scene.tick(NOW + 1)
+        assert provider.reads == ["access-0", "access-new"]
+        assert await scene.items() == [(True, None)]
+
+    login = {name: value for name, value in login_of(PRIMARY, "0").items() if name != "refresh_token"}
+    run(store_dsn, PRIMARY, ALICE, body, login=login)
 
 
 def test_the_wait_after_a_429_holds_for_the_login_that_took_the_place_of_the_limited_one(store_dsn: str) -> None:
@@ -902,6 +969,7 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
             stored["relogin"] = "renewal_refused"
         del scene.hub.served[old]
         scene.id = scene.hub.add(stored, owner=ALICE, kind=scene.record_kind, primary=True, version=2)
+        placed = at_hub(scene)
         if proof == "no-list":
             scene.api = program_records.API - 1
         else:
@@ -909,12 +977,13 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
         await scene.tick(NOW + RETRY_S)
         assert "record=unproven" in scene.env.log()
         assert "pending_dropped" not in scene.env.log()
-        assert (scene.hub.opened(scene.id), provider.asked) == (stored, 1)
+        assert (at_hub(scene), provider.asked) == (placed, 1)
         scene.api = 10
         scene.hub.list_refusals.clear()
         await scene.tick(NOW + 2 * RETRY_S)
         [dropped] = [line for line in scene.env.log().splitlines() if "pending_dropped" in line and "gone" in line]
         assert dropped.endswith("reason=gone")
-        assert "refresh-1" not in scene.hub.opened(scene.id).values()
+        # the refused login gets a renewal of its own, any other one is left as it is
+        assert at_hub(scene) == placed or scene.hub.opened(scene.id)["refresh_token"] == "refresh-2"
 
     run(store_dsn, kind, ALICE, body)

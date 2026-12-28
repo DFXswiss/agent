@@ -217,6 +217,57 @@ describe('platform operations in the form of a tool call', () => {
     expect(screen.getAllByTestId('chat.operation.invalid')).toHaveLength(3);
   });
 
+  it('draws ten entries and comments and leads to the list page of the result', async () => {
+    const t = await tab();
+    const eleven = Array.from({ length: 11 }, (_, n) => n);
+    act(() => {
+      putOperations(t.store, [
+        opRow(t, { operation_id: 'op-1', type: 'github.list_issues', state: 'succeeded' }),
+        opRow(t, { operation_id: 'op-2', type: 'github.get_issue', state: 'succeeded' }),
+      ]);
+      putEvents(t.store, t.wg, [
+        ...both(
+          t,
+          'op-1',
+          'github.list_issues',
+          { repo: 'dfx/agent' },
+          {
+            issues: eleven.map((n) => ({
+              number: 20 - n,
+              title: `Issue ${n}`,
+              state: 'open',
+              author: 'octo',
+              labels: n === 0 ? eleven.map((m) => `label-${m}`) : [],
+              url: `https://github.com/dfx/agent/issues/${20 - n}`,
+            })),
+            next_page: null,
+            truncated: false,
+          },
+        ),
+        ...both(
+          t,
+          'op-2',
+          'github.get_issue',
+          { repo: 'dfx/agent', number: 4 },
+          { number: 4, title: 'T', body: '', comments: eleven.map((n) => ({ id: n + 1, body: `Comment ${n}` })) },
+        ),
+      ]);
+    });
+    const cards = await screen.findAllByTestId('operation.card');
+    const by = (id: string) => within(cards.find((card) => card.dataset.operation === id)!);
+    expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
+    expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
+    const labels = by('op-1').getByRole('link', { name: 'All labels of #20' });
+    expect(labels.getAttribute('href')).toMatch(/\/operations\/op-1\/result\?labels=20$/);
+    const list = by('op-1').getByTestId('operation.listing.show-all');
+    expect(list).toHaveTextContent(/^Show all$/);
+    expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
+    expect(by('op-2').getByTestId('operation.issue.comments')).not.toHaveTextContent('Comment 10');
+    const comments = by('op-2').getByTestId('operation.issue.show-all');
+    expect(comments).toHaveTextContent(/^Show all$/);
+    expect(comments.getAttribute('href')).toMatch(/\/operations\/op-2\/result$/);
+  });
+
   it('draws listed issues and pull requests, a read issue and an unverifiable result as lines', async () => {
     const t = await tab();
     const issue = (number: number, title: string, extra: Record<string, unknown> = {}) => ({
@@ -856,9 +907,22 @@ describe('file changes, tool calls and hooks', () => {
     expect(group).toHaveTextContent('Changed 3 files');
     fireEvent.click(within(group).getByTestId('chat.files.toggle'));
     expect(within(group).getAllByTestId('chat.file')).toHaveLength(3);
-    expect(within(group).getAllByTestId('chat.file')[2]).toHaveTextContent('Update()');
+    expect(within(group).getAllByTestId('chat.file')[0]).toHaveTextContent('Update()');
     fireEvent.click(within(group).getByTestId('chat.files.toggle'));
     expect(within(group).queryAllByTestId('chat.file')).toHaveLength(0);
+  });
+
+  it('leads to every file of a run of a session the store does not know', async () => {
+    const t = await tab({ noSession: true });
+    const files = Array.from({ length: 11 }, (_, n) => event(t, 'session.file', { path: `f${n}.ts`, op: 'write' }));
+    put(t, ...files);
+    const group = within(await screen.findByTestId('chat.files'));
+    fireEvent.click(group.getByTestId('chat.files.toggle'));
+    expect(group.getAllByTestId('chat.file')).toHaveLength(10);
+    expect(group.getByTestId('chat.files.show-all')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${files[0]!.scopeSeq}&to=${files[10]!.scopeSeq}`,
+    );
   });
 
   it('draws a failed edit on its own, an interrupted one, a standalone denial, long output with "Show more"', async () => {
@@ -942,6 +1006,8 @@ describe('prompts, sessions and the frame of the tab', () => {
     act(() => {
       putQueue(t.store, TASK, {
         prompts: [],
+        next: null,
+        total: 0,
         withdrawals: [
           { eventId: prompt.header!.id as string, state: 'withdrawn', requestedAt: '2026-11-21T12:00:06.000Z' },
         ],

@@ -3,7 +3,7 @@
 // reader without controls, neutral rows, paging, load errors, the history drawer with the line diff, the task tab.
 // The volume cases (windows, paging on demand, hunks, clipping, the selector) are in `whiteboard-volume.test.tsx`.
 // The Playwright specs (`e2e/whiteboard.spec.ts`, `e2e/devices/whiteboard-task.spec.ts`) run them against the hub.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { EventEntry } from '../../src/core/store/slices/events';
@@ -11,6 +11,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { orgBoard, taskBoard, wgBoard } from '../../src/core/whiteboards/location';
+import { BoardScreen } from '../../src/ui/screens/task/BoardScreen';
 import { WhiteboardScreen } from '../../src/ui/screens/whiteboard/WhiteboardScreen';
 import { WhiteboardTab } from '../../src/ui/task-tabs/whiteboard/WhiteboardTab';
 import { Time } from '../../src/ui/whiteboard/Time';
@@ -24,16 +25,12 @@ const ROUTES = [
   { path: '/o/:org/w/:wg/whiteboard', element: <WhiteboardScreen /> },
 ];
 
-const empty = { events: [], next_after: null, head: 0 };
 /** Positions of accepted writes (shared, so that a re-served client never repeats one). */
 let seq = 100;
 
-/** Scope pulls return what was delivered so far; the list returns `rows`; writes are accepted. */
+/** The list returns `rows`; writes are accepted. */
 function serve(w: BoardWorld, rows: unknown[] = [], nextBefore: string | null = null) {
   w.client.on('GET /v1/whiteboards', () => ({ entries: rows, next_before: nextBefore }));
-  w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
-  w.client.on(`GET /v1/scopes/${w.wg}/events`, () => empty);
-  w.client.on(`GET /v1/scopes/${w.research}/events`, () => empty);
   w.client.on('POST /v1/events', () => {
     seq += 1;
     return { results: [{ scope_seq: seq }] };
@@ -170,7 +167,6 @@ describe('org board', () => {
     w.client.on('GET /v1/whiteboards', () => {
       throw new HubError('unavailable', 503);
     });
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
     mount(w, ROUTES, `/o/${w.org}/whiteboard`);
     expect(await screen.findByTestId('whiteboard.error')).toHaveTextContent(/./);
     const row = (entry: string) => ({
@@ -184,6 +180,7 @@ describe('org board', () => {
       updated_at: '2026-11-21T12:00:00.000Z',
       deleted: false,
       latest_event: { scope_id: w.org, scope_seq: 50 },
+      events: [],
     });
     rows = [row('gone')];
     w.client.on('GET /v1/whiteboards', (_body, target) =>
@@ -278,9 +275,20 @@ describe('task tab and time', () => {
     putTasks(w.store, [taskRow(w) as TaskRow]);
     mount(w, [{ path: '/t', element: <WhiteboardTab orgId={w.org} taskId={TASK} /> }], '/t');
     expect(await screen.findByTestId('whiteboard.board')).toHaveAttribute('data-level', 'task');
-    const pull = new URL(w.client.of(`GET /v1/scopes/${w.wg}/events`)[0]!.target, 'https://h');
-    expect(pull.searchParams.get('task')).toBe(TASK);
+    const read = new URL(w.client.of('GET /v1/whiteboards')[0]!.target, 'https://h');
+    expect(read.searchParams.get('task')).toBe(TASK);
     expect(taskBoard(w.org, w.wg, TASK).task).toBe(TASK);
+    // beside the other parts of the task the ten newest entries are read, the page of the board reads them all
+    expect(read.searchParams.get('limit')).toBe('10');
+    expect(w.client.of(`GET /v1/scopes/${w.wg}/events`)).toEqual([]);
+    cleanup();
+    mount(w, [{ path: '/o/:org/t/:task/whiteboard', element: <BoardScreen /> }], `/o/${w.org}/t/${TASK}/whiteboard`);
+    expect(await screen.findByTestId('whiteboard.board')).toHaveAttribute('data-level', 'task');
+    expect(screen.getByTestId('task.whiteboard.page.back')).toHaveAttribute(
+      'href',
+      `/o/${w.org}/t/${TASK}?tab=whiteboard`,
+    );
+    await waitFor(() => expect(w.client.of('GET /v1/whiteboards').at(-1)!.target).toContain('limit=50'));
   });
 
   it('shows no time without a usable one', async () => {
