@@ -912,6 +912,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The `POST` also takes `rerun` (`run_id`) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
     Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown` or `run_active`;
     `409 conflict` reason `conditions_changed` with the present conditions in `detail.open_conditions` when `passed_over` leaves one out, because the person decided on something else.
+    `409 conflict` reason `account_changed` when `account_id` (optional, the GitHub account the page named) is not the caller's present one.
+    The act ends an earlier one of the caller on the same subject that nothing was written for, on every executor (`act_stale`).
     One open check among them covers every check of the head in every state, except `checks_unread`, which has to be named itself, and once the act is ordered neither holds it.
     `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); a second order of the same act on the same thing replaces the open one, different acts run side by side; audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
@@ -6379,7 +6381,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
   - Request → Response: `{account_id}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account of the record it opened, which takes the place of the named one (`hub.github_account.confirmed_at`)
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
-    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
+    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
@@ -6577,6 +6579,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    A placement that does not run yet does not start on a target whose runner fell below version 141 or is unknown (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), whatever the target received before.
+    Every report of it but `refused` and `ended`, also `started`, ends a first start `cancelled` with the reason `withdrawn` and gives its ticket back.
+    Every report of such a resume but `ended` puts it back to `stopped` with the reason `device_outdated` and its first `kept_until`.
     A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
     `refused` of a resume (a placement with `kept_until`, below) puts it back to `stopped`, never to another device.
     `stopped` of a running placement (contracts/changes/ML-18-KEPT-OVER-RESTART.md) holds it as `stop` of its source does, `kept_until` counted from the report; for one that does not run yet it is `400 request_invalid`.
@@ -6598,6 +6603,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
     A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
+    So does a target whose runner fell below version 141 or is unknown before the VM ran (`device_outdated`).
     The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
     At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 141 or unknown, or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.

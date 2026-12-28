@@ -3495,6 +3495,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "act_stale",
                         "act_invalid",
                         "act_unclear",
+                        "act_unanswered",
                     ],
                 },
                 {"type": "null"},

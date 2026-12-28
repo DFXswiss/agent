@@ -29,8 +29,8 @@ from .test_ssh_jobs import FakeRelay, frames_of, make_key
 SESSION: Any = SimpleNamespace(
     id="0193000a-0000-7000-8000-0000000000e1", task_id="0193000a-0000-7000-8000-0000000000e2"
 )
-VM: Any = SimpleNamespace(id="wvm-0000000a", scope="task", session_id=None)
-OWN_VM: Any = SimpleNamespace(id="wvm-0000000b", scope="session", session_id=SESSION.id)
+VM: Any = SimpleNamespace(id="wvm-0000000a", scope="task", session_id=None, remote_placement=None)
+OWN_VM: Any = SimpleNamespace(id="wvm-0000000b", scope="session", session_id=SESSION.id, remote_placement=None)
 JOB = "j-0123456789ab"
 IDENTITIES = bytes([ssh.REQUEST_IDENTITIES])
 
@@ -161,6 +161,41 @@ def test_a_refused_key_is_dropped_and_no_key_left_ends_the_forwarding() -> None:
         ("denied", 1, "refused"),
     ]
     assert relay.killed
+
+
+def test_a_device_that_may_no_longer_use_a_key_ends_the_forwarding_before_the_hub_is_asked() -> None:
+    """Rule E-62: the device of the VM was a proven own one when the connection was opened and is none any more. Within
+    the validity of the hub's decision the client is answered; the next message ends the forwarding."""
+    now, own = [0.0], [True]
+    recorder, relay = Recorder(valid=5), FakeRelay()
+    first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
+
+    async def body() -> None:
+        link = recorder.link(relay, clock=lambda: now[0])
+        link.may_use = lambda _vm: own[0]
+        agents = sshagent.SshAgents(link)
+        await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[first, second])
+        relay.feed(1, IDENTITIES)
+        await asyncio.sleep(0.05)
+        own[0], now[0] = False, 5.0
+        relay.feed(1, IDENTITIES)
+        await settle(agents)
+
+    run(body)
+    assert [channel for channel, _payload in frames_of(relay.written)] == [1]
+    assert recorder.asked == [first.item_id, second.item_id]  # for the first message only
+    assert [(row["result"], row["detail"]["refused"], row["detail"]["result"]) for row in recorder.rows] == [
+        ("denied", 1, "refused"),
+        ("denied", 1, "refused"),
+    ]
+    assert relay.killed
+    assert (first.private, second.private) == (None, None)
+
+
+def test_a_connection_told_nothing_of_its_vms_device_serves_only_a_vm_of_this_device() -> None:
+    elsewhere: Any = SimpleNamespace(remote_placement="0193002d-0000-7000-8000-0000000000d1")
+    link = Recorder().link(FakeRelay())
+    assert [link.may_use(vm) for vm in (VM, elsewhere)] == [True, False]
 
 
 def steady() -> Backoff:

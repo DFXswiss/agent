@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sealed } from '../../src/core/crypto/signed';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setProfile } from '../../src/core/store/slices/me';
+import { setIdentity, setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/credentials/subscriptions';
@@ -194,7 +194,8 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
   });
 
-  // the plain login keeps nothing of the primary record, also not a mailbox the list on the screen does not name yet
+  // on an older device, and where the record does not open, the plain login keeps nothing of the primary record, also not
+  // a mailbox the list on the screen does not name yet
   it('logs a primary one of the second provider in by its ID after a mailbox save without an answer', async () => {
     const world = await orgWorld();
     const { t } = world;
@@ -214,6 +215,8 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
     fireEvent.click(screen.getByTestId('submailbox.save'));
     expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the connection is back: the login reads the stored record before it goes to a device
+    t.client.request = request;
     fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     expect(await d.opened(0)).toMatchObject({ kind: 'openai_subscription', owner: t.org, subscription_id: plain });
@@ -456,6 +459,164 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(screen.queryByTestId('orgsubs.row')).toBeNull();
     expect(t.client.of(list(t))).toHaveLength(0);
   });
+});
+
+describe('a read that fails while a mailbox is saved', () => {
+  const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e7';
+  const PROVIDERS = [{ provider: 'first' }, { provider: 'second' }] as const;
+
+  /** The mailbox form of a row of `provider` with a typed draft whose save got no answer, as the connection was gone for
+   *  the read after it too. `connection.fails` is how the list and the record fail, null: they answer. */
+  async function lost(provider: 'first' | 'second') {
+    const world = await orgWorld();
+    const { t, hub } = world;
+    const key = provider === 'first' ? A : (await orgPrograms(world)).named;
+    const request = t.client.request.bind(t.client);
+    if (provider === 'second') {
+      // the record by itself, as the list holds it
+      const { records } = (await request('GET', `/v1/orgs/${t.org}/subscriptions`)) as {
+        records: readonly { readonly id: string; readonly record: Sealed }[];
+      };
+      const { record } = records.find(({ id }) => id === key)!;
+      hub.rows.set(key, { primary: false, record, version: 1, reading: null, owner: t.org });
+    }
+    const connection = { fails: null as HubError | null };
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      const [, target] = sent;
+      const read = new RegExp(`/orgs/${t.org}/subscriptions(\\?|$)`).test(target);
+      if (connection.fails !== null && (read || target.endsWith(`/subscriptions/${key}`))) throw connection.fails;
+      return request(...sent);
+    };
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(key)).getByTestId('orgsubs.row.mailbox'));
+    const typed = { host: 'imap.example.org', user: 'box', password: 'not-real', email: 'box@example.org' };
+    for (const [name, value] of Object.entries(typed))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    connection.fails = new HubError('unavailable', 0);
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
+    const kept = () => {
+      expect(within(row(key)).getByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+      for (const [name, value] of Object.entries(typed))
+        expect(within(row(key)).getByTestId(`submailbox.fields.${name}`)).toHaveValue(value);
+    };
+    return { ...world, key, connection, kept };
+  }
+
+  it.each(PROVIDERS)('keeps the row, the draft and the message; a second try stores it ($provider)', async (one) => {
+    const { hub, key, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    // what is said of the organization as a whole stays too
+    expect(screen.getByTestId('orgsubs.rotation')).toBeVisible();
+    connection.fails = null;
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    expect(hub.puts.map((put) => put.id)).toEqual([key]);
+    await waitFor(() => expect(screen.queryByTestId('orgsubs.failed')).toBeNull());
+    expect(keys()).toContain(key);
+  });
+
+  it.each(PROVIDERS)('keeps them over "Read again", whether it fails or not ($provider)', async (one) => {
+    const { t, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    connection.fails = new HubError('internal', 500);
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.getByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'internal'));
+    kept();
+    connection.fails = null;
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.queryByTestId('orgsubs.failed')).toBeNull());
+    expect(t.client.of(list(t))).toHaveLength(reads + 1);
+    kept();
+  });
+
+  it.each(PROVIDERS)('keeps nothing once the hub refuses the read; no form opens later ($provider)', async (one) => {
+    const { key, connection, kept } = await lost(one.provider);
+    await waitFor(kept);
+    connection.fails = new HubError('forbidden', 403);
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(screen.getByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(keys()).toEqual([]);
+    expect(screen.queryByTestId('orgsubs.rotation')).toBeNull();
+    connection.fails = null;
+    fireEvent.click(screen.getByTestId('orgsubs.failed.read'));
+    await waitFor(() => expect(keys()).toContain(key));
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it.each(PROVIDERS)('keeps nothing of an organization whose right was lost ($provider)', async (one) => {
+    const { t, answer, key, kept } = await lost(one.provider);
+    await waitFor(kept);
+    setLog(t.store, OTHER_ORG, t.world.log!);
+    t.client.on(`GET /v1/orgs/${OTHER_ORG}/subscriptions`, () => ({
+      ...answer,
+      rotation_due: false,
+      owner_requests: { count: 1, subscriptions: [D] },
+    }));
+    const admin = (...orgs: readonly string[]) =>
+      act(() =>
+        setProfile(t.store, {
+          orgs: orgs.map((org_id) => ({ org_id, role: 'admin', private: org_id === t.org, default_wg: t.wg })),
+        }),
+      );
+    admin(t.org, OTHER_ORG);
+    await waitFor(() => expect(keys()).toContain(D));
+    expect(keys()).toContain(key);
+    admin(OTHER_ORG);
+    await waitFor(() => expect(keys()).toEqual([D]));
+    // the right comes back while the read still fails: nothing of before is shown
+    admin(t.org, OTHER_ORG);
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-org', t.org);
+    expect(keys()).toEqual([D]);
+  });
+
+  it.each(PROVIDERS)('keeps nothing once the identity changed ($provider)', async (one) => {
+    const { t, kept } = await lost(one.provider);
+    await waitFor(kept);
+    const other = (await orgWorld()).t.me.identity;
+    act(() => setIdentity(t.store, other));
+    expect(keys()).toEqual([]);
+    expect(await screen.findByTestId('orgsubs.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(keys()).toEqual([]);
+    expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it.each(PROVIDERS.flatMap((one) => (['before', 'after'] as const).map((arrives) => ({ ...one, arrives }))))(
+    'takes no answer for a former identity that arrives right $arrives the change ($provider)',
+    async ({ provider, arrives }) => {
+      const world = await orgWorld();
+      const { t } = world;
+      if (provider === 'second') await orgPrograms(world);
+      const other = (await orgWorld()).t.me.identity;
+      const request = t.client.request.bind(t.client);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let reads = 0;
+      t.client.request = async (...sent: Parameters<typeof request>) => {
+        if (!new RegExp(`/orgs/${t.org}/subscriptions(\\?|$)`).test(sent[1])) return request(...sent);
+        reads += 1;
+        // the read of the new identity gets no answer here
+        await (reads === 1 ? held : new Promise<never>(() => undefined));
+        return request(...sent);
+      };
+      open(t);
+      await waitFor(() => expect(reads).toBe(1));
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+      await act(async () => {
+        if (arrives === 'after') setIdentity(t.store, other);
+        release();
+        await wait();
+        if (arrives === 'before') setIdentity(t.store, other);
+      });
+      await act(wait);
+      expect(reads).toBe(2);
+      expect(keys()).toEqual([]);
+      expect(screen.queryByTestId('orgsubs.failed')).toBeNull();
+      expect(screen.getByTestId('orgsubs.loading')).toBeVisible();
+    },
+  );
 });
 
 describe('the page as a full list (ADR-796 section 13)', () => {

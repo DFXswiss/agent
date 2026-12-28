@@ -75,20 +75,23 @@ function useDetail(): (summary: Summary) => string | null {
 }
 
 /** Origin ("long-lived token", "login on an execution device", ADR-056 section 7) and expiry of a subscription's login,
- *  the same for both providers. One that has ended (`loginEnded`) is highlighted and says why: the reason its record
- *  names, else why a token of its origin is not renewed (the section's one control of the login then reads "Log in
- *  again"). */
+ *  the same for both providers; no origin where the record of an ended login keeps none. One that has ended
+ *  (`loginEnded`) is highlighted and says why: the reason its record names, else what its origin says of a renewal (the
+ *  section's one control of the login then reads "Log in again"). */
 function SubscriptionOrigin({ summary, now }: { readonly summary: LoginSummary; readonly now: number }) {
   const { t, locale } = useI18n();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const item = `credentials.item.${summary.kind}`;
   const expired = loginExpired(summary, now);
   const ended = loginEnded(summary, now);
+  const why = summary.relogin ?? summary.origin;
   return (
     <>
-      <span data-testid={`${item}.origin`} data-origin={summary.origin}>
-        {t(`credentials.list.origin.${summary.origin}`)}
-      </span>
+      {summary.origin !== null && (
+        <span data-testid={`${item}.origin`} data-origin={summary.origin}>
+          {t(`credentials.list.origin.${summary.origin}`)}
+        </span>
+      )}
       {/* a login that ended before its token's expiry is not "valid until" that time */}
       {summary.expiresAt !== null && expired === ended && (
         <span
@@ -102,13 +105,13 @@ function SubscriptionOrigin({ summary, now }: { readonly summary: LoginSummary; 
           })}
         </span>
       )}
-      {ended && (
+      {ended && why !== null && (
         <span
           className={expired ? 'text-sm text-gray-700' : 'font-semibold text-red-800'}
           role={expired ? undefined : 'alert'}
           data-testid={`${item}.why`}
         >
-          {t(`credentials.list.renew.why.${summary.relogin ?? summary.origin}`, {
+          {t(`credentials.list.renew.why.${why}`, {
             subscription: t(`credentials-shell.kind.${summary.kind}`),
           })}
         </span>

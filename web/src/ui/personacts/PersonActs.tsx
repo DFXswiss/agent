@@ -374,6 +374,7 @@ function OrgActs({
       </section>
     );
   const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
+  const account = answer.right.account_id;
   // an act is written with the person's own account alone
   const acts = connected === true ? answer.acts : [];
   const usable = acts.filter((item) => item.refusal === null);
@@ -402,7 +403,9 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node })}
+              onClick={() =>
+                setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })
+              }
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
@@ -432,7 +435,7 @@ function OrgActs({
             key={newest[0]?.id}
             org={org}
             answer={answer}
-            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account })}
           />
         </Disclosure>
       )}

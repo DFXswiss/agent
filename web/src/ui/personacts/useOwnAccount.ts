@@ -1,8 +1,8 @@
 // Whether the person connected a GitHub account of their own (ADR-3726): what an act in their name needs, and never what
 // a release needs (ADR-1821 section 7). The hub keeps the number of an account and its right, but not whose it is; that
-// says only the person's sealed record, read once when the page needs it (`ownAccount`).
+// says only the person's sealed record, read once when the page needs it (`readAccount`).
 import { useEffect, useState } from 'react';
-import { ownAccount } from '../../core/personacts/acts';
+import { readAccount } from '../../core/personacts/acts';
 import { useAppEnv } from '../shell/context';
 
 export interface OwnAccount {
@@ -20,8 +20,8 @@ export function useOwnAccount(on: boolean): OwnAccount | null {
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
-    ownAccount(app.tasks).then(
-      (id) => live && setFound({ connected: id !== null, id }),
+    readAccount(app.tasks).then(
+      (account) => live && setFound({ connected: account !== null, id: account?.id ?? null }),
       () => live && setFound({ connected: true, id: null }),
     );
     return () => {

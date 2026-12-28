@@ -6,7 +6,8 @@ what every list answer carries with it (`address` of a shared row, `own_addresse
 list), that a login brings the addresses of its account and ends the former ones, and that no organization lists a
 record it holds no address of (section 6e; the write routes are `test_address_required.py`). The hub never sees an
 address: the tests seal real ones with an invented organization key (`agent_hub.crypto.subaddress`) only to show that
-the hub passes them through unchanged.
+the hub passes them through unchanged. Every test runs over both kinds of subscription where the hub treats them
+alike; a test of one kind alone is about a rule or a route the other kind does not have.
 
 The timing test measures, per ADR-1191 section 6, every single call of the list and write routes at the bound of the
 records (200 subscriptions of the organization, each with ten earlier addresses in its history). It measures the other
@@ -36,15 +37,17 @@ from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
-from tests.platform.hub.credentials.test_device import program_device
+from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, program_device
 from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.outcome_support import measured
-from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
+from tests.platform.hub.subscriptions.test_org_owned import _body, _first_key, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
+from tests.platform.hub.subscriptions.test_org_program_manage import _announce
+from tests.platform.hub.subscriptions.test_org_program_manage import _login as _program_request
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
 from tests.platform.hub.subscriptions.test_org_program_subscription import _record as _program_record
 
@@ -66,10 +69,10 @@ def _epoch(studio: Studio) -> int:
     return int(found[0][0])
 
 
-def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_subscription") -> str:
-    """A stored subscription record of `owner` (only its owner matters here): a header and a ciphertext of the form of
-    `contracts/common.json` (`credential_header`), so every answer that carries it passes its contract, under a key
-    nobody holds, and the placeholder signature `PLACEHOLDER_SIG` a test's client names as the record it opened."""
+def _record(studio: Studio, owner: str, owner_kind: str, kind: str) -> str:
+    """A stored further subscription record of `owner` (only its owner matters here): a header and a ciphertext of the
+    form of `contracts/common.json` (`credential_header`), so every answer that carries it passes its contract, under a
+    key nobody holds, and the placeholder signature `PLACEHOLDER_SIG` a test's client names as the record it opened."""
     record = str(uuid7())
     sealed = studio.desk.record(
         Actor(owner, owner_kind, studio.scene.admin.identity),
@@ -90,11 +93,62 @@ def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_sub
         b64u_decode(sealed["ct"]),
         bytes(64),
         owner_kind,
-        kind != "claude_subscription",
+        kind not in scenes.KINDS,
         *((scenes.SEALED, 1) if kind in scenes.KINDS else (None, None)),
     )
     measured(studio.execute, record)
     return record
+
+
+def _login_body(kind: str, **extra: Any) -> dict[str, Any]:
+    """The opened login of a record of `kind`, as its program stores it."""
+    return {**PROGRAM_LOGIN, **extra} if kind == "openai_subscription" else _body(**extra)
+
+
+def _keyed(studio: Studio, *admins: Any) -> None:
+    """The organization's first key, and the scene's device running the login of either program."""
+    _first_key(studio, *admins)
+    program_device(studio.desk, studio.scene.device)
+    _announce(studio, studio.scene.device)
+
+
+def _org_sealed(studio: Studio, kind: str, record_id: str, version: int, author: Any, **extra: Any) -> dict[str, Any]:
+    """A record of `kind` the organization owns, sealed under its key."""
+    epoch = studio.org_epoch()
+    return dict(
+        studio.desk.record(
+            studio.org_actor,
+            kind,
+            record_id=record_id,
+            version=version,
+            epoch=epoch,
+            author=author,
+            key=studio.org_key(epoch),
+            body=_login_body(kind, **extra),
+        )
+    )
+
+
+def _org_created(studio: Studio, kind: str) -> str:
+    """A further subscription of `kind` an admin's client stored for the organization."""
+    admin, record_id = studio.scene.admin, str(uuid7())
+    body = {"record": _org_sealed(studio, kind, record_id, 1, admin), "expected_version": 0, "org_id": studio.org}
+    stored = admin.browser.put(f"/v1/subscriptions/{record_id}", json=body)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1}), stored.text
+    return record_id
+
+
+def _login_request(studio: Studio, kind: str, record_id: str, *, new: bool = False) -> str:
+    """The admin's request for a login of the organization's subscription `record_id` on the scene's device: the
+    second program's names the record in its slot, also a `new` one; the first program's names a stored one."""
+    if kind == "openai_subscription":
+        return _program_request(studio, record_id)
+    scene = studio.scene
+    asked = {"mode": "automatic", **({} if new else {"subscription_id": record_id})}
+    envelope = studio.desk.request(scene.admin, scene.device, "claude.login", body=asked)
+    sent = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    return str(envelope["header"]["id"])
 
 
 def _released(studio: Studio, record: str, owner: str, *, pool: bool = False, orgs: list[str] | None = None) -> None:
@@ -148,10 +202,13 @@ def _shared(reader: Any, record: str) -> dict[str, Any] | None:
     return dict(rows[0]["address"]) if rows else None
 
 
-def test_an_admin_writes_the_address_of_the_organizations_record_and_every_member_reads_it(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_an_admin_writes_the_address_of_the_organizations_record_and_every_member_reads_it(
+    desk: Any, kind: str
+) -> None:
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     _released(studio, ours, studio.org)
     # before any write no member sees the record
     assert _shared(scene.reader, ours) is None
@@ -159,7 +216,7 @@ def test_an_admin_writes_the_address_of_the_organizations_record_and_every_membe
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed")
     assert listed.status_code == 200, listed.text
     [due] = [item for item in listed.json()["addresses"] if item["id"] == ours]
-    assert (due["kind"], due["sealed"], due["due"]) == ("claude_subscription", [], [studio.org])
+    assert (due["kind"], due["sealed"], due["due"]) == (kind, [], [studio.org])
     assert (due["address"], due["owner_due"]) == ({"epoch": 1, "sealed": scenes.SEALED}, False)
     # without `records=sealed` the list carries neither the records nor their addresses
     plain = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
@@ -179,11 +236,12 @@ def test_an_admin_writes_the_address_of_the_organizations_record_and_every_membe
     assert _write(scene.stranger, ours, item).status_code == 404
 
 
-def test_the_owner_writes_the_address_of_a_persons_record(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_the_owner_writes_the_address_of_a_persons_record(desk: Any, kind: str) -> None:
     studio = Studio(desk)
     scene = studio.scene
     owner = str(scene.admin.id)
-    mine = _record(studio, owner, "user")
+    mine = _record(studio, owner, "user", kind)
     _released(studio, mine, owner)
     assert _shared(scene.reader, mine) is None
     # the owner's own list names the record and where its address is due: every organization of the owner
@@ -200,10 +258,11 @@ def test_the_owner_writes_the_address_of_a_persons_record(desk: Any) -> None:
     assert (entry["sealed"], entry["due"]) == ([item], [])
 
 
-def test_a_write_names_only_target_organizations_once_under_their_current_epoch(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_write_names_only_target_organizations_once_under_their_current_epoch(desk: Any, kind: str) -> None:
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     item = _sealed(studio, ours)
 
     def refused(response: Any, pointer: str) -> None:
@@ -230,10 +289,11 @@ def test_a_write_names_only_target_organizations_once_under_their_current_epoch(
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(0,)]
 
 
-def test_a_clear_takes_the_record_out_of_sight_until_an_address_is_stored(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_clear_takes_the_record_out_of_sight_until_an_address_is_stored(desk: Any, kind: str) -> None:
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     _released(studio, ours, studio.org)
     item = _sealed(studio, ours)
     assert _write(scene.admin, ours, item).status_code == 200
@@ -259,28 +319,23 @@ def _reasons(studio: Studio, record: str) -> list[tuple[Any, ...]]:
     return studio.rows("SELECT reason FROM hub.subscription_address WHERE record_id = %s ORDER BY id", record)
 
 
-def _device_login(studio: Studio, record_id: str, expected: int, item: dict[str, Any]) -> Any:
-    """A login of the organization's subscription on the scene's device (`claude.login` of the admin, answered with
+def _device_login(studio: Studio, kind: str, record_id: str, expected: int, item: dict[str, Any]) -> Any:
+    """A login of the organization's subscription on the scene's device (`_login_request`, answered with
     `PUT /v1/device/subscriptions/{id}`) that brings the address `item`; the answer."""
-    return _device_login_request(studio, record_id, expected, item)[0]
+    return _device_login_request(studio, kind, record_id, expected, item)[0]
 
 
 def _device_login_request(
-    studio: Studio, record_id: str, expected: int, item: dict[str, Any], *, request: str | None = None
+    studio: Studio, kind: str, record_id: str, expected: int, item: dict[str, Any], *, request: str | None = None
 ) -> tuple[Any, str, dict[str, Any]]:
     """`_device_login`, or its repeat under the same request with the same bytes; the answer, the request ID and the
     record the device stored."""
     scene = studio.scene
     if request is None:
-        envelope = studio.desk.request(
-            scene.admin, scene.device, "claude.login", body={"mode": "automatic", "subscription_id": record_id}
-        )
-        sent = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
-        assert sent.status_code == 200, sent.text
-        request = str(envelope["header"]["id"])
+        request = _login_request(studio, kind, record_id)
     record = _LOGINS.setdefault(
         (record_id, expected + 1),
-        _org_record(studio, record_id, expected + 1, scene.device, _body(token=f"login-{expected + 1}")),
+        _org_sealed(studio, kind, record_id, expected + 1, scene.device, token=f"login-{expected + 1}"),
     )
     body = {
         "owner_id": studio.org,
@@ -297,48 +352,50 @@ _LOGINS: dict[tuple[str, int], dict[str, Any]] = {}
 """The record bytes of each login version, so a repeat sends the same bytes (an idempotent retry)."""
 
 
-def test_a_login_brings_its_address_and_a_repeat_or_a_renewal_keeps_it(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_login_brings_its_address_and_a_repeat_or_a_renewal_keeps_it(desk: Any, kind: str) -> None:
     # the login a device stores while answering a request ends the former account's address and stores its own in the
     # same step, so a member reads it at once; a repeat of that login (the same record, the same request) stores no
     # version and changes no address, and a renewal keeps it as well
     studio = Studio(desk)
     scene = studio.scene
-    _first_key(studio)
-    ours = _created(studio)
+    _keyed(studio)
+    ours = _org_created(studio, kind)
     _released(studio, ours, studio.org)
     assert _reasons(studio, ours) == [("written",)]
     item = _sealed(studio, ours, "new@example.com")
-    answer, request, _login_record = _device_login_request(studio, ours, 1, item)
+    answer, request, _login_record = _device_login_request(studio, kind, ours, 1, item)
     assert (answer.status_code, answer.json()) == (200, {"version": 2}), answer.text
     assert _reasons(studio, ours) == [("written",), ("login",), ("written",)]
     assert _shared(scene.reader, ours) == {"sealed": item}
     other = _sealed(studio, ours, "new@example.com")
-    again, _same, _record_again = _device_login_request(studio, ours, 1, other, request=request)
+    again, _same, _record_again = _device_login_request(studio, kind, ours, 1, other, request=request)
     assert (again.status_code, again.json()) == (200, {"version": 2}), again.text
     assert _reasons(studio, ours) == [("written",), ("login",), ("written",)]
     assert _shared(scene.reader, ours) == {"sealed": item}
     _online(studio, scene.device)
-    renewed = _org_record(studio, ours, 3, scene.device, _body(token="renewed"))
+    renewed = _org_sealed(studio, kind, ours, 3, scene.device, token="renewed")
     body = {"owner_id": studio.org, "record": renewed, "expected_version": 2}
     response = desk.client(scene.device).put(f"/v1/device/subscriptions/{ours}", json=body)
     assert (response.status_code, response.json()) == (200, {"version": 3}), response.text
     assert _shared(scene.reader, ours) == {"sealed": item}
 
 
-def test_a_write_of_a_version_a_login_replaced_is_refused(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_write_of_a_version_a_login_replaced_is_refused(desk: Any, kind: str) -> None:
     # The second review of #2312, finding 1: two admins' clients opened version 1. The first client's write is stored
     # and the login after it replaces it. The second client's delayed write of version 1 cannot restore the former
     # account's address; it is `409 version_conflict` naming version 2, and the client loads again.
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
-    _first_key(studio, second)
-    ours = _created(studio)
+    _keyed(studio, second)
+    ours = _org_created(studio, kind)
     _released(studio, ours, studio.org)
     former, opened = _sealed(studio, ours, "former@example.com"), _sig(studio, ours)
     _wrote(_write(scene.admin, ours, former, sig=opened))
     item = _sealed(studio, ours, "new@example.com")
-    answer = _device_login(studio, ours, 1, item)
+    answer = _device_login(studio, kind, ours, 1, item)
     assert answer.status_code == 200, answer.text
     after = [("written",), ("written",), ("login",), ("written",)]
     assert _reasons(studio, ours) == after
@@ -353,14 +410,15 @@ def test_a_write_of_a_version_a_login_replaced_is_refused(desk: Any) -> None:
     assert _shared(scene.reader, ours) == {"sealed": fresh}
 
 
-def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(desk: Any, owner: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(desk: Any, owner: Any, kind: str) -> None:
     # The second review of #2312, finding 1: a write holds the rows of its organizations and of its record. While a
     # login holds the record (`records.put_identity`, `FOR UPDATE`) or an append to the organization's log holds the
     # organization (`logs.org_row` with `lock`), the write waits for it and stores its address once it is released
     # (read from PostgreSQL, `until_waiting`: no statement waits longer than that read).
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     item = _sealed(studio, ours)
     held = {
         "SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE": ours,
@@ -390,7 +448,8 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
     assert _reasons(studio, ours) == [("written",)]
 
 
-def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(desk: Any, owner: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(desk: Any, owner: Any, kind: str) -> None:
     # Review 2 of #2372 at 4ca9ea6, finding 2: a write holds its record and its organizations only for share, and the
     # trigger of each row it inserts updates the pair's row of `hub.subscription_address_head`. Two writes of one record
     # that name its organizations in opposite orders insert them by organization (`INSERT`), so they lock the head rows
@@ -402,7 +461,7 @@ def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(de
     person = studio.scene.admin
     other = stored_org(desk.world, person).id
     first, second = sorted([studio.org, other], key=UUID)
-    mine = _record(studio, str(person.id), "user")
+    mine = _record(studio, str(person.id), "user", kind)
     opened = addresses.Opened(1, bytes(64))
 
     def items(email: str, *orgs: str) -> list[tuple[str, int, str]]:
@@ -521,7 +580,10 @@ def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addr
     assert _own_due(owner, primary) == []
 
 
-def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_delayed_write(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_delayed_write(
+    desk: Any, kind: str
+) -> None:
     # Review 2 of #2355, finding 1: the pair of ID and version restarts when the owner deletes the primary record and
     # creates another account's record under the same ID at version 1. The deletion clears the stored addresses, the
     # new record is due for its writer, and a delayed publication of the former record (its version and its signature)
@@ -530,11 +592,9 @@ def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_del
     owner = studio.scene.admin
 
     def upload(token: str, record_id: str | None = None) -> dict[str, Any]:
-        body = {"token": token, "email": None, "kind": "login_token"}
-        record = desk.record(owner, "claude_subscription", version=1, body=body, record_id=record_id)
-        response = owner.browser.put(
-            "/v1/me/credentials/claude_subscription", json={"record": record, "expected_version": 0}
-        )
+        body = _login_body(kind, token=token)
+        record = desk.record(owner, kind, version=1, body=body, record_id=record_id)
+        response = owner.browser.put(f"/v1/me/credentials/{kind}", json={"record": record, "expected_version": 0})
         assert response.status_code == 200, response.text
         return dict(record)
 
@@ -543,7 +603,7 @@ def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_del
     _wrote(_write(owner, primary, _sealed(studio, primary, "former@example.com"), sig=former["sig"]))
     # a second client of the owner opened the former record and holds its write
     delayed = _sealed(studio, primary, "former@example.com")
-    removed = owner.browser.delete("/v1/me/credentials/claude_subscription")
+    removed = owner.browser.delete(f"/v1/me/credentials/{kind}")
     assert removed.status_code == 200, removed.text
     assert _reasons(studio, primary) == [("written",), ("login",)]
     again = upload("new-login", primary)
@@ -562,15 +622,16 @@ def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_del
     assert entry["sealed"] == [current]
 
 
+@pytest.mark.parametrize("kind", scenes.KINDS)
 def test_a_new_sealing_of_the_same_version_and_epoch_repairs_the_stored_one_and_a_repeat_stores_nothing(
-    desk: Any,
+    desk: Any, kind: str
 ) -> None:
     # Review 2 of #2372 at 3cc55cd, finding 2: the hub cannot read a sealed text, so a stored one that does not open or
     # names another address is repaired by a write of the same version under the same epoch; only the same sealed text
     # is a repeat (`unchanged`)
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     wrong = _sealed(studio, ours, "former@example.com")
     _wrote(_write(scene.admin, ours, wrong))
     # the stored text names another address; then one that does not open (another record's sealing, stored directly)
@@ -599,14 +660,15 @@ def test_a_new_sealing_of_the_same_version_and_epoch_repairs_the_stored_one_and_
     assert _reasons(studio, ours) == [("written",)] * 5
 
 
-def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any, kind: str) -> None:
     # Review 2 of #2355, finding 1: `DELETE /v1/subscriptions/{id}` clears the addresses in its transaction, so a
     # record created again under the ID shows none of the former record's; a delayed write to the deleted record is
     # `404 not_found`
     studio = Studio(desk)
     scene = studio.scene
-    _first_key(studio)
-    ours = _created(studio)
+    _keyed(studio)
+    ours = _org_created(studio, kind)
     _released(studio, ours, studio.org)
     item = _sealed(studio, ours)
     _wrote(_write(scene.admin, ours, item, sig=_sig(studio, ours)))
@@ -617,8 +679,9 @@ def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any) 
     assert _write(scene.admin, ours, item, sig=opened).status_code == 404
 
 
+@pytest.mark.parametrize("kind", scenes.KINDS)
 def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_created_under_its_id_shows_none(
-    desk: Any,
+    desk: Any, kind: str
 ) -> None:
     # Review 2 of #2355 at 6daec3d, finding 1: a publication holds the primary record while its owner deletes it. The
     # deletion waits for the publication's lock and then clears the ID it removed, so the published address ends with
@@ -626,16 +689,15 @@ def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_creat
     # (a deletion before this change) in its own transaction, so the new record never shows the former address.
     studio = Studio(desk)
     owner = studio.scene.admin
-    body = {"token": "former-login", "email": None, "kind": "login_token"}
-    former = desk.record(owner, "claude_subscription", version=1, body=body)
-    stored = owner.browser.put("/v1/me/credentials/claude_subscription", json={"record": former, "expected_version": 0})
+    former = desk.record(owner, kind, version=1, body=_login_body(kind, token="former-login"))
+    stored = owner.browser.put(f"/v1/me/credentials/{kind}", json={"record": former, "expected_version": 0})
     assert stored.status_code == 200, stored.text
     primary = str(former["header"]["id"])
     item = _sealed(studio, primary, "former@example.com")
     outcomes: list[int] = []
 
     def remove() -> None:
-        outcomes.append(owner.browser.delete("/v1/me/credentials/claude_subscription").status_code)
+        outcomes.append(owner.browser.delete(f"/v1/me/credentials/{kind}").status_code)
 
     with storing(studio.hub.pool) as connection:
         opened = addresses.Opened(1, b64u_decode(former["sig"]))
@@ -659,13 +721,7 @@ def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_creat
         item["sealed"],
         str(owner.id),
     )
-    new = desk.record(
-        owner,
-        "claude_subscription",
-        version=1,
-        body={"token": "new-login", "email": None, "kind": "login_token"},
-        record_id=primary,
-    )
+    new = desk.record(owner, kind, version=1, body=_login_body(kind, token="new-login"), record_id=primary)
     created = owner.browser.put(f"/v1/subscriptions/{primary}", json={"record": new, "expected_version": 0})
     assert created.status_code == 200, created.text
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",), ("login",)]
@@ -675,14 +731,17 @@ def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_creat
     assert studio.org in entry["due"]
 
 
-def test_a_write_that_waits_for_a_deletion_of_its_record_is_not_found_and_stores_nothing(desk: Any, owner: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_write_that_waits_for_a_deletion_of_its_record_is_not_found_and_stores_nothing(
+    desk: Any, owner: Any, kind: str
+) -> None:
     # Review 2 of #2355 at bc58158: a deletion holds the record's row and has not committed yet. The write passes its
     # read of the record before the locks (`targets`), then waits for that row (`addresses.LOCK_RECORD`); once the
     # deletion commits, the read under the lock finds no record, and the write is `404 not_found` with no row of its
     # own - no publication and no clear after the deletion's clear
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     _released(studio, ours, studio.org)
     _wrote(_write(scene.admin, ours, _sealed(studio, ours)))
     late = _sealed(studio, ours, "late@example.com")
@@ -748,11 +807,12 @@ def test_a_login_of_the_credentials_route_replaces_the_addresses_and_a_renewal_k
     ]
 
 
-def test_a_row_without_an_address_in_the_readers_organizations_is_no_row(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_row_without_an_address_in_the_readers_organizations_is_no_row(desk: Any, kind: str) -> None:
     studio = Studio(desk)
     scene = studio.scene
     person, elsewhere = str(scene.admin.id), str(uuid7())
-    mine, pooled = _record(studio, person, "user"), _record(studio, str(uuid7()), "user")
+    mine, pooled = _record(studio, person, "user", kind), _record(studio, str(uuid7()), "user", kind)
     wanted = [
         addresses.Wanted(mine, (studio.org,)),
         addresses.Wanted(pooled, (studio.org,)),
@@ -770,24 +830,26 @@ def test_a_row_without_an_address_in_the_readers_organizations_is_no_row(desk: A
     assert read() == ([{"sealed": item}, None, None, {"sealed": item}], {mine})
 
 
-def test_a_repeated_write_stores_nothing(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_repeated_write_stores_nothing(desk: Any, kind: str) -> None:
     # The second review of #2312, finding 9: a write that repeats the current row of an organization - the same version
     # and sealed text under the same epoch - is left (`unchanged`)
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     item = _sealed(studio, ours)
     _wrote(_write(scene.admin, ours, item))
     _wrote(_write(scene.admin, ours, item), written=0, unchanged=1)
     assert _reasons(studio, ours) == [("written",)]
 
 
-def test_the_current_row_is_one_per_pair_however_long_the_history(desk: Any, owner: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_the_current_row_is_one_per_pair_however_long_the_history(desk: Any, owner: Any, kind: str) -> None:
     # The second review of #2312, finding 9: the reads probe `hub.subscription_address_head`, one row per record and
     # organization, which the history's insert trigger keeps for every writer, also for rows that arrive out of order
     # (a backup restore): a row is replaced only by a newer one
     studio = Studio(desk)
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     newest = "B" * 495 + "w"
     with owner.transaction():
         owner.execute(
@@ -810,14 +872,15 @@ def test_the_current_row_is_one_per_pair_however_long_the_history(desk: Any, own
     assert "DISTINCT" not in addresses.CLEAR
 
 
-def test_a_pool_owner_who_left_still_shows_the_stored_address(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_a_pool_owner_who_left_still_shows_the_stored_address(desk: Any, kind: str) -> None:
     # ADR-1892 section 6d: the row of a pooled record keeps its address after its owner left the organization, because
     # the measuring device keeps it current for every organization the pool reaches; without a stored one there is
     # no row
     studio = Studio(desk)
     scene = studio.scene
     owner = str(scene.reader.id)
-    pooled = _record(studio, owner, "user")
+    pooled = _record(studio, owner, "user", kind)
     _released(studio, pooled, owner, pool=True, orgs=[])
     item = _sealed(studio, pooled, "pool@example.com")
     _wrote(_write(scene.reader, pooled, item))
@@ -841,13 +904,14 @@ def test_a_pool_owner_who_left_still_shows_the_stored_address(desk: Any) -> None
     assert annotated() is None
 
 
-def test_the_removed_event_kind_is_refused(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_the_removed_event_kind_is_refused(desk: Any, kind: str) -> None:
     # the event kind `subscription.address` of #2260 is gone (ADR-1892 section 6c as amended): a client that still
     # writes it or names it in a read gets the answer of a kind the matrix does not have; the fixture
     # `contracts/fixtures/api/events-post.request/invalid/removed-kind-subscription-address.json` refuses its form
     studio = Studio(desk)
     scene = studio.scene
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     event = scene.org_event(scene.admin, "subscription.address", wg="", task="", ref=ours)
     refused = scene.post(scene.admin, event, extensions=UNCHECKED)
     assert (refused.status_code, refused.json()["error"]) == (400, "kind_not_allowed"), refused.text
@@ -857,9 +921,10 @@ def test_the_removed_event_kind_is_refused(desk: Any) -> None:
     assert read.status_code == 400, read.text
 
 
-def test_the_table_is_append_only_for_the_writer(desk: Any) -> None:
+@pytest.mark.parametrize("kind", scenes.KINDS)
+def test_the_table_is_append_only_for_the_writer(desk: Any, kind: str) -> None:
     studio = Studio(desk)
-    ours = _record(studio, studio.org, "org")
+    ours = _record(studio, studio.org, "org", kind)
     assert _write(studio.scene.admin, ours, _sealed(studio, ours)).status_code == 200
     # the hub's role lacks the privilege, and the trigger refuses it for the owner
     # (`tests/platform/hub/db/test_append_only.py`)

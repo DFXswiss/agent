@@ -8,13 +8,11 @@
 // - Each part shows its first ten entries, which is all the page reads of it, and one link with the hub's total to the
 //   list page of everything the release brings (`ReleaseListAll.tsx`), filtered to that part.
 // - Of the checks the list names the ones that hold the release (failed, missing, running); a person who may except them
-//   confirms them as a whole on a step of their own (`ReleaseSign.tsx`), never here. The link names every check of the
+//   releases in spite of them on the page of the approval (`ReleaseSign.tsx`), never here. The link names every check of the
 //   commit, also the skipped ones, which GitHub takes as passed, and the passed ones.
 // - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
-// - `LockedApproval`: the locked button, beside the sentence that names its one reason; only where no exception of the
-//   person lifts the lock.
-// - `ReleaseAnyway`: in its place the one button of a person who may release in spite of the open checks, with how many
-//   there are; it leads to all of them, each to be seen before the person confirms.
+// - `OpenChecks`: the checks a person releases in spite of, named as a warning beside the enabled button that does it.
+// - `LockedApproval`: the locked button, beside the sentence that names its one reason; never where an exception opens it.
 import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type AddressChanges, addressWith } from '../../core/calm/query';
@@ -314,6 +312,33 @@ export function RequiredChecks({
   );
 }
 
+/** The open checks the enabled button releases in spite of (module comment); more than ten lead to all of them. */
+export function OpenChecks({ overview, allTo }: { readonly overview: ShownOverview; readonly allTo: string }) {
+  const { t } = useI18n();
+  const { open, totals } = overview;
+  const label = t('release.exception.warning');
+  return (
+    <div className="flex min-w-0 flex-col gap-2 text-sm text-red-800" data-testid="release.exception.warning">
+      <p className="m-0">{label}</p>
+      <Overview total={totals.open} allTo={allTo} testId="release.exception.checks">
+        <OverviewList
+          items={overview.checks.filter((check) => open.includes(check.name))}
+          getKey={checkKey}
+          Row={CheckRow}
+          label={label}
+          testId="release.exception.list"
+        />
+      </Overview>
+    </div>
+  );
+}
+
+/** What the button that releases in spite of `count` open checks says. */
+export function useDespite(): (count: number) => string {
+  const { t } = useI18n();
+  return (count) => t(count === 1 ? 'release.exception.give.one' : 'release.exception.give', { count: String(count) });
+}
+
 /** The locked approval; the page says the one reason (`code`) in a sentence of its own beside it. */
 export function LockedApproval({ code }: { readonly code: string }) {
   const { t } = useI18n();
@@ -327,14 +352,5 @@ export function LockedApproval({ code }: { readonly code: string }) {
     >
       {t('release.lock.button')}
     </button>
-  );
-}
-
-export function ReleaseAnyway({ count, to }: { readonly count: number; readonly to: string }) {
-  const { t } = useI18n();
-  return (
-    <Link className={`${KIT_PRIMARY} self-start`} to={to} data-testid="release.exception.open">
-      {count === 1 ? t('release.exception.anyway.one') : t('release.exception.anyway', { count: String(count) })}
-    </Link>
   );
 }

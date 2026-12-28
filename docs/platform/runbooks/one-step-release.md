@@ -47,8 +47,9 @@ Each point holds for exactly the newest commit of `staging`; a further merge int
 
 An administrator of the organization on the platform may release although checks did not pass, in place of points 1 to 5 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
 
-- The button "Release anyway (1 check open)", with the number of open checks, stands in place of the approval and leads to a page that names every check that failed, is missing or still runs, `release gate` among them, with one button "Release anyway".
-  The administrator reads the names, presses the button and approves on the page it leads back to; the names and the decision are logged.
+- The button "Release anyway (1 check open)", with the number of open checks, stands in place of the approval; above it the page of the approval names every check that failed, is missing or still runs, `release gate` among them.
+  The administrator reads the names and presses the button, and the gesture follows; the names and the decision are logged.
+  With more than ten open checks the button leads to the page that lists all of them, where they are confirmed first.
 - It needs no further step: neither the reviews nor their comments nor a re-run of the gate.
   The exception then covers that the reviews are missing, so it is a decision, not a shortcut for every release.
 - It covers checks only.
