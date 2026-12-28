@@ -36,7 +36,9 @@ them:
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
-  ADR-1417 section 5); the session or the hub's review runner carries them out.
+  ADR-1417 section 5); the session or the hub's review runner carries them out. No `review_1` for a head that adds
+  nothing to its base (`Assessment.unchanged`), as the coordinator gives none (its wait `no_change_yet`): the status
+  says `NO_CHANGE`, and once the head or the count of its files changed a later pass orders the review.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
@@ -130,6 +132,9 @@ CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
 PENDING = "assessment_pending"
 """The explanation of a head without an assessment."""
+NO_CHANGE = "no_change_yet"
+"""The explanation of a head without a Review 1 that adds nothing to its base, the coordinator's name of the same wait
+(`coordinator.machine.NO_CHANGE_YET`)."""
 HEAVY_ROWS = "heavy_test_rows"
 """The explanation of a head whose light checks passed while a heavy run it touches has no row that passed, and the
 attempt of its `fix_checks`."""
@@ -261,9 +266,17 @@ class Assessment:
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
     pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
     lasts (`agent_hub.prflow.ready._reviewed`)."""
+    unchanged: bool = False
+    """The head adds nothing to its base by the reader's count of its changed files (`coordinator.store.UNCHANGED`), so
+    there is nothing to review yet; False as well while the count of exactly the head is not known."""
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
+
+    @property
+    def nothing_to_review(self) -> bool:
+        """No Review 1 stands and the head has no change it could be of."""
+        return self.unchanged and self.review1 in {"missing", "invalid"}
 
     @property
     def review2_holds(self) -> bool:
@@ -402,6 +415,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
         (view.conflict, "conflict"),
+        (assessment.nothing_to_review, NO_CHANGE),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (assessment.heavy_rows_open, HEAVY_ROWS),
@@ -567,6 +581,8 @@ def _transitions(
 
 
 def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
+    if assessment.nothing_to_review:
+        return
     if assessment.review1 in {"missing", "invalid"}:
         want("review_1", attempt=assessment.review1)
         return
