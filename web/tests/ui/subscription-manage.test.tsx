@@ -488,7 +488,7 @@ describe('Manage subscriptions: while the list is read', () => {
     fireEvent.click(card.getByTestId('subuse.measure'));
     fireEvent.click(card.getByTestId('subuse.save'));
     expect(await card.findByTestId('subuse.saved')).toBeVisible();
-    expect(await useOf(hub)).toBeUndefined();
+    expect(await useOf(hub)).toEqual({ pool: false, orgs: [] });
   });
 
   it("writes the use of the second provider's onto its record as another device left it", async () => {
