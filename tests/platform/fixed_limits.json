@@ -5689,7 +5689,8 @@
   },
   "contracts/api/device-work-start.request.json": {
    "/oneOf/1/properties/declared/anyOf/1/properties/memory_mib/anyOf/0/maximum": "size",
-   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size"
+   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size",
+   "/oneOf/1/properties/vault/maxItems": "answer"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

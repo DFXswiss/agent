@@ -233,7 +233,7 @@ class Source:
         body = {
             **start_of(order.session_id, order.operation_id, ticket or new_ticket(), order.cpus, order.declared),
             **({} if order.model is None else {"model": dict(order.model)}),
-            **({"vault": sorted({str(entry["item"]) for entry in order.vault})} if order.vault else {}),
+            **({"vault": list({str(entry["item"]): None for entry in order.vault})} if order.vault else {}),
         }
         follow, self.unstarted = _Follow(begun=begun), False
         try:

@@ -897,7 +897,7 @@ def test_a_run_names_its_vault_items_and_only_its_target_opens_them(
     result = play(scene, hub, params={**PARAMS, "vault": VAULT})
     assert result["state"] == "passed"
     assert hub.named
-    assert all(named == sorted(ITEMS) for named in hub.named)
+    assert all(named == ITEMS for named in hub.named)
     assert opened == [(session().id, VAULT, "test_env", 1)]  # once, after the hub's `go`
     assert scene[DEVICE_A].world.started == []
     [started] = scene[DEVICE_B].world.started
