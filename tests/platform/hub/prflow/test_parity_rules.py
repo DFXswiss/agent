@@ -2757,6 +2757,30 @@ def test_no_job_from_before_the_task_was_linked_to_a_pull_request_is_of_it(
         assert (len(drive.jobs), len(drive.unclear)) == jobs, repo
 
 
+@pytest.mark.parametrize("delivered", [True, False])
+@pytest.mark.parametrize("name", parity.ORDERS)
+def test_a_job_of_the_pass_in_which_the_pull_request_was_linked_is_its_own(name: str, delivered: bool) -> None:
+    """Every row of a pass has the time the pass began, so the first job may seem older than the link."""
+    step = "fixing" if name in {"fix_review", "fix_checks"} else name
+    told = [(-30, step, None, name, A), *([(36, step, parity_waits.DELIVERED[step], None, None)] if delivered else [])]
+    rows, since = Kept(told, {7: {A}}, linked={(HERE, 7): _at(-0.3)}), AT - timedelta(days=2)
+    drive = parity_store._driven(rows, (HERE, 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
+    history = _history(name, _intent(name), LEFT, jobs=drive.jobs, drives=(drive,))
+    assert _judged(name, history) == [("agree", "matched")]
+
+
+@pytest.mark.parametrize("named", [None, 7])
+@pytest.mark.parametrize("before", [-10, -0.2])
+def test_a_job_of_the_pass_in_which_its_double_was_linked_is_of_nobody(before: float, named: int | None) -> None:
+    """The one in the other repository was linked while the pass went, and the first one long before or then as well."""
+    linked = {(HERE, 7): _at(before), (THERE, 7): _at(-0.3)}
+    for repo in (HERE, THERE):
+        rows = Kept([(-30, "review_1", None, "review_1", A)], {7: {A}}, elsewhere={7: {A}}, named=named, linked=linked)
+        since = AT - timedelta(days=2)
+        drive = parity_store._driven(rows, (repo, 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
+        assert (len(drive.jobs), len(drive.unclear)) == (0, 1), repo
+
+
 def test_a_change_of_a_head_that_is_read_twice_counts_once() -> None:
     moves = [(_at(-30), False), (_at(-20), True), (_at(-10), False)]
     found = [

@@ -356,7 +356,8 @@ class Drive:
         when the hub led its workgroup; `beside`: the other pull requests of the task that had each of the `heads`.
         `links` and `beside` name those of every repository by their number: one of another repository with the same
         `number` is there as well. `times`: when each of `beside` had the head, and this one under None; without them
-        it always had it; `since`: when the task was linked to this very pull request, before which no row is of it."""
+        it always had it; `since`: when the task was linked to this very pull request: no row of a pass before is of
+        it."""
         whose = _Whose(number, set(heads), list(links), beside or {}, times or {}, since)
         jobs: list[Job] = []
         unclear: list[Job] = []
@@ -503,7 +504,7 @@ class _Whose:
     beside: Mapping[str, Set[int]]
     times: Mapping[tuple[str, int | None], Sequence[Time]]
     first: datetime
-    """When the task was linked to it: a row from before is of another one, whatever its number and head say."""
+    """When the task was linked to it: a row of a pass before is of another one, whatever its number and head say."""
     lower: set[int] = field(default_factory=set)
     """The pull requests of the task that are not its newest one, whatever their number: named by their number while no
     other one was higher, until the newest one is handed back."""
@@ -520,11 +521,13 @@ class _Whose:
         """The `row` is of this pull request; None where nobody knows it."""
         since = Counter(n for n, at, _ in self.linked if at <= row.at)
         known = {*since} - self.lower
-        twice = {n for n, count in since.items() if count > 1}
+        # a row has the time its pass began, so it may be of a pull request that was linked while the pass went
+        near = Counter(n for n, at, _ in self.linked if at <= row.at + PASS)
+        twice = {n for n, count in near.items() if count > 1}
         self.left |= self.handed & twice  # the other one was linked after the hand-back
         self.handed -= twice
-        early = row.at < self.first
-        had, others = self._had(row, since)
+        early = row.at + PASS < self.first
+        had, others = self._had(row, near)
         ours = had and not early
         holders = {*others, self.number} if ours else {*others}
         twin = self.number in twice and (row.head is None or self.number in others)  # whichever of the two it is
@@ -651,6 +654,7 @@ def _numbered(step: str, number: int, newest: int, lower: set[int], handed: set[
     the task by then."""
     if step == machine.HANDED_BACK:
         handed.add(number)
+        lower.discard(number)  # it is driven by its number no more
         if number == newest:  # the highest one it still drives is the newest again, also one of the lower ones
             lower.discard(max(linked - handed, default=0))
     elif number == newest and max(handed, default=0) > newest:

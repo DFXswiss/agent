@@ -609,6 +609,17 @@ def test_a_lower_pull_request_is_the_newest_again_once_the_higher_one_is_handed_
     assert _told(drive) == [(1, "handed_back", None), (2, "observe", None), (4, "checks", None)]
 
 
+def test_a_pull_request_handed_back_a_second_time_can_be_the_one_taken_again() -> None:
+    """Both are handed back in the end, and the last row names neither a number nor a head."""
+    told = (("handed_back", 6), ("observe", 6), ("handed_back", 6), ("handed_back", 7), ("observe", None))
+    rows = [Row(NOW + at * MINUTE, step, number=number) for at, (step, number) in enumerate(told, 1)]
+    links = [(number, NOW - 90 * MINUTE, None) for number in (6, 7)]
+    for number in (6, 7):
+        last = Drive.of(rows, number, (HEAD,), links).at(NOW + 5 * MINUTE)
+        assert last is not None, number
+        assert last.step == UNREAD, number
+
+
 @pytest.mark.parametrize(("number", "owner"), [(None, None), (8, 8)])
 def test_a_row_ends_the_hand_back_of_the_one_pull_request_it_names_alone(number: int | None, owner: int | None) -> None:
     """Both were handed back and the job at 3 took #7 again. Whether #8 is back as well when #7 has come to its head, no
