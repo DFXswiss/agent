@@ -527,8 +527,8 @@ def while_github_answers(
     draft.out_of_draft()
     taken = draft.scene.clock()
     assert draft.build() > CARRIED
-    facts, now, *_rest = draft.kept()
-    assert built < now == taken
+    facts: dict[str, Any] = draft.kept()[0]
+    assert built < draft.kept()[1] == taken
     return facts
 
 

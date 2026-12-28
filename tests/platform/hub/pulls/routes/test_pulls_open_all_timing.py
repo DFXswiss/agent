@@ -20,6 +20,7 @@ without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 from __future__ import annotations
 
 import dataclasses
+import functools
 import threading
 import time
 from collections.abc import Callable
@@ -228,6 +229,25 @@ Pages = tuple[list[dict[str, Any]], int, list[float]]
 """One list read to its end: its rows, its total and the time of each request in ms."""
 
 
+def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
+    """Every page of one list."""
+    scene = desk.scene
+    path = f"/v1/orgs/{scene.org}/pulls/open-all"
+    rows: list[dict[str, Any]] = []
+    took: list[float] = []
+    after: str | None = None
+    while True:
+        start = time.perf_counter()
+        response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
+        took.append((time.perf_counter() - start) * 1000)
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        rows += answer["pulls"]
+        after = answer["next"]
+        if after is None:
+            return rows, answer["total"], took
+
+
 def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[[], Pages]) -> list[float]:
     """A pass of the job in a thread of its own, as in the hub, and the times of the requests of `whole` while each
     page of it is written and not committed yet: the job holds its transaction until the list was read once. Every row
@@ -338,26 +358,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     switch(desk, monkeypatch, records)
     scene = desk.scene
     people = seed(desk, owner, migrated_db, records)
-    path = f"/v1/orgs/{scene.org}/pulls/open-all"
-
-    def pages(query: dict[str, str]) -> Pages:
-        """Every page of one list: its rows, its total and the time of each request in ms."""
-        rows: list[dict[str, Any]] = []
-        took: list[float] = []
-        after: str | None = None
-        total = -1
-        while True:
-            start = time.perf_counter()
-            response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
-            took.append((time.perf_counter() - start) * 1000)
-            assert response.status_code == 200, response.text
-            answer = response.json()
-            rows += answer["pulls"]
-            total = answer["total"]
-            after = answer["next"]
-            if after is None:
-                return rows, total, took
-
+    pages = functools.partial(pages_of, desk)
     queries = lists(people)
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
