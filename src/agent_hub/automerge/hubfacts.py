@@ -93,7 +93,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
   a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
-  merge executor names (ADR-1688, `_REQUESTED`), or, while `records_decide` is on, one whose current head has a review
+  merge executor names (ADR-1688, `_REQUESTED`), or the release pull request `staging` -> `main` of DFXswiss/agent
+  (ADR-1821, `_RELEASE`), or, while `records_decide` is on, one whose current head has a review
   record (`_RECORDED`: the orchestration assesses every open pull request on these facts, also one no task link
   names), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
@@ -101,7 +102,7 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
-  by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
+  by `_RANK`, the least recently built first within a rank: a live merge request or the release, then one that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
   without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
   merely aged, a finished pull request's first. Reviewed pull requests whose facts are older than `RENEW_S` take turns
@@ -1794,6 +1795,13 @@ _REQUESTED = (
 )
 """A live merge request of the hub's merge executor names the pull request (ADR-1660, `merge_request_live`): its
 facts are built for the executor's assessment (ADR-1688), also for a release pull request no task link names."""
+_RELEASE = (
+    f"(r.full_name = '{release_text.REPO}' AND p.base = '{release_text.BRANCH}'"
+    f" AND p.head = '{release_text.HEAD_BRANCH}')"
+)
+"""The release pull request of the one-step release (ADR-1821, `agent_hub.release.facts`): the release automation opens
+it and no task names it, and the approval of a person waits for these facts alone (`agent_hub.release.exception`), so
+the hub builds and renews them by itself like those of a live merge request. One is open at most."""
 _RECORDED = review_columns.RECORDED
 """A review record of the pull request's current head exists (`review_columns.RECORDED`), only while the switch
 `records_decide` is on (`due`; with it off nothing but the storage reads the records): the hub's pull request
@@ -1848,11 +1856,13 @@ _REDDENED = (
 """A check of a reviewed head failed and the kept facts do not say so yet: until they do, a decision still finds them
 without a failed check. Once they say it, a further event of the head waits for the reader like any change."""
 _RANK = (
-    f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f"(CASE WHEN {_FAILED} THEN 6 WHEN ({_REQUESTED} OR {_RELEASE}) THEN 0"
+    f" WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
     f" WHEN {_MOVED} THEN 2 WHEN {_REVIEWED} AND {_CHANGED} THEN 2.5"
     f" WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
-"""The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
+"""The order of the builds (module docstring, "Due"): 0 a live merge request and the release pull request (`_RELEASE`),
+also when its facts merely aged; 1 a pull request that may be finished
 (`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
 yet or a moved head (`_MOVED`); 2.5 any other change of a head with a clean Review 1 (`_REVIEWED`, ADR-2939); 3 any
 other change of the row, its checks or its review comments since the build
@@ -1877,12 +1887,12 @@ _CLEAN = (
 """The reviews a merge of the current head needs are clean: both, or Review 1 alone where the setting of the repository
 and the base names it (`mergerules.NAMED`)."""
 _AWAITED = (
-    f"({_REQUESTED} OR ({_CLEAN} AND p.ci <> 'failure'"
+    f"({_REQUESTED} OR {_RELEASE} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
 )
-"""A merge or a Ready waits for nothing but these facts, by the hub's own rows: a live merge request, or clean reviews
-(`_CLEAN`) without a failed check or a conflict. The few pull requests `build_told` still builds while the budget is
-scarce."""
+"""A merge or a Ready waits for nothing but these facts, by the hub's own rows: a live merge request, the release pull
+request (`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict. The few pull requests
+`build_told` still builds while the budget is scarce."""
 _RENEWABLE = f"({_CLEAN} AND f.built_at < %(renew)s)"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
 Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
@@ -1902,7 +1912,7 @@ _ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[]
 right after one that failed."""
 _TOLD_RANK = _RANK.replace(
     f"(CASE WHEN {_FAILED}",
-    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
+    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_RELEASE} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
     f" THEN 0.5 WHEN {_FAILED}",
     1,
 ).replace(
@@ -1921,8 +1931,8 @@ _TOLD_RENEWAL_RANK = _TOLD_RANK.replace(
 """`_TOLD_RANK` with the reviewed pull requests whose facts expire soon (`_RENEWABLE`), after everything else the job
 builds: no event renews them, and without fresh facts neither a Ready nor a merge is decided."""
 _FIRST = f"({_RANK} <= 2)"
-"""The build comes first on either turn (`Due.first`): a live merge request, a finished or readied change, a head
-without facts."""
+"""The build comes first on either turn (`Due.first`): a live merge request, the release pull request, a finished or
+readied change, a head without facts."""
 URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
@@ -1946,7 +1956,7 @@ _DUE_SET = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
+    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR f.built_at < {_STALE})"
 )

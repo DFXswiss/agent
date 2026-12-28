@@ -71,9 +71,17 @@
 #
 # When it judges: like an ordinary check, when the release pull request staging -> main of this repository is opened or
 # reopened and when a commit is pushed to it (`opened`, `reopened`, `synchronize`), and when a person re-runs the newest
-# run with GitHub's own button (owner's order of 2026-12-26). Nothing else starts it: no schedule, no comment, no run of
-# another workflow and no dispatch. GitHub holds the `opened` run of a pull request the release automation opened until
-# a person approves it (the header of auto-release-pr.yaml).
+# run with GitHub's own button (owner's order of 2026-12-26). GitHub holds the `opened` run of a pull request the
+# workflow token opened until a person approves it, so that run never judged the first head by itself. Since the owner's
+# order of 2026-12-28 the release automation therefore starts this check once by a dispatch on staging with the number
+# of the pull request it just opened (`pr`, auto-release-pr.yaml), as it does for the release source check. Nothing else
+# starts it: no schedule, no comment and no run of another workflow.
+#
+# A dispatched run judges by the same rules and posts the same status. Its job runs on staging only, and its commit is
+# the tip of staging; it judges nothing, posts nothing and ends red unless that commit is the head of the named pull
+# request and the pull request comes from staging of this repository. So a dispatch cannot put a status on any other
+# commit, nor let another pull request decide about the commit of the release. A held `opened` run that a person
+# approves later is the older run and ends as superseded.
 #
 # What changes after the push changes no status by itself: the two review records, which people post after the push, a
 # light check that ends later or runs again, and a result, a measurement or an ignored row whose time ends. So the
@@ -84,14 +92,15 @@
 # Which file runs: the `pull_request` run of the release pull request runs the file and the scripts of its merge ref
 # `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805: event
 # `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); a re-run uses the same commit
-# again. Every commit of staging came through a reviewed pull request, the job judges no other head branch, and
-# `release source branch` fails every pull request into main from another one, so no pull request brings a gate of its
-# own that lets it into main.
+# again, and a dispatched run the file of the commit of staging it judges. Every commit of staging came through a
+# reviewed pull request, the job judges no other head branch, and `release source branch` fails every pull request into
+# main from another one, so no pull request brings a gate of its own that lets it into main.
 #
-# Every judging run judges the pull request that started it at the commit of its event (PULL_NUMBER, PULL_HEAD), posts
-# the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is not
-# open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
-# dropped keeps no status, which holds the merge, until the pull request is closed and reopened or gets a commit.
+# Every judging run judges the pull request that started it, or that its dispatch names, at the commit of its event
+# (PULL_NUMBER, PULL_HEAD), posts the statuses that changed on that commit and ends green; it looks for no other pull
+# request, and when its own is not open into main it posts nothing. A re-run judges the same commit again, so a newer
+# commit whose run GitHub dropped keeps no status, which holds the merge, until the pull request is closed and reopened
+# or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
@@ -162,6 +171,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: the number of the open release pull request staging -> main whose head this run judges
+        required: true
+        type: string
 
 permissions:
   # reads the runs and their jobs; it dispatches nothing
@@ -178,8 +193,9 @@ jobs:
     # counts as passed) on every pull request into main that is no release pull request.
     name: release gate run
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'staging' && github.base_ref == 'main'
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging') ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'staging' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
@@ -197,8 +213,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PULL_NUMBER: ${{ github.event.pull_request.number }}
-          PULL_HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          PULL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           SERVER: ${{ github.server_url }}
           # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
           ORDER_WAIT_SECONDS: "15"
@@ -771,20 +788,27 @@ jobs:
 
 
           def own_pull():
-              """The number and the head commit of the pull request whose event started this run; a re-run has the same
-              ones."""
+              """The number and the head commit of the pull request whose event started this run, or of its dispatch; a
+              re-run has the same ones."""
               number, head = os.environ.get("PULL_NUMBER", ""), os.environ.get("PULL_HEAD", "")
-              if not number.isdigit() or not SHA.fullmatch(head):
+              if not re.fullmatch(r"[0-9]+", number) or not SHA.fullmatch(head):
                   stop("no pull request of its own; nothing judged")
               return number, head
 
 
           def release_pull(repo, number, head):
               """The pull request `number` as this run judges it, at the commit `head` of its event, or None when it is
-              not open into main any more. A newer commit has a run of its own."""
+              not open into main any more. A newer commit has a run of its own. The number of a dispatch is an input, not
+              a fact of GitHub: the pull request must be the one from staging of this repository whose head is `head`,
+              else the run ends red without a status."""
               pull = api(f"repos/{repo}/pulls/{number}")
               if pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main":
                   return None
+              if os.environ.get("EVENT") == "workflow_dispatch":
+                  own = pull.get("head") or {}
+                  found = (own.get("sha"), own.get("ref"), (own.get("repo") or {}).get("full_name"))
+                  if found != (head, "staging", repo):
+                      stop(f"commit {head} is not the head of a release pull request #{number}; nothing judged")
               return {**pull, "head": {**pull["head"], "sha": head}}
 
 

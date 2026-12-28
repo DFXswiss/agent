@@ -245,6 +245,29 @@ describe('the reviews of a release', () => {
     }
   });
 
+  it('bring the release approval of the workgroup with the grant, also when no task links the release', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    oneRead(t, []);
+    const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    const at = '2026-12-01T10:00:00.000Z';
+    const grant = { id: OTHER, person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true, until: null };
+    const kept_by = { set_by: t.me.id, set_at: at, revoked_by: null, revoked_at: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
+      grants: [{ ...grant, ...kept_by }],
+      cut: false,
+      can_manage: false,
+    }));
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
+    expect(screen.getByTestId('deeplink.none')).toBeInTheDocument();
+    expect(t.client.calls.every((call) => call.target.startsWith('/v1/'))).toBe(true);
+  });
+
   it('show nothing on every other pull request, which is asked for once', async () => {
     for (const options of [{}, UNLINKED]) {
       const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);

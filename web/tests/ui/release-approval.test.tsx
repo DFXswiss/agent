@@ -18,6 +18,7 @@ import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
+import type { GrantPlace } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
@@ -107,13 +108,19 @@ async function setup(options: { keys?: number; signIn?: number; unusable?: numbe
   return { t, hub, by, target, auth, keys, keyList, pull, propose };
 }
 
-function inApp(t: TaskWorld, credentials: unknown, children: ReactNode, hits = [{ org: t.org, link: { wg: t.wg } }]) {
+function inApp(
+  t: TaskWorld,
+  credentials: unknown,
+  children: ReactNode,
+  hits = [{ org: t.org, link: { wg: t.wg } }],
+  granted: readonly GrantPlace[] = [],
+) {
   const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id, config: {} });
   return render(
     <AppEnvProvider value={{ app, credentials: credentials as never, origin: ORIGIN }}>
       <I18nProvider value={createI18n('en')}>
         <MemoryRouter>
-          <ReleaseSections pull={PULL} hits={hits as never} />
+          <ReleaseSections pull={PULL} hits={hits as never} granted={granted} />
           {children}
         </MemoryRouter>
       </I18nProvider>
@@ -1283,6 +1290,22 @@ describe('what the action offers instead', () => {
 });
 
 describe('where the action shows', () => {
+  it('shows once for a workgroup of a grant, whether a task links the pull request or not', async () => {
+    const made = await setup();
+    await made.propose();
+    const place = { org: made.t.org, wg: made.t.wg };
+    for (const hits of [[], [{ org: place.org, link: { wg: place.wg } }]]) {
+      inApp(made.t, made.auth.credentials, null, hits, [place]);
+      await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+      expect(screen.getByTestId('release.approve')).toHaveAttribute('data-wg', place.wg);
+      expect(screen.getByTestId('release.approve.give')).toBeEnabled();
+      cleanup();
+    }
+    // neither a link nor a grant: nothing to show it for
+    inApp(made.t, made.auth.credentials, null, []);
+    expect(screen.queryByTestId('release.approve')).toBeNull();
+  });
+
   it('shows nothing without the switch, for another repository, without a grant or a release pull request', async () => {
     const made = await setup();
     const absent = async () => {
@@ -1307,6 +1330,7 @@ describe('where the action shows', () => {
           <ReleaseSections
             pull={{ repo: 'DFXswiss/app', number: 2274 }}
             hits={[{ org: made.t.org, link: { wg: made.t.wg } }] as never}
+            granted={[{ org: made.t.org, wg: made.t.wg }]}
           />
         </I18nProvider>
       </AppEnvProvider>,

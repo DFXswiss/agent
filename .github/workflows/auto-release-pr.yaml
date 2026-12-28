@@ -18,9 +18,14 @@ name: Auto Release PR
 # A pull request this workflow's token opens gets its `pull_request` runs held by GitHub until a person approves them.
 # So right after it opened a release pull request, the job starts the release source check itself: a dispatch of
 # platform-release-source.yml on the head branch with the pull request's number, which the workflow token may start
-# (`actions: write`), and whose run judges the pull request's head by the facts GitHub has then. The check's result
-# stands on the head before anybody marks the draft ready for review, which starts no further run. A dispatch that fails
-# fails this run, which names how to start the check by hand.
+# (`actions: write`), and whose run judges the pull request's head by the facts GitHub has then. For staging -> main it
+# starts the release gate the same way (platform-release-gate.yml), so the status `release gate` stands on the head
+# without a person approving a run. Marking a draft ready for review starts no further run. A dispatch that fails fails
+# this run, which names how to start the check by hand.
+#
+# staging -> main opens ready for review: a person's one approval on the page of agent.dfx.swiss merges it (ADR-1821),
+# GitHub merges no draft, and what holds the merge is that approval with the release gate and its two review records,
+# never the draft. develop -> staging opens as a draft, as before.
 #
 # On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit,
 # the head of the release pull request develop -> staging (ADR-957, addendum "Every head of develop gets its light
@@ -122,8 +127,11 @@ jobs:
               "- [ ] Verify CI passes" \
               "- [ ] The environment that follows $head runs these commits and is healthy" \
               > /tmp/pr-body.md
+            # the release approval merges staging -> main, and GitHub merges no draft (ADR-1821)
+            draft=(--draft)
+            if [ "$base" = main ]; then draft=(); fi
             if ! url=$(gh pr create \
-              --draft \
+              "${draft[@]}" \
               --base "$base" \
               --head "$head" \
               --title "Release: $head -> $base" \
@@ -149,10 +157,17 @@ jobs:
                 continue
                 ;;
             esac
+            unstarted=""
             if ! gh workflow run platform-release-source.yml --ref "$head" -f pr="$number"; then
               echo "::error::$head -> $base: the release source check of #$number could not be started; start it by hand: Actions -> platform-release-source -> Run workflow on $head with pr $number"
-              failed="$failed $head->$base"
+              unstarted=yes
             fi
+            # its status holds the merge into main and would be missing until a person approved the held run
+            if [ "$base" = main ] && ! gh workflow run platform-release-gate.yml --ref "$head" -f pr="$number"; then
+              echo "::error::$head -> $base: the release gate of #$number could not be started; start it by hand: Actions -> release gate -> Run workflow on $head with pr $number"
+              unstarted=yes
+            fi
+            if [ -n "$unstarted" ]; then failed="$failed $head->$base"; fi
           done
           if [ -n "$failed" ]; then
             echo "::error::The release step failed for:$failed (see above)"

@@ -1,8 +1,9 @@
 // The one release action on the page of the release pull request of DFXswiss/agent (ADR-1821 section 4, on ADR-849's
-// mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup that links the pull request, only while the hub
-// serves merge requests, only for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show
-// invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
-// (`useReleaseGrant`, `opensReleaseFlow`).
+// mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup where the person holds a live release grant of
+// `dfxswiss/agent` into `main` (`useReleaseGrant`, `opensReleaseFlow`), only while the hub serves merge requests and only
+// for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show invalid). No task has to
+// link the pull request, because the release automation opens it without one: the hub names the workgroups of the
+// person's grants (`granted`, from `ReleaseReviews.tsx`), beside those that link it (`hits`).
 //
 // - The keys: the first ten, the passkeys the person signs in with, then the dedicated keys they created; the key the
 //   person chose in the full list is read and offered before all others (`first`). No usable key: why, and the way to
@@ -102,6 +103,7 @@ import {
   RequiredChecks,
   useReleaseOverview,
 } from './ReleaseOverview';
+import type { GrantPlace } from './ReleaseReviews';
 import { RolloutSteps } from './RolloutSteps';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -183,15 +185,25 @@ const PASSING: readonly string[] = [
   UNDELIVERED,
 ];
 
-/** The release action once per workgroup that links the pull request (module comment). */
-export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+/** The release action once per workgroup that links the pull request or that the hub names for a grant of the person
+ *  (module comment). */
+export function ReleaseSections({
+  pull,
+  hits,
+  granted,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly granted: readonly GrantPlace[];
+}) {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
   const places = useMemo(() => {
-    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
-    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
+    const seen = new Map<string, GrantPlace>();
+    for (const { org, link } of hits) seen.set(`${org} ${link.wg}`, { org, wg: link.wg });
+    for (const { org, wg } of granted) seen.set(`${org} ${wg}`, { org, wg });
     return [...seen.values()];
-  }, [hits]);
+  }, [hits, granted]);
   const { t } = useI18n();
   if (!on || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return null;
   return (
@@ -207,7 +219,7 @@ export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readon
   );
 }
 
-/** One workgroup that links the release pull request. */
+/** One workgroup of the release action. */
 interface Place {
   readonly org: string;
   readonly wg: string;

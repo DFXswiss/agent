@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
-import { ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import {
   AT,
   eventsRoute,
@@ -48,7 +48,13 @@ async function section(
     orgs,
     locale,
     release = false,
-  }: { orgs?: (t: TaskWorld) => string[]; locale?: 'en' | 'de'; release?: boolean } = {},
+    onPlaces,
+  }: {
+    orgs?: (t: TaskWorld) => string[];
+    locale?: 'en' | 'de';
+    release?: boolean;
+    onPlaces?: (places: readonly GrantPlace[]) => void;
+  } = {},
 ) {
   const t = await taskWorld();
   profile(t, orgs?.(t) ?? [t.org]);
@@ -59,7 +65,8 @@ async function section(
     const { task_id } = body as { task_id: string };
     return { task: taskRow(t, { task_id }), session: sessionRow(t, { task_id }), events: [] };
   });
-  mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={release} /> }], '/', locale);
+  const element = <ReleaseReviews pull={PULL} release={release} {...(onPlaces === undefined ? {} : { onPlaces })} />;
+  mount(t, [{ path: '/', element }], '/', locale);
   return { t, given, posts: () => t.client.of('POST /v1/tasks') };
 }
 
@@ -314,6 +321,43 @@ describe('the reviews of a release', () => {
     expect(orgs.map((item) => item.getAttribute('data-org'))).toEqual([OTHER_ORG, t.org]);
     for (const item of orgs) expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
     expect(screen.getAllByTestId('release.reviews.gate')).toHaveLength(1);
+  });
+
+  it('hands on the workgroups of the grants when they change, and keeps them after a failed read', async () => {
+    const told: (readonly GrantPlace[])[] = [];
+    const { t, given } = await section((w) => answer(w.wg, { start_in: [] }), {
+      onPlaces: (places) => void told.push(places),
+    });
+    await rows();
+    expect(told).toEqual([]); // no grant, nothing to hand on
+    given.now = () => answer(t.wg);
+    again();
+    await waitFor(() => expect(told).toEqual([[{ org: t.org, wg: t.wg }]]));
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
+    again();
+    await screen.findByTestId('release.reviews.unread');
+    // a closed release names them too: its page still shows what became of the approval
+    given.now = () => answer(t.wg, { open: false });
+    again();
+    await waitFor(() => expect(screen.queryByTestId('release.reviews')).toBeNull());
+    expect(told).toHaveLength(1);
+    given.now = () => answer(t.wg, { start_in: [] });
+    again();
+    await waitFor(() => expect(told).toHaveLength(2));
+    expect(told[1]).toEqual([]);
+  });
+
+  it('names no workgroup of an organization whose first read failed', async () => {
+    const told: (readonly GrantPlace[])[] = [];
+    const fails = (): Answer => {
+      throw new HubError('unavailable', 503);
+    };
+    const { t } = await section(fails, { release: true, onPlaces: (places) => void told.push(places) });
+    await screen.findByTestId('release.reviews.unread');
+    expect(t.client.of(route(t.org))).toHaveLength(1);
+    expect(told).toEqual([]);
   });
 
   it('links the report once its record opens, and not after a read that failed', async () => {
