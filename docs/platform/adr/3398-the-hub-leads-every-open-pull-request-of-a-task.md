@@ -39,6 +39,7 @@ While the hub leads (`hub_leads_pulls`), some open pull requests of a task still
    The wait stays a person's decision, and no job asks a session to remove it.
 4. **The three waits end.**
    - Review 2 is ordered after two hours (`FIX_WAIT`) as if there were none, when the model of an existing one is still not read.
+     The time runs from the first sight of the unread one, also while the head waits for a re-run or a fix (amended on 2026-12-28).
    - A finished head whose hold the hub cannot read has the same hour as one that nothing holds.
    - A check run holds that hour back for at most six hours (`CHECKS_WAIT`).
 
@@ -63,7 +64,8 @@ There is no feature switch of its own: the rules hold while the hub leads a pull
 - A hand-back of a pull request without a link still comes once.
 - Auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)) leaves the conflict of such a pull request to the coordinator.
 - No table, column, route or audit value changes.
-  The state of a hand-back (JSON of `hub.task_mode.driver_state`) uses the fields `leads` and `reoffered` every job has.
+  The state of a hand-back (JSON of `hub.task_mode.driver_state`) uses the fields `leads` and `reoffered` every job has, and that of a pull request one value more (`unread_since`), written only while it is set.
+- A repeated hand-back can be handed into a running turn of the session, like every other job.
 - A pass of a task with a hand-back costs one statement more, and two more for each one whose time has come.
 
 ## Alternatives considered

@@ -599,9 +599,9 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
-another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
-another program ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
+orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+--handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
+pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
 `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an

@@ -668,12 +668,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
-  'src/ui/release/ReleaseSection.tsx': {
-    count: 1,
-    reason:
-      'the release section per organisation and workgroup that links the release pull request (a handful, ' +
-      'ADR-1821 section 4)',
-  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:
@@ -724,6 +718,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
       '(a closed list, each with its number)',
+  },
+  'src/ui/subscriptions/SubscriptionCard.tsx': {
+    count: 1,
+    reason:
+      'the writes of one subscription that failed since the last one was started: at most one per form that waited for ' +
+      'an earlier write (a handful, as a rule one), each a sentence below its card',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,

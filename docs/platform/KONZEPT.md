@@ -1979,6 +1979,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
   SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
   noch Tasten.
+  Dasselbe gilt für eine Session des zweiten Agentenprogramms ([E-81](#e-81)): ihre Pane zeigt dessen eigenen Terminal-Client, verbunden mit derselben Session ([ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Both agent programs“, Pull Request #3390).
 - **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
   rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
   funktionierte sofort.
@@ -3905,8 +3906,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
-  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
-  mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
+  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 
@@ -4606,6 +4607,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
   Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
+
+<a id="e-100"></a>
+
+### E-100 – The subscriptions of all agent programs are treated the same in every part of the platform
+
+- **Datum:** 2026-12-27
+- **Rule:**
+  1. **No difference.**
+     A subscription of one agent program and a subscription of another are treated the same in the data model, the hub, the runner, the agent tool, the API and the web.
+     No path, right, limit, state, text or figure exists for one program only.
+  2. **What the providers do differently stays hidden.**
+     A technical difference between providers, for example in the way a login runs, stands behind the same commands, routes, states and screens.
+  3. **Older sentences.**
+     A sentence of an older decision record that states a difference is superseded; the change that removes the difference amends it.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-27: „gpt abos müssen mit claude abos gleichberechtigt sein“ und „stell sicher dass es keinen unterschied gibt!“
+- **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
+  Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
+- **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.
+  The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
+  What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
 
 <a id="regel-pull-request-records"></a>
 

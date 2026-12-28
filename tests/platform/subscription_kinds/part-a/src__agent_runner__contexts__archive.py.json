@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/contexts/archive.py",
+  "why": "A conversation is found by comparing with one program instead of asking its adapter.",
+  "found": {
+    "provider": 2
+  }
+}

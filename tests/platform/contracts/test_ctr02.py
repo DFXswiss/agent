@@ -1396,6 +1396,7 @@ def test_data_files_are_not_schemas() -> None:
         "ops/dedupe-fields.json",
         "ops/rules.json",
         "model-catalog.example.json",
+        "subscriptions/kinds.json",
         "vm/packages.json",
     ):
         document = json.loads(Path(CONTRACTS / name).read_text(encoding="utf-8"))

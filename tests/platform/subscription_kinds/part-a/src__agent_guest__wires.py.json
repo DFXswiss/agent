@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_guest/wires.py",
+  "why": "The table of wires names one family.",
+  "found": {
+    "provider": 1
+  }
+}

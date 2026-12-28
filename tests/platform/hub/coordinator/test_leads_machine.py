@@ -253,6 +253,21 @@ def test_a_review_that_does_not_start_is_an_error_after_the_bound() -> None:
     assert step(fixing, step(fixing, State()), machine.LATE_AFTER + MINUTE).late is None
 
 
+def test_an_unread_review_2_has_its_end_in_every_step() -> None:
+    """Review 2 of #3398. Red before: a head whose step stayed `rerun` waited without an end, because the wait for the
+    re-run ended the time of the unread review in every pass."""
+    unread = {"review1": clean(1), "review2_unread": True}
+    order = Order(id=make_id(), kind="rerun", head=HEAD, at=NOW, runs=((41, 1),), delivered_at=NOW, leads=True)
+    kept = State(step="rerun", repo=REPO, number=7, head=HEAD, since=NOW, order=order, reran=((41, 1),))
+    waiting = step(led(**unread, ci="success"), kept)
+    assert (waiting.step, waiting.wait_reason, waiting.unread_since) == ("rerun", "rerun_pending", NOW)
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(led(**unread, ci="success"), waiting, machine.FIX_WAIT).step == "rerun"
+    ordered = step(led(**unread, ci="success"), waiting, machine.FIX_WAIT + MINUTE)
+    assert order_of(ordered).kind == "review_2"
+    assert step(led(review1=clean(1), ci="success"), waiting, MINUTE).unread_since is None  # it was read
+
+
 def test_light_checks_that_do_not_start_after_review_1_are_an_error_after_the_bound() -> None:
     absent = led(review1=clean(1, NOW), light_absent=True)
     review = delivered(step(absent, State()))

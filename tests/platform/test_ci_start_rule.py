@@ -159,9 +159,9 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "dfa26c60b13560f732b1cb335d1d40c19e22aaf1bd6748064353bc4cbc770783",
+    "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "6dbda8cf365bc5686a3571fd497476dc8ad0f9aaa79659f7821ed7779efc300c",
+    RELEASE_GATE_FILE: "d1f0f23747926bab8563a5218f63374b7d508a69073093632bb6b98e6646303e",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -169,7 +169,7 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "ebc3a1e670d23036aac8d3fd2ac62c08482dfc7bf181b28ce94dba8cf71c9da7",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "8b8fb0456e2299ba6c1743ca1ef094a5ffeddd38856534f773afba9f1f3f60c2",
+    "scripts/last_test_results.py": "505eb0455b6c008ea03dcee9d33144f47becd0f474fb2bda46a596942a9ab1c4",
     "scripts/list_entries.py": "e0a535ff2a221928598da8cc8aa5f098cbcfb2b43ef7fec7f087aa538064240d",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
     "scripts/response_times.py": "2e85460fcae9de3700383f860926955c1b7b25c5f6937f57f9a25482c33b7d82",
@@ -204,7 +204,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "5fe6144cf5b369e7792c664f531da2126ac7ab4e0485c9212c031765637bc6b7",
+    f"{WF}{RELEASE_GATE_FILE}": "2d7bf8cbffccb8be3908efdfa41071f18f535f18c054ceeec638672da00b0692",
     f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -377,11 +377,13 @@ RELEASE_GATE = (
 )
 """The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
 RELEASE_GATE_CONDITION = (
-    "github.event.pull_request.head.repo.full_name == github.repository && "
-    "github.head_ref == 'staging' && github.base_ref == 'main'"
+    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging') || "
+    "(github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref == 'staging' && github.base_ref == 'main')"
 )
-"""The exact job condition of the release gate: the release pull request staging -> main of this repository. Any other
-pull request into main gets a skipped job, which posts no status; a skipped job counts as passed for a required
+"""The exact job condition of the release gate: the release pull request staging -> main of this repository, by its own
+event or by the dispatch of the release automation on staging (`GATE_DISPATCH`), whose number the script checks. Any
+other pull request into main gets a skipped job, which posts no status; a skipped job counts as passed for a required
 workflow, so this job holds nothing for such a pull request by itself: the required workflow `release source branch`
 (`platform-release-source.yml`, `REFUSAL`), which runs on every pull request into main and fails for any head other
 than staging of this repository, blocks it. The status main requires stays missing only because the skipped job's check
@@ -445,12 +447,15 @@ dispatched each heavy suite without a counted run at the newest staging head (AD
 budget (section 11) ended that, so a step of the gate that starts a run is a breach like in any other control job.
 `tests/platform/test_release_gate.py` runs the gate's script and proves that it dispatches nothing."""
 SOURCE_DISPATCH = 'gh workflow run platform-release-source.yml --ref "$head" -f pr="$number"'
-"""The one run a control job besides the gates starts: GitHub holds the `pull_request` run of a pull request the
+"""One of the two runs a control job besides the gates starts: GitHub holds the `pull_request` run of a pull request the
 workflow token opened, so the release automation dispatches the release source check on the head branch of the release
 pull request it just opened. The check builds and tests nothing (`CONTROL`); any other start in the same job, also a
 dispatch of another workflow, stays a breach."""
+GATE_DISPATCH = 'gh workflow run platform-release-gate.yml --ref "$head" -f pr="$number"'
+"""The other one, for the same reason and only for staging -> main (owner's order of 2026-12-28, ADR-1821): the release
+gate, whose status would be missing until a person approved the held run."""
 SOURCE_DISPATCHERS = frozenset({"auto-release-pr.yaml/create-release-pr"})
-"""The jobs that may run `SOURCE_DISPATCH`: the release automation's only job."""
+"""The jobs that may run `SOURCE_DISPATCH` and `GATE_DISPATCH`: the release automation's only job."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
     r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
@@ -634,9 +639,13 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         # the dispatch of the release automation for the release pull request it opened (`SOURCE_DISPATCH`)
         "workflow_dispatch": {"inputs": ["pr"]},
     },
-    # an ordinary check of the release pull request: no schedule, no comment, no other run and no dispatch starts it
-    # (owner's order of 2026-12-26, ADR-1065 section 13)
-    RELEASE_GATE_FILE: {"pull_request": {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]}},
+    # an ordinary check of the release pull request: no schedule, no comment and no other run starts it (the owner's
+    # order of 2026-12-26, ADR-1065 section 13), only its own events and the dispatch of the automation that opened it
+    # (`GATE_DISPATCH`, owner's order of 2026-12-28)
+    RELEASE_GATE_FILE: {
+        "pull_request": {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]},
+        "workflow_dispatch": {"inputs": ["pr"]},
+    },
     # by hand only: the heavy results check of the release pull request develop -> staging (ADR-2559)
     HEAVY_CHECK_FILE: {"workflow_dispatch": {}},
     # by hand also with the test files of a storage comparison
@@ -1457,10 +1466,10 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
     # the gate's dispatch is its purpose, pinned by `_gate_breaches`; `RELEASE_GATE_STARTS` is empty since ADR-1065
-    # section 11 (the release gate starts no suite); the release automation starts the release source check and nothing
-    # else (`SOURCE_DISPATCH`); every other automatic job starts no run
+    # section 11 (the release gate starts no suite); the release automation starts the release source check and the
+    # release gate and nothing else (`SOURCE_DISPATCH`, `GATE_DISPATCH`); every other automatic job starts no run
     if where in SOURCE_DISPATCHERS:
-        run = run.replace(SOURCE_DISPATCH, "")
+        run = run.replace(SOURCE_DISPATCH, "").replace(GATE_DISPATCH, "")
     if STARTS.search(run) and not manual_only and kind != "gate" and where not in RELEASE_GATE_STARTS:
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
@@ -4967,6 +4976,9 @@ def test_the_release_automation_dispatches_the_release_source_check_after_it_ope
     assert run.count(SOURCE_DISPATCH) == 1
     assert run.index("gh pr create") < run.index(SOURCE_DISPATCH)
     assert run.index("(opened by a parallel run)") < run.index(SOURCE_DISPATCH)
+    # the release gate the same way, for staging -> main alone (ADR-1821, amendment of 2026-12-28)
+    assert run.count(f'if [ "$base" = main ] && ! {GATE_DISPATCH}; then') == run.count(GATE_DISPATCH) == 1
+    assert run.index(SOURCE_DISPATCH) < run.index(GATE_DISPATCH)
 
 
 @pytest.mark.parametrize(

@@ -1117,6 +1117,13 @@ def test_linux_system_commands() -> None:
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("code", "active"), [(0, True), (3, False)], ids=["runs", "ended or ending"])
+def test_linux_system_tells_a_running_unit(code: int, active: bool) -> None:
+    runs = Runs({"systemctl": code})
+    assert sessions.LinuxSystem(run=runs).unit_active("agent-session-x") is active
+    assert runs.calls == [["systemctl", "is-active", "--quiet", "agent-session-x"]]
+
+
 def test_linux_system_failures() -> None:
     failing_group = sessions.LinuxSystem(run=Runs({"groupadd": 9}))
     with pytest.raises(OSError, match="groupadd"):

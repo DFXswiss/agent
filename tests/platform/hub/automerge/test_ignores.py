@@ -213,6 +213,8 @@ def test_a_task_in_place_of_an_overrun_of_the_same_run_is_judged(
         assert judge(writer, scene, entry(until, task, run=same)) == found
     assert judge(writer, scene, entry(until, run=same)) is None  # no reason, so `heavy test rows` alone judges it
     assert judge(writer, scene, entry(until, "106.2 ms: COMMIT", run=same)) is None
+    spelled = entry(until, uuid7(), run=("2026-12-27T10:00:00+00:00", *FAILED[1:]))  # the same moment in another form
+    assert judge(writer, scene, spelled) == [[ROW, ignores.CLOSED]]
     writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
     far = entry("2027-01-26T12:00:00Z", task_of(writer, scene, "closed"), run=same)
     assert judge(writer, scene, far) is None  # it takes the place of no overrun

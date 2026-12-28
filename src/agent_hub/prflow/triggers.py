@@ -205,6 +205,7 @@ TRIGGERS: tuple[Trigger, ...] = (
                 "platform-heavy-results-check.yml",
                 "platform-hub-volume.yml",
                 "platform-pr-check.yml",
+                "platform-release-gate.yml",
                 "platform-release-source.yml",
                 "platform-runner.yml",
                 "platform-static.yml",
