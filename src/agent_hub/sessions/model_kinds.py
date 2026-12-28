@@ -234,7 +234,7 @@ def _opened(
     organization has a device for, with `on_platform` a platform device; every device opens a record that needs no
     feature. One statement for each feature asked."""
     asked = set(needed)
-    found = {(org, feature) for org, feature in asked if feature is None and not on_platform}
+    found: set[tuple[str, str | None]] = {pair for pair in asked if pair[1] is None and not on_platform}
     for feature in sorted({feature for _org, feature in asked - found}, key=str):
         orgs = {org for org, other in asked if other == feature}
         taking = shared.taking_further(connection, orgs, feature, platform=on_platform)

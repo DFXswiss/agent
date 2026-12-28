@@ -1597,7 +1597,7 @@ def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestra
     marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
     write(studio)
     scheduler_signals.wait()
-    written = [(studio.scene.writer.id, 1, [model_retry.ORG_KIND + kind])]
+    written = [(studio.scene.writer.id, 0, [model_retry.ORG_KIND + kind])]  # `writes` counts those after the first
     assert studio.rows(marks) == written
     [(record_id, primary)] = studio.rows(
         "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s", studio.org

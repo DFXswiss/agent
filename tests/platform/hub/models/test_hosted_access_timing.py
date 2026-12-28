@@ -80,6 +80,7 @@ def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_
     tasks = dict(keys.rows("SELECT id::text, task_id FROM hub.session WHERE id = ANY(%s::uuid[])", sessions))
     if case.pin is not None:
         pin = pinning.SECOND if second else combinations.find(*case.pin)
+        assert pin is not None
         with keys.hub.pool.connection() as connection:
             for task in tasks.values():
                 pinning.store(connection, task, pin, T0)

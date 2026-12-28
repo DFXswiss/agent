@@ -439,8 +439,8 @@ def test_a_login_of_the_organization_a_device_stored_is_an_occasion_at_once(
     record and those that wait where it is released, of either program; a refused write is no occasion."""
     seen: list[tuple[str, str, str]] = []
 
-    def asked(_connection: Any, owner: Any, stored: str, _now: Any, **options: Any) -> list[UUID]:
-        seen.append((str(owner), stored, str(options["record"])))
+    def asked(_connection: Any, owner: Any, of_kind: str, _now: Any, **options: Any) -> list[UUID]:
+        seen.append((str(owner), of_kind, str(options["record"])))
         return []
 
     monkeypatch.setattr(occasions, "credential_sessions", asked)

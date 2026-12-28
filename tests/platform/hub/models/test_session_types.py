@@ -483,6 +483,7 @@ def test_an_organization_brings_its_program_only_on_the_devices_that_act_in_it(k
     announced = [MODEL_ACCESS_ORDER, AGENT_CODEX, PROGRAM_SESSIONS]
     for device in host.devices:
         keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", announced, device.id)
+        _desk(keys).online(device, seen=T0)
     assert _hosted(keys) == CHOSEN[second]
     _desk(keys).offline(keys.device)
     assert _hosted(keys) == CHOSEN[not second]
