@@ -697,13 +697,13 @@ async def _hours(
             # the next read of the page takes the answer of this one's span
             _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
         else:
-            _defer(request, Deferred(asked.statuses))
+            _defer(request, orders.unordered(context, asked.statuses))
         return Response(orders.handed(found), media_type="application/json")
     if found is None:
         found = _leave(context, user, asked, kept, read)
         _defer(request, orders.recording(found, asked.statuses))
     else:
-        _defer(request, Deferred(asked.statuses))
+        _defer(request, orders.unordered(context, asked.statuses))
     if asked.unnamed is not None:
         raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
     query = kept.query
@@ -800,7 +800,7 @@ async def get_subscriptions_summary(
     else:
         # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
         # until then it is one being made
-        _defer(request, Deferred(ANSWERED))
+        _defer(request, orders.unordered(context, ANSWERED))
         if found.answer.done() and orders.durable(found):
             return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}

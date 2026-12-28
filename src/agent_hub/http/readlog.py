@@ -52,8 +52,10 @@ of its window's first row). A crash of the database before the log is on the dis
 then gives its `seq` or its `id` to another row; the identity tells the two apart. The order hands out its figures only
 once a thread outside every request found every such row of it and committed that finding with a commit that waits for
 the disk (`agent_hub.subscriptions.orders`), so no figure leaves before its read is durable, and no request waits for
-the disk. Where it finds a row missing, it drops the windows of that row (`forget`): the next read of the key stores a
-row of its own instead of counting as a repeat of the lost one. Such reads have windows of their own (`_key`): a read of
+the disk. The same thread confirms the rows of such reads that order nothing (`orders.unordered`: a fetch, a page told
+to repeat its read, a request that takes a failure). Where it finds a row missing, it drops the windows of that row
+(`forget`): the next read of the key stores a row of its own instead of counting as a repeat of the lost one, and no
+`audit.repeat` row names a position another row took. Such reads have windows of their own (`_key`): a read of
 the same key that holds figures never counts as a repeat of a row that may not be on the disk yet. Every other read
 commits as before.
 

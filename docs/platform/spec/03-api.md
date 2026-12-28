@@ -87,6 +87,7 @@ places and their reasons are listed there.
     so is the `order` of `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`: a fetch repeats the read that left the order (ADR-063 §3, addendum of 2026-12-27);
     an answer of these three routes with status 200 (and the `429` of a page of the hours that names no order) holds no figure whose read is not on the disk, so its row commits without waiting for the disk, in windows of their own;
     the order hands out its figures only once the hub found the rows of the reads that ordered them in a transaction whose commit waited for the disk, and a row a crash of the database lost drops its order (ADR-063 §3, amendment of 2026-12-28);
+    the hub so confirms every such row, also of a read that orders nothing, and the read log forgets a lost one, so the next read of its key stores a row of its own;
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
     The session reads of the GitHub mirror (ADR-2032) leave only `right_age` out, the age of the device's proof; their `after` and `page` stay in the key (ADR-063 §3, addendum of 2026-12-27).

@@ -639,6 +639,48 @@ def test_no_figure_leaves_when_a_crash_of_the_database_lost_the_read_row(
     assert "order" not in answer.json()
 
 
+def _rows(database: HubDatabase, action: str, actor: str) -> int:
+    """The rows of `action` by `actor`, in the chain or waiting for their place."""
+    with database.admin() as admin:
+        ((count,),) = admin.execute(
+            "SELECT (SELECT count(*) FROM hub.audit WHERE action = %s AND actor_id = %s)"
+            " + (SELECT count(*) FROM hub.audit_read_wait WHERE action = %s AND actor_id = %s AND chained_seq IS NULL)",
+            (action, actor, action, actor),
+        ).fetchall()
+    return int(count)
+
+
+@pytest.mark.parametrize("name", [ME, "org"])
+def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
+    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, name: str
+) -> None:
+    """PR-3672, Review 1 run 2: a page that names no order asks again with a new end while the newest answer waits for
+    the disk; its read leaves no order, and its row commits without waiting. The database loses that row in a crash. The
+    flushing thread confirms such rows too, without an order, finds it missing and has the read log forget it, so the
+    next read of the same request stores a row of its own instead of counting as a repeat of the lost one."""
+    writer, hub = meter.scene.writer, meter.hub.app.state.hub
+    path, scope, _asked = _path_scope(meter, name)
+    action = SCOPES[name][1]
+    asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    assert _first(writer, path, **asked).status_code == 429
+    [made] = [order for order in orders._ORDERS.values() if order.context is hub and order.scope == scope]
+    made.answer.result(WAIT)
+    meter.hub.clock.advance(60)
+    later = {**asked, "until": format_time(meter.hub.clock())}
+    # the made answer is not on the disk yet: told to repeat, and no order of its own
+    assert _first(writer, path, **later).status_code == 429
+    assert [order for order in orders._ORDERS.values() if order.context is hub and order.scope == scope] == [made]
+    _crash(meter, migrated_db, action)
+    flusher.set()
+    until = time.monotonic() + WAIT
+    while orders._flushing[0] is not None:
+        assert time.monotonic() < until, "the flushing thread stays busy"
+        time.sleep(0.005)
+    before = _rows(migrated_db, action, writer.id)
+    _first(writer, path, **later)
+    assert _rows(migrated_db, action, writer.id) == before + 1
+
+
 def test_an_order_the_hub_does_not_keep_ends_in_figures(meter: Meter) -> None:
     writer, asked, unknown = meter.scene.writer, _since(meter), "A" * 22
     for path in (_org(meter), ME):

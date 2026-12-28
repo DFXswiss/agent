@@ -188,8 +188,11 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   No position in the log is compared: PostgreSQL may crash and recover while the hub lives on (a killed backend, a failover), and it then gives the position, the `seq` and the waiting `id` of a lost row to the next rows.
   Such a crash loses the rows that committed without waiting and were not on the disk yet, and everything committed after them.
   The hub's thread then does not find such a row and drops its order, whose answer therefore never leaves; the read log forgets the row's window (`ReadLog.forget`), so the next request leaves a new order with a read and a row of its own.
-  A failed transaction of the thread is tried again after a short pause while an order of its rows is kept.
   The same holds for a fetch whose window is not open any more or never was, and for a page of the hours that takes the answer of an order its request before left: each hands out the figures of an order whose reads are on the disk, so its own row commits without waiting too, as a fetch is otherwise only counted in memory.
+  So do a page that is told to repeat its read while the newest answer waits for the disk, and a request that takes a failed answer.
+  These reads leave and share no order (`orders.unordered`), and the same thread confirms their rows without an order: a lost one is forgotten by the read log as well, so a later `audit.repeat` row never names a position another row took.
+  A failed transaction of the thread is tried again after half a second for every row recorded less than 300 seconds ago (`orders.PENDING_SECONDS`, the length of a window of the read log), also for a row whose order is no longer kept, so at most 600 times; a hub that stops tries none again.
+  No request waits for any of this.
   Such rows have windows of their own, so a read of the same key that waits for the disk as before never counts as a repeat of a row that may not be on the disk yet.
   What changes: a crash of the database before the disk took such a row loses it, and it held no figure; the chain stays gapless, because the log is replayed in order up to its last record on the disk.
   A failed order holds no figure, so its failure leaves at once, to one request: the order is then no longer kept, and the next request leaves a new one.
