@@ -69,8 +69,8 @@ COMMON = {
     "origin/main": "a branch of the remote",
 }
 """Pairs any text may use, with what they are; the harness need not hold them today."""
-EXAMPLES = ("example-org", "example-user")
-"""The owners of the repositories in documented examples."""
+EXAMPLES = ("example-org/example-repo", "example-user/example-repo")
+"""The repositories of the documented examples; any other name of these owners is a foreign repository."""
 FILE_ENDINGS = (".csv", ".js", ".json", ".md", ".py", ".sh", ".sql", ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml")
 DIRECTORIES = (
     *("contracts", "deploy", "docs", "e2e", "evals", "examples", "images"),
@@ -135,7 +135,7 @@ def allowed_link(link: str) -> bool:
 def foreign_repositories(line: str) -> Iterator[str]:
     for hit in NAMES.finditer(line):
         repository = f"{hit['owner']}/{hit['name']}"
-        if repository.casefold().removesuffix(".git") == OWN.casefold() or hit["owner"] in EXAMPLES:
+        if repository.casefold().removesuffix(".git") == OWN.casefold() or repository in EXAMPLES:
             continue
         path = hit["owner"] in DIRECTORIES or hit["name"].endswith(FILE_ENDINGS)
         if hit["named"] is not None or not (path or repository in ORDINARY):
@@ -215,7 +215,7 @@ def test_every_file_of_the_harness_is_read(tmp_path: Path) -> None:
 def test_every_exception_is_still_needed() -> None:
     read = texts()
     assert [(path, text) for path, allowed in ALLOWED_AT.items() for text in allowed if text not in read[path]] == []
-    assert [name for name in NO_REPOSITORY if not any(name in text for text in read.values())] == []
+    assert [name for name in (*NO_REPOSITORY, *EXAMPLES) if not any(name in text for text in read.values())] == []
     assert RUNS & {*NO_REPOSITORY, *COMMON} == set()
 
 
@@ -257,6 +257,11 @@ NEW = f"{HARNESS}/topics/new.md"
         ("Read `DFXswiss/agent-rules/RULES.md`.", REPOSITORY, "DFXswiss/agent-rules"),
         ("Read `DFXswiss/app/docs/rules.md`.", REPOSITORY, "DFXswiss/app"),
         ("Read `DFXswiss/rules.md`.", REPOSITORY, "DFXswiss/rules.md"),
+        ("The rules of example-org/team-rules hold as well.", REPOSITORY, "example-org/team-rules"),
+        ('`{"params": {"repo": "example-org/team-rules"}}`', REPOSITORY, "example-org/team-rules"),
+        ("Read `repos/example-org/team-rules/RULES.md`.", REPOSITORY, "example-org/team-rules"),
+        ("Read `example-user/team-rules` first.", REPOSITORY, "example-user/team-rules"),
+        ("Read `example-org/example-repo-rules` first.", REPOSITORY, "example-org/example-repo-rules"),
         ("A build/rules of a checkout is no directory of this repository.", REPOSITORY, "build/rules"),
     ],
 )
