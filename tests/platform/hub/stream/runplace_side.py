@@ -37,6 +37,7 @@ from agent_runner.contexts import offload
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
@@ -265,6 +266,8 @@ async def _target(  # noqa: PLR0917 - one device's parts
     machine: Machine,
     hub: HubClient,
 ) -> dict[str, Any]:
+    # a target whose attempt ends while it waits for the workspace notices it at the end of this wait
+    stream.PAIR_SECONDS = float(spec.get("pair_seconds", stream.PAIR_SECONDS))
     target = Target(
         device=spec["device"],
         runs=runs,

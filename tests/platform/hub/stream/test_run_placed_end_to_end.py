@@ -418,8 +418,9 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
 ) -> None:
     """The switch goes off while B holds the run of A's session: with its command running (`started`), or while B still
     waits for the workspace, which A cannot send because it does not know B's keys. The hub ends the attempt, B deletes
-    its VM. A command that started is not run again (red before: A ran it a second time), one that did not runs on A;
-    the session's next run is A's own."""
+    its VM, in the second case once its wait for the workspace is over (`PAIR_SECONDS`, shortened here). A command that
+    started is not run again (red before: A ran it a second time), one that did not runs on A; the session's next run
+    is A's own."""
     a, b = scene.short, scene.room
     _, session = scene.task(state="working")
     scene.desk.online(a, QUOTA_TAKEN)
@@ -443,7 +444,11 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
         # a report of B may hold the ticket's row for a moment: the job leaves it to its next pass
         _until("the hub ends the attempt", lambda: jobs.switched_off(_context(scene, OFF)) > 0)
 
-    source = {"poll": 1.0, "next_operation": str(uuid.uuid4())}
+    source: dict[str, Any] = {"poll": 1.0, "next_operation": str(uuid.uuid4())}
+    target: dict[str, Any] = {"never_ends": True}
+    if not started:
+        source["peers"] = {}
+        target["pair_seconds"] = 5
     outs = _play(
         scene,
         live,
@@ -453,7 +458,7 @@ def test_switching_off_with_a_live_run_never_runs_its_command_twice(  # noqa: PL
         session=session,
         op=op,
         cpus=1,
-        changes={a.id: source if started else {**source, "peers": {}}, b.id: {"never_ends": True}},
+        changes={a.id: source, b.id: target},
         meanwhile=switch_off,
     )
     assert attempts() == [(b.id, "cancelled", jobs.REASON)]
