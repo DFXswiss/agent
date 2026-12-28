@@ -2032,6 +2032,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: person-acts
 - Route: `POST /v1/orgs/{org}/person-acts`
   - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/workflow-runs`
+  - Actions: workflow-run-view, person-acts
 - Route: `PUT /v1/me/github-account`
   - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/release-reviews`

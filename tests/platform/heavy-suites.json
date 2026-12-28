@@ -2067,6 +2067,7 @@
         "web/tests/core/monitors/",
         "web/tests/core/deploy/",
         "web/tests/core/release/",
+        "web/tests/core/personacts/",
         "web/tests/core/ci/",
         "web/tests/core/cistart/"
       ]
@@ -3022,6 +3023,10 @@
     ],
     "web/src/core/operations/renamed.ts": [
       "web/tests/core/operations/renamed.test.ts"
+    ],
+    "web/src/core/personacts/acts.ts": [
+      "web/tests/core/personacts/acts.test.ts",
+      "web/tests/ui/person-acts.test.tsx"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
