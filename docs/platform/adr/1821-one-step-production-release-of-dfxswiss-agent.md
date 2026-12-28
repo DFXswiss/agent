@@ -6,6 +6,9 @@ Amended on 2026-12-25 by two decisions of the owner: the platform's runner devic
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
 Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person gives a release as GitHub lets them, also with open conditions, without a release grant or after a merge on GitHub (section 16, which amends sections 1, 4, 5, 7, 8 and 12).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28; the level of the target is open for the owner's confirmation): the release grant names person, repository and base without the workgroup.
+The deploy target belongs to the repository at the level of the organization, so a member of a workgroup can no longer add a target of their own.
+The approval and its keys stay as they are.
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -360,7 +363,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
   A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them and no other list, and the approval carries the names and the states that page showed.
+  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them, and the approval carries the names and the states that page showed.
+    Amended on 2026-12-28 by the owner's words „I want it to work fully automatically with a button.“: wherever the exception is possible, an enabled button says what it does and with how many open checks, in place of the locked one, on the pull request and on the page of the approval.
+    Up to ten open checks are named as a warning right above that button on the page of the approval; pressing it is the one confirmation, and the gesture follows.
+    More than ten do not fit there, so the same button leads to the page that shows every one of them and no other list.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
     No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else gets no such button, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.

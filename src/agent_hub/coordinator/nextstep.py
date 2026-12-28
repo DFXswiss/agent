@@ -481,7 +481,9 @@ def _wait(kept: Kept, main: Session | None, around: Around) -> Next:
     if reason in RESTS:
         since = _at(kept.value.get("silent_since")) if reason == machine.SILENT else kept.since
         held = reason == machine.CHECKS_HELD and (kept.step == machine.CHECKS or kept.job == machine.FIX_CHECKS)
-        return Next(IDLE, reason, since=since, until=_after(kept.began, machine.CHECKS_WAIT) if held else None)
+        until = _after(kept.began, machine.CHECKS_WAIT) if held else None
+        over = reason == machine.TURN_OPEN and kept.hub  # the end was that of the turn, which is over
+        return Next(IDLE, reason, since=since, until=until if over else kept.until or until)
     if reason in _JOB_REASONS:
         return _unworked(kept, reason, around)
     return _finished(kept, reason, around) if kept.step == machine.DONE else _event(kept, reason)

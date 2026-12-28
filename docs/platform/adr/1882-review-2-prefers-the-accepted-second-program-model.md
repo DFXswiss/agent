@@ -800,7 +800,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    "Move to an organization" and "Move back to me" do what the command does.
    Amended 2026-12-27: the own list of that page holds the person's own login of the second program as well, and every row of both lists names its provider.
 5. **The plain login.**
-   The primary record is logged in without its ID as long as it holds no name and no note, because every device takes that login.
+   The primary record is logged in without its ID as long as it holds no name, no note and no mailbox, because every device takes that login.
    One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
    Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.

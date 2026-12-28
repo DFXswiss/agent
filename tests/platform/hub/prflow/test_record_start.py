@@ -585,29 +585,39 @@ def test_starts_that_ended_stale_use_up_nothing(
     assert "ci_lost" not in _asked(owner, scene)
 
 
-@pytest.mark.parametrize("ran", [True, False])
+@pytest.mark.parametrize("case", ["ran", "missing", "unknown", "ran and not required"])
 def test_a_start_leaves_out_the_workflow_that_already_ran(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    ran: bool,
+    case: str,
 ) -> None:
-    """Review 2 of #3780: one of two required workflows has its run, the other one none, and a row is refused. Red
-    before: the start sent both, so one ran twice."""
+    """Review 2 of #3780: one of two light workflows has its run, the other one none, and a row is refused. Red before:
+    the start sent both, so one ran twice, and after #3801 still when the lifecycle does not require it. `unknown`: the
+    facts name the workflow neither missing nor run, because GitHub only skipped it or a label required it after they
+    were built. Red before: the start left it out, so it never ran."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, WALLET)
     _facts(owner, scene)
     decide(writer, review(scene, at=now), FLOW, now=now)
     other = ".github/workflows/other.yml"
     names = [*LIGHT, other]
-    both = {"enabled": True, "auto_ready": True, "required_workflows": names, "light_workflows": names}
-    _refused(owner, scene, *LIGHT, *(() if ran else (other,)))
+    required = LIGHT if case == "ran and not required" else names
+    both = {"enabled": True, "auto_ready": True, "required_workflows": required, "light_workflows": names}
+    missing = names if case == "missing" else LIGHT
+    ran = case.startswith("ran")
+    _refused(owner, scene, *missing)
     details = {"not_started": [], "helpers": [], "time_limit": [], "ignores": [["web", "ignore_own_task"]]}
     more = {
         inputs.KEY: {"config": {"lifecycle": both}},
         "check_details": {**details, "light": {"red": False, "checks": "pending"}},
+        checks.LIFECYCLE_OPEN: {
+            "missing": [*missing, "check"],
+            "running": [],
+            "read": True,
+            **({"ran": [other]} if ran else {}),
+        },
     }
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)

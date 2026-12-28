@@ -66,6 +66,7 @@
   "use.measure": "Only measure",
   "use.shared": "For sessions of…",
   "use.pool": "The shared pool of DFX",
+  "use.doubt": "In doubt: {names}. It is not known here whether an earlier save was stored. A choice you do not change here stays as it is stored; “Only measure” withdraws it.",
   "use.save": "Save the use",
   "use.too-many": "At most {max} organizations can use a subscription, counting the ones another device added meanwhile. Nothing was saved. Close the use, open it again and choose fewer.",
   "title": "Claude and ChatGPT subscriptions",

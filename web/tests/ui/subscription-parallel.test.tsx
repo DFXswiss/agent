@@ -646,9 +646,9 @@ describe('adding several subscriptions', () => {
     expect(lists()).toBe(before + 1);
   }, 20_000);
 
-  it('shows a refused start per subscription and starts it again', async () => {
-    const { d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+  it.each(PROGRAMS)('shows a refused start per subscription and starts it again (%s)', async (program) => {
+    const { id: ui, base } = OF[program];
+    const { d } = await formOf(program, 'subbatch');
     type('subbatch.entry.0.name', 'One');
     fireEvent.click(screen.getByTestId('subbatch.entry.0.automatic'));
     fillMailbox('subbatch.entry.0.mailbox');
@@ -663,8 +663,10 @@ describe('adding several subscriptions', () => {
     expect(await screen.findByTestId('subbatch.start-failed')).toBeVisible();
     d.refuse(null);
     fireEvent.click(screen.getByTestId('subbatch.again'));
-    await screen.findByTestId('claude.waiting');
-    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', account: { name: 'Ada' }, mailbox: MAILBOX });
+    await screen.findByTestId(`${ui}.waiting`);
+    const sent = await d.opened(0);
+    expect(sent).toMatchObject({ ...base, mode: 'automatic', account: { name: 'Ada' }, mailbox: MAILBOX });
+    expect(sent.kind).toBe('kind' in base ? base.kind : undefined);
   });
 
   it('asks a device that offers the screen for it, at the first start and when a login starts again', async () => {

@@ -50,7 +50,7 @@ import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } fro
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
-import { ownStored, programEmail } from '../subscriptions/addresses';
+import { ownStored } from '../subscriptions/addresses';
 import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
@@ -506,9 +506,10 @@ export type Summary =
   /** The own login of either provider. */
   | {
       readonly kind: SubscriptionKind;
-      /** The address of its account (`programEmail`), null when the record names none. */
+      /** The address of its account (`bodyEmail`), null when the record names none. */
       readonly email: string | null;
-      readonly origin: LoginOrigin;
+      /** Null for a login that ended and whose record keeps no word of where it came from (a logout removes it). */
+      readonly origin: LoginOrigin | null;
       /** Header time of the token's expiry, null when the record states none. */
       readonly expiresAt: string | null;
       /** Why the login ended whatever its expiry says, null while the record names no such reason. */
@@ -541,12 +542,13 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'openai_subscription':
     case 'claude_subscription': {
       const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
+      const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
       return {
         kind,
-        email: programEmail(value),
-        origin: login.kind ?? 'pasted_token',
+        email: bodyEmail(kind, value),
+        origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
         expiresAt: login.expires_at ?? null,
-        relogin: 'relogin' in login ? (login.relogin ?? null) : null,
+        relogin,
         ...(value.mailbox !== undefined && { mailbox: true }),
       };
     }

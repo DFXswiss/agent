@@ -26,17 +26,17 @@
 //   `{show && <>{wide && <><Chart /><Chart /></>}</>}`; charts in exclusive branches, `{a ? <Chart /> : <Chart />}`,
 //   are one box; an element of a component of the same file counts the most boxes one of its returns renders, so
 //   `<Pair />` of `const Pair = () => <><Chart /><Chart /></>` is two; a literal array renders each of its elements,
-//   `{[<Chart key="a" />, <Chart key="b" />]}` is two, also inside a fragment or a branch). A fragment adds no box:
-//   `<>…</>`,
-//   `<Fragment>` and `<React.Fragment>` are opened alike. The box the chart stands in (the child of the row, or the
-//   element a condition or fragment in that child renders around the chart) is no part of a wrapping row
-//   (`flex-wrap`) when it takes the whole line, as long as the row wraps at every width (a `flex-nowrap` of any
-//   variant voids that) and the box keeps the whole line at every width: a full width or basis of no variant
-//   (`w-full`, `w-[100%]`, `basis-full`, `basis-[100%]`); a width, basis or flex size of any variant that is not the
-//   full width (`md:w-auto`, `md:basis-0`, `md:flex-1`) voids it; a basis of its width at a variant (`md:basis-auto`,
-//   `md:flex-auto`, `md:flex-initial`, `md:flex-none`) voids a `basis-full` and keeps only a full width of no variant
-//   (`w-full md:flex-auto` keeps the line, `basis-full md:flex-auto` does not); `grow`, `shrink`, `w-[100%]` and
-//   `basis-[100%]` of any variant keep it;
+//   `{[<Chart key="a" />, <Chart key="b" />]}` is two, also inside a fragment or a branch, and a spread of a literal
+//   array, or of a constant of one, its elements, `{...[<Chart />, <Chart />]}` and `{[...[<Chart />, <Chart />]]}`
+//   are two). A fragment adds no box: `<>…</>`, `<Fragment>` and `<React.Fragment>` are opened alike. The box the
+//   chart stands in (the child of the row, or the element a condition or fragment in that child renders around the
+//   chart) is no part of a wrapping row (`flex-wrap`) when it takes the whole line, as long as the row wraps at every
+//   width (a `flex-nowrap` of any variant voids that) and the box keeps the whole line at every width: a full width or
+//   basis of no variant (`w-full`, `w-[100%]`, `basis-full`, `basis-[100%]`); a width, basis or flex size of any
+//   variant that is not the full width (`md:w-auto`, `md:basis-0`, `md:flex-1`) voids it; a basis of its width at a
+//   variant (`md:basis-auto`, `md:flex-auto`, `md:flex-initial`, `md:flex-none`) voids a `basis-full` and keeps only a
+//   full width of no variant (`w-full md:flex-auto` keeps the line, `basis-full md:flex-auto` does not); `grow`,
+//   `shrink`, `w-[100%]` and `basis-[100%]` of any variant keep it;
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
@@ -65,14 +65,23 @@
 // `className` or `class`, also in a template, a condition or a constant string of the same file. A name stands for
 // the constant it is bound to: the declaration of that name in the nearest enclosing scope, else the module's, so a
 // local `const CLS` of one function never stands for the `const CLS` of another, whatever their order; a parameter,
-// a `let`, a pattern or an import of that name hides a constant further out. Each alternative of a condition
+// a `let`, a pattern or an import of that name hides a constant further out. A component's tag likewise stands for
+// the component its name is bound to, both for whether it renders a chart and for the boxes it returns, so two
+// components of one name in different scopes are told apart. Each alternative of a condition
 // (`open ? 'flex flex-col' : 'flex'`, also inside a template) is read on its own, of the element and of the box the
 // chart stands in: the element is a row, a grid of several columns, columns, or a column or grid that narrows the box
 // if any alternative makes it one (paired with any alternative of the box), and the box keeps the whole line of a
-// wrapping row or the full width of a column or grid only if every alternative does. A style is read the same way,
-// each alternative of a condition between objects (`wide ? { gridTemplateColumns: '1fr 1fr' } : {}`, also a spread
-// one) on its own; every kind read from a style is one property, which is the finding in any alternative. Each
-// offending element is named once per kind, however many charts it holds.
+// wrapping row or the full width of a column or grid only if every alternative does. A conditional spread of
+// attributes (`{...(open ? { className: 'flex' } : { className: 'flex flex-col' })}`) gives each of its alternatives
+// on its own, never their classes combined; `cond && { className: … }` is also the empty object, and so is a branch
+// that spreads nothing (`null`, `undefined`, `false`, `void 0`) or that the check cannot read. In source order a
+// later non-empty value of the same attribute replaces an earlier one, as React does, and an empty alternative keeps
+// it (`className="flex flex-col" {...(row ? { className: 'flex' } : {})}` is a row in one alternative, the same
+// spread before the literal is not); `className` and `class` are read apart and joined. A style is read the same
+// way, each alternative of a condition between objects (`wide ? { gridTemplateColumns: '1fr 1fr' } : {}`, also a
+// spread one) and of a value (`wide ? '50%' : …`, `wide && '50%'`, `a ?? b`) on its own; every kind read from a style
+// is one property, which is the finding in any alternative. Each offending element is named once per kind, however
+// many charts it holds.
 //
 // The rows of the chat timeline render their items through the chat-item registry (another file): an item that can
 // show a chart declares it (`ChatItem.charts`) and its row is never indented, also a subagent's (`Timeline.tsx`,
@@ -86,6 +95,9 @@
 //   did), and a chart component imported under another name (the second test names such an import);
 // - a component of the same file that lays out the `children` it is given (`const Row = ({ children }) => <div
 //   className="flex">{children}</div>` around charts): its layout is not applied to the children of its element;
+// - a component made by a call around a name (`const Trend = memo(Inner)`) and a class component: neither is followed
+//   as a component of the file (only function declarations and constants of a function, also wrapped in a call around
+//   the function itself, are);
 // - charts held in variables or constants and placed by name (`<div className="flex">{left}{right}</div>`): such a
 //   child is one box, and the chart in it is not followed;
 // - a class that comes from a prop (`className={props.className}`), from a function or a call (`cn(…)`, `clsx(…)`, a
@@ -94,13 +106,17 @@
 // - a class string computed at run time (joined, sliced or built from variables that are no constant of the file),
 //   a width computed in `calc(…)`, and a style from a variable or a spread of an object that is no constant of the
 //   file;
-// - more than 32 alternatives of one class expression, which are pooled into one;
+// - more than 32 distinct alternatives of one class expression or one attribute, which are pooled into one (equal
+//   and empty alternatives count once);
 // - a row or an alignment set in the style (`display: 'flex'`, `flexDirection`, `alignItems`, `justifySelf`), which
 //   is not read: of a style only the columns, the width, the basis, the maximum width and the margin are read;
 // - a layout that comes from CSS outside the classes (a stylesheet, a `<style>` element, a CSS module, a selector of
 //   a parent such as `[&>*]:…` beyond the column count it names);
 // - whether a chart in a dialog or drawer fills the dialog's content width, and whether horizontal padding is the own
 //   padding of a container that spans the full width.
+// The check is a guard over the plain static forms its fixtures show; every other form of placing a chart is judged
+// by the review against ADR-3757, and a form the fixtures do not show is no defect of the check but a case for the
+// review (as in `charts-span-their-card.test.ts`: what it cannot see by text is for the review).
 // The shared charts themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
 //
 // A fixed basis is read on every element around the chart, in a row and in a column alike, although in a flex column
@@ -142,9 +158,11 @@ const parse = (path: string, text: string): ts.SourceFile =>
     path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 
-/** The constants of a file, each identifier resolved to the initializer of the `const` it is bound to, or undefined. */
+/** The constants of a file, each identifier resolved to the initializer of the `const` it is bound to, or undefined;
+ *  and the declaration a name is bound to (a variable, a function, a class, a parameter, an import), or undefined. */
 interface Consts {
   get(name: ts.Identifier): ts.Expression | undefined;
+  declaration(name: ts.Identifier): ts.Node | undefined;
 }
 
 /** Whether a node opens a scope of block-scoped names (`const`, `let`, a function's or class's name). */
@@ -171,16 +189,21 @@ function boundNames(name: ts.BindingName): ts.Identifier[] {
  *  (a parameter, a `let`, a pattern, an import hide a constant of the same name further out). So a function's local
  *  `const CLS` never stands for another function's `const CLS`, whatever their order. */
 function constants(file: ts.SourceFile): Consts {
-  const scopes = new Map<ts.Node, Map<string, ts.Expression | null>>();
+  interface Binding {
+    readonly init: ts.Expression | null;
+    readonly declaration: ts.Node | null;
+  }
+  const scopes = new Map<ts.Node, Map<string, Binding>>();
   const scopeOf = (node: ts.Node, functionScoped: boolean): ts.Node => {
     let at = node.parent;
     while (!(ts.isSourceFile(at) || (functionScoped ? ts.isFunctionLike(at) : BLOCK_SCOPE(at)))) at = at.parent;
     return at;
   };
-  const declare = (scope: ts.Node, name: string, init: ts.Expression | null) => {
-    const names = scopes.get(scope) ?? new Map<string, ts.Expression | null>();
-    // a name declared twice in one scope (`var`, an overload) drops its constant: it resolves to nothing
-    names.set(name, names.has(name) ? null : init);
+  const declare = (scope: ts.Node, name: string, init: ts.Expression | null, declaration: ts.Node) => {
+    const names = scopes.get(scope) ?? new Map<string, Binding>();
+    // a name declared twice in one scope (`var`, a name both declared and imported) drops its constant and its
+    // declaration: it resolves to nothing (overload signatures declare nothing, see below)
+    names.set(name, names.has(name) ? { init: null, declaration: null } : { init, declaration });
     scopes.set(scope, names);
   };
   const visit = (node: ts.Node) => {
@@ -190,28 +213,34 @@ function constants(file: ts.SourceFile): Consts {
       const functionScoped = (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0;
       const scope = scopeOf(node.parent, functionScoped);
       if (ts.isIdentifier(node.name))
-        declare(scope, node.name.text, constant && node.initializer !== undefined ? node.initializer : null);
-      else for (const name of boundNames(node.name)) declare(scope, name.text, null);
+        declare(scope, node.name.text, constant && node.initializer !== undefined ? node.initializer : null, node);
+      else for (const name of boundNames(node.name)) declare(scope, name.text, null, node);
     } else if (ts.isParameter(node)) {
-      for (const name of boundNames(node.name)) declare(node.parent, name.text, null);
-    } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name !== undefined) {
-      declare(scopeOf(node, false), node.name.text, null);
+      for (const name of boundNames(node.name)) declare(node.parent, name.text, null, node);
+    } else if (ts.isFunctionDeclaration(node) && node.name !== undefined) {
+      // an overload signature (a declaration without a body) is no binding of its own: the name is bound to the
+      // implementation of the same scope, so an overloaded chart component is still found
+      if (node.body !== undefined) declare(scopeOf(node, false), node.name.text, null, node);
+    } else if (ts.isClassDeclaration(node) && node.name !== undefined) {
+      declare(scopeOf(node, false), node.name.text, null, node);
     } else if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name !== undefined) {
-      declare(node, node.name.text, null);
+      declare(node, node.name.text, null, node);
     } else if (ts.isImportClause(node) || ts.isNamespaceImport(node) || ts.isImportSpecifier(node)) {
-      if (node.name !== undefined) declare(file, node.name.text, null);
+      if (node.name !== undefined) declare(file, node.name.text, null, node);
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
+  const binding = (name: ts.Identifier): Binding | undefined => {
+    for (let at: ts.Node | undefined = name.parent; at !== undefined; at = at.parent) {
+      const found = scopes.get(at)?.get(name.text);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
   return {
-    get(name) {
-      for (let at: ts.Node | undefined = name.parent; at !== undefined; at = at.parent) {
-        const names = scopes.get(at);
-        if (names?.has(name.text) === true) return names.get(name.text) ?? undefined;
-      }
-      return undefined;
-    },
+    get: (name) => binding(name)?.init ?? undefined,
+    declaration: (name) => binding(name)?.declaration ?? undefined,
   };
 }
 
@@ -224,8 +253,9 @@ const unwrap = (node: ts.Expression): ts.Expression =>
     ? unwrap(node.expression)
     : node;
 
-/** The plain values an expression may have in its file: a number or a string, also through a constant and on both sides
- *  of a condition; none for anything else (arithmetic, a call, a prop). */
+/** The plain values an expression may have in its file: a number or a string, also through a constant, on both sides
+ *  of a condition, the right side of `cond && x` and either side of `a || b` and `a ?? b`; none for anything else
+ *  (arithmetic, a call, a prop). */
 function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | string)[] {
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
@@ -233,6 +263,12 @@ function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | 
   if (depth >= DEPTH) return [];
   if (ts.isConditionalExpression(plain))
     return [...plainValues(plain.whenTrue, consts, depth + 1), ...plainValues(plain.whenFalse, consts, depth + 1)];
+  if (ts.isBinaryExpression(plain)) {
+    const operator = plain.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return plainValues(plain.right, consts, depth + 1);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+      return [...plainValues(plain.left, consts, depth + 1), ...plainValues(plain.right, consts, depth + 1)];
+  }
   if (ts.isIdentifier(plain)) {
     const init = consts.get(plain);
     return init === undefined ? [] : plainValues(init, consts, depth + 1);
@@ -240,53 +276,152 @@ function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | 
   return [];
 }
 
-/** The object literals an expression may stand for in its file, one per alternative: the literal itself, both sides
- *  of a condition (`wide ? { display: 'grid', … } : {}`), the right side of `cond && {…}`, either side of `a || b` and
- *  `a ?? b`, also through a constant; none for anything else (a call, a prop). */
+/** The empty object: the alternative of a spread that adds nothing - `null`, `undefined`, `false`, `void 0`, the false
+ *  side of `cond && {…}` - and of a spread the check cannot read (a call, a prop). */
+const EMPTY_OBJECT: ts.ObjectLiteralExpression = ts.factory.createObjectLiteralExpression([]);
+
+/** The object literals an expression may stand for in its file, one per alternative, never none: the literal itself,
+ *  both sides of a condition (`wide ? { display: 'grid', … } : {}`), the empty object and the right side of
+ *  `cond && {…}`, either side of `a || b` and `a ?? b`, also through a constant; the empty object for anything else -
+ *  a value that spreads nothing (`wide ? { className: 'w-full' } : null`, `undefined`, `false`, `void 0`) and what the
+ *  check cannot read (a call, a prop) -, so no branch is dropped: in it the earlier value of the attribute or property
+ *  stays (`override`). */
 function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLiteralExpression[] {
   const plain = unwrap(node);
   if (ts.isObjectLiteralExpression(plain)) return [plain];
-  if (depth >= DEPTH) return [];
+  if (depth >= DEPTH) return [EMPTY_OBJECT];
   if (ts.isConditionalExpression(plain))
     return [...objectsOf(plain.whenTrue, consts, depth + 1), ...objectsOf(plain.whenFalse, consts, depth + 1)];
   if (ts.isBinaryExpression(plain)) {
     const operator = plain.operatorToken.kind;
-    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return objectsOf(plain.right, consts, depth + 1);
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
+      return [EMPTY_OBJECT, ...objectsOf(plain.right, consts, depth + 1)];
     if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
       return [...objectsOf(plain.left, consts, depth + 1), ...objectsOf(plain.right, consts, depth + 1)];
   }
   if (ts.isIdentifier(plain)) {
     const init = consts.get(plain);
-    return init === undefined ? [] : objectsOf(init, consts, depth + 1);
+    return init === undefined ? [EMPTY_OBJECT] : objectsOf(init, consts, depth + 1);
   }
-  return [];
+  return [EMPTY_OBJECT];
 }
 
-/** The values of the property `name` of an object literal, also of the objects spread into it (each alternative of a
- *  spread condition). */
-function properties(object: ts.ObjectLiteralExpression, name: string, consts: Consts, depth = 0): ts.Expression[] {
-  return object.properties.flatMap((property) => {
-    if (ts.isPropertyAssignment(property) && property.name.getText() === name) return [property.initializer];
-    if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return [property.name];
-    if (ts.isSpreadAssignment(property) && depth < DEPTH)
-      return objectsOf(property.expression, consts).flatMap((inner) => properties(inner, name, consts, depth + 1));
-    return [];
-  });
+/** The most alternatives a class expression or an attribute is split into; beyond it they are pooled into one. */
+const ALTERNATIVES = 32;
+
+/** A class string by its classes alone (each once, sorted): equal strings are one alternative. */
+const classKey = (text: string): string =>
+  [...new Set(text.split(/\s+/).filter((name) => name !== ''))].sort().join(' ');
+
+/** Alternatives of class strings, equal ones once (the same text, runs of white space as one: a part of a template is
+ *  joined to the next without a space, so the order of its classes still counts); only more than `ALTERNATIVES`
+ *  distinct ones are pooled into one, so repeated alternatives never hide a row behind the cap. */
+const capped = (texts: string[]): string[] => {
+  const unique = [...new Map(texts.map((text) => [text.replace(/\s+/g, ' '), text])).values()];
+  return unique.length > ALTERNATIVES ? [unique.join(' ')] : unique;
+};
+
+/** Whether an attribute or property holds classes (`className`, `class`), whose order and repetition mean nothing. */
+const CLASS_NAMES = (name: string): boolean => name === 'className' || name === 'class';
+
+/** A value of an attribute by what it says: a string of classes by its classes alone (`classKey`), any other string
+ *  (a style value: `'1fr 1fr'` is not `'1fr'`, `'0 16px'` is not `'16px 0'`) by its text with runs of white space as
+ *  one, anything else by its place in the file. */
+const valueKey = (value: ts.Expression, classes: boolean): string => {
+  if (!(ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value))) return `${value.pos}:${value.end}`;
+  return `'${classes ? classKey(value.text) : value.text.trim().replace(/\s+/g, ' ')}'`;
+};
+
+/** Alternatives of the values of one attribute or property, equal ones once (the same values, by `valueKey`; classes
+ *  compared as classes only for `className` and `class`); only more than `ALTERNATIVES` distinct ones are pooled into
+ *  one. */
+function distinct(found: ts.Expression[][], classes: boolean): ts.Expression[][] {
+  const key = (values: ts.Expression[]) => values.map((value) => valueKey(value, classes)).join(',');
+  const unique = [...new Map(found.map((values) => [key(values), values])).values()];
+  return unique.length > ALTERNATIVES ? [[...new Set(unique.flat())]] : unique;
 }
 
-/** The expressions an element gives its attribute `name`: the attribute itself and the property of an object spread. */
-function attribute(element: ts.JsxOpeningLikeElement, name: string, consts: Consts): ts.Expression[] {
-  return element.attributes.properties.flatMap((item) => {
+/** Every combination of one alternative of `left` with one of `right`, each alternative a list of class values; equal
+ *  alternatives once, beyond `ALTERNATIVES` distinct ones pooled into one. */
+function combine(left: ts.Expression[][], right: ts.Expression[][]): ts.Expression[][] {
+  return distinct(
+    left.flatMap((one) => right.map((other) => [...one, ...other])),
+    true,
+  );
+}
+
+/** The alternatives after a later value of the attribute or property `name`, in source order: each alternative so far
+ *  with each option, where a non-empty option replaces the value so far (the later value wins) and an empty one (a
+ *  spread without that name, `cond && {…}` whose condition is false) keeps it; equal and empty options once, equal
+ *  alternatives once (`distinct`), beyond `ALTERNATIVES` distinct ones pooled into one. */
+function override(found: ts.Expression[][], options: ts.Expression[][], name: string): ts.Expression[][] {
+  const classes = CLASS_NAMES(name);
+  const choices = distinct(options, classes);
+  return distinct(
+    found.flatMap((current) => choices.map((option) => (option.length === 0 ? current : option))),
+    classes,
+  );
+}
+
+/** The value of the property `name` of an object literal, one list per alternative (empty without one): its own
+ *  properties of that name and those of the objects spread into it, in source order, a later one replacing an earlier
+ *  one, and each alternative of a spread condition on its own
+ *  (`{ ...(open ? { className: 'flex' } : { className: 'flex flex-col' }) }` is two alternatives). */
+function propertyAlternatives(
+  object: ts.ObjectLiteralExpression,
+  name: string,
+  consts: Consts,
+  depth = 0,
+): ts.Expression[][] {
+  let found: ts.Expression[][] = [[]];
+  for (const property of object.properties) {
+    if (ts.isPropertyAssignment(property) && property.name.getText() === name)
+      found = override(found, [[property.initializer]], name);
+    else if (ts.isShorthandPropertyAssignment(property) && property.name.text === name)
+      found = override(found, [[property.name]], name);
+    else if (ts.isSpreadAssignment(property) && depth < DEPTH) {
+      const options = objectsOf(property.expression, consts).flatMap((inner) =>
+        propertyAlternatives(inner, name, consts, depth + 1),
+      );
+      if (options.length > 0) found = override(found, options, name);
+    }
+  }
+  return found;
+}
+
+/** The values of the property `name` of an object literal, every alternative pooled: what any alternative gives it. */
+const properties = (object: ts.ObjectLiteralExpression, name: string, consts: Consts): ts.Expression[] => [
+  ...new Set(propertyAlternatives(object, name, consts).flat()),
+];
+
+/** The value an element gives its attribute `name`, one list per alternative (empty without one): the attribute itself
+ *  and the property of an object spread, in source order, a later non-empty value replacing an earlier one as React
+ *  does, and each alternative of a conditional spread on its own (`{...(open ? { className: 'flex' } : { className:
+ *  'flex flex-col' })}` is two alternatives; `className="flex" {...(stack && { className: 'flex flex-col' })}` is
+ *  `flex` or `flex flex-col`; a literal after a spread replaces it). */
+function attributeAlternatives(element: ts.JsxOpeningLikeElement, name: string, consts: Consts): ts.Expression[][] {
+  let found: ts.Expression[][] = [[]];
+  for (const item of element.attributes.properties) {
     if (ts.isJsxAttribute(item) && item.name.getText() === name && item.initializer !== undefined) {
       const init = item.initializer;
-      if (ts.isStringLiteral(init)) return [init];
-      return ts.isJsxExpression(init) && init.expression !== undefined ? [init.expression] : [];
+      if (ts.isStringLiteral(init)) found = override(found, [[init]], name);
+      else if (ts.isJsxExpression(init) && init.expression !== undefined)
+        found = override(found, [[init.expression]], name);
+    } else if (ts.isJsxSpreadAttribute(item)) {
+      const options = objectsOf(item.expression, consts).flatMap((object) =>
+        propertyAlternatives(object, name, consts),
+      );
+      if (options.length > 0) found = override(found, options, name);
     }
-    if (ts.isJsxSpreadAttribute(item))
-      return objectsOf(item.expression, consts).flatMap((object) => properties(object, name, consts));
-    return [];
-  });
+  }
+  return found;
 }
+
+/** The expressions an element gives its attribute `name`, every alternative pooled: what any alternative gives it. A
+ *  kind read from a style or a role is one value, which is the finding in any alternative. */
+const attribute = (element: ts.JsxOpeningLikeElement, name: string, consts: Consts): ts.Expression[] => [
+  ...new Set(attributeAlternatives(element, name, consts).flat()),
+];
 
 /** The strings an expression may give a `className`: its literals, the text of a template, both sides of a condition and
  *  a constant string of the file; a property of another object is not followed (`styles.wide`). */
@@ -308,12 +443,6 @@ function strings(node: ts.Node, consts: Consts, depth = 0): string[] {
   });
   return found;
 }
-
-/** The most alternatives a class expression is split into; beyond it they are pooled into one. */
-const ALTERNATIVES = 32;
-
-/** Alternatives beyond `ALTERNATIVES` pooled into one. */
-const capped = (texts: string[]): string[] => (texts.length > ALTERNATIVES ? [texts.join(' ')] : texts);
 
 /** The class strings an expression may give a `className`, one per alternative of its conditions: both sides of a
  *  condition, `cond && 'x'` as nothing or `x`, `a || b` and `a ?? b` as either, a template as every combination of
@@ -357,13 +486,23 @@ interface Token {
   readonly base: string;
 }
 
-/** The classes of an element per alternative of its `className` and `class` (`alternatives`). */
+/** The classes of an element per alternative of its `className` and `class`: each alternative of a conditional
+ *  spread of attributes (`attributeAlternatives`), and in it each alternative of every value (`alternatives`). */
 function tokenSets(element: ts.JsxOpeningLikeElement, consts: Consts): Token[][] {
-  let texts = [''];
-  for (const value of [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]) {
-    const options = alternatives(value, consts);
-    texts = capped(texts.flatMap((text) => options.map((option) => `${text} ${option}`)));
-  }
+  const groups = combine(
+    attributeAlternatives(element, 'className', consts),
+    attributeAlternatives(element, 'class', consts),
+  );
+  const texts = capped(
+    groups.flatMap((group) => {
+      let found = [''];
+      for (const value of group) {
+        const options = alternatives(value, consts);
+        found = capped(found.flatMap((text) => options.map((option) => `${text} ${option}`)));
+      }
+      return found;
+    }),
+  );
   return texts.map(classesOf);
 }
 
@@ -480,28 +619,50 @@ function flatChildren(children: readonly ts.JsxChild[]): ts.JsxChild[] {
   });
 }
 
-/** What the components of a file return, by their name (`componentReturns`). */
-type Returns = ReadonlyMap<string, readonly ts.Expression[]>;
+/** What the components of a file return, each tag resolved by its binding (`componentReturns`), with the constants
+ *  of the file. */
+interface Returns {
+  get(tag: ts.Identifier): readonly ts.Expression[] | undefined;
+  readonly consts: Consts;
+}
 
 /** The most boxes a child of an element, or an expression in it, renders in one branch of its conditions: an element
  *  one; text that is no white space one; a comment (`{/* … *\/}`), white space (`{' '}`), `null`, `undefined` and a
  *  boolean literal none; a fragment the sum of the boxes of its children, fragments in it added up at any depth
  *  (`show && <>{wide && <><Chart /><Chart /></>}</>}` is two); a condition its larger branch (`a ? <Chart /> :
- *  <Chart />` is one); a literal array the sum of the boxes of its elements, a spread one (`[<Chart key="a" />,
- *  <Chart key="b" />]` is two, also inside a fragment or a branch); `cond && x` the boxes of `x`; `a || b` and
- *  `a ?? b` the larger side; a call whose callback renders JSX (`ids.map(…)`) several; an element of a component
- *  of the same file (`returns`) the most boxes one of its returns renders (`const Pair = () => <><Chart /><Chart />
- *  </>` is two), followed up to `DEPTH` components deep; any other element, and any other expression - one that
- *  renders JSX or a plain one (`{note}`, `{count}`) - one. */
+ *  <Chart />` is one); a literal array the sum of the boxes of its elements (`[<Chart key="a" />, <Chart key="b" />]`
+ *  is two, also inside a fragment or a branch), a spread in it or among the children (`{...list}`) the boxes of the
+ *  array it spreads when that is a literal or a constant of one (`[...[<Chart />, <Chart />]]` is two), else at least
+ *  one; `cond && x` the boxes of `x`; `a || b` and `a ?? b` the larger side; a call whose callback renders JSX
+ *  (`ids.map(…)`) several; an element of a component of the same file, resolved by its binding (`returns`), the most
+ *  boxes one of its returns renders (`const Pair = () => <><Chart /><Chart /></>` is two), followed up to `DEPTH`
+ *  components deep; any other element, and any other expression - one that renders JSX or a plain one (`{note}`,
+ *  `{count}`) - one. */
 function boxes(node: ts.JsxChild | ts.Expression, returns: Returns, depth = 0): number {
   const next = (inner: ts.JsxChild | ts.Expression) => boxes(inner, returns, depth);
+  // a spread: the array it spreads, a literal or a constant of one, else at least one box; a constant is followed one
+  // level deeper each time, so an array that spreads itself ends at `DEPTH`
+  const spread = (expression: ts.Expression): number => {
+    const plain = unwrap(expression);
+    if (ts.isIdentifier(plain)) {
+      const init = returns.consts.get(plain);
+      const array = init === undefined ? undefined : unwrap(init);
+      return array !== undefined && ts.isArrayLiteralExpression(array) && depth < DEPTH
+        ? boxes(array, returns, depth + 1)
+        : 1;
+    }
+    return ts.isArrayLiteralExpression(plain) ? next(plain) : Math.max(1, next(plain));
+  };
   if (ts.isJsxText(node)) return node.text.trim() === '' ? 0 : 1;
-  if (ts.isJsxExpression(node)) return node.expression === undefined ? 0 : next(node.expression);
+  if (ts.isJsxExpression(node)) {
+    if (node.expression === undefined) return 0;
+    return node.dotDotDotToken === undefined ? next(node.expression) : spread(node.expression);
+  }
   const inner = fragmentChildren(node);
   if (inner !== null) return inner.reduce((sum, child) => sum + next(child), 0);
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
     const tag = ts.isJsxElement(node) ? node.openingElement.tagName : node.tagName;
-    const values = ts.isIdentifier(tag) ? returns.get(tag.text) : undefined;
+    const values = ts.isIdentifier(tag) ? returns.get(tag) : undefined;
     if (values === undefined || values.length === 0 || depth >= DEPTH) return 1;
     return Math.max(...values.map((value) => boxes(value, returns, depth + 1)));
   }
@@ -515,10 +676,17 @@ function boxes(node: ts.JsxChild | ts.Expression, returns: Returns, depth = 0): 
     (ts.isIdentifier(value) && value.text === 'undefined')
   )
     return 0;
-  // a literal array renders each of its elements (`[<Chart key="a" />, <Chart key="b" />]` is two), a spread one box
+  // a literal array renders each of its elements (`[<Chart key="a" />, <Chart key="b" />]` is two), a spread the
+  // elements of the array it spreads
   if (ts.isArrayLiteralExpression(value))
     return value.elements.reduce(
-      (sum, element) => sum + (ts.isSpreadElement(element) ? 1 : ts.isOmittedExpression(element) ? 0 : next(element)),
+      (sum, element) =>
+        sum +
+        (ts.isSpreadElement(element)
+          ? spread(element.expression)
+          : ts.isOmittedExpression(element)
+            ? 0
+            : next(element)),
       0,
     );
   // a call whose callback renders JSX (`ids.map((id) => <Chart key={id} id={id} />)`) repeats it: several boxes, also
@@ -554,10 +722,12 @@ const content = (child: ts.JsxChild, returns: Returns): boolean => boxes(child, 
 const within = (inner: ts.Node, outer: ts.Node) =>
   inner.getStart() >= outer.getStart() && inner.getEnd() <= outer.getEnd();
 
-/** A function of a file that may be a component, with its name and body. */
+/** A function of a file that may be a component, with its name, its body and the declaration its name is bound to
+ *  (the function declaration, or the variable declaration of the constant). */
 interface Component {
   readonly name: string;
   readonly body: ts.Node;
+  readonly declaration: ts.Node;
 }
 
 /** The functions of a file with a name: function declarations and constants of an arrow function or a function
@@ -566,12 +736,16 @@ function components(file: ts.SourceFile): Component[] {
   const found: Component[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isFunctionDeclaration(node) && node.name !== undefined && node.body !== undefined)
-      found.push({ name: node.name.text, body: node.body });
+      found.push({ name: node.name.text, body: node.body, declaration: node });
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
       let init = unwrap(node.initializer);
       if (ts.isCallExpression(init) && init.arguments.length > 0) init = unwrap(init.arguments[0]!);
       if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-        found.push({ name: node.name.text, body: init.body });
+        found.push({ name: node.name.text, body: init.body, declaration: node });
+      // a named function expression binds its own name inside its body (`const Tree = memo(function Tree() {…})`):
+      // a recursive `<Tree />` in it resolves to the function expression, so it is a component under that binding too
+      if (ts.isFunctionExpression(init) && init.name !== undefined)
+        found.push({ name: init.name.text, body: init.body, declaration: init });
     }
     ts.forEachChild(node, visit);
   };
@@ -579,11 +753,13 @@ function components(file: ts.SourceFile): Component[] {
   return found;
 }
 
-/** What the components of a file return, by their name (a capital letter first): the body of an arrow function
- *  without a block, or the expressions of the `return` statements of a body, not of a function inside it. */
-function componentReturns(file: ts.SourceFile): Returns {
-  const found = new Map<string, ts.Expression[]>();
-  for (const { name, body } of components(file)) {
+/** What the components of a file return, by the declaration of each (a name with a capital letter first): the body of
+ *  an arrow function without a block, or the expressions of the `return` statements of a body, not of a function
+ *  inside it. A tag resolves to the component its name is bound to in its scope, so two components of one name in
+ *  different scopes are told apart. */
+function componentReturns(file: ts.SourceFile, consts: Consts): Returns {
+  const found = new Map<ts.Node, ts.Expression[]>();
+  for (const { name, body, declaration } of components(file)) {
     if (!/^[A-Z]/.test(name)) continue;
     const values: ts.Expression[] = [];
     if (!ts.isBlock(body)) {
@@ -596,31 +772,49 @@ function componentReturns(file: ts.SourceFile): Returns {
       };
       ts.forEachChild(body, visit);
     }
-    found.set(name, [...(found.get(name) ?? []), ...values]);
+    found.set(declaration, values);
   }
-  return found;
+  return {
+    get: (tag) => {
+      const declaration = consts.declaration(tag);
+      return declaration === undefined ? undefined : found.get(declaration);
+    },
+    consts,
+  };
+}
+
+/** The tags of a file that render a chart, each resolved by its binding. */
+interface ChartTags {
+  has(tag: ts.Identifier): boolean;
 }
 
 /** The tags of a file that render a chart: `Chart`, `LineChart` and every component of the file whose body renders one
- *  of them, level by level (a component that renders a component that renders a chart, up to `DEPTH`). */
-function chartTags(file: ts.SourceFile): ReadonlySet<string> {
-  const found = components(file);
-  const tags = new Set(CHARTS);
+ *  of them, level by level (a component that renders a component that renders a chart, up to `DEPTH`). A tag is a
+ *  chart when the component its name is bound to in its scope renders one, so a component that shares its name with a
+ *  chart component of another scope is not read as one. */
+function chartTags(file: ts.SourceFile, consts: Consts): ChartTags {
+  const found = components(file).filter((component) => /^[A-Z]/.test(component.name));
+  const charting = new Set<ts.Node>();
+  const tags: ChartTags = {
+    has: (tag) => {
+      if (CHARTS.includes(tag.text)) return true;
+      const declaration = consts.declaration(tag);
+      return declaration !== undefined && charting.has(declaration);
+    },
+  };
   const renders = (node: ts.Node): boolean => {
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) &&
-      tags.has(node.tagName.text)
+      tags.has(node.tagName)
     )
       return true;
     return ts.forEachChild(node, (child) => (renders(child) ? true : undefined)) === true;
   };
   for (let level = 0; level < DEPTH; level += 1) {
-    const added = found.filter(
-      (component) => /^[A-Z]/.test(component.name) && !tags.has(component.name) && renders(component.body),
-    );
+    const added = found.filter((component) => !charting.has(component.declaration) && renders(component.body));
     if (added.length === 0) break;
-    for (const component of added) tags.add(component.name);
+    for (const component of added) charting.add(component.declaration);
   }
   return tags;
 }
@@ -881,14 +1075,14 @@ function placeFindings(path: string, text: string): string[] {
   if (SHARED(path) || !/<(?:Line)?Chart\b/.test(text)) return [];
   const file = parse(path, text);
   const consts = constants(file);
-  const tags = chartTags(file);
-  const returns = componentReturns(file);
+  const tags = chartTags(file, consts);
+  const returns = componentReturns(file, consts);
   const found = new Map<string, string>();
   const visit = (node: ts.Node) => {
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) &&
-      tags.has(node.tagName.text)
+      tags.has(node.tagName)
     ) {
       const name = node.tagName.text;
       const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
@@ -1175,6 +1369,97 @@ describe('every chart fills the full width (ADR-3757)', () => {
         'const All = () => <>{ids.map((id) => <Chart key={id} id={id} />)}</>;\n<div className="flex"><All /></div>',
         '<All> stands in a row beside other content (flex)',
       ],
+      // two components of one name in different scopes: only the one that returns two charts is named, in either order
+      [
+        'function A() { const Item = () => <Chart id="a" {...props} />; return <div className="flex"><Item /></div>; }\nfunction B() { const Item = () => <><Chart id="a" {...props} /><Chart id="b" {...props} /></>; return <div className="flex"><Item /></div>; }',
+        '<Item> stands in a row beside other content (flex)',
+      ],
+      [
+        'function B() { const Item = () => <><Chart id="a" {...props} /><Chart id="b" {...props} /></>; return <div className="flex"><Item /></div>; }\nfunction A() { const Item = () => <Chart id="a" {...props} />; return <div className="flex"><Item /></div>; }',
+        '<Item> stands in a row beside other content (flex)',
+      ],
+      // a conditional spread of attributes whose one alternative is a row around two charts
+      [
+        '<div {...(open ? { className: \'flex\' } : { className: \'flex flex-col\' })}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a row beside other content (flex)',
+      ],
+      // `cond && {…}` spread is also the empty object: a box without its full width, a row without its column
+      [
+        '<div className="flex flex-wrap gap-4"><div {...(wide && { className: \'w-full\' })}><Chart id="a" {...props} /></div><p>text</p></div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<div className="flex" {...(stack && { className: \'flex flex-col\' })}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a row beside other content (flex)',
+      ],
+      // a branch of a conditional spread that spreads nothing keeps the earlier value: a class, a style, `void 0`
+      [
+        '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : null)}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      [
+        "<div style={{ width: '50%', ...(wide ? { width: '100%' } : undefined) }}><Chart id=\"a\" {...props} /></div>",
+        'a fractional width (width: 50%)',
+      ],
+      [
+        '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : void 0)}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      // a later spread replaces the earlier literal in one alternative
+      [
+        '<div className="flex flex-col" {...(row ? { className: \'flex\' } : {})}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a row beside other content (flex)',
+      ],
+      // a recursive chart component under its named function expression, wrapped in `memo` and plain
+      [
+        'const Tree = memo(function Tree() { return <section><Chart id="a" {...props} /><div className="flex"><Tree /><p>text</p></div></section>; });',
+        '<Tree> stands in a row beside other content (flex)',
+      ],
+      [
+        'const Tree = function Tree() { return <section><Chart id="a" {...props} /><div className="flex"><Tree /><p>text</p></div></section>; };',
+        '<Tree> stands in a row beside other content (flex)',
+      ],
+      // an overloaded chart component: its overload signatures bind nothing, the implementation is the component
+      [
+        'function Trend(props: A): JSX.Element;\nfunction Trend(props: B): JSX.Element;\nfunction Trend(props: A | B) { return <Chart id="a" {...props} />; }\n<div className="flex"><Trend /><p>text</p></div>',
+        '<Trend> stands in a row beside other content (flex)',
+      ],
+      // repeated alternatives are one: three spreads of the same class, and a template of 64 combinations of two
+      // distinct class strings, still show the row instead of being pooled behind the cap
+      [
+        '<div className="flex flex-col" {...(a ? { className: \'flex\' } : {})} {...(b ? { className: \'flex\' } : {})} {...(c ? { className: \'flex\' } : {})}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        "<div className={`${row ? 'flex' : 'flex flex-col'} ${a ? 'gap-2' : 'gap-2'} ${b ? 'gap-2' : 'gap-2'} ${c ? 'gap-2' : 'gap-2'} ${d ? 'gap-2' : 'gap-2'} ${e ? 'gap-2' : 'gap-2'}`}><Chart id=\"a\" {...props} /><Chart id=\"b\" {...props} /></div>",
+        'a row beside other content (flex)',
+      ],
+      // style values that differ only in the order or number of their parts stay apart: a template of two tracks or
+      // one, a margin across the width or along the height
+      [
+        "<div style={{ display: 'grid', ...(wide ? { gridTemplateColumns: '1fr 1fr' } : { gridTemplateColumns: '1fr' }) }}><Chart id=\"a\" {...props} /></div>",
+        'several columns (gridTemplateColumns: 1fr 1fr)',
+      ],
+      [
+        "<div style={{ ...(a ? { margin: '0 16px' } : { margin: '16px 0' }) }}><Chart id=\"a\" {...props} /></div>",
+        'an indentation (margin: 0 16px)',
+      ],
+      // an array that spreads itself ends, and the chart beside it is still counted
+      [
+        'const ALL = [...ALL];\n<div className="flex">{[...ALL, <Chart key="a" id="a" {...props} />]}</div>',
+        'a row beside other content (flex)',
+      ],
+      // a spread of a literal array of two charts, among the children and in an array
+      [
+        '<div className="flex gap-2">{...[<Chart key="a" id="a" {...props} />, <Chart key="b" id="b" {...props} />]}</div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<div className="flex gap-2">{[...[<Chart key="a" id="a" {...props} />, <Chart key="b" id="b" {...props} />]]}</div>',
+        'a row beside other content (flex)',
+      ],
+      // a style value behind `&&`
+      ['<div style={{ width: wide && \'50%\' }}><Chart id="a" {...props} /></div>', 'a fractional width (width: 50%)'],
       // a literal array of two keyed charts in a row
       [
         '<div className="flex gap-2">{[<Chart key="a" id="a" {...props} />, <Chart key="b" id="b" {...props} />]}</div>',
@@ -1261,6 +1546,20 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="flex gap-2">{[<Chart key="a" id="a" {...props} />]}</div>',
       '<div style={wide ? { display: \'flex\', flexDirection: \'column\' } : {}}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       "const CLS = 'grid grid-cols-2';\nfunction One() { const CLS = 'grid grid-cols-1'; return <div className={CLS}><Chart id=\"a\" {...props} /></div>; }",
+      // a component that shares its name with a chart component of another scope and renders none, beside text in a
+      // row, in either order; a conditional spread of attributes whose every alternative is a column; a spread of a
+      // literal array of one chart, among the children and in an array; a full width behind `&&`
+      'function A() { const Row = () => <Chart id="a" {...props} />; return <section><Row /></section>; }\nfunction B() { const Row = () => <span>x</span>; return <div className="flex"><Row /><p>text</p></div>; }',
+      'function B() { const Row = () => <span>x</span>; return <div className="flex"><Row /><p>text</p></div>; }\nfunction A() { const Row = () => <Chart id="a" {...props} />; return <section><Row /></section>; }',
+      '<div {...(open ? { className: \'flex flex-col\' } : { className: \'flex flex-col gap-2\' })}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+      '<div className="flex gap-2">{...[<Chart key="a" id="a" {...props} />]}</div>',
+      '<div className="flex gap-2">{[...[<Chart key="a" id="a" {...props} />]]}</div>',
+      '<div style={{ width: wide && \'100%\' }}><Chart id="a" {...props} /></div>',
+      // a conditional spread whose every branch replaces the earlier fraction with the full width, as class and style
+      '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : { className: \'w-[100%]\' })}><Chart id="a" {...props} /></div>',
+      "<div style={{ width: '50%', ...(wide ? { width: '100%' } : { width: '100%' }) }}><Chart id=\"a\" {...props} /></div>",
+      // a literal after a spread replaces it: a column in every alternative
+      '<div {...(row ? { className: \'flex\' } : {})} className="flex flex-col"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       // a child of a wrapping row that keeps the whole line at every width
       '<div className="flex flex-wrap gap-4"><div className="w-full md:w-full"><Chart id="a" {...props} /></div><p>text</p></div>',
       '<div className="flex flex-wrap gap-4"><div className="basis-full lg:basis-full"><Chart id="a" {...props} /></div><p>text</p></div>',

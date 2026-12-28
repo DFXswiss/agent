@@ -1,6 +1,7 @@
 # ADR-3816: Every A38 repository has a CI workflow table
 
 Status: Accepted (2026-12-28), on the owner's order of that day.
+Corrected on 2026-12-28 ([Correction](#correction-2026-12-28-the-order-by-its-content-and-the-adopters-that-have-the-table)): the context gives the order by its content, seven adopters have the table already, and each of them holds it by a test of its own.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
@@ -12,7 +13,7 @@ Status: Accepted (2026-12-28), on the owner's order of that day.
 
 ## Context
 
-- The owner's order of 2026-12-28, in the owner's words: «diese sache im agent repo anwenden» and «sicherstellen dass diese datei (…) in jedem A38 Repo zwingend verlangt wird als A38 Regel», with «mit allem was dazugehört» and «mach es vollständig korrekt».
+- The owner's order of 2026-12-28 has two parts: this repository gets the CI workflow table with everything that belongs to it, complete and correct, and an A38 rule makes the file mandatory in every repository that adopts A38.
   The file it names is `docs/ci-workflows.md` of the private API repository; its address is left out here, because this repository names no private repository.
 - That repository and this one have the table already, but no rule asked any repository for it.
 - [ADR-3413](3413-every-a38-repository-states-its-ci-runner-budget.md) made `docs/ci-runner-budget.md` a requirement.
@@ -54,3 +55,15 @@ Status: Accepted (2026-12-28), on the owner's order of that day.
 - One row per workflow file without exception: both existing tables would have to repeat rows that differ in nothing but the link.
 - An estimate where no run is measured: a reader could not tell it from a measurement in a table that holds nothing but the figure.
 - A check of the other repositories' files by the guard or the approval gate: rule 7 has none, and what starts a workflow follows from each repository's own gates and settings, which a central program does not know.
+
+## Correction 2026-12-28: the order by its content and the adopters that have the table
+
+- The first point of the context quoted the order word for word in German.
+  This repository is written in English and its texts quote no person, so that line now gives the content of the order; nothing of the decision changes with it.
+- The second point of the context names two repositories with the table, which is wrong.
+  Seven adopters have `docs/ci-workflows.md` with a test of their own: this repository, the private API repository, `DFXswiss/app`, `DFXswiss/docs`, `DFXswiss/front-api`, `DFXswiss/wallet-api` and `DFXswiss/packages`.
+  Ten other adopters have no such file; these are the ones the first point of the consequences means.
+- The summary says that in every other repository the reviews judge the table, which is incomplete.
+  A repository that has the table holds it by its own test, which compares the table with that repository's workflow files.
+  The A38 rule itself, that every adopter has the file and that it meets rule 8, is enforced across the repositories by Review 1 and Review 2, as the section "Enforcement" says.
+- Rule 8 in `docs/a38.md` stays as it is: it asks every adopter for the file and names no number of repositories that have it.

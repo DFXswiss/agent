@@ -1190,6 +1190,24 @@ def test_the_list_names_the_plan_of_a_login_and_says_when_it_is_not_known(
     assert plans[unknown] == {"type": "unknown", "tier": None}
 
 
+@each_kind()
+def test_a_plan_is_read_only_where_the_provider_names_it(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The same token under both kinds: only a ChatGPT login names its plan there; a stored tier is kept."""
+    login = body_of(subscription_kind) | {"email": "team@example.com"} | naming_plan(PROGRAM_KIND)
+    login.pop("subscription_type", None)
+    login.pop("rate_limit_tier", None)
+    tier = "default_claude_max_20x" if subscription_kind == KIND else None
+    if tier is not None:
+        login["rate_limit_tier"] = tier
+    held = add(hub, account.id, sealed(hub, account, login, kind=subscription_kind))
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    [plan] = [item["plan"] for item in listed["subscriptions"] if item["id"] == held]
+    assert plan == {"type": {KIND: "unknown", PROGRAM_KIND: "pro"}[subscription_kind], "tier": tier}
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_rename_note_logout_and_remove_seal_the_record_again(
     tool: Tool, hub: HubFake, account: User, kind: str

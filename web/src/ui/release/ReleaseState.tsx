@@ -13,8 +13,8 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
-import { Conditions, OWN, reasonText } from '../personacts/words';
 import type { PlacePages } from '../lists/PlacePages';
+import { ActingAccount, Conditions, OWN, reasonText } from '../personacts/words';
 import type { gateOf, Notice, ReadyView, View } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -281,6 +281,7 @@ export function OwnAct({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
       <p className="m-0 text-sm text-gray-800">{t(`release.own.about.${own.act}`)}</p>
+      {own.act === 'merge' && <ActingAccount id={own.right.account_id} />}
       {own.conditions.includes('draft') && (
         <p className="m-0 text-sm text-gray-800" data-testid="release.own.draft">
           {t('release.own.draft')}
@@ -311,7 +312,8 @@ export function RequestState({
   const { request } = view.proposal;
   const { state, count, stalled, renews } = gate;
   // the person's own act names everything that holds the release
-  const lock = gate.own === null ? gate.lock : null;
+  // and so does the warning beside the button that releases in spite of the open checks
+  const lock = gate.own === null && !gate.exceptable ? gate.lock : null;
   const byPerson = approval?.ownAct === true;
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);
