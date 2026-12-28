@@ -115,7 +115,7 @@ record that moved to an organization is named by its measurements as every other
 A reading that names the record version it measured counts for exactly that version, whatever the device's clock says:
 one of another version names nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next
 write that may change the login. Of a reading without it (an older runner) only the device's time is known: for a record
-that can be an organization's subscription it names nothing within `SETTLED` of a new version, and the newer one wins."""
+that can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
@@ -165,9 +165,10 @@ def login_kept(connection: Connection, owner: UUID, now: datetime, kind: str = F
 
 
 def login_renewed(connection: Connection, record: UUID, *, version: int, stored_at: datetime, now: datetime) -> None:
-    """After a write of the record with the same login (a device's renewal or re-seal, a transfer): the account named for
-    the replaced version, `version` of `stored_at`, is the one of the new version as well (`NAMED_NOW`). A naming that was
-    of an older version stays one. It takes the naming's row after the write's audit rows, as an outbox push does."""
+    """After a write of the record with the same login (a device's renewal or re-seal, a transfer): the account named
+    for the replaced version, `version` of `stored_at`, is the one of the new version as well (`NAMED_NOW`). A naming
+    that was of an older version stays one. It takes the naming's row after the write's audit rows, as an outbox push
+    does."""
     connection.execute(
         "UPDATE hub.subscription_account SET seen_at = GREATEST(seen_at, %s)"
         " WHERE credential_id = %s AND (%s OR seen_at >= %s)",

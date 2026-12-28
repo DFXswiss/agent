@@ -25,6 +25,8 @@ from .double import ACCOUNT_ID, PROFILE_PATH, USAGE_PATH, UsageDouble
 NOW = 1_795_000_000.0
 REF = hashlib.sha256(f"claude-account:{ACCOUNT_ID}".encode()).hexdigest()
 PRIMARY = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 3}}
+VERSIONED = {"api": 3, "quota_version": True}
+"""The section of a hub that takes the measured record version as well."""
 
 
 def test_the_reference_of_an_account() -> None:
@@ -121,6 +123,7 @@ def test_the_primary_poller_names_the_account_once_per_version(store_dsn: str) -
         items = await _items(env)
         assert ["account_ref" in item for item in items] == [False, True, True]
         assert items[1]["account_ref"] == REF
+        assert all("record_version" not in item for item in items)  # no hub that takes it
         await env.sync.pusher.drain()  # the hub checks contracts/outbox/quota.json
         assert [item["item_kind"] for item in env.hub.items()].count("quota") == 3
         # a new login: read again; a failed read sends no reference and is tried at the next poll
@@ -130,8 +133,10 @@ def test_the_primary_poller_names_the_account_once_per_version(store_dsn: str) -
         await polls.tick(PRIMARY, NOW + 2700)
         assert f"account_unreadable owner={ALICE}" in env.log()
         assert "account_ref" not in (await _items(env))[-1]
-        await polls.tick(PRIMARY, NOW + 3600)
+        await polls.tick({**PRIMARY, "subscriptions": VERSIONED}, NOW + 3600)
         assert (await _items(env))[-1]["account_ref"] == REF
+        assert (await _items(env))[-1]["record_version"] == 2  # the version whose token was measured
+        await env.sync.pusher.drain()
         assert _paths(double)[-4:] == [USAGE_PATH, PROFILE_PATH, USAGE_PATH, PROFILE_PATH]
         assert TOKEN not in env.log()
         # the owner leaves the list: its reference goes
@@ -183,8 +188,13 @@ def test_the_further_poller_names_the_account_once_per_version(store_dsn: str) -
                 await polls.tick(FURTHER, NOW + 2700)
                 assert f"account_unreadable id={record}" in env.log()
                 assert "account_ref" not in (await _items(env))[-1]
+                assert all("record_version" not in item for item in await _items(env))
+                await polls.tick({**FURTHER, "subscriptions": VERSIONED}, NOW + 3600)
+                last = (await _items(env))[-1]
+                assert (last["account_ref"], last["record_version"]) == (REF, 2)
+                await env.sync.pusher.drain()
                 # the record leaves the list: its reference goes
-                await polls.tick({**FURTHER, "quota_poll_owners": []}, NOW + 3600)
+                await polls.tick({**FURTHER, "quota_poll_owners": []}, NOW + 4500)
                 assert polls.refs == {}
 
     asyncio.run(main())

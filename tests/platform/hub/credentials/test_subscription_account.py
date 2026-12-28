@@ -7,21 +7,27 @@ belongs to the two subscription kinds only. A logged-out subscription of an orga
 from __future__ import annotations
 
 import secrets
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import accounts
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_audit_both_programs import SECOND as PROGRAM
 from tests.platform.hub.subscriptions.test_audit_both_programs import Stage
-from tests.platform.hub.subscriptions.test_org_owned import _online
+from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_manage import _primary, _sealed, _studio
 from tests.platform.hub.subscriptions.test_org_program_subscription import _store
+from tests.platform.hub.subscriptions.test_org_rotation_parts import _finish
+from tests.platform.hub.subscriptions.test_org_rotation_parts import _upload as _upload_part
 from tests.platform.kind_cases import KINDS, each_kind
 
 REF, OTHER = "a" * 64, "b" * 64
@@ -130,10 +136,14 @@ def test_an_account_is_compared_within_its_own_program_alone(desk: Desk, subscri
         assert accounts.duplicate_owners(connection, [desk.uuid(scene.reader)], subscription_kind) == []
 
 
-def _measured(desk: Desk, owner: str, record: str, kind: str) -> None:
-    """A device names `REF` as the account behind the record, at the hub's time."""
+def _measured(
+    desk: Desk, owner: str, record: str, kind: str, *, version: int | None = None, ahead: float = 0, ref: str = REF
+) -> None:
+    """A device names `ref` as the account behind the record, with the version it measured unless it is an older one,
+    `ahead` seconds after the hub's time."""
+    at = desk.hub.clock() + timedelta(seconds=ahead)
     with storing(desk.hub.pool) as connection:
-        accounts.measured(connection, UUID(owner), UUID(record), REF, desk.hub.clock(), kind=kind)
+        accounts.measured(connection, UUID(owner), UUID(record), ref, at, kind=kind, version=version)
 
 
 def _duplicates(desk: Desk, kind: str) -> list[UUID]:
@@ -171,6 +181,143 @@ def test_a_logged_out_subscription_of_an_organization_refuses_nobody(desk: Desk,
     desk.hub.clock.advance(90)
     _measured(desk, org, stage.record, subscription_kind)
     assert _duplicates(desk, subscription_kind) == [desk.uuid(writer)]
+
+
+@each_kind()
+def test_a_reading_that_names_its_version_counts_for_that_version_alone(desk: Desk, subscription_kind: str) -> None:
+    """A last reading of the former token that comes long after the logout, or from a device whose clock is hours ahead,
+    names nothing of the logged-out version; one of the new login counts at once, also from a clock that is behind."""
+    stage, kind = _measured_record(desk, subscription_kind), subscription_kind
+    admin, writer, org = stage.studio.scene.admin, stage.studio.scene.writer, stage.studio.org
+    assert stage.put(admin, stage.ours(admin, 2, relogin="logged_out"), 1).status_code == 200
+    _measured(desk, org, stage.record, kind, version=1, ahead=7200)
+    desk.hub.clock.advance(600)
+    _measured(desk, org, stage.record, kind, version=1)
+    assert _upload(desk, writer, REF, kind).status_code == 200
+    assert _duplicates(desk, kind) == []
+    assert stage.put(admin, stage.ours(admin, 3), 2).status_code == 200
+    assert _duplicates(desk, kind) == []
+    _measured(desk, org, stage.record, kind, version=3, ahead=-7200)
+    assert _duplicates(desk, kind) == [desk.uuid(writer)]
+
+
+@each_kind()
+def test_a_reading_that_names_its_version_replaces_a_naming_ahead_of_it(desk: Desk, subscription_kind: str) -> None:
+    """The naming an older runner whose clock is ahead left does not keep the account of a newer version out."""
+    stage = _measured_record(desk, subscription_kind)
+    org, seen = stage.studio.org, "SELECT account_ref, seen_at FROM hub.subscription_account WHERE credential_id = %s"
+    _measured(desk, org, stage.record, subscription_kind, ahead=7200)
+    _measured(desk, org, stage.record, subscription_kind, version=1, ref=OTHER)
+    [(stored,)] = desk.world.rows("SELECT updated_at FROM hub.credential WHERE id = %s", stage.record)
+    assert desk.world.rows(seen, stage.record) == [(OTHER, stored)]
+
+
+@each_kind()
+def test_a_transfer_carries_the_account_on(desk: Desk, subscription_kind: str) -> None:
+    """A moved record keeps its login, so its account is the new owner's at once, in both directions."""
+    stage, kind = Stage.of(desk, subscription_kind), subscription_kind
+    admin, writer, org = stage.studio.scene.admin, stage.studio.scene.writer, stage.studio.org
+    current = (
+        "SELECT a.account_ref FROM hub.subscription_account a JOIN hub.credential c ON c.id = a.credential_id"
+        " WHERE c.id = %s AND a.seen_at >= c.updated_at"
+    )
+    stage.hold(admin)
+    _measured(desk, admin.id, stage.record, kind)
+    desk.hub.clock.advance(60)
+    job, started = stage.move("<job>", "to_org")
+    assert started.status_code == 200, started.text
+    use = {"pool": False, "orgs": [org]}
+    moved = stage.item(job, record=stage.ours(admin, 2), expected_version=1, use=use)
+    assert moved.status_code == 200, moved.text
+    assert _upload(desk, writer, REF, kind).status_code == 409
+    desk.hub.clock.advance(60)
+    back, started = stage.move("<back>", "to_user")
+    assert started.status_code == 200, started.text
+    moved = stage.item(back, record=stage.own(admin, 3), expected_version=2, use=use)
+    assert moved.status_code == 200, moved.text
+    assert desk.world.rows(current, stage.record) == [(REF,)]
+
+
+@each_kind()
+@pytest.mark.parametrize("parts", [False, True])
+def test_a_rotation_of_the_organizations_key_carries_the_account_on(
+    desk: Desk, subscription_kind: str, *, parts: bool
+) -> None:
+    """The same login under a new key, in one request and in parts; that of a logged-out record is not named again."""
+    stage = _measured_record(desk, subscription_kind)
+    scene = stage.studio.scene
+
+    def rotated(epoch: int, record: Any) -> None:
+        if parts:
+            rotation = str(uuid7())
+            assert _upload_part(stage.studio, rotation, [record], epoch).status_code == 200
+            answer = _finish(stage.studio, rotation, epoch)
+        else:
+            answer = _key_epoch(stage.studio, epoch, [scene.device, scene.other_device, scene.admin], [record])
+        assert answer.status_code == 200, answer.text
+
+    rotated(2, stage.ours(scene.admin, 2, epoch=2))
+    assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 409
+    desk.hub.clock.advance(1)
+    logged_out = stage.ours(scene.admin, 3, epoch=2, relogin="logged_out")
+    assert stage.put(scene.admin, logged_out, 2).status_code == 200
+    desk.hub.clock.advance(1)
+    rotated(3, stage.ours(scene.admin, 4, epoch=3, relogin="logged_out"))
+    assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 200
+
+
+@each_kind()
+def test_a_rotation_of_a_persons_key_carries_the_account_of_a_further_record_on(
+    desk: Desk, subscription_kind: str
+) -> None:
+    stage, kind = Stage.of(desk, subscription_kind), subscription_kind
+    reader, org = stage.studio.scene.reader, stage.studio.org
+    record = stage.own(reader)
+    assert stage.put(reader, record, 0, use={"pool": False, "orgs": [org]}).status_code == 200
+    _measured(desk, reader.id, stage.record, kind)
+    desk.hub.clock.advance(60)
+    assert _rotate(reader, 2, _wraps(desk, reader), _rotated(desk, reader, {kind: record})).status_code == 200
+    assert _upload(desk, stage.studio.scene.writer, REF, kind).status_code == 409
+
+
+@each_kind()
+@pytest.mark.parametrize("write", ["renewal", "transfer", "rotation"])
+def test_a_write_that_keeps_the_login_runs_a_deadlock_victim_once_more(
+    desk: Desk, subscription_kind: str, monkeypatch: pytest.MonkeyPatch, *, write: str
+) -> None:
+    """The write takes the naming's row beside the lock of the audit chain, and an outbox push takes both: a deadlock
+    there is answered by one more attempt, whose rows are the only ones."""
+    job = ""
+    if write == "transfer":  # a person's record: only its former owner moves one back
+        stage = Stage.of(desk, subscription_kind)
+        stage.hold(stage.studio.scene.admin)
+        job, started = stage.move("<job>", "to_org")
+        assert started.status_code == 200, started.text
+    else:
+        stage = _measured_record(desk, subscription_kind)
+    scene, studio = stage.studio.scene, stage.studio
+    _online(studio, scene.device)
+    name = "logins_kept" if write == "rotation" else "login_renewed"
+    kept, attempts = getattr(accounts, name), list[int]()
+
+    def deadlocked_once(*args: Any, **options: Any) -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        kept(*args, **options)
+
+    monkeypatch.setattr(accounts, name, deadlocked_once)
+    stage.rows()
+    if write == "renewal":
+        answer = stage.device_put(scene.device, studio.org, stage.ours(scene.device, 2), 1)
+    elif write == "transfer":
+        answer = stage.item(job, record=stage.ours(scene.admin, 2), expected_version=1)
+    else:
+        readers = [scene.device, scene.other_device, scene.admin]
+        answer = _key_epoch(studio, 2, readers, [stage.ours(scene.admin, 2, epoch=2)])
+    assert answer.status_code == 200, answer.text
+    assert (len(attempts), len(stage.rows())) == (2, 1)
+    assert desk.world.rows("SELECT version FROM hub.credential WHERE id = %s", stage.record) == [(2,)]
 
 
 @each_kind()
