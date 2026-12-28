@@ -24,7 +24,7 @@ The setting is behind no feature switch.
 - The table `hub.wg_hub_leads` (`wg_id` primary key, `org_id`, `enabled`, `set_by`, `set_at`) keeps one row per workgroup; switching off keeps the row (rule E-66), and its row history keeps every change, as for `hub.auto_merge_release`.
 - The table comes with hub migration `20261228084800_wg_hub_leads`; the condition every reader puts into a statement it runs anyway is `agent_hub.coordinator.hubleads.on`.
 - Each reader reads the setting of the workgroup of the task or the pull request it decides:
-  - the coordinator's step (`agent_hub.coordinator.store.STEP_ROW`, once per decision) and the jobs of the open pull requests and of the supervision that call it;
+  - the coordinator's step (`agent_hub.coordinator.store.STEP_ROW`, once per decision), in the sweep (`coordinator.sweep`) and in `coordinator.jobs.step_pull`, which `agent_hub.automerge.hubfacts` calls after a build of a pull request's facts;
   - its enrolment (`coordinator.enrol`);
   - the pull request flow (the second start of a light run that only its time limit ended);
   - auto-fix (`coordinator.store.leading`).

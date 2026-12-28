@@ -728,7 +728,7 @@ It takes back the order of 2026-12-21 in the addendum "The chosen default" and a
 ## Addendum 2026-12-28: Whether the hub leads is a setting of the workgroup
 
 The owner's order of 2026-12-28: whether the hub leads the pull requests of a workgroup is a setting of that workgroup, which an admin of the organization switches on and off at any time without a pull request.
-Until then it was the feature switch `hub_leads_pulls`, which only a pull request changed, one line per environment; #3657 had switched it off on staging and production.
+Until then it was the feature switch `hub_leads_pulls`, which only a pull request changed (#3657).
 This amends the addendum "The hub leads every pull request": what it says for the time the switch is on holds now for the tasks and pull requests of a workgroup whose setting is on.
 
 - **The setting.**
@@ -741,7 +741,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   It is refused on an archived workgroup, and for an agent that acts as a session (`403 mode_needs_instruction`).
 - **Who reads it.**
   Each reader reads the setting of the workgroup of the task or the pull request it decides:
-  - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), also in the jobs of the open pull requests and of the supervision that call its step;
+  - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), in the sweep (`coordinator.sweep`) and in the step of one pull request right after a build of its facts (`coordinator.jobs.step_pull`, called by `agent_hub.automerge.hubfacts`);
   - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
   - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
   - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator only where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
