@@ -120,11 +120,9 @@ def test_every_statement_of_the_setting_stays_below_100_ms(ops: Ops, migrated_db
     scene, desk, pool, clock = ops.scene, ops.desk, ops.hub.pool, ops.hub.app.state.hub.clock
     org, wg, admin, reader = UUID(desk.org), UUID(desk.wg), UUID(scene.admin.id), UUID(scene.reader.id)
     statements: dict[str, Callable[[psycopg.Connection[Any]], object]] = {
-        "the workgroup's organization (`rights.wg_org`)": lambda c: rights.wg_org(c, wg),
         "the reader's access (`rights.wg_access`)": lambda c: rights.wg_access(c, wg, reader),
-        "the admin's role (`rights.org_role`)": lambda c: rights.org_role(c, org, admin),
-        "archived (`rights.wg_archived`)": lambda c: rights.wg_archived(c, wg),
         "the stored value (`hubleads._ROW`)": lambda c: c.execute(hubleads._ROW, (wg,)).fetchone(),
+        "a change's state (`hubleads._STATE`)": lambda c: c.execute(hubleads._STATE, (admin, wg)).fetchone(),
         "the audit lock, free (`wait_audit_lock`)": wait_audit_lock,
         "the write (`hubleads._WRITE`)": lambda c: c.execute(hubleads._WRITE, (wg, org, True, admin, clock())),
     }

@@ -757,7 +757,14 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, set_by, set_at}` / `{enabled:bool}` → the same: whether the hub leads the pull requests of the workgroup (`hub.wg_hub_leads`; without a row `enabled` false and the rest null).
     Only an admin of its organization switches it, not on an archived workgroup (`403 forbidden`), never an agent that acts as a session (`403 mode_needs_instruction`); the same value again changes nothing (an `unchanged` repeat without a row `workgroup.hub_leads`); audit `workgroup.hub_leads {enabled}`; read audit `read.workgroup.hub_leads`
-    The change never waits for an append to the organization's log, which holds the row of `hub.org`: a refusal and the same value again lock nothing, and only a new value takes the global audit lock, under which it reads the admin right, the archived state and the stored value again before it writes (`agent_hub.coordinator.hubleads.put`).
+    The `PUT` reads the caller's role in the organization, the archived state and the stored value in one statement, so from one snapshot (`agent_hub.coordinator.hubleads._STATE`).
+    The `GET` checks the right and reads the stored value in one `REPEATABLE READ` transaction (`agent_hub.db.snapshot.read`), which reads once more when a support person's first-access record meets another one.
+    So the `GET` and an `unchanged` answer of the `PUT` hold a state that existed together with the right they were checked on; a changing `PUT` answers its own new value.
+    The `PUT` does not wait for the row of `hub.org`, which an append to the organization's log holds from its first check to its commit; a refusal or the same value found by the first statement takes no lock.
+    A new value takes the global audit lock and runs the same statement again under it before it writes (`agent_hub.coordinator.hubleads.put`).
+    So it may wait for an append that holds that lock (a batch of 1,000 entries held it 102.7 to 125.4 ms, [V-PR2943](../hub-call-inventory/V-PR2943.md)), and a refusal or an unchanged answer of that second statement comes after the wait.
+    The request's write log (`agent_hub.http.writelog.settle`) waits for the same lock.
+    The `GET` waits for neither: its reads lock nothing, and its read audit waits for no holder of the audit lock (`agent_hub.audit.readwait`).
 - Endpoint: `GET /v1/workgroups/{wg}/merge-orders` / `POST …/merge-orders` / `POST …/merge-orders/{order}/end` **(ADR-1433)**
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.
@@ -910,6 +917,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The `POST` also takes `rerun` (`run_id`) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
     Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown` or `run_active`;
     `409 conflict` reason `conditions_changed` with the present conditions in `detail.open_conditions` when `passed_over` leaves one out, because the person decided on something else.
+    `409 conflict` reason `account_changed` when `account_id` (optional, the GitHub account the page named) is not the caller's present one.
+    The act ends an earlier one of the caller on the same subject that nothing was written for, on every executor (`act_stale`).
     One open check among them covers every check of the head in every state, except `checks_unread`, which has to be named itself, and once the act is ordered neither holds it.
     `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); a second order of the same act on the same thing replaces the open one, different acts run side by side; audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
@@ -6377,7 +6386,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
   - Request → Response: `{account_id}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account of the record it opened, which takes the place of the named one (`hub.github_account.confirmed_at`)
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
-    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
+    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`

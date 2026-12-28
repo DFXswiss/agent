@@ -183,6 +183,7 @@ def _details(kept: Any) -> tree.Details | None:
         helpers=frozenset(kept["helpers"]),
         time_limit=frozenset(kept["time_limit"]),
         ignores=tuple((str(row), str(reason)) for row, reason in kept.get(ignores.KEY, ())),
+        notice=tuple((str(name), str(reason)) for name, reason in kept.get(check_details.NOTICE, ())),
     )
 
 
