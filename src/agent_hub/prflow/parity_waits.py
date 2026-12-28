@@ -95,7 +95,7 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         },
     ),
     # a question to a person ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1
-    # none of them ends it
+    # none of them ends it: the questions of a finished head (`machine.SESSION_HOLDS`, `NOT_MERGED`) come after one
     machine.PERSON_ASKED: (_held("review_1", unsure=ALL - {"review_1"}), {}),
     # before the first job of a review
     machine.MERGE_UNKNOWN: (_held("review_1", "review_2"), {}),
@@ -131,7 +131,10 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
     # a finished head, a wait without a named reason, and what is no wait of a pull request the coordinator drives
     **dict.fromkeys(
-        (machine.READY_PENDING, machine.MERGE_PENDING, machine.SILENT, "not_named", *ABOUT_JOB, *BESIDE),
+        (
+            *(machine.READY_PENDING, machine.MERGE_PENDING, machine.PERSON_MERGE, machine.EARLIER_OPEN),
+            *(machine.SILENT, "not_named", *ABOUT_JOB, *BESIDE),
+        ),
         (FREE, dict[str, Held]()),
     ),
 }

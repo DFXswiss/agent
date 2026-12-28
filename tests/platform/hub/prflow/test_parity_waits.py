@@ -92,6 +92,15 @@ WAITS: tuple[Wait, ...] = (
         for reason, run in (("no_verdict", 1), ("no_verdict", 2), ("checks", None), ("rounds", None), ("no_push", None))
         for holds in ({}, OPEN)
     ),
+    # the questions of a finished head, whose Review 1 is there
+    *(
+        Wait(
+            delivered(_asked(reason)),
+            {"hold_read": True, "hold": None if reason == machine.NOT_MERGED else reason},
+            kinds=tuple(kind for kind in WANTS if kind != "review_1"),
+        )
+        for reason in (*machine.SESSION_HOLDS, machine.NOT_MERGED)
+    ),
     # a running fix holds more than its own kind
     *(
         Wait(delivered(step(led(**FLAWED), State())), {**FLAWED, **more}, later, ("fix_review", "fix_checks", RETRY))
@@ -197,6 +206,18 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
     question = _asked("rounds")
     assert _ident(step(led(**WANTS[kind]), question, MINUTE)) == _ident(question)
     assert Standing(NOW, "asked", None, "ask", HEAD).held(kind, HEAD) is (None if kind == "conflict" else True)
+
+
+@pytest.mark.parametrize(("hold", "reason"), [("not_admin", "person_merge"), ("earlier_open", "earlier_open")])
+def test_the_wait_of_a_finished_head_holds_no_order(hold: str, reason: str) -> None:
+    """Whatever keeps the hub from the merge, the machine gives each order as soon as the head asks for it."""
+    done = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
+    held: dict[str, Any] = {"hold_read": True, "hold": hold}
+    waits = step(led(review1=clean(1), review2=clean(2), ci="success", **held), done, MINUTE)
+    assert (waits.step, waits.wait_reason, waits.order) == ("done", reason, None)
+    for kind, wants in WANTS.items():
+        assert step(led(**wants, **held), waits, MINUTE).order is not None, kind
+        assert Standing(NOW, "done", reason).held(kind, HEAD) is False
 
 
 def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
