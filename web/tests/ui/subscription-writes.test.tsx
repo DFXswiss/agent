@@ -536,42 +536,41 @@ describe('how a write ends', () => {
   );
 
   // an organization's subscription has no use to choose
-  it.each([
-    ...BOXED.map((id) => ({ form: 'mailbox', id })),
-    { form: 'use', id: SEAT },
-    { form: 'use', id: SECOND },
-  ])('given up while checked: a late one closes no form ($form, $id)', async ({ form, id }) => {
-    const own = id === SEAT || id === SECOND;
-    const w = await page((world) => boxed(world, id));
-    await card(id);
-    const time = bounds();
-    const sent = answerLater(w, 'PUT', id);
-    const [action, button, failed] =
-      form === 'mailbox'
-        ? ['mailbox.open', 'submailbox.remove', 'submailbox.failed']
-        : ['use', 'subuse.save', 'subuse.failed'];
-    const found = await act(id, action!);
-    if (form === 'use') {
-      fireEvent.click(found.getByTestId('subuse.shared'));
-      fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
-    }
-    fireEvent.click(found.getByTestId(button!));
-    await sent.begun();
-    const before = sent.lists(own);
-    time.end();
-    expect(await found.findByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
-    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
-    await sent.end();
-    // the form is open with its message, and can be used again
-    expect(found.getByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
-    expect(sent.lists(own)).toBe(before + 1);
-    if (form === 'use') {
-      expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
+  it.each([...BOXED.map((id) => ({ form: 'mailbox', id })), { form: 'use', id: SEAT }, { form: 'use', id: SECOND }])(
+    'given up while checked: a late one closes no form ($form, $id)',
+    async ({ form, id }) => {
+      const own = id === SEAT || id === SECOND;
+      const w = await page((world) => boxed(world, id));
+      await card(id);
+      const time = bounds();
+      const sent = answerLater(w, 'PUT', id);
+      const [action, button, failed] =
+        form === 'mailbox'
+          ? ['mailbox.open', 'submailbox.remove', 'submailbox.failed']
+          : ['use', 'subuse.save', 'subuse.failed'];
+      const found = await act(id, action!);
+      if (form === 'use') {
+        fireEvent.click(found.getByTestId('subuse.shared'));
+        fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
+      }
       fireEvent.click(found.getByTestId(button!));
-      await found.findByTestId('subuse.saved');
-      expect(await w.opened(id)).toMatchObject({ use: { orgs: [w.t.org] } });
-    } else expect(await w.opened(id)).not.toHaveProperty('mailbox');
-  });
+      await sent.begun();
+      const before = sent.lists(own);
+      time.end();
+      expect(await found.findByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
+      await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
+      await sent.end();
+      // the form is open with its message, and can be used again
+      expect(found.getByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
+      expect(sent.lists(own)).toBe(before + 1);
+      if (form === 'use') {
+        expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
+        fireEvent.click(found.getByTestId(button!));
+        await found.findByTestId('subuse.saved');
+        expect(await w.opened(id)).toMatchObject({ use: { orgs: [w.t.org] } });
+      } else expect(await w.opened(id)).not.toHaveProperty('mailbox');
+    },
+  );
 
   it.each(
     EACH.flatMap((row) => [
