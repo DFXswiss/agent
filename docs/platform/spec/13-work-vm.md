@@ -1752,6 +1752,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.
   An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
+  Its end is kept before its VM is deleted, so this also holds for a runner cut off between the deletion and the result; the files the run names are then absent from the result.
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
   Where the kept digest is gone, the row of the operation's first run names it.

@@ -73,7 +73,8 @@ runs detached in its VM, and the VM is no child of the runner, so neither needs 
 - The operation of such a run is attempted again by the pipeline, with its attempts and delays (`_resume`): a new run
   from the workspace as it was when the run was requested, not as it is now. Its result begins with a sentence that
   names the lost run and with the end of its output (`_told`). When no attempt is left the operation ends with the lost
-  run's own result. A run that had ended before the restart is not run again: its kept result is the answer.
+  run's own result. A run that had ended before the restart is not run again: its kept result is the answer, or its end
+  kept before its VM went (`_keep_end`) when the runner was cut off between the two.
 - A run requested after the restart waits until `reconcile` judged them all (`settled`), so the rule of one heavy run
   (step 2) counts a run that goes on. It waits `SETTLED_SECONDS` per attempt at most and then fails
   `workvm_unavailable` with that reason; an operation that is taken up waits for its own run without a limit.
@@ -260,7 +261,7 @@ INTERRUPTED = (
 CHECKPOINT_SECONDS = 30.0
 """How often a run whose output grows keeps the end of it on the disk (`TestRuns._checkpoint`)."""
 KEEP_END_SECONDS = 10.0
-"""How long the deletion of an attempt's VM waits for the end of its run to be on the disk (`TestRuns._keep_end`)."""
+"""How long the deletion of a run's VM waits for the end of the run to be on the disk (`TestRuns._keep_end`)."""
 ANEW = (
     "[platform] The workspace this run was requested on could not be kept on the device, so this run was given the"
     " session's workspace as it was at a later attempt."
@@ -999,7 +1000,7 @@ class TestRuns:
             spool=Spool(scratch / "output", self.spool_keep),
             taken_up=True,
         )
-        saved, ended = begun.get("saved"), begun.get("ended")  # both only in the record of an attempt
+        saved, ended = begun.get("saved"), begun.get("ended")  # `saved` only in the record of an attempt
         if saved is not None:
             outcome.saved = Saved(str(saved["tail"]), int(saved["output_bytes"]), int(saved["duration_ms"]))
         if ended is not None:
@@ -1015,7 +1016,8 @@ class TestRuns:
     async def _go_on(self, vm: WorkVm, run: Run, active: Active, taken: TakenUp) -> None:
         outcome = taken.outcome
         await self._rest(vm, run, active, taken)
-        if outcome.reason == "vm_lost" and outcome.duration_ms == 0:  # not one answer since the restart
+        # not one answer since the restart; an end the runner before this one kept stays as it is
+        if outcome.ended is None and outcome.reason == "vm_lost" and outcome.duration_ms == 0:
             outcome.reason = RESTART
 
     async def _rest(self, vm: WorkVm, run: Run, active: Active, taken: TakenUp) -> None:
@@ -1701,17 +1703,21 @@ class TestRuns:
     async def _keep_end(
         self, run: Run, outcome: Outcome, tail: str, log: Mapping[str, Any] | None, life: lifetime.Lifetime | None
     ) -> None:
-        """Keep the end of an attempt's run in its record before its VM goes: a runner cut off from here on until the
-        result is sealed (`agent_runner.runplace.target`) leaves it to the next one. A disk that does not answer never
-        holds the VM: at most `KEEP_END_SECONDS`, and with a lifetime never into the time of its deletion."""
-        keep, attempt = self.keep, run.attempt
-        if keep is None or run.begun is None or attempt is None:
+        """Keep the end of the run in its record before its VM goes: a runner cut off from here on until the result is
+        in the run's row (`_end`), or sealed for an attempt (`agent_runner.runplace.target`), leaves it to the next
+        one, which never starts the command again. A disk that does not answer never holds the VM: at most
+        `KEEP_END_SECONDS`, and with a lifetime never into the time of its deletion."""
+        keep = self.keep
+        if keep is None or run.begun is None:
             return
+        kind, name = runkeep.BEGUN, run.operation_id
+        if run.attempt is not None:
+            kind, name = runkeep.PLACED, run.attempt
         record = {**run.begun, "ended": _ended(outcome, tail, log)}
 
         async def written() -> None:
-            await _saving_ended(outcome)  # it writes the same file
-            await keep.put(runkeep.PLACED, run.identity.task_id, attempt, record)
+            await _saving_ended(outcome)  # it writes the same file for an attempt
+            await keep.put(kind, run.identity.task_id, name, record)
 
         until = self.clock() + KEEP_END_SECONDS
         if life is not None:
@@ -2023,9 +2029,9 @@ class TestRuns:
         deleted - on the session's device (`_finish`) and on the device a placed run runs on
         (`agent_runner.runplace.target`) alike, so one device or two gives the same result (rule E-92). With a
         lifetime (ADR-1849) the tail and the timeline take at most until `finalize_until` - else the tail comes from
-        the host's mirror - and the result names the lifetime and whether the deletion is confirmed. Of an attempt the
-        next runner can go on with, the VM stays when this one is cut off before the end was kept (`_keep_end`); one
-        whose end the runner before this one kept (`Outcome.ended`) only loses what is left of its VM."""
+        the host's mirror - and the result names the lifetime and whether the deletion is confirmed. Of a run the next
+        runner can go on with, the VM stays when this one is cut off before the end was kept (`_keep_end`); one whose
+        end the runner before this one kept (`Outcome.ended`) only loses what is left of its VM."""
         if outcome.state is None:
             outcome.end("error", reason="vm_lost")  # the work failed without an outcome of its own
         tail = outcome.note
@@ -2053,7 +2059,7 @@ class TestRuns:
             await self._handed_over(run, beside, until)
             await self._keep_end(run, outcome, tail, log, life)
         except asyncio.CancelledError:
-            cut = run.attempt is not None and run.begun is not None
+            cut = run.begun is not None
             raise
         finally:
             for step in beside:
@@ -2198,9 +2204,10 @@ class TestRuns:
     async def _goes_on(self, run: Run, workvm_id: str | None, *, executing: bool) -> bool:
         """Whether a run of the runner before this one goes on (module docstring, "After a restart"): its operation
         still executes, its record was kept, and its VM and the VM's instance still run (an instance whose slot cannot
-        be listed now is asked by the run's polls). Then the run waits for its operation and its VM is spared. A placed
-        run needs only its record with the ticket: the hub knows what became of it. One whose operation ended meanwhile
-        is given up by the next `_operations_pass`, with its attempt and its ticket."""
+        be listed now is asked by the run's polls). Then the run waits for its operation and its VM is spared. A run
+        whose end was kept (`_keep_end`) needs no VM any more: its operation is answered with that end. A placed run
+        needs only its record with the ticket: the hub knows what became of it. One whose operation ended meanwhile is
+        given up by the next `_operations_pass`, with its attempt and its ticket."""
         begun = await self._kept(runkeep.BEGUN, run.identity.task_id, run.operation_id)
         if begun is None or begun.get("run_id") != run.run_id:
             return False
@@ -2211,6 +2218,8 @@ class TestRuns:
         if workvm_id is None or not executing:
             return False
         vm = await self._still_runs(workvm_id)
+        if vm is None and begun.get("ended") is not None:
+            vm = await records.get(self.store.db, workvm_id)
         if vm is None:
             return False
         self._survive(run, vm, begun)
@@ -2587,7 +2596,7 @@ class Outcome:
     saving: asyncio.Future[None] | None = None
     """The newest checkpoint written beside the polls."""
     ended: tuple[str, dict[str, Any] | None] | None = None
-    """The tail and the log reference of an attempt whose end the runner before this one kept (`_keep_end`)."""
+    """The tail and the log reference of a run whose end the runner before this one kept (`_keep_end`)."""
     note: str = ""
     """Why a run ended before its job started, as its tail (the vault items, ADR-904 stage S1c)."""
 
@@ -2635,7 +2644,7 @@ async def _saving_ended(outcome: Outcome) -> None:
 
 
 def _ended(outcome: Outcome, tail: str, log: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The end of an attempt's run as its record keeps it (`TestRuns._keep_end`, read by `TestRuns._taken_up`)."""
+    """The end of a run as its record keeps it (`TestRuns._keep_end`, read by `TestRuns._taken_up`)."""
     return {
         "state": outcome.state,
         "reason": outcome.reason,

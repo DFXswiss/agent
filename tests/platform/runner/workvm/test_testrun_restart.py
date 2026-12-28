@@ -213,6 +213,57 @@ def test_a_run_that_had_ended_before_the_restart_is_answered_not_repeated(world:
     assert len(world.started) == 1
 
 
+def test_a_run_whose_runner_dies_after_its_vm_went_is_answered_not_repeated(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        operation(world)
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        _, old = runner(world, vms.deps.db)
+        await old.reconcile()
+
+        async def dies(_run: testrun.Run) -> None:
+            raise RuntimeError("the runner is gone")
+
+        old._hand_over = dies  # type: ignore[method-assign, assignment]
+        with pytest.raises(RuntimeError, match="the runner is gone"):
+            await old.execute(ctx(COMMAND))
+        assert [row["state"] for row in (*vm_rows(world), *run_rows(world))] == ["deleted", "running"]
+        _, runs = runner(world, vms.deps.db)
+        assert await runs.reconcile() == 1
+        return await runs.execute(again())
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["exit_code"]) == ("passed", None, 0)
+    assert result["tail"] == PASSED.decode()
+    assert result["summary"]["passed"] == 5
+    assert len(world.started) == 1
+    assert [row["state"] for row in run_rows(world)] == ["passed"]
+    assert [event["state"] for event in events(world)] == ["running", "passed"]
+
+
+def test_a_runner_cut_off_before_the_end_was_kept_leaves_the_vm_to_the_next_one(world: World) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        operation(world)
+        world.scripts["pytest"] = (PASSED, "exited", 0)
+        _, old = runner(world, vms.deps.db)
+        await old.reconcile()
+
+        async def cut(*_args: Any) -> None:
+            raise asyncio.CancelledError
+
+        old._keep_end = cut  # type: ignore[method-assign, assignment]
+        with pytest.raises(asyncio.CancelledError):
+            await old.execute(ctx(COMMAND))
+        assert [row["state"] for row in (*vm_rows(world), *run_rows(world))] == ["running", "running"]
+        _, runs = runner(world, vms.deps.db)
+        assert await runs.reconcile() == 1
+        return await runs.execute(again())
+
+    result = world.run(body)
+    assert (result["state"], result["exit_code"], result["tail"]) == ("passed", 0, PASSED.decode())
+    assert len(world.started) == 1
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
 def test_without_an_attempt_left_the_lost_run_is_the_answer(world: World) -> None:
     async def body(vms: WorkVms) -> dict[str, Any]:
         await started(world, vms)
