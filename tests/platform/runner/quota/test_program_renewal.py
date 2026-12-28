@@ -414,6 +414,39 @@ def test_only_the_owners_this_device_measures_are_renewed(store_dsn: str, monkey
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("named", [(), (BOB,)])
+def test_a_pending_renewal_is_written_after_the_duty_moved(
+    store_dsn: str, named: tuple[str, ...], marked: bool
+) -> None:
+    """The hub names another device for the owner before this one wrote its renewal: the row holds the only copy of
+    the rotated refresh token and is still written, as the first program's (`quota.further`), also when the other
+    device was refused with the replaced one meanwhile. The provider is not asked again."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.put_lost.append("before")
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert len(await rows(env)) == 1
+        if marked:
+            kept = {name: value for name, value in login().items() if name not in ("token", "refresh_token")}
+            add(env, {**kept, "relogin": renewal.RELOGIN}, version=2)
+        written = len(puts(env))
+        await found.tick(desired(*named), NOW + 1)  # not before the retry time
+        assert len(puts(env)) == written
+        await found.tick(desired(*named, api=program_renewal.RENEWAL_API - 1), NOW + renewal.RETRY_S)
+        assert len(puts(env)) == written  # no write path
+        await found.tick(desired(*named), NOW + renewal.RETRY_S)
+        assert hub_body(env) == renewed_body()
+        assert await rows(env) == []
+        assert len(endpoint.seen) == 1
+        assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(
     "record",
     [

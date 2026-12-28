@@ -415,7 +415,7 @@ It must work in production as it is now, without the relay.
    Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
 3. **Login, read, write and renewal.**
    An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
-   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
+   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request follows the rule of the organization's first-program subscriptions (`renewal.may_renew`): the elected device renews, and the device that wrote the stored version finishes a renewal it started before the election moved.
    A request authorizes exactly one owner (`requests.store.authorizes_write`): one that names the organization writes only the organization's record while its sender is an active admin, never the sender's own; one that names none writes only the sender's own.
    A `program.login` is bound to the record its first stored write named (`requests.store.bind_record`, `hub.request_binding`, before it `hub.device_request.credential_id`): a repeat of the write after a lost answer that names another record - the former owner's slot read empty after a move - is refused (`request_invalid`), so no second record of the login is ever created.
    A request without a binding may have written through the previous hub code, and that code serves a bound request's repeat without checking its binding, so no move of the login takes place while its former owner has any active `program.login`.
@@ -652,7 +652,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    A record an admin removed is never created again by a login: neither by one that was open at the removal nor by a new one that names its ID (`records.removed`, the audit of the deletion).
    It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
 5. **The devices.**
-   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
+   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews each by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route.
 6. **The bound.**
    `MAX_SUBSCRIPTIONS` holds for each program by itself (`records.held_subscriptions`), for a client, a login and a transfer; see the next section.
 

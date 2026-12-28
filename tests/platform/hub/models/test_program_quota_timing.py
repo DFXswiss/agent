@@ -125,7 +125,8 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     figures: dict[str, list[float]] = {}
 
     # a device the election does not name is refused, nothing stored; without a central executor the owner's online
-    # device with the smallest ID reads; then that device becomes the central executor that reads (`as_central`)
+    # device with the newest runner reads, among equals (as here) the one with the smallest ID; then that device
+    # becomes the central executor that reads (`as_central`)
     def refused() -> None:
         assert meter.status("quota", _body(keys, -120, 40), meter.high) == ("rejected", "forbidden")
 

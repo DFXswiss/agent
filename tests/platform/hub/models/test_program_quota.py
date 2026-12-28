@@ -376,7 +376,8 @@ def test_only_the_elected_device_reports_with_and_without_a_central_executor(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, family: str | None, executors: tuple[str, ...], elected: str
 ) -> None:
     """One election and one acceptance rule for both programs: the reading of the elected device is kept - without a
-    central executor the owner's online device with the smallest ID, with one only a central executor -, the other
+    central executor the owner's online device with the newest runner, among equals (as here) the one with the
+    smallest ID, with one only a central executor -, the other
     device's is refused and changes nothing. The kept one ends the mark made before it, so both handlers took it; the
     item reads the measuring executors once (`binding.measuring`)."""
     body = _of_program(keys, family)

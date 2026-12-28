@@ -2,9 +2,9 @@
 2026-12-14: renewed exactly like the first program's logins, ADR-092 section 2 and `quota.renewal`, item MQ-51). An
 owner is a user or an organization that holds the record (ADR-1882 as amended on 2026-12-21, ADR-1892 section 6 as
 amended): the hub names an organization in `quota_poll_owners` to the device it elects (only central executors once
-one holds the organization's credential key, `agent_hub.usage.polling`) and takes the renewal write of its record from
-that elected device, which holds the organization's key - the rule of its first-program subscriptions (ADR-1882
-amendment of 2026-12-23, `agent_hub.credentials.routes`) -, and `cache` keys the record and its `cred` scope by the
+one holds the organization's credential key, `agent_hub.usage.polling`) and takes the renewal write of its record by
+the rule of its first-program subscriptions (ADR-1882 amendment of 2026-12-23,
+`agent_hub.credentials.renewal.may_renew`), and `cache` keys the record and its `cred` scope by the
 owner's ID, so the record is opened and sealed under the organization's key.
 
 **One renewing party.** The provider rotates the refresh token with every renewal, so two devices that renew the same
@@ -17,7 +17,9 @@ For each such owner, the steps of `quota.renewal`, applied to the owner record `
 openai_subscription`:
 
 1. **Pending first.** A renewal this device stored but the hub has not confirmed (the row of step 3) is
-   written (step 4) before anything else; the token endpoint is not called for the record meanwhile.
+   written (step 4) before anything else; the token endpoint is not called for the record meanwhile. The row of an
+   owner the hub no longer names this device for is written as well, as the first program's (`quota.further`): it
+   holds the only copy of the login, and the hub takes it from the device that wrote the stored version.
 2. **Fresh record.** The record is fetched anew (`cache.fetch`). A record that is no renewable login
    (`renewal.renewable`: `kind: "oauth_login"`, `token`, `refresh_token`, `expires_at`; `login.program_login`) or
    whose access token is not due (`renewal.RENEW_BEFORE_S` before `expires_at`, at once with `force`) is left alone.
@@ -200,6 +202,17 @@ async def pending(context: Any, owner: str) -> Pending | None:
     return None if row is None else Pending(Slot(owner), int(row[0]), row[1], row[2])
 
 
+async def pending_primaries(context: Any) -> list[Pending]:
+    """The pending renewals of the primary records of every owner, the oldest first."""
+    async with store_session(context.pool) as conn:
+        cur = await conn.execute(
+            "SELECT owner_id::text, base_version, base_record, record FROM runner.credential_renewal WHERE kind = %s"
+            " ORDER BY created_at, owner_id",
+            (KIND,),
+        )
+        return [Pending(Slot(row[0]), int(row[1]), row[2], row[3]) for row in await cur.fetchall()]
+
+
 async def pending_further(context: Any) -> list[Pending]:
     """The pending renewals of further records of every organization, the oldest first."""
     async with store_session(context.pool) as conn:
@@ -323,6 +336,9 @@ class ProgramRenewer:
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
         named = owners(desired)
         seen: set[str] = set()
+        for waiting in await pending_primaries(self.context):
+            if waiting.slot.owner not in named:  # the duty moved before this device wrote its renewal
+                await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
         for owner in named:
             await self._guarded(Slot(owner), now, self.renew(owner, now))
             if not by_id:

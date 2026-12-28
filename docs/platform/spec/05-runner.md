@@ -3914,9 +3914,9 @@ Otherwise the runner provisions the direct form:
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
-  One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
-  record a central executor that holds its credential key; the hub takes that renewal from no other device, ADR-1892
-  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95))
+  One renewing party: the device the hub names in `quota_poll_owners` renews the login, a person's as
+  an organization's (once a central executor is eligible for the owner only central executors are candidates, ADR-1892
+  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)),
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3925,6 +3925,8 @@ Otherwise the runner provisions the direct form:
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
+  A stored version of an owner the device no longer measures is still written, as the first program's (§10.6): the
+  hub takes it from the device that wrote the stored version (03-api.md §4.16, `renewal.may_renew`).
 - **An organization's records by ID (ADR-1882 as amended on 2026-12-24).**
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
@@ -4016,9 +4018,11 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`.
-  Only one device polls per owner (the online device
-  with the smallest ID among those that can open the credential; since ADR-538 step P2 among the central executors
-  that take the measurement only, for every owner one of them is eligible for, §10.6b); a record not cached on that device is fetched
+  Only one device polls per owner: among the online devices that can open the credential the one with the newest
+  runner, among equals the one with the smallest ID (ADR-1027 §2).
+  Since ADR-538 step P2 only the central executors that take the measurement are candidates, by the smallest ID, for
+  every owner one of them is eligible for (§10.6b).
+  A record not cached on that device is fetched
   from the hub after the desired state and the logs were refreshed (the owner may be ahead of the device's log copy;
   at most once per 900 s; `404` or a failed fetch skips the owner until then).
   For setup tokens the usage
@@ -4063,7 +4067,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
 - The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the first program's subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
   every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
-  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
+  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor reads it only towards a hub that says `subscriptions.family_elected` (`program_quota.here`): an older hub refuses the reading from any device but a central executor, so towards it such a device opens no login for it, fetches no record for it and never asks the endpoint.
   The hub elects the newest runner of the owner's online devices, so it comes before a runner that reads the first program alone (ADR-1027 §2).
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).

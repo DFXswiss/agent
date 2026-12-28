@@ -273,16 +273,17 @@ def test_the_second_programs_login_is_renewed_by_the_measuring_central_executor_
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
     """With a central executor that takes the measurement, the real election names it: its renewal is stored, and an
-    eligible runner device of the platform - the one that measured before - is refused."""
+    eligible runner device of the platform - the one that measured before and wrote the stored version - is refused."""
     runner, executor = pair
     writer = desk.scene.writer
     stored = program_login(desk, writer)
+    assert program_renewal(desk, runner, writer, stored, 2).json() == {"version": 2}
     name(desk, executor)
     assert (polls(desk, executor), polls(desk, runner)) == ([writer.id], [])
     # the runner device reads the record (it is eligible for the owner's `CK`), but it does not measure the owner
     assert desk.client(runner).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 200
-    assert program_renewal(desk, runner, writer, stored, 2).json() == {"error": "forbidden"}
-    assert program_renewal(desk, executor, writer, stored, 2).json() == {"version": 2}
+    assert program_renewal(desk, runner, writer, stored, 3).json() == {"error": "forbidden"}
+    assert program_renewal(desk, executor, writer, stored, 3).json() == {"version": 3}
 
 
 def test_without_a_central_executor_the_lower_online_device_renews_the_second_programs_login(
