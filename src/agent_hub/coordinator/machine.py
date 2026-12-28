@@ -219,9 +219,9 @@ decision is the one above):
 - Every wait has a named reason (`_named`): the turn, a review, a fix, the person, Ready, the merge. A wait without one
   is an error after `SILENT_AFTER` (`SILENT`, `State.silent_since`), which `store.step` logs and audits.
 - A late start is an error (`_lateness`, addendum of 2026-12-26): a head without its review job that waits only for the
-  hub's own knowledge (`LATE_WAITS`), or whose light checks have no run after its clean Review 1 (`Facts.light_absent`),
-  for more than `LATE_AFTER`. `State.late` names the cause, `store.step` logs and audits it once, and the pull request
-  page and the task show it.
+  hub's own knowledge (`LATE_WAITS`), or whose light checks have no run after its clean Review 1 - where the platform
+  runs them itself: have not begun, or stopped (`Facts.light_absent`) - for more than `LATE_AFTER`. `State.late` names
+  the cause, `store.step` logs and audits it once, and the pull request page and the task show it.
 """
 
 from __future__ import annotations
@@ -740,8 +740,9 @@ class Facts:
     """The hub's reader cannot read the repository now (throttled, not configured or a failed read): a fresh answer of
     GitHub may not come for long, so the machine does not wait for one (point 4a)."""
     light_absent: bool = False
-    """The hub knows that the light checks of the head have no run (`store.light_absent`); False while it does not
-    know. Read only while the hub leads."""
+    """The hub knows that the light checks of the head have no run (`store.light_absent`) or, where the platform runs
+    them itself (`light.PLATFORM`), that they have not begun since the clean Review 1 or stopped (`light_begun`); False
+    while it does not know. Read only while the hub leads."""
 
     @property
     def labelled(self) -> bool:
@@ -810,9 +811,11 @@ class Order:
     """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
     able_since: datetime | None = None
     """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
-    it is replaced (`untaken.able`, ADR-3370); kept only while it is known."""
+    it is replaced (`untaken.able`, ADR-3370); a short outage of its device and a resume keep it. Kept only while it is
+    known."""
     able_seen: datetime | None = None
-    """The newest contact of the session's device a pass saw since `able_since`; kept only with it."""
+    """The newest contact of the session's device a pass saw since `able_since`, in rest and during a resume, up to
+    `untaken.SEEN_STEP` behind while the device stays online; kept only with it."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
