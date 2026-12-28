@@ -32,6 +32,7 @@ from agent_hub.capacity import later as later_store
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.sessions.taskstate import TaskRow
@@ -1279,6 +1280,26 @@ def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Mov
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     again = poll(scene, session)  # a live placement: `unjudged` as well
     assert (again["state"], again["placement_id"]) == ("placed", answer["placement_id"])
+
+
+def test_an_early_poll_of_a_suspended_session_asks_once_for_its_running_test_run(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poll before the ticket's retry time of a session outside `starts.LIVE` sends `starts.TEST_RUNNING` exactly
+    once, by the hub's own figures (`agent_hub.http.timing`)."""
+    _task, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    figures = timing.Timings()
+    with monkeypatch.context() as recording:
+        recording.setattr(timing, "TIMINGS", figures)
+        assert poll(scene, session) == {"state": "waiting"}
+    asked = timing.shape_of(starts.TEST_RUNNING)
+    sent = [item for item in figures.snapshot().statements if item.owner.startswith("POST ")]
+    assert sum(item.count for item in sent if item.shape == asked) == 1, sent
 
 
 @pytest.mark.parametrize("running", [None, "succeeded"], ids=["no-test-run", "test-run-ended"])
