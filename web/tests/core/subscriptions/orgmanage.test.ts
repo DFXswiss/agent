@@ -429,7 +429,7 @@ describe('changing a managed subscription', () => {
     ]);
   });
 
-  it("sets and removes the own mailbox of every one, and refuses a use for a person's primary one", async () => {
+  it("sets and removes the own mailbox of every one, and stores a use of a person's first one", async () => {
     const w = await manageWorld();
     await fill(w);
     const mailbox = {
@@ -452,8 +452,9 @@ describe('changing a managed subscription', () => {
     }
     const writes = w.hub.puts.length;
     const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
-    await expect(use).rejects.toMatchObject({ code: 'invalid_argument' });
-    expect(w.hub.puts).toHaveLength(writes);
+    await expect(use).resolves.toEqual({ pool: true, orgs: [] });
+    expect(w.hub.puts).toHaveLength(writes + 1);
+    expect(await w.opened(MINE)).toMatchObject({ use: { pool: true, orgs: [] } });
   });
 
   it('stores no record again whose address nobody can name', async () => {
