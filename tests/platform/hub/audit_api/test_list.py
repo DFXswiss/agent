@@ -920,7 +920,7 @@ def test_a_task_the_member_cannot_read_answers_like_an_unknown_one(
     totalled: list[dict[str, str]] = [{}, {"total": "true"}]
     for asked in cases:
         for total in totalled:
-            expected = ([], 0 if total else None, None)
+            expected: tuple[list[int], int | None, None] = ([], 0 if total else None, None)
             assert of_task(watch, watch.member, nothing, **asked, **total) == expected
             assert of_task(watch, watch.member, foreign, **asked, **total) == expected, (asked, total)
             counted = 1 if total else None  # the member's own action, and nothing of the rows above it

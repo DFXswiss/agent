@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.tasks import TASK_STATES, encode_cursor
 from agent_hub.sessions import rows
@@ -480,13 +481,12 @@ def test_the_plain_first_page_reads_rights_and_tasks_from_one_snapshot(
 ) -> None:
     """The workgroups the caller reads are read before the tasks: while the caller's access ends between the two and a
     task comes to the list only after that, the answer is that of the time before and does not hold the task."""
-    reader = desk.scene.reader
-    before, after = _capture(desk, urgency="urgent"), _capture(desk)
-    readable = routes.readable_workgroups
+    reader, writer = desk.scene.reader, desk.scene.writer
+    before, after = _capture(desk, writer, urgency="urgent"), _capture(desk, writer)
     ended: list[bool] = []
 
     def overtaken(*given: Any) -> Any:
-        found = readable(*given)
+        found = readable_workgroups(*given)
         if not ended:
             ended.append(True)
             desk.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE user_id = %s", reader.id)
