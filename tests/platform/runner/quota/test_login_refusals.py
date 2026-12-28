@@ -814,6 +814,11 @@ async def replace_login(scene: Scene) -> None:
     await cache.fetch(scene.env.context, scene.owner, scene.record_kind, gone=old)
 
 
+def at_hub(scene: Scene) -> dict[str, Any]:
+    """The login's sealed record as the hub holds it (`hub.opened` opens only what the device wrote)."""
+    return scene.hub.served[scene.id].record
+
+
 def answer_with(scene: Scene, handler: Callable[[httpx.Request], Coroutine[None, None, httpx.Response]]) -> None:
     def client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -851,7 +856,7 @@ def test_an_answer_for_a_replaced_login_says_nothing_about_the_one_in_its_place(
         found = await said()
         assert any("windows" in item for item in found)
         assert not any("need" in item for item in found)
-        assert scene.hub.opened(scene.id)["refresh_token"] == "refresh-new"
+        assert at_hub(scene)["header"]["version"] == 1  # never written by the device
 
     run(store_dsn, kind, ALICE, body)
 
@@ -902,6 +907,7 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
             stored["relogin"] = "renewal_refused"
         del scene.hub.served[old]
         scene.id = scene.hub.add(stored, owner=ALICE, kind=scene.record_kind, primary=True, version=2)
+        placed = at_hub(scene)
         if proof == "no-list":
             scene.api = program_records.API - 1
         else:
@@ -909,12 +915,13 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
         await scene.tick(NOW + RETRY_S)
         assert "record=unproven" in scene.env.log()
         assert "pending_dropped" not in scene.env.log()
-        assert (scene.hub.opened(scene.id), provider.asked) == (stored, 1)
+        assert (at_hub(scene), provider.asked) == (placed, 1)
         scene.api = 10
         scene.hub.list_refusals.clear()
         await scene.tick(NOW + 2 * RETRY_S)
         [dropped] = [line for line in scene.env.log().splitlines() if "pending_dropped" in line and "gone" in line]
         assert dropped.endswith("reason=gone")
-        assert "refresh-1" not in scene.hub.opened(scene.id).values()
+        # the refused login gets a renewal of its own, any other one is left as it is
+        assert at_hub(scene) == placed or scene.hub.opened(scene.id)["refresh_token"] == "refresh-2"
 
     run(store_dsn, kind, ALICE, body)
