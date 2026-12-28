@@ -348,8 +348,8 @@ class Estate:
             (
                 "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
                 " created_at, expires_at, decided_at, outcome, proven_by, used_at, act, envelope)"
-                " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s, %s,"
-                " 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
+                " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s,"
+                " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled

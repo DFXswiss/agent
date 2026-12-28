@@ -4138,6 +4138,11 @@ Until the setting names a task no run can start, and the page says so.
 - The person's own act ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): the page offers what the hub says the person's GitHub account may do on this pull request (`GET /v1/orgs/{org}/person-acts`): merge, mark ready, approve, close, reopen, re-run a run or start a workflow.
   It names every open condition of the platform and of GitHub as the hub lists them, and the person confirms them all before the act is sent; a lock names its reason and offers nothing.
   After `conditions_changed` the page shows the new list, and nothing was sent to GitHub.
+  For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
+  It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
+  While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
+  In the settings section "Confirmations" an act an agent asks for shows whole (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
   On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16).

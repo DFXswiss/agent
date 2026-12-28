@@ -16,7 +16,7 @@ hub answered (KONZEPT E-58).
   all of it again and pins the request to that head: a request never follows a new head.
 - **A repository the hub does not keep** (ADR-3726, `personacts`): `merge target` shows the pull request as the hub read
   it for this person (`kept` false), and `merge request` has the person merge exactly that head into exactly that
-  base with their own GitHub account, which they confirm with their passkey; `--key` and `--release` change nothing there.
+  base with their own GitHub account, confirmed with their passkey; `--key` and `--release` change nothing there.
 - **Replays.** Every request carries an `idempotency_key` (`--key`, else a new one): the same person with the same key
   and the same target gets the first request back, so a repeated command never asks twice.
 - **Refusals of the hub.** A `409 conflict` names its `reason` (`stale_head`, `base_mismatch`, `not_open`, `frozen`,
