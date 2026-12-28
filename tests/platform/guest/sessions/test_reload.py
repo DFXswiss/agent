@@ -146,18 +146,64 @@ def test_the_start_up_hook_leaves_an_agent_alone_that_is_being_replaced(
     assert manager._rerunning == set()
 
 
-def test_an_agent_whose_replacement_failed_is_left_to_the_start_up_hook(
-    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, monkeypatch: pytest.MonkeyPatch
+def failures(context: ControlContext) -> list[str]:
+    found, _ = context.journal.read(after=0, limit=1000)
+    bodies = [record["body"] for record in found if record["kind"] == "session.state"]
+    return [body["reason"] for body in bodies if body["state"] == "failed"]
+
+
+@pytest.mark.parametrize("end", ["error", "turned", "stopped", "closing"])
+def test_a_replacement_that_ends_without_a_next_run_leaves_no_running_session(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    monkeypatch: pytest.MonkeyPatch,
+    end: str,
+) -> None:
+    """The agent is gone and nobody watches the session: it ends ``agent_exited``. One that was stopped meanwhile keeps
+    its end, and at the end of the control process the next one finds the session."""
+    started_idle(manager, context)
+    stop_unit = fake_system.stop_unit
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(fake_system, "stop_unit", stop_unit)
+        if end == "turned":
+            set_session(context, state="working")
+        elif end == "stopped":
+            manager.stop(SESSION)
+        else:
+            if end == "closing":
+                manager._closed.set()
+            raise OSError("no process")
+
+    monkeypatch.setattr(fake_system, "stop_unit", meanwhile)
+    if end in ("error", "closing"):
+        with pytest.raises(OSError, match="no process"):
+            manager.reload(SESSION, (CONFIG,), SENTENCE)
+    else:
+        assert not manager.reload(SESSION, (CONFIG,), SENTENCE)
+    manager._closed.clear()  # the fixture closes the manager itself
+    session = context.state.session(SESSION)
+    assert session is not None
+    assert session.state == {"stopped": "stopped", "closing": "idle"}.get(end, "failed")
+    assert failures(context) == (["agent_exited"] if end in ("error", "turned") else [])
+    assert (manager._rerunning, manager._running) == (set(), {})
+
+
+def test_a_replacement_that_cannot_be_prepared_leaves_the_agent_as_it_was(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started_idle(manager, context)
+    running = manager._running[SESSION]
 
-    def broken(_name: str) -> None:
-        raise OSError("no process")
+    def broken() -> str:
+        raise OSError("no random")
 
-    monkeypatch.setattr(fake_system, "stop_unit", broken)
-    with pytest.raises(OSError, match="no process"):
+    monkeypatch.setattr(sessions, "new_token", broken)
+    with pytest.raises(OSError, match="no random"):
         manager.reload(SESSION, (CONFIG,), SENTENCE)
-    assert manager.reattach() == {SESSION: "watched"}
+    assert manager._running == {SESSION: running}
+    assert (running.stopped, manager._rerunning) == (False, set())
 
 
 def record_orchestrator(context: ControlContext, session_id: str, phase: str = "claimed") -> None:

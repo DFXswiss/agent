@@ -2123,10 +2123,11 @@ class SessionManager:
                 or (state != "agent_starting" and not fresh and session.claude_session_id is None)
             ):
                 return False
+            start = replace(change(running.start, session), token=new_token())
             running.stopped = True  # its watcher must not report the end as an exit of the agent
             del self._running[session_id]
-            self._rerunning.add(session_id)  # the start-up hook leaves it alone meanwhile (`_handled`)
-            start = replace(change(running.start, session), token=new_token())
+            # last: an error above leaves no mark; the start-up hook leaves the session alone meanwhile (`_handled`)
+            self._rerunning.add(session_id)
         try:
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             self.tmux.kill_session(tmux.session_name(session_id))
@@ -2143,10 +2144,21 @@ class SessionManager:
                 if not self._launch(renewed, start, first=False):
                     return False
         finally:
-            with self._lock:
-                self._rerunning.discard(session_id)
+            self._rerun_over(session_id)
         self._emit("agent_starting", session_id)
         return True
+
+    def _rerun_over(self, session_id: str) -> None:
+        """An attempt of ``_rerun`` is over. A session that still counts as running without a next run has no agent and
+        nobody who watches it: it ends ``agent_exited`` - unless this control process ends itself, whose next one finds
+        the session (``reattach``)."""
+        with self._lock:
+            self._rerunning.discard(session_id)
+            session = self.context.state.session(session_id)
+            left = session is not None and session.state in RUNNING_STATES and not self._handled(session_id)
+        if left and not self._closed.is_set():
+            self._give_up(session_id)
+            self._emit("agent_ended", session_id)
 
     def _add_notice(self, session_id: str, sentence: str) -> None:
         """Add ``sentence`` to the pending session notice (one without changed facts when there is none yet)."""
@@ -2649,9 +2661,9 @@ class SessionManager:
         return "failed"
 
     def _give_up(self, session_id: str) -> str | None:
-        """``reattach`` of the session ended in an error: its stand-in goes, so no prompt waits for a worker that never
-        comes, and a session without an agent ends ``agent_exited``, which the hub answers with a new attempt. The state
-        it ended in, None when it did not."""
+        """``reattach`` or ``_rerun`` left the session without an agent: its stand-in goes, so no prompt waits for a
+        worker that never comes, and the session ends ``agent_exited``, which the hub answers with a new attempt. The
+        state it ended in, None when it did not."""
         with self._lock:
             replaced = self._reloading.get(session_id)
             if replaced is not None and replaced.adopted:
