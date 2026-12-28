@@ -704,6 +704,7 @@ describe('session screen', () => {
       created_at: '2026-11-21T12:00:02.000Z',
     });
     t.client.on('GET /v1/sessions/child-1', () => ({ session: child, transitions: [], children: [] }));
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({
       task: taskRow(t),
       sessions: [

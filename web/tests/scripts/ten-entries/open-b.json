@@ -21,7 +21,6 @@
     "what": "WindowedList",
     "count": 1
   },
-  { "file": "src/ui/screens/session/SessionGraph.tsx", "kind": "form", "what": "TaskSessionTree", "count": 1 },
   { "file": "src/ui/screens/starts/StartsScreen.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/screens/support/SupportScreen.tsx", "kind": "list", "what": "WindowedList", "count": 2 },
   { "file": "src/ui/screens/task/TaskCustomFields.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
@@ -66,9 +65,6 @@
     "count": 1
   },
   { "file": "src/ui/task-tabs/participants/PeopleTab.tsx", "kind": "limit", "what": "rows.length", "count": 1 },
-  { "file": "src/ui/task-tabs/sessions/SessionsTab.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/task-tabs/sessions/SessionsTab.tsx", "kind": "limit", "what": "shown.length", "count": 1 },
-  { "file": "src/ui/task-tabs/sessions/SessionsTab.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/whiteboard/Board.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/whiteboard/History.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/whiteboard/History.tsx", "kind": "list", "what": "WindowedList", "count": 1 },

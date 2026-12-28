@@ -1487,14 +1487,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task list --wg|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view`
   - State: done
 - Action: session-starts
-  - Screen: screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session,
+  - Screen: screens/starts, screens/task (tab "Sessions": the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session,
     every subagent at any depth with model, start time and how many it started (the short ID in the agent tool);
     the tasks of a creator in groups by state with the hub's figures; the time of the data and the sessions per model;
     pin a task, which the hub lists first among its creator's tasks, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: task-sessions-all
-  - Screen: – (no page calls it yet: every session of a task page by page, newest first, with the total of the list, or those one session started; the pages of the web client follow; #2892)
+  - Screen: screens/task (the tab "Sessions" with the ten newest and its list page), screens/session (the number in the card "Sessions", the tab "Children" with those one session started): every session of a task page by page, newest first, with the total of the list (#2892)
   - Command: `api GET /v1/tasks/{task}/sessions`
   - State: done
 - Action: repo-overview

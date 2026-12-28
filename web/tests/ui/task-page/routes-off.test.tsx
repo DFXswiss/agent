@@ -14,7 +14,7 @@ const taskScreen = import.meta.glob('../../../src/ui/screens/task/routes.tsx', {
 const notFound = import.meta.glob('../../../src/ui/screens/notfound/routes.tsx', { eager: true });
 
 /** The routes of the task screen on develop before WM-08, in their order. */
-const BEFORE = ['/o/:org/t/:task', '/o/:org/t/:task/pulls'];
+const BEFORE = ['/o/:org/t/:task', '/o/:org/t/:task/pulls', '/o/:org/t/:task/sessions'];
 
 describe('the route of the children while work management is off (WM-08)', () => {
   it.each([

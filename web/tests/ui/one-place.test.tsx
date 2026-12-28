@@ -35,6 +35,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/sessions':
+    'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -550,14 +552,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'who works on an entry of the situation view now; the tab "Sessions" is the list where a session is chosen, ' +
       'with its figures',
   },
-  // the whole session tree of a task has one implementation (`TaskSessionTree`), shown on the task's tab "Sessions"
-  // and, collapsed until "Show all", in the card "Sessions" of the session page (the DFX Work design)
-  TaskSessionTree: {
-    modules: ['src/ui/screens/session/SessionGraph.tsx', 'src/ui/task-tabs/sessions/SessionsTab.tsx'],
-    reason:
-      'the tree of the sessions of one task, its one implementation: the body of the tab "Sessions", and on the ' +
-      'session page the card "Sessions" expanded, with the page\'s session marked',
-  },
   CardBody: {
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
@@ -935,6 +929,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
   },
+  // every session of a task: the tab "Sessions" shows the ten newest, the page of a session links to it as well
+  '/o/:org/t/:task/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/SessionsScreen.tsx',
+  },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {
     landing: '/o/:org/t/:task',
@@ -1207,7 +1206,7 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',
     module: 'src/ui/screens/repos/RepoScreen.tsx',
-    own: 'the page of one repository: its facts and its first ten pull requests',
+    own: 'the page of one repository: its facts and its first five pull requests',
   },
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',

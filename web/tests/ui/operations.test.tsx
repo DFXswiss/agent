@@ -1,7 +1,7 @@
 // Operation cards and the Operations tab in jsdom (06-web.md sections 5.2 and 5.4): cards in the chat with live state,
 // result links, duplicates and errors; the compact result row; the tab newest first with paging and the detail drawer
 // (transitions, decrypted parameters and result); "Renamed by session" on the task page; the Children tab.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -859,7 +859,7 @@ describe('Children tab', () => {
     mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${session}?tab=children`);
   }
 
-  it('shows the subagent tree with the requested purposes', async () => {
+  it('shows the sessions it started itself with the requested purposes', async () => {
     const t = await taskWorld();
     const CHILD = '0190f000-0000-7000-8000-0000000000a2';
     const GRAND = '0190f000-0000-7000-8000-0000000000a3';
@@ -914,14 +914,25 @@ describe('Children tab', () => {
         'op-c',
       ),
     ]);
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, (_body, target) => ({
+      sessions: target.includes(`parent=${MAIN}`)
+        ? [{ session: t.store.getState().tasks.sessions[CHILD]!.row, usage: null, children: 1 }]
+        : [],
+      next_before: null,
+      total: target.includes(`parent=${MAIN}`) ? 1 : 0,
+    }));
     await sessionPage(t, MAIN);
-    const children = await screen.findAllByTestId('session.child');
-    expect(children.map((child) => child.getAttribute('data-depth'))).toEqual(['1', '2']);
-    expect(within(children[0]!).getAllByTestId('children.purpose')[0]).toHaveTextContent('Purpose: Review the PR');
-    expect(within(children[1]!).getByTestId('children.purpose')).toHaveTextContent(
-      'Unverifiable purpose (signature_invalid)',
-    );
-    expect(within(children[1]!).getByTestId('session.child.link')).toHaveAttribute('href', `/o/${t.org}/s/${GRAND}`);
+    // its own children only: the grandchild stands on the page of the child
+    const child = await screen.findByTestId('session.child');
+    expect(child).toHaveAttribute('data-depth', '1');
+    expect(within(child).getByTestId('children.purpose')).toHaveTextContent('Purpose: Review the PR');
+    expect(within(child).getByTestId('session.child.link')).toHaveAttribute('href', `/o/${t.org}/s/${CHILD}`);
+    expect(await within(child).findByTestId('session.child.started')).toHaveTextContent('Started 1 subagents');
+    cleanup();
+    await sessionPage(t, CHILD);
+    const grand = await screen.findByTestId('session.child');
+    expect(within(grand).getByTestId('session.child.link')).toHaveAttribute('href', `/o/${t.org}/s/${GRAND}`);
+    expect(within(grand).getByTestId('children.purpose')).toHaveTextContent('Unverifiable purpose (signature_invalid)');
     expect(t.client.calls.some((call) => call.target.includes('kinds=operation.params%2Coperation.result'))).toBe(true);
   });
 
@@ -929,25 +940,34 @@ describe('Children tab', () => {
     const t = await taskWorld();
     putTasks(t.store, [taskRow(t) as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
-    const chain = [1, 2, 3, 4, 5, 6].map((depth) => `0190f000-0000-7000-8000-0000000000e${depth}`);
-    chain.forEach((id, index) =>
-      putSession(
-        t.store,
-        sessionRow(t, {
-          session_id: id,
-          parent_session_id: index === 0 ? MAIN : chain[index - 1],
-          depth: index + 1,
-        }) as never,
-        [],
-        0,
-      ),
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, (_body, target) =>
+      target.includes('parent=')
+        ? {
+            sessions: Array.from({ length: 10 }, (_, n) => ({
+              session: sessionRow(t, {
+                session_id: `child-${14 - n}`,
+                parent_session_id: MAIN,
+                depth: 1,
+                agent_path: String(14 - n),
+                created_at: at(100_000 - n),
+              }),
+              usage: null,
+              children: 0,
+            })),
+            next_before: 'c1',
+            total: 14,
+          }
+        : { sessions: [], next_before: 'c1', total: 20 },
     );
     await sessionPage(t, MAIN);
-    const children = await screen.findAllByTestId('session.child');
-    expect(children.map((child) => child.getAttribute('data-depth'))).toEqual(['1', '2', '3', '4', '5', '6']);
-    expect(children[5]).toHaveTextContent('Subagent 1.1.1.1.1.1');
-    const lists = screen.getAllByTestId('session.children.list');
-    expect(lists.map((list) => list.classList.contains('ml-4'))).toEqual([true, true, true, false, false]);
+    const link = await screen.findByTestId('session.children.overview.show-all');
+    expect(link).toHaveTextContent('Show all 14');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/sessions?parent=${MAIN}`);
+    expect(screen.getAllByTestId('session.child')).toHaveLength(10);
+    expect(screen.getAllByTestId('session.child')[0]).toHaveTextContent('Subagent 14');
+    expect(t.client.of(`GET /v1/tasks/${TASK}/sessions`).map((call) => call.target.split('?')[1])).toContain(
+      `limit=10&parent=${MAIN}`,
+    );
   });
 
   it('refuses a purpose whose verified result names another session', async () => {
@@ -979,9 +999,10 @@ describe('Children tab', () => {
     expect(await screen.findByTestId('children.purpose')).toHaveTextContent('Unverifiable purpose (header_invalid)');
   });
 
-  it('shows no children for a session outside the tree', async () => {
+  it('says that a session started none', async () => {
     const t = await taskWorld();
     const LOST = '0190f000-0000-7000-8000-0000000000a9';
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
     putTasks(t.store, [taskRow(t) as TaskRow]);
     putSession(
       t.store,

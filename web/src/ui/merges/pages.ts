@@ -86,9 +86,11 @@ export function useHubPages<P extends HubPage>(
   const loadMore = useCallback(() => {
     const read = reads.current.load;
     if (own === null || own.loading || next === null || read === null) return;
-    setState({ ...own, loading: true, failed: false });
-    // the reader chose another filter meanwhile: its pages stay
-    const put = (value: State<P>) => setState((shown) => (shown?.key === own.key ? value : shown));
+    const asked: State<P> = { ...own, loading: true, failed: false };
+    setState(asked);
+    // a further page lands only on the pages it was read for: a new first page, of another filter or of this one again,
+    // stays as it is
+    const put = (value: State<P>) => setState((shown) => (shown === asked ? value : shown));
     read(next, own.pages[0]!).then(
       (page) => put({ ...own, pages: [...own.pages, page], loading: false, failed: false }),
       () => put({ ...own, loading: false, failed: true }),

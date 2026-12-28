@@ -154,6 +154,7 @@ export const VIEW_PATTERNS = {
     '/monitors',
     '/monitors/all',
     '/o/:org/t/:task/pulls',
+    '/o/:org/t/:task/sessions',
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',

@@ -2,11 +2,13 @@
 // open ones linked to its tasks (`#list`) and the merged ones with reviews or fixes pending (`#obligations`). Each shows
 // the first ten entries the hub answers for the chosen person, age, filters and order - no more are read - and leads
 // with "Show all {n}", the hub's total of exactly that list, to its list page, which takes the choices along
-// (`../pulls/PullsHubLists.tsx`). The search stands on the list page: here it would search ten entries only.
+// (`../pulls/PullsHubLists.tsx`). The search stands on the list page: here it would search ten entries only. "Search pull
+// requests" beside the heading leads there however few entries there are.
 //
 // The figures of the workgroup above set the filters "State" and "Auto-merge" of the first preview (`OnePullsPage`).
 import { type ReactNode, useMemo } from 'react';
-import { SORT_KEY } from '../../../core/calm/query';
+import { Link } from 'react-router-dom';
+import { addressWith, SORT_KEY } from '../../../core/calm/query';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { PERSON_KEY } from '../../../core/pulls/filters';
 import { AUTO_FILTERS, STATE_FILTERS } from '../../../core/pulls/order';
@@ -99,6 +101,7 @@ function Preview({
   const { org, wg, writer } = scope;
   const { list, items } = links;
   const named = useNamedChoices();
+  const choices = { ...filters, [PERSON_KEY]: named.person, [AGE_KEY]: named.age };
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
@@ -117,6 +120,15 @@ function Preview({
         <Info topic={title} testId={`${testId}.info`}>
           {info}
         </Info>
+        <Link
+          className="ml-auto inline-flex min-h-11 shrink-0 items-center text-sm text-blue-800 underline"
+          to={addressWith(scope.list(wg, page), choices)}
+          // both previews have this link: its name says which list it searches (the visible text comes first)
+          aria-label={`${t('pulls.all.search')}: ${title}`}
+          data-testid={`${testId}.search.open`}
+        >
+          {t('pulls.all.search')}
+        </Link>
       </div>
       {children}
       <LinkState links={links} empty={empty} />
@@ -126,7 +138,7 @@ function Preview({
           bound={LINKS_COUNTED}
           more={list.nextCursor !== null}
           allTo={scope.list(wg, page)}
-          filters={{ ...filters, [PERSON_KEY]: named.person, [AGE_KEY]: named.age }}
+          filters={choices}
           testId={`${testId}.overview`}
         >
           <div className="min-w-0 rounded-lg border border-gray-200 bg-white">

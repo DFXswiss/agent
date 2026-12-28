@@ -9,6 +9,7 @@ import {
   type PullPage,
   type PullQuery,
   type RepoPull,
+  type RepoShow,
   type RepoSummary,
   type SummaryView,
 } from '../../../core/repos/overview';
@@ -23,6 +24,8 @@ export type SummaryStatus =
   | {
       readonly kind: 'ready';
       readonly summary: RepoSummary;
+      /** The filter the repositories were asked for with: while another one is read, they and their number are its. */
+      readonly show: RepoShow | undefined;
       /** Whether the read asked for some of the repositories only: none of them is not "no repository at all". */
       readonly narrowed: boolean;
     };
@@ -34,7 +37,7 @@ export function useChanges(org: string): number {
 }
 
 /** The summary of `org` with the repositories `view` asks for, read again on every live frame and when `view`
- *  changes; the answer shown stays until the new one is there. */
+ *  changes; the answer shown stays until the new one is there and says which filter it is of (`show`). */
 export function useSummary(org: string, view: SummaryView = {}): SummaryStatus {
   const { app } = useAppEnv();
   const changes = useChanges(org);
@@ -44,7 +47,7 @@ export function useSummary(org: string, view: SummaryView = {}): SummaryStatus {
     let current = true;
     loadSummary(app.tasks, org, { show, repo, sort, limit }).then(
       (summary) => {
-        if (current) setStatus({ kind: 'ready', summary, narrowed: show !== undefined || repo !== undefined });
+        if (current) setStatus({ kind: 'ready', summary, show, narrowed: show !== undefined || repo !== undefined });
       },
       (failure: unknown) => {
         if (current) setStatus({ kind: 'error', code: sendErrorCode(failure) });

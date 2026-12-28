@@ -2,13 +2,15 @@
 // full list of the task's pull requests at a glance, `/o/:org/t/:task/pulls` (TASK-GLANCE, calm pages C4).
 // The full list of the children of a task, `/o/:org/t/:task/children` (work management, WM-08, calm pages C4), is a
 // route of the feature: the router leaves it out while the hub has work management off. The full to-do list of a task,
-// `/o/:org/t/:task/todos` (pull-request-records.md, calm pages C4), is a route of the feature `task_todos`.
+// `/o/:org/t/:task/todos` (pull-request-records.md, calm pages C4), is a route of the feature `task_todos`. The full
+// list of its sessions, `/o/:org/t/:task/sessions` (calm pages C4), belongs to every hub.
 import type { RouteObject } from 'react-router-dom';
 import { TODOS_ROUTE, WORK_ROUTE } from '../../../core/work/features';
 import { lazyScreen } from '../../lazy/screen';
 
 const TaskScreen = lazyScreen(() => import('./TaskScreen'), 'TaskScreen');
 const GlancePullsScreen = lazyScreen(() => import('./glance/GlancePullsScreen'), 'GlancePullsScreen');
+const SessionsScreen = lazyScreen(() => import('./SessionsScreen'), 'SessionsScreen');
 const ChildrenScreen = lazyScreen(() => import('./work/ChildrenScreen'), 'ChildrenScreen');
 const WatchersScreen = lazyScreen(() => import('./work/WatchersScreen'), 'WatchersScreen');
 const WorkLogsScreen = lazyScreen(() => import('./work/WorkLogsScreen'), 'WorkLogsScreen');
@@ -18,6 +20,7 @@ const TodosScreen = lazyScreen(() => import('./todos/TodosScreen'), 'TodosScreen
 export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task', element: <TaskScreen /> },
   { path: '/o/:org/t/:task/pulls', element: <GlancePullsScreen /> },
+  { path: '/o/:org/t/:task/sessions', element: <SessionsScreen /> },
   { path: '/o/:org/t/:task/children', element: <ChildrenScreen />, handle: WORK_ROUTE },
   // the full lists of the watchers and of the work logs of a task (WM-17, calm pages C4), routes of the feature
   { path: '/o/:org/t/:task/watchers', element: <WatchersScreen />, handle: WORK_ROUTE },

@@ -821,7 +821,8 @@ describe('labels and sessions tab', () => {
       0,
     );
     render(wrap(t, <MemoryRouter>{<SessionsTab orgId={t.org} taskId={T1} />}</MemoryRouter>));
-    const nodes = screen.getAllByTestId('sessions.node');
+    // the newest first; read from the main session on
+    const nodes = screen.getAllByTestId('sessions.node').reverse();
     expect(nodes.map((node) => node.dataset.handle)).toEqual(['#5', '#5.3', '#5.4']);
     expect(within(nodes[0]!).getAllByTestId('sessions.link')[0]).toHaveTextContent('Main session #5');
     expect(within(nodes[1]!).getByTestId('sessions.link')).toHaveTextContent('Subagent #5.3');

@@ -327,8 +327,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
     # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
     # and the workgroups one item of the agent vault may be used in (06-web.md section 8.5); and the repositories of a
-    # GitHub owner with how much each ignores (ADR-3234)
-    assert len(SPA_ROUTES) == 161
+    # GitHub owner with how much each ignores (ADR-3234); and every session of a task (06-web.md section 5.3)
+    assert len(SPA_ROUTES) == 162
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -479,6 +479,7 @@ def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
         "/o/{org}/people/{person}",
         "/o/{org}/pulls/open",
         "/o/{org}/repos/{owner}/{name}/pulls",
+        "/o/{org}/t/{task}/sessions",
         # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
         f"{settings}/merge-grants",
         f"{settings}/merge-managers",
@@ -672,6 +673,7 @@ LIST_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/people/0193002d-0000-7000-8000-000000000002",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
     "/o/0193002d-0000-7000-8000-000000000001/repos/DFXswiss/agent/pulls",
+    "/o/0193002d-0000-7000-8000-000000000001/t/0193002d-0000-7000-8000-000000000002/sessions",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-grants",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-managers",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/deploy-targets",

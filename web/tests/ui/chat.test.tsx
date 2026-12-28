@@ -50,6 +50,7 @@ async function taskPage(
     ...(options.attention === undefined ? {} : { attention: options.attention }),
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
   // the tab "Details" shows the task's links (ADR-455); a hub with the route needs no extra read of the task
   t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   const search = options.search ?? '?tab=chat';
@@ -722,7 +723,7 @@ describe('sessions tab', () => {
   it('says that the hub ended a session because its device failed (KOR-58)', async () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'device_failed' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.device-failed')).toHaveTextContent('Cancelled because the device failed');
     // another reason, or a live session: no such line
@@ -733,7 +734,7 @@ describe('sessions tab', () => {
   it('says that the hub moved a session after a release because its device was not updated in time', async () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'runner_not_updated' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.runner-not-updated')).toHaveTextContent(
       'Moved after a release: the device was not updated in time; it did not fail',
@@ -745,10 +746,10 @@ describe('sessions tab', () => {
     expect(screen.getByTestId('sessions.device-failed')).toBeInTheDocument();
   });
 
-  it('shows the tree with state, device and model, and an empty tab', async () => {
+  it('shows the sessions, the newest first, with state, device and model, and an empty tab', async () => {
     const { t } = await taskPage({ session: { model_id: 'claude-x' }, locale: 'de' });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     act(() =>
       putSession(
         t.store,
@@ -758,12 +759,13 @@ describe('sessions tab', () => {
           depth: 1,
           device_id: null,
           state: 'suspended',
+          created_at: '2026-11-21T12:05:00.000Z',
         }) as never,
         [],
         0,
       ),
     );
-    const nodes = screen.getAllByTestId('sessions.node');
+    const nodes = screen.getAllByTestId('sessions.node').reverse();
     expect(nodes.map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1']);
     // the model in its column; the device, the usage and the model in words in the row's sheet
     expect(within(nodes[0]!).getByTestId('sessions.model')).toHaveTextContent('claude-x');

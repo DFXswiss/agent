@@ -224,6 +224,37 @@ describe('the repository overview', () => {
     ]);
   });
 
+  it('names no number of the filter before while the hub answers another one, on both pages', async () => {
+    const t = await taskWorld();
+    const rows = Array.from({ length: 14 }, (_, n) =>
+      summaryRepo({ id: `0190f000-0000-7000-8000-00000000b0${10 + n}`, repo: `dfxswiss/r${n}`, blocked: n < 12 }),
+    );
+    let answer = () => {};
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, async (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.has('show')) await new Promise<void>((resolve) => (answer = resolve));
+      return chosen(summary(rows) as Answer, query);
+    });
+    const landing = mount(t, `/o/${t.org}/repos`);
+    const all = () => screen.getByTestId('repos.overview.show-all');
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 14'));
+    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
+    // the link leads to the blocked ones already: the number of all of them is not theirs
+    expect(all()).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
+    expect(all()).toHaveTextContent(/^Show all$/);
+    expect(all()).not.toHaveAttribute('data-total');
+    act(() => answer());
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 12'));
+    landing.unmount();
+    mount(t, `/o/${t.org}/repos/all`);
+    await waitFor(() => expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^14 entries$/));
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'blocked' } });
+    expect(screen.queryByTestId('repos.all.count')).toBeNull();
+    expect(screen.queryAllByTestId('repos.all.row')).toHaveLength(0);
+    act(() => answer());
+    await waitFor(() => expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^12 entries$/));
+  });
+
   it('keeps the tile of the landing page on the list page as a filter of the hub', async () => {
     const t = await taskWorld();
     const state = serveSummary(t, () =>
@@ -455,6 +486,31 @@ describe('a repository', () => {
     );
   });
 
+  it('leads to the search of the list page however few there are, and an old address with a search goes on there', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    const page = `/o/${t.org}/repos/dfxswiss/backend`;
+    const view = mount(t, `${page}?class=draft`);
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(2);
+    expect(screen.queryByTestId('repos.repo.show-all')).toBeNull();
+    const open = screen.getByTestId('repos.repo.search.open');
+    expect(open).toHaveTextContent('Search a pull request');
+    expect(open).toHaveAttribute('href', `${page}/pulls?class=draft`);
+    view.unmount();
+    queries.length = 0;
+    mount(t, `${page}?class=draft#q=%232`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['2']));
+    expect(screen.getByTestId('address')).toHaveTextContent(`${page}/pulls?class=draft#q=%232`);
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('#2');
+    // the landing page read nothing on the way
+    expect(queries.every((query) => !query.has('total') && query.get('class') === 'draft')).toBe(true);
+    // the way back leads to the page itself, not to the search again
+    fireEvent.click(screen.getByTestId('repos.repo.all.back'));
+    expect(screen.getByTestId('address')).toHaveTextContent(new RegExp(`${page}\\?class=draft$`));
+    expect(await screen.findByTestId('repos.repo.search.open')).toBeVisible();
+  });
+
   it('filters by an author typed by name on both pages and clears it with its chip', async () => {
     for (const page of ['', '/pulls']) {
       const t = await taskWorld();
@@ -466,8 +522,15 @@ describe('a repository', () => {
       const field = screen.getByTestId('repos.repo.author');
       fireEvent.change(field, { target: { value: ' other ' } });
       expect(queries.at(-1)!.get('author')).toBeNull();
-      fireEvent.submit(field);
+      // the button, as a person presses it: the browser checks the form first, which a dispatched event would skip
+      fireEvent.click(screen.getByTestId('repos.repo.author.set'));
       await waitFor(() => expect(queries.at(-1)!.get('author')).toBe('other'));
+      expect(screen.getByTestId('repos.repo.author')).toHaveValue('other');
+      // a name the hub does not take never reaches it
+      fireEvent.change(screen.getByTestId('repos.repo.author'), { target: { value: 'not one name' } });
+      expect(screen.getByTestId('repos.repo.author')).toBeInvalid();
+      fireEvent.click(screen.getByTestId('repos.repo.author.set'));
+      expect(screen.getByTestId('address')).toHaveTextContent('author=other');
       const chip = screen.getAllByTestId('calm.filter.chip').find((found) => found.dataset.key === 'author')!;
       fireEvent.click(chip);
       await waitFor(() => expect(queries.at(-1)!.get('author')).toBeNull());

@@ -294,7 +294,7 @@ describe('triggered by', () => {
         0,
       );
     });
-    const nodes = await screen.findAllByTestId('sessions.node');
+    const nodes = (await screen.findAllByTestId('sessions.node')).reverse();
     // in the sheet of the row's menu ("Details")
     const sheet = sessionSheet(nodes[0]!);
     expect(within(sheet).getByTestId('session.triggered-by')).toHaveTextContent('Triggered by Bob');

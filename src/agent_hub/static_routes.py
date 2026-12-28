@@ -59,6 +59,8 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
+    # every session of a task, whose page shows ten of them (06-web.md section 12.3c C3)
+    "/o/{org}/t/{task}/sessions",
     "/o/{org}/t/{task}/children",
     # the full lists of a task's watchers and work logs (WM-17, #1838); the web client hides them while the feature is
     # off
