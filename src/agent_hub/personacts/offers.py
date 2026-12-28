@@ -3,8 +3,8 @@
 Every `INTERVAL_SECONDS` it works out, for every kind of person at once (`rights.KINDS`), what holds each act:
 
 - **Of a pull request** (`keep`, `hub.core_pull_acts`): each act of `store.PULL_ACTS` with its conditions and one
-  refusal per kind of person. Every open pull request, each whose state or head moved since its answer, and those
-  without an answer yet.
+  refusal per kind of person. Every open pull request, each whose state or head moved or whose author became known
+  since its answer, and those without an answer yet.
 - **Of a release** (`keep_release`, `hub.release_own`): the person's own act on a release pull request
   (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT`,
   and those without an answer yet.
@@ -14,8 +14,9 @@ while it is one for the present head: the checks of a head say nothing about the
 nothing with it: an order and the write are judged again from the tables themselves, each in its own transaction, so an
 answer that is a few seconds old never lets anything through.
 
-A pass goes in pages of `PAGE`, each in a transaction of its own (ADR-1191 section 3), and writes a row only when its
-answer changed. A page that fails waits for the next pass and holds back no other; a lost connection ends the pass.
+A pass goes in pages of `PAGE`, each in a transaction of its own (ADR-1191 section 3) that reads one snapshot
+(`db.snapshot`), so an answer never mixes the facts of two heads. It writes a row only when its answer changed. A page
+that fails waits for the next pass and holds back no other; a lost connection ends the pass.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import features
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.personacts import release, store
 from agent_hub.release import exception, overview
@@ -47,7 +49,10 @@ RECENT = timedelta(days=2)
 OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ENDED: LiteralString = (
     "SELECT p.id FROM hub.core_pull_acts a JOIN hub.core_pull p ON p.id = a.pull_id"
-    " WHERE p.state <> 'open' AND (a.state <> p.state OR a.head_sha <> p.head_sha) ORDER BY p.id"
+    " JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL AND r.coordinated"
+    " WHERE p.state <> 'open' AND (a.state <> p.state OR a.head_sha <> p.head_sha OR (a.author_id IS NULL"
+    " AND EXISTS (SELECT FROM hub.gh_pull g WHERE g.repository_id = r.github_id AND g.number = p.number"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.author_id IS NOT NULL))) ORDER BY p.id"
 )
 MISSING: LiteralString = (
     "SELECT p.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
@@ -107,8 +112,7 @@ def keep_release(connection: Connection, org: UUID, wg: UUID, number: int, now: 
 def _step(context: Any, work: Callable[..., int], *asked: Any, **named: Any) -> int:
     """One step in a transaction of its own (module docstring)."""
     try:
-        with transaction(context.pool) as connection:
-            return work(connection, *asked, **named)
+        return snapshot.read(context.pool, lambda connection: work(connection, *asked, **named))
     except Exception as error:
         if isinstance(error, psycopg.OperationalError) and (error.sqlstate or "08").startswith(("08", "57P")):
             raise  # the database is gone: the next pass tries again
