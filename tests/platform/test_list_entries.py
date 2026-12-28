@@ -480,6 +480,35 @@ def test_an_overrun_ends_with_its_run_when_the_clock_was_ahead(tmp_path: Path, w
     assert found["a"] == (TASK if kept else "")
 
 
+def other_form(time: str) -> str:
+    return time.replace("Z", "+00:00")
+
+
+@pytest.mark.parametrize("form", [str, other_form])
+def test_the_reason_of_a_row_is_found_however_its_times_are_written(form: Callable[[str], str]) -> None:
+    """Red on the old state: a run or a time in another form was taken for another one, so the task of an older run
+    stood in place of the own one, and an earlier task in place of the latest."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    spelled = (form(newer[0]), *newer[1:-1], form(UNTIL))
+    files = {
+        file(11): entries.text_of(TESTS, MARK, {"a": spelled}, {"a": TASK}),
+        file(12): entries.text_of(TESTS, MARK, {"a": older}, {"a": OTHER}),
+    }
+    assert entries.reasons(TESTS, files, {"a": newer}) == {"a": TASK}
+    found = entries.repairs(TESTS, files)
+    assert found == {("a", UNTIL): OTHER, ("a", form(UNTIL)): OTHER}
+
+
+@pytest.mark.parametrize("form", [str, other_form])
+def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: Callable[[str], str]) -> None:
+    """The CSV file has the failure the entry ignores. Red on the old state: the row counted again."""
+    base = {"a": ran(10, "fail")}
+    own = (form(base["a"][0]), *base["a"][1:-1], UNTIL)
+    files = {file(11): entries.text_of(TESTS, MARK, {"a": own}, {"a": OVER})}
+    assert entries.merged(TESTS, base, files).rows["a"] == ran(10, "fail", UNTIL)
+    assert entries.merged(TESTS, {"a": ran(20, "fail")}, files).rows["a"] == ran(20, "fail")
+
+
 OVER = "106.2 ms: SELECT 1"
 LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 
