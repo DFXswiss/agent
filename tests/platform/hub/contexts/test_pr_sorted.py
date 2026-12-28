@@ -198,9 +198,9 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
         assert error(found) == refused, (name, value[:60])
     owed = {"state": "obligation"}
     for query in ({}, owed, {"state": "open", "task": plain}, {"task": plain}, {**owed, "task": plain}):
-        for name, value in (("sort", "newest"), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
-            if query == owed and name == "sort":
-                name, value = "sort", "need"  # it takes the orders by time only
+        # the open obligations take the orders by time only
+        sort = "need" if query == owed else "newest"
+        for name, value in (("sort", sort), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
             found = reader.get(path(checkpoints), params={**query, name: value}, extensions=NOT_CONTRACT)
             assert error(found) == (400, {"error": "request_invalid"}), (query, name)
 

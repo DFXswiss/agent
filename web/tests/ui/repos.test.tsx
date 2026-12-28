@@ -75,10 +75,9 @@ function chosen(answer: Answer, query: URLSearchParams): Answer & { readonly rep
       (show !== 'blocked' || row.blocked) &&
       (show !== 'superseded' || row.counts.superseded! > 0),
   );
-  if (name !== undefined && name !== 'name') {
-    const sign = way === 'desc' ? -1 : 1;
-    found.sort((a, b) => sign * (a.counts[name]! - b.counts[name]!));
-  }
+  const sign = way === 'desc' ? -1 : 1;
+  if (name === 'name') found.sort((a, b) => sign * (a.repo ?? '').localeCompare(b.repo ?? ''));
+  else if (name !== undefined) found.sort((a, b) => sign * (a.counts[name]! - b.counts[name]!));
   return { ...answer, repos: found.slice(0, Number(query.get('limit') ?? found.length)), repos_total: found.length };
 }
 
