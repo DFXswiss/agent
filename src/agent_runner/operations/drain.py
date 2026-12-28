@@ -7,18 +7,21 @@ counts them - a test run may take 88 minutes, more than any drain may hold a dev
 without a drain (a changed decision, a crash) meets them as well. A release therefore drains first:
 `agent-runner operations drain` sets the marker `DRAIN_KEY` in `runner.sync_state` (its value is the UTC time the drain
 began) and waits until no other operation is `executing` any more. While the marker holds, the pipeline starts no
-executor
-(`Pipeline._execute`): an accepted operation stays `accepted` - the hub expires an accepted operation only after 30
-minutes (`pipeline.ACCEPTED_EXPIRY_S`). Registration, duplicates and answers go on as before.
+executor but that of a type of `UNHELD` (`Pipeline._execute`): every other accepted operation stays `accepted` - the hub
+expires an accepted operation only after 30 minutes (`pipeline.ACCEPTED_EXPIRY_S`). Registration, duplicates and answers
+go on as before.
 
-The marker outlives the restart on purpose: the new daemon executes nothing until the release has seen it healthy and
-ends the drain (`agent-runner operations resume`); should the release take its way back instead, the old daemon gets
-the store with the operations still `accepted` and executes each of them once. A marker older than `MAX_DRAIN_S` no
-longer holds anything, so a release that stopped halfway never blocks a device for long.
+A new test run is not held (`UNHELD`): the restart ends none, whether it began before the drain or during it, so holding
+it gained nothing and cost it up to `MAX_DRAIN_S` before it even asked for its VM.
+
+The marker outlives the restart on purpose: the new daemon starts no held operation until the release has seen it
+healthy and ends the drain (`agent-runner operations resume`); should the release take its way back instead, the old
+daemon gets the store with the operations still `accepted` and executes each of them once. A marker older than
+`MAX_DRAIN_S` no longer holds anything, so a release that stopped halfway never blocks a device for long.
 
 The check and the step to `executing` happen in one transaction under the shared advisory lock `LOCK_SHARED`; the drain
-sets the marker under the exclusive `LOCK`. So a drain that counts no executing operation has seen every executor that
-started before it, and none starts after it.
+sets the marker under the exclusive `LOCK`. So a drain that counts no executing operation has seen every executor it
+counts that started before it, and none of those starts after it.
 """
 
 from __future__ import annotations
@@ -39,6 +42,9 @@ RESUMABLE = frozenset({"test.run", "subagent.request", "subagent.instruct"})
 """Operation types whose executor the next daemon calls again when it finds them `executing`: the VM and the job of a
 test run outlive the daemon (`workvm.testrun`), and a subagent's start and instruction are the same step when repeated
 (`subagents.controller`, `subagents.turns`)."""
+UNHELD = frozenset({"test.run"})
+"""Operation types a drain does not hold, each one of `RESUMABLE`: a session that orders a test run gets its test VM at
+once, also while a release restarts the runner."""
 EXECUTING = (
     "SELECT type, EXTRACT(EPOCH FROM (now() - updated_at))::bigint FROM runner.operation"
     " WHERE state = 'executing' AND type <> ALL(%s) ORDER BY updated_at, id"
@@ -57,9 +63,11 @@ def holding(value: str | None, now: datetime) -> bool:
     return now - began < timedelta(seconds=MAX_DRAIN_S)
 
 
-async def hold(conn: AsyncConnection[Any], now: datetime) -> bool:
-    """In the transaction that would set an operation `executing`: whether a drain holds it (shared lock, then the
-    marker)."""
+async def hold(conn: AsyncConnection[Any], op_type: str, now: datetime) -> bool:
+    """In the transaction that would set an operation of `op_type` `executing`: whether a drain holds it (shared lock,
+    then the marker). One of `UNHELD` never is, and it waits for no lock."""
+    if op_type in UNHELD:
+        return False
     await conn.execute(LOCK_SHARED)
     found = await conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (DRAIN_KEY,))
     row = await found.fetchone()
