@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): the addenda "The hand-back" and "The hub leads every pull request".
 It amends [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the hub's hour of a finished head whose hold it cannot read.
+Amended on 2026-12-28 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "Whether the hub leads is a setting of the workgroup"): the hub leads where the setting `hub_leads` of the task's workgroup is on, in place of the switch `hub_leads_pulls`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
