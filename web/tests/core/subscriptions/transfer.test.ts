@@ -437,6 +437,31 @@ describe('a move that did not end', () => {
 });
 
 describe('a move back to the user', () => {
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('leaves the own sessions a client from before moved with one of %s', async (provider, login, second) => {
+    const w = await filled();
+    const [me, org] = [w.t.me.id, w.t.org];
+    // the organization's own use ends beside them as it does alone; one of further places is the user's choice
+    for (const [orgs, left] of [
+      [[me], [me]],
+      [[me, org], [me]],
+      [[org, me], [me]],
+      [
+        [me, org, ELSEWHERE],
+        [me, org, ELSEWHERE],
+      ],
+    ] as const) {
+      const use = { pool: false, orgs };
+      await w.put(FURTHER, login({ email: 'further@example.com', use }), { program: second });
+      await moveBack(w.t.context, org, provider, FURTHER);
+      const kept = { pool: false, orgs: left };
+      expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', kept]);
+      expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual(kept);
+    }
+  });
+
   it.each([false, true])('moves either provider back, at an older hub too (%s)', async (older) => {
     const w = await filled({ older });
     await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });

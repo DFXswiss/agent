@@ -1106,6 +1106,13 @@ def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
 
 
+def _only_organizations(account: Account, orgs: list[str]) -> None:
+    """Refuses the user's own ID among the organizations of `--org` or an entry: it stands for the own sessions, which
+    only `use --own` gives (ADR-1882, "Built: the own sessions as a use")."""
+    if account.user_id in orgs:
+        raise PlatformError("invalid_argument", reason="use")
+
+
 def _seal_put(
     account: Account,
     record_id: str,
@@ -1364,6 +1371,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
             found["consents"] = sorted(set(args.consent), key=CONSENTS.index)
         raw["account"] = found
     entry = entry_of(raw)
+    _only_organizations(account, entry.get("orgs", []))
     if owner is not None:
         _ensure_key(account, owner)
     return _run_login(account, args, context, uuid7(), entry, org=owner)
@@ -1455,7 +1463,7 @@ def _follow(account: Account, request: str, seconds: int, code: str | None) -> d
     return result
 
 
-def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
+def _entries(account: Account, args: Any, context: Context) -> list[dict[str, Any]]:
     """The checked entries of `add-many --file` (all of them before anything is sent)."""
     try:
         text = context.read_stdin() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")[: MAX_FILE + 1]
@@ -1468,6 +1476,7 @@ def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
     for index, item in enumerate(raw):
         try:
             entries.append(entry_of(item))
+            _only_organizations(account, entries[-1].get("orgs", []))
         except PlatformError as error:
             error.fields["entry"] = index
             raise
@@ -1494,7 +1503,7 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     waits its `retry_after` and is read again in the next round. The use of every subscription whose login is done is
     set at the end (`_used`). Every result names its `provider`."""
     _wait_option(args)
-    entries = _entries(args, context)
+    entries = _entries(account, args, context)
     kinds = sorted({entry["kind"] for entry in entries})
     if any(login_form(kind).switched for kind in kinds):
         _require_program(account)
@@ -1850,6 +1859,7 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
     if args.measure == bool(args.pool or orgs or args.own) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
+    _only_organizations(account, orgs)
     wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:

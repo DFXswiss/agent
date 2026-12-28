@@ -1298,6 +1298,10 @@ def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
     assert done["use"] == {"pool": False, "own": True, "orgs": [ORG]}
     kept = {"pool": False, "orgs": sorted([ORG, account.id])}
     assert (stored(hub, account, record_id)["use"], state_of(hub).puts[-1]["use"]) == (kept, kept)
+    # with them the use names one ID more than the organizations: the bound holds for both together
+    many = [part for _ in range(subscriptions.MAX_ORGS) for part in ("--org", uuid7())]
+    assert tool.run("subscriptions", "use", "--id", record_id, *many)[1]["reason"] == "use"
+    assert stored(hub, account, record_id)["use"] == kept
     ended = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG, "--no-own")[1]
     assert ended["use"] == state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
     given = tool.run("subscriptions", "use", "--id", record_id, "--own")[1]
@@ -1308,6 +1312,27 @@ def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
     assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": []}
     for argv in (("--measure", "--own"), ("--no-own",)):
         assert tool.run("subscriptions", "use", "--id", record_id, *argv)[1]["reason"] == "use", argv
+
+
+@BOTH
+def test_the_own_id_is_no_organization_to_release_a_subscription_to(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    """It stands for the own sessions, which only `use --own` gives, so it is refused before anything is sent."""
+    login = login_of(program.kind, name="Team", use={"pool": False, "orgs": [ORG]})
+    record_id = add(hub, account.id, sealed(hub, account, login, kind=program.kind))
+    entries = json.dumps([program.entry(name="a"), program.entry(name="b", orgs=[ORG, account.id])])
+    for argv, stdin, entry in (
+        (("use", "--id", record_id, "--org", ORG, "--org", account.id), "", None),
+        (("use", "--id", record_id, "--own", "--org", account.id), "", None),
+        (("add", "--name", "x", *program.flag, "--org", account.id), "", None),
+        (("add-many", "--file", "-"), entries, 1),
+    ):
+        refused = tool.run("subscriptions", *argv, stdin=stdin)[1]
+        assert (refused["error"], refused["reason"]) == ("invalid_argument", "use"), argv
+        assert refused.get("entry") == entry, argv
+    assert state_of(hub).puts == []
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": [ORG]}
 
 
 @pytest.mark.parametrize("kind", KINDS)

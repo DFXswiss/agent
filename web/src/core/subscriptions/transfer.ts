@@ -205,7 +205,9 @@ function unknownField(error: HubError): boolean {
  *  the second provider without one. The use for the user's own sessions ends there: no session of the organization is
  *  one. When the use named nothing else, it names the organization, so the record serves somebody and the hub's mirror
  *  no longer names the user. Back at the user a use that names this organization alone ends, for both:
- *  it is the organization's own, and a person's record serves others only by the person's choice. */
+ *  it is the organization's own, and a person's record serves others only by the person's choice. Beside the own
+ *  sessions, which a client from before left in the use on the way to the organization, it ends as well, and they
+ *  stay. */
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   if (move.direction === 'to_org') {
     if (isUse(body.use) && servesOwn(body.use, move.userId)) {
@@ -217,8 +219,10 @@ function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
     return { ...body, use: { pool: false, orgs: [move.org] } };
   }
   const { use, ...rest } = body;
-  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
-  return own ? rest : body;
+  if (!isUse(use) || use.pool) return body;
+  const orgs = orgsOf(use, move.userId);
+  if (orgs.length !== 1 || orgs[0] !== move.org) return body;
+  return servesOwn(use, move.userId) ? { ...rest, use: { pool: false, orgs: [move.userId] } } : rest;
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
