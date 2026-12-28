@@ -472,6 +472,7 @@ Release order: the hub first, then the runner devices, then the central executor
 
 **The switch.**
 The hub's feature switch `central_builds` (`src/agent_hub/features.json`, [ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md) point 12) is the one control of the builds: a pull request changes its line for an environment, and the hub's next release there carries it.
+The lines of Staging and Production always change together ([a38.md](../../a38.md), "Feature switches").
 No setting on a host turns the builds on or off.
 
 - Before it is switched on in an environment: the records and rules of section 9 and, for external rules, the socket of section 9a are there, and the archive channel below is set up; all of it can be prepared while the switch is off.
