@@ -1672,7 +1672,8 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
     control, link, github, _clock, _logs = _restarted(tmp_path, before)
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q", "cpus": 4}]}).encode()
+    unit = {"name": "unit", "kind": "light", "command": "pytest -q", "cpus": 4}
+    github.files["develop"] = json.dumps({"checks": [unit]}).encode()
     _tick(control)
     assert [body["reason"] for body in link.ops("cancel")] == ["superseded", "superseded"]
     changed = f"{STAMP}superseded by a changed .agent/ci.json on the base"
