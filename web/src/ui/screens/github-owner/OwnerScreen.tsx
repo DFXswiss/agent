@@ -42,7 +42,7 @@ import { formatNumber } from '../../../core/i18n';
 import { orgNames } from '../../../core/org/unique-name';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
-import { type Figure, Overview } from '../../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
@@ -618,10 +618,11 @@ function show(reads: ReadonlyMap<string, Reads>, orgs: readonly string[]): Shown
 
 /** What the page shows of the owner (`show`); it stays while a live frame reads again, and each organization counts as
  *  soon as it answers. The state is of one owner and one set of organizations: `OwnerScreen` gives each its own `key`,
- *  so nothing a former visit read is ever shown again. */
+ *  so nothing a former visit read is ever shown again. `rows` bounds the table of the ignored (`loadOwner`). */
 export function useOwner(
   owner: string,
   orgs: string | null,
+  rows?: number,
 ): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
@@ -632,12 +633,12 @@ export function useOwner(
   useEffect(() => {
     const read = (asked.current += 1);
     for (const org of each)
-      void readOwner(app.tasks, org, owner).then((outcome) =>
+      void readOwner(app.tasks, org, owner, rows).then((outcome) =>
         setReads((before) =>
           new Map(before).set(org, add(before.get(org) ?? { answer: null, failure: null }, outcome, read)),
         ),
       );
-  }, [app, owner, each, changes, attempt]);
+  }, [app, owner, each, rows, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const found = useMemo(() => (orgs === null ? null : show(reads, each)), [orgs, reads, each]);
   return { found, retry };
@@ -715,7 +716,7 @@ export function OwnerScreen() {
 /** The page of one owner in one set of organizations, with a state of its own (`useOwner`). */
 function Visit({ owner, orgs }: { readonly owner: string; readonly orgs: string | null }) {
   const { t } = useI18n();
-  const { found, retry } = useOwner(owner, orgs);
+  const { found, retry } = useOwner(owner, orgs, OVERVIEW_LIMIT);
   useSection(found?.pages.map((page) => page.org) ?? []);
   if (found !== null && found.pages.length === 0 && found.failed.length === 0) return <NoOwner owner={owner} />;
   return (

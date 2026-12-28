@@ -53,7 +53,10 @@ only.
    The caller is a member of that
    organization and reads the owner's name in its member list anyway, so the ID discloses nothing new to the caller.
    An older hub sends no `owner_id`; the clients then show the subscription as before.
-   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): an organization can own a subscription; it is listed to its members while its use names that organization, and its `owner_id` is the organization's ID, which is no member's. The condition of two active members holds for a person's subscription only.)
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): an organization can own a subscription.
+   It is listed to its members while its use names that organization, and its `owner_id` is the organization's ID, which is no member's.
+   The condition of two active members holds for a person's subscription only.
+   The rule is one for the records of both providers (ADR-1882, amendment of 2026-12-27, `shared.released_in`), and one without a mirror is not listed.)
 3. **The clients show the member name the organization's member list shows.**
    The page takes it from the verified
    names of the organization the subscription is grouped under (`selectDirectory`, `personName`: the member's own name,
@@ -106,6 +109,8 @@ only.
    shared.
    The ID on the second line of "My subscriptions" ties them to the owner shown there (since
    [ADR-796](796-calm-pages.md) the ID the copy control beside the name hands out, there and on "Who used how much").
+   (Amended by ADR-1892 §6c: the ID says which record an entry means, and its title is the e-mail address, never the owner, on "My subscriptions" as well.
+   Where the title comes from, and what it says for a record that is no longer listed, stands in [ADR-703](703-subscriptions-my-tasks-may-use.md) §6.)
 
 ## Consequences
 
@@ -113,7 +118,7 @@ only.
   The owner learns nothing new;
   the operator's pool stays anonymous to its users.
 - The fixture `invalid/shared-with-owner.json` of the list contract became valid (`valid/shared-owner.json`);
-  `owner_id` must be a user ID (`invalid/shared-owner-not-uuid.json`; contract change SUB-SHARED-OWNER).
+  `owner_id` must be an ID, a user's or an organization's (`invalid/shared-owner-not-uuid.json`; contract change SUB-SHARED-OWNER).
 - Known limit, not changed here: the hub's list is narrower than what a device fetches for the runner
   (`store.shared_for` takes a record when the device is eligible for its owner through any organization they share,
   while the list also requires the owner's active membership in the organization the use names, ADR-703 §1).

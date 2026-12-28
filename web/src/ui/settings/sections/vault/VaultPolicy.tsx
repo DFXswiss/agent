@@ -4,8 +4,6 @@
 // organization where the user alone writes and no write release to support exists; a tool that reaches a work or test
 // VM needs the release for one task as well (`VaultVm`). A refusal is shown with its reason.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { addressWith } from '../../../../core/calm/query';
 import { ORG, WG } from '../../../../core/log/state';
 import { requestErrorCode } from '../../../../core/requests/client';
 import {
@@ -19,21 +17,13 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Info } from '../../../calm/Info';
-import { OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { CheckPicker } from '../../../lists/CheckPicker';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import {
-  type UnknownNames,
-  useReleasable,
-  useWorkgroupNames,
-  type WorkgroupFormat,
-  WorkgroupLabel,
-} from '../../ReleaseChoice';
+import { type UnknownNames, useReleasable, useWorkgroupNames, type WorkgroupFormat } from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
-import { WORKGROUPS_PATH } from './paths';
 
 /** The task IDs of their text: one per line (or separated by spaces or commas). */
 export const idsOf = (text: string): string[] => text.split(/[\s,]+/).filter((id) => id !== '');
@@ -98,64 +88,6 @@ export function policyChoices(
 ): string[] {
   const allowed = meta.scope === WG ? [meta.scopeId] : meta.scope === ORG ? orgWorkgroups : releasable;
   return [...new Set([...allowed, ...meta.policy.wgs])];
-}
-
-/** The policy in words (the first ten workgroups by name with a link to all of them, the named tasks by their IDs on
- *  demand, the tools by name). An empty list is no list to show: the hub lets no workgroup, no task or no tool use the
- *  item (03-api), and the summary says so. */
-export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'id' | 'org' | 'policy'> }) {
-  const { t } = useI18n();
-  const orgOf = useOrgOf(meta);
-  const texts = useWorkgroupTexts();
-  const { policy } = meta;
-  return (
-    <div className="flex flex-col gap-1" data-testid="vault.policy.summary">
-      {policy.wgs.length === 0 ? (
-        <p>{t('vault-view.policy.nowhere')}</p>
-      ) : (
-        <>
-          <p>{t('vault-view.policy.wgs')}</p>
-          <ul className="ml-4 list-disc">
-            {policy.wgs.slice(0, OVERVIEW_LIMIT).map((wg) => (
-              <li key={wg}>
-                <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
-              </li>
-            ))}
-          </ul>
-          {policy.wgs.length > OVERVIEW_LIMIT && (
-            <Link
-              className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-              to={addressWith(WORKGROUPS_PATH, { item: meta.id })}
-              data-testid="vault.policy.show-all"
-            >
-              {t('calm.overview.show-all.more')}
-            </Link>
-          )}
-        </>
-      )}
-      {policy.tasks === null ? (
-        <p>{t('vault-view.policy.every-task')}</p>
-      ) : policy.tasks.length === 0 ? (
-        <p data-testid="vault.policy.no-task">{t('vault-view.policy.no-task')}</p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <p>{t('vault-view.policy.tasks')}</p>
-          <CopyIds ids={policy.tasks} label={t('vault-view.policy.tasks.copy')} testId="vault.policy.task-ids" />
-        </div>
-      )}
-      {policy.tools?.length === 0 ? (
-        <p data-testid="vault.policy.no-tool">{t('vault-view.policy.no-tool')}</p>
-      ) : (
-        <p>
-          {policy.tools === null
-            ? t('vault-view.policy.every-tool')
-            : t('vault-view.policy.tools', {
-                tools: policy.tools.map((tool) => t(`vault-view.tool.${tool}`)).join(', '),
-              })}
-        </p>
-      )}
-    </div>
-  );
 }
 
 export function VaultPolicy({

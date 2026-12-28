@@ -6545,6 +6545,7 @@
   },
   "contracts/api/deploy-targets-list.response.json": {
    "/$defs/target/properties/ask/maxItems": "open",
+   "/$defs/target/properties/ask_total/maximum": "open",
    "/properties/targets/maxItems": "page",
    "/properties/total/maximum": "page"
   },

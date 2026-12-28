@@ -73,8 +73,9 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     docstring)."""
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     rows = connection.execute(SERVED, (list(sessions),)).fetchall()
-    # the address of each record sealed for the session's organization, one statement for every entry; a record whose
-    # address is not stored there is not named (ADR-1892 section 6e, left out below), its tokens are unattributed
+    # the address of each record sealed for the session's organization, read for all entries together
+    # (`agent_hub.subscriptions.addresses`, "Reads"); a record whose address is not stored there is not named
+    # (ADR-1892 section 6e, left out below), its tokens are unattributed
     wanted = [addresses.Wanted(row[1], () if row[4] is None else (str(row[4]),)) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
         session, record, owner, primary, _org, kind, first, last = row[:8]

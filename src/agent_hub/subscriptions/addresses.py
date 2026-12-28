@@ -38,10 +38,18 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   organization it neither reads an address nor writes one.
 - **Limit**: the measuring device seals only for an organization whose scope key it holds. An organization with devices
   of its own keeps the platform out (ADR-538), so there a client of the owner or of an admin stores the address.
-- **Reads**, each statement once for every row of an answer, never a request per row (ADR-1191): `annotate` one
-  (`CURRENT`), `org_addresses` three (`OWN_RECORDS`, `CURRENT`, `EPOCHS`), `own_addresses` the same three after the
-  caller's organizations. `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the others probe a
-  primary key: of `hub.subscription_address_head`, which the history's insert trigger keeps, and of `hub.scope_epoch`.
+- **Reads** (ADR-1191): each statement runs once for all rows of an answer together, never one per row, and no client
+  sends a request per row. The numbers stand here alone; every other text refers to this place.
+  - `annotate` (the shared rows of a list, the served entries of a session): at most one, `CURRENT`; none without a
+    row, or while no row names an organization.
+  - `org_addresses` (`addresses` of an organization's list): at most three, `OWN_RECORDS`, `CURRENT` and `EPOCHS`;
+    `CURRENT` is left out when there is no record to look up.
+  - `own_addresses` (the caller's own records): at most the same three, after the read of the caller's organizations;
+    `OWN_RECORDS` alone for a caller without an organization, and `CURRENT` is left out when there is no record to look
+    up.
+
+  `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the others probe a primary key: of
+  `hub.subscription_address_head`, which the history's insert trigger keeps, and of `hub.scope_epoch`.
 
 **A row without its address is no row** (`shown`, `annotate`): the subscription of another owner is listed, counted and
 named in an organization only once its address is stored there, so no reader ever meets a row without one and no answer
@@ -183,7 +191,8 @@ class Wanted:
 
 def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str, Any] | None]:
     """The object `address` of each row (module docstring): the current address sealed for the first of the row's
-    organizations that holds one; None: the caller shows no such row. One statement for every row at once."""
+    organizations that holds one; None: the caller shows no such row. Its statements: module
+    docstring, "Reads"."""
     held = current(connection, (item.record for item in wanted), {org for item in wanted for org in item.orgs})
     found: list[dict[str, Any] | None] = []
     for item in wanted:
