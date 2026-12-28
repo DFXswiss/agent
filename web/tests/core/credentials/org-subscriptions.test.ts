@@ -71,7 +71,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
     // not open names its code and nothing of it
     expect(read).toEqual([]);
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).map((call) => call.target)).toEqual([
-      `/v1/orgs/${t.org}/subscriptions?records=sealed`,
+      `/v1/orgs/${t.org}/subscriptions?records=sealed&list=one`,
     ]);
     expect(found.rows.map((row) => [row.key, row.name, row.email, row.mailbox, row.token, row.code])).toEqual([
       [A, 'Tessa', MAILBOX.email, MAILBOX.email, true, null],
@@ -87,19 +87,20 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect(JSON.stringify(found)).not.toContain(MAILBOX.imap_password);
   });
 
-  it("lists the second program's waiting ones beside them, as the hub names them", async () => {
+  it.each([false, true])('lists the waiting ones of both providers, from an older hub too (%s)', async (older) => {
     const world = await orgWorld();
-    const { plain, named, shut } = await orgPrograms(world);
+    const { plain, named, shut } = await orgPrograms(world, older);
     const found = await loadOrgSubscriptions(world.t.context, world.t.org);
-    const rows = found.rows.map((row) => [row.key, row.program, row.byId, row.name, row.email, row.token, row.code]);
-    expect(rows).toEqual([
+    const rows = found.rows.map((row) => [row.key, row.provider, row.byId, row.name, row.email, row.token, row.code]);
+    expect(rows.sort(([a], [b]) => String(a).localeCompare(String(b)))).toEqual([
+      [A, 'claude', true, 'Tessa', MAILBOX.email, true, null],
       // the primary one without words of its own is logged in plainly, every other one by its ID
       [plain, 'openai', false, null, 'first@example.com', true, null],
       [named, 'openai', true, 'Second', 'second@example.com', false, null],
       [shut, 'openai', true, null, null, false, 'decrypt_failed'],
-      [A, 'claude', true, 'Tessa', MAILBOX.email, true, null],
     ]);
-    expect(found.rows.map((row) => row.need?.blocker)).toEqual(['manual', 'manual', 'manual', 'human_check']);
+    const blockers = found.rows.map((row) => row.need?.blocker).sort();
+    expect(blockers).toEqual(['human_check', 'manual', 'manual', 'manual']);
     expect(JSON.stringify(found.rows)).not.toContain('org-program-token-not-real');
   });
 
@@ -168,9 +169,12 @@ describe("an organization's subscriptions in an admin's browser", () => {
     // named in both fields
     const both = { owner_requests: { count: 2, subscriptions: [A, C] }, unchecked: { count: 1, subscriptions: [A] } };
     expect(await listed({ ...silent, ...both })).toEqual([[C], [C], 1]);
-    // the second program's records alike
+    // the second provider's records alike
     const { plain, named, shut } = await orgPrograms(world);
-    const current = (await t.client.request('GET', `/v1/orgs/${t.org}/subscriptions?records=sealed`)) as object;
+    const current = (await t.client.request(
+      'GET',
+      `/v1/orgs/${t.org}/subscriptions?records=sealed&list=one`,
+    )) as object;
     const asking = { count: 3, subscriptions: [plain, named, shut] };
     const open = { count: 2, subscriptions: [plain, shut] };
     expect(await listed({ ...current, owner_requests: asking, unchecked: open })).toEqual([[named], [named], 2]);

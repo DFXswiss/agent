@@ -20,10 +20,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import CheckRun, Repo
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, reads, selfmerge
-from agent_hub.features import HUB_SELF_MERGE, Switches
+from agent_hub.features import HUB_SELF_MERGE, MERGE_EXECUTOR, Switches
 from agent_hub.jobs import runner as job_runner
+from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.prflow import live
@@ -42,6 +45,7 @@ from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, bu
 from tests.platform.hub.automerge.test_hubfacts_memo import Clock, FakeApp, _app_of_world
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.operations.test_readying_register import EveryOrg
 
 __all__ = ["rules"]
@@ -332,6 +336,49 @@ def changed(scene: Scene, **columns: Any) -> None:
     )
 
 
+def test_a_check_that_fails_on_a_reviewed_head_is_built_at_once_and_only_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on the old state: the failed check took the head out of what the job builds, so its facts said `success`
+    until the reader came to it. Once they say `failure`, another event of the head is left to the reader."""
+    scene = told_scene(checkpoints, monkeypatch)
+    key = (scene.repo.id, support.NUMBER)
+    _row(scene, support.NUMBER, **FINISHED)
+    assert lane(scene, built({**built().facts, "checks": "success"})) == 1
+    assert lane(scene) == 0
+    changed(scene, ci="failure")
+    assert lane(scene) == 0  # no event named it: a change of a head that cannot be merged
+    TOLD.tell([key])
+    assert lane(scene, built({**built().facts, "checks": "failure"})) == 1
+    assert scene.desk.rows("SELECT facts ->> 'checks' FROM hub.core_pull_facts") == [("failure",)]
+    changed(scene, title="Another title")
+    TOLD.tell([key])
+    assert lane(scene) == 0
+    assert TOLD.known() == {}
+
+
+def test_a_red_reviewed_head_whose_build_brought_nothing_is_built_once_more(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3568: red on the old state, the failed build of a head with a failed check waited for the reader,
+    although every other reviewed head is built again at once (ADR-2939, point 7). The retries stay bounded."""
+    scene = told_scene(checkpoints, monkeypatch)
+    monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", (0.0, 0.0))
+    key = (scene.repo.id, support.NUMBER)
+    _row(scene, support.NUMBER, **FINISHED)
+    assert lane(scene, built({**built().facts, "checks": "success"})) == 1
+    changed(scene, ci="failure")
+    TOLD.tell([key])
+    assert lane(scene, GitHubAppError("unreachable"), built({**built().facts, "checks": "failure"})) == 2
+    assert scene.desk.rows("SELECT facts ->> 'checks' FROM hub.core_pull_facts") == [("failure",)]
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
+    changed(scene, title="Another title")
+    TOLD.tell([key])
+    assert TOLD.again(key)
+    assert lane(scene, *[GitHubAppError("unreachable") for _ in range(9)]) == 2
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
+
+
 def draft_built(hold: str = "none", **changes: Any) -> hubfacts.Built:
     """A build of a head with a clean Review 1 and green checks whose Review 2 follows the merge."""
     kept_hold = {"state": hold, "holder": None, "else": hold, "ready": None}
@@ -464,8 +511,8 @@ def while_one_builds(monkeypatch: pytest.MonkeyPatch, takes: list[Any], during: 
 
 
 def test_an_idle_builder_takes_nothing_once_the_budget_ran_low(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Red on the old state: the budget was asked before the wait only, so the event during it was built all the
-    same."""
+    """The budget is asked again after the wait: an event during it is not built once the budget ran low. Red on the
+    old state, which asked before the wait only."""
 
     def during(_state: Any, allowed: list[bool]) -> None:
         allowed[0] = False
@@ -773,11 +820,77 @@ def test_a_wake_ends_the_delay_before_the_first_pass(after: float) -> None:
     assert asyncio.run(run()) >= after - 0.05
 
 
+def test_a_stop_during_the_first_delay_ends_a_wakeable_job_without_a_pass() -> None:
+    passes: list[float] = []
+
+    async def run() -> None:
+        job = job_runner.Job(
+            "test.woken",
+            3600,
+            lambda _context: passes.append(time.monotonic()),
+            initial_delay_seconds=3600,
+            wakeable=True,
+        )
+        jobs = job_runner.JobRunner([job], None, workers=1, start_offsets=job_runner.no_offsets)
+        jobs.start()
+        async with asyncio.timeout(MERGE_SECONDS):
+            while "test.woken" not in job_runner._LOOPS:
+                await asyncio.sleep(0.01)
+            await jobs.stop()
+
+    asyncio.run(run())
+    assert passes == []
+    assert "test.woken" not in job_runner._LOOPS
+    assert not job_runner.wake("test.woken")
+
+
+@pytest.mark.parametrize("after", [0.0, 0.2])
+def test_a_wake_on_a_closed_loop_answers_that_none_runs(monkeypatch: pytest.MonkeyPatch, after: float) -> None:
+    """The process ends while a job is still registered: whoever wakes it goes on."""
+    loop = asyncio.new_event_loop()
+    loop.close()
+    monkeypatch.setitem(job_runner._LOOPS, "test.woken", (loop, asyncio.Event()))
+    assert not job_runner.wake("test.woken", after=after)
+
+
+def delivered(
+    scene: Scene, status: str, conclusion: str | None, seq: int, check: tuple[int, str] = (50, "test")
+) -> list[handoff.Read]:
+    """GitHub's delivery `seq` of a check run of the scene's head, written as the webhook's request writes it; what
+    it hands off after its commit."""
+    repo = Repo("Invented-Org", "Invented-Core", 7, 70, "Organization", False, "develop", None, 0)
+    now = scene.desk.hub.clock.advance(5)
+    run = CheckRun(*check, HEAD, status, conclusion)
+    payload = gh.check_run(repo, run, "completed" if conclusion else "created", 1500 + seq, [support.NUMBER])
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        return handoff.hand_off_safely(connection, "check_run", payload, seq, now)
+
+
+def test_a_further_failed_check_is_built_at_once_while_the_facts_do_not_say_it(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub's deliveries: the overall state of the checks says `failure` already and stays so, the kept facts still
+    say `success`; the second failed check hands the head to the job, which builds it exactly once."""
+    scene = told_scene(checkpoints, monkeypatch)
+    clock = scene.desk.hub.clock
+    clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the scene's row was read at the database's time
+    _row(scene, support.NUMBER, **FINISHED, review1_head_sha=HEAD, review2_head_sha=HEAD)
+    delivered(scene, "completed", "failure", 1)
+    states = "SELECT p.ci, f.facts ->> 'checks' FROM hub.core_pull p JOIN hub.core_pull_facts f USING (repo_id, number)"
+    _kept(scene, support.NUMBER, built=clock(), changed=False, facts='{"checks": "success"}')
+    assert (scene.desk.rows(states), lane(scene)) == ([("failure", "success")], 0)
+    handoff.enqueue(delivered(scene, "completed", "failure", 2, (51, "lint")), DirtyQueue())
+    assert lane(scene, built({**built().facts, "checks": "failure"})) == 1
+    assert scene.desk.rows(states) == [("failure", "failure")]
+    assert (TOLD.known(), lane(scene)) == ({}, 0)
+
+
 def test_the_last_check_reaches_the_executor_through_the_jobs_in_time(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The whole way in the running jobs: the hand-off of the last check wakes `pulls.ready`, its build is decided, and
-    the order wakes the merge executor, all within 5 seconds and without a pass of either job by its interval."""
+    """The whole way in the running jobs: GitHub's delivery of the last check is written and wakes `pulls.ready`, its
+    build is decided, and the order wakes the hub's own executor job, which merges, all within 5 seconds and without a
+    pass of either job by its interval."""
     scene = told_scene(checkpoints, monkeypatch)
     kept(checkpoints)
     policy.set_hand_over(True)
@@ -787,15 +900,23 @@ def test_the_last_check_reaches_the_executor_through_the_jobs_in_time(
     monkeypatch.setattr(ready_job._Lane, "app", None)
     monkeypatch.setattr(ready_job._Lane, "loop", None)
     monkeypatch.setitem(pull_reader._state, "reader", scene.reader)
-    changed(scene, **FINISHED)
+    scene.context.config = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR})))
+    monkeypatch.setattr(merging_jobs._Wired, "done", True)
+    monkeypatch.setattr(merging_jobs._Wired, "scope", None)
+    writer = Writer()
+    policy.configure(assessor=Engine(), writer_=writer)
+    clock = scene.desk.hub.clock
+    clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the scene's row was read at the database's time
+    # the delivery derives from the heads of the reviews that they are of the pull request's head
+    _row(scene, support.NUMBER, **FINISHED, review1_head_sha=HEAD, review2_head_sha=HEAD)
+    delivered(scene, "in_progress", None, 1)
+    columns = "SELECT ci FROM hub.core_pull WHERE number = %s"
+    assert scene.desk.rows(columns, support.NUMBER) == [("pending",)]
+    _kept(scene, support.NUMBER, built=scene.desk.hub.clock(), changed=False, facts='{"checks": "pending"}')
     scene.builds = [built()]
-    began: list[int] = []
-    execute = job_runner.Job(
-        merge_requests.EXECUTE_JOB, 3600, lambda _context: began.append(requests(checkpoints)), wakeable=True
-    )
     jobs = [
         replace(job, interval_seconds=3600, initial_delay_seconds=3600)  # neither runs without a wake
-        for job in (ready_job.JOB, execute)
+        for job in (ready_job.JOB, *merging_jobs.JOBS)
     ]
 
     async def run() -> float:
@@ -803,16 +924,20 @@ def test_the_last_check_reaches_the_executor_through_the_jobs_in_time(
         runner.start()
         await asyncio.sleep(0.05)
         started = time.monotonic()
-        handoff.enqueue([handoff.Read(Key.pull(scene.repo.id, support.NUMBER), "check", throttled=True)], DirtyQueue())
-        async with asyncio.timeout(3 * MERGE_SECONDS):
-            while not began:
-                await asyncio.sleep(0.01)
-        took = time.monotonic() - started
-        await runner.stop()
-        return took
+        handoff.enqueue(delivered(scene, "completed", "success", 2), DirtyQueue())
+        try:
+            async with asyncio.timeout(3 * MERGE_SECONDS):
+                while not writer.calls:
+                    await asyncio.sleep(0.01)
+            return time.monotonic() - started
+        finally:
+            await runner.stop()
 
     assert asyncio.run(run()) < MERGE_SECONDS
-    assert began == [1]
+    assert scene.desk.rows(columns, support.NUMBER) == [("success",)]
+    [(ident, state)] = scene.desk.rows("SELECT id::text, state FROM hub.merge_request")
+    assert writer.calls == [(ident, HEAD, "squash")]
+    assert state == "merged"
 
 
 # --------------------------------------------------------------------------------------------- the waiting reason

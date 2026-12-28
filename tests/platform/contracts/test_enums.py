@@ -674,6 +674,9 @@ PR_LINK_PULLS_AUDIT = "pr.named"
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""
+PULL_RECORDS_MERGE_HELD_AUDIT = "pr.merge_held"
+"""contracts/changes/PULL-RECORDS-MERGE-HELD.md: the hub keeps why it does not merge a pull request outside the core
+repositories, and who can."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""

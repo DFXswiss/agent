@@ -117,9 +117,8 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `startLoginPath`)
-  const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
+  // a token file is replaced by the operator on the device: no login here (an own record logs in, `startLoginPath`)
+  const asking = asksOwner(row.status) && row.source === 'record';
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -199,22 +198,12 @@ function Bar({
  * Why a subscription is "not verifiable" (ADR-082 section 9.14): that it is never usable and offered to no session,
  * and what the error catalog (06-web.md section 2.5) says about its code – for `author_not_writer` the one step that
  * re-signs a record a replaced agent of the user wrote last. The status with the code stands once, in place of the
- * figure (`subscriptions.account.none`). A row without a code - the hub's verdict alone, the second agent program's
- * own login (`programRow`) - names no reason of the catalog: only that it is never usable. Nothing for any other
- * subscription.
+ * figure (`subscriptions.account.none`). Nothing for any other subscription.
  */
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const { t, error } = useI18n();
-  if (!unverifiable(row)) return null;
-  if (row.code === null)
-    return (
-      <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable">
-        <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
-          {t('subscription-login.status.unverifiable')}
-        </span>
-      </span>
-    );
-  const code = row.code;
+  const { code } = row;
+  if (!unverifiable(row) || code === null) return null;
   const reason = error(code);
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
@@ -500,18 +489,18 @@ export function Account({
                 {t('subscriptions.mine.link')}
               </Link>
             )}
-            {(row.source === 'record' || row.source === 'program') && (
+            {row.source === 'record' && (
               <Link
-                // the own subscription and the second agent program's own login where their login lives
-                // (`loginPath`), a further one on the page "Manage subscriptions" of the category (ADR-642)
-                to={row.primary || row.source === 'program' ? loginPath(row) : '/subscriptions/manage'}
+                // the one of the own sessions where its login lives (`loginPath`), a further one on the page "Manage
+                // subscriptions" of the category (ADR-642)
+                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(row.primary || row.source === 'program' ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
-            {row.source === 'record' && (
+            {row.source === 'record' && row.byKind !== true && (
               <Link
                 // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
                 to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}

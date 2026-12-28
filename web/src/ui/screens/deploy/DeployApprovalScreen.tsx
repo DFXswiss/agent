@@ -32,6 +32,7 @@ import {
   loadApproval,
   offered,
   type Place,
+  readOn,
   REQUIRED,
   type Refusal,
   sign,
@@ -39,7 +40,7 @@ import {
   unsignedKeys,
   validAddress,
 } from '../../../core/deploy/approval';
-import { readEntries } from '../../../core/deploy/mailbox';
+import type { Mailbox } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { formatNumber } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
@@ -85,6 +86,8 @@ type Load =
       readonly kind: 'ready';
       readonly place: Place;
       readonly view: ApprovalView;
+      /** The entries `view` was made of; a recount reads only what came after them. */
+      readonly mailbox: Mailbox;
       /** The first ten keys, or every key on the sub-page. */
       readonly keys: readonly ApprovalKey[];
       /** Whether the hub has further keys behind these. */
@@ -182,7 +185,7 @@ function Approval({
         loadApproval(app.tasks, targetId, requestId, origin),
         loadKeys(progress),
       ]);
-      return { kind: 'ready', place: found.place, view: found.view, keys, more, signInUnusable, rpId };
+      return { kind: 'ready', ...found, keys, more, signInUnusable, rpId };
     };
     read().then(
       (next) => live && setLoad(next),
@@ -193,12 +196,15 @@ function Approval({
     };
   }, [app, targetId, requestId, origin, attempt, loadKeys]);
 
-  /** Reads the mailbox again and recounts, keeping the page (after a signature). */
-  const recount = async (ready: Extract<Load, { kind: 'ready' }>) => {
-    const { entries, cut } = await readEntries(app.tasks, ready.view.target.id);
+  /** Reads what the mailbox took since and recounts, keeping the page (after a signature); answers the page as it is
+   *  then, from which the next step reads on. */
+  const recount = async (ready: ReadyLoad): Promise<ReadyLoad> => {
+    const mailbox = await readOn(app.tasks, ready.view.target.id, ready.mailbox);
+    const { entries, cut } = mailbox;
     const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, cut);
-    setLoad({ ...ready, view });
-    return view;
+    const next = { ...ready, view, mailbox };
+    setLoad(next);
+    return next;
   };
 
   /** Asks the hub for exactly `key` again (`first`, one key): while it is active the page keeps its list, and a key
@@ -215,6 +221,9 @@ function Approval({
   };
   const listed = (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) =>
     ready.keys.some((item) => item.credentialId === key.credentialId);
+  /** Whether `key` may sign on the page as it is: still listed, signing still offered, and not signed yet. */
+  const open = (ready: ReadyLoad, key: ApprovalKey) =>
+    listed(ready, key) && offered(ready.view) && !ready.view.fingerprints.includes(key.fingerprint);
 
   /** The mailbox holds the signature. A key that signed on the sub-page is the chosen one from now on, so the landing
    *  page, which reads ten keys, has it among them; a step that ended before this leaves the person's choice as it is. */
@@ -239,7 +248,7 @@ function Approval({
       setNotice({ kind: 'unclear' });
       try {
         // the mailbox may hold it already: then nothing is sent again
-        const view = await recount(ready);
+        const { view } = await recount(ready);
         if (view.fingerprints.includes(signature.key.fingerprint)) taken(signature);
       } catch {
         // the mailbox is unreadable as well: the kept signature waits for "Send again"
@@ -252,15 +261,13 @@ function Approval({
     setNotice(null);
     try {
       // the page may be old: the keys and the mailbox are read again and signing goes on only while it is still offered
-      const fresh = await rekey(ready, key);
-      const view = await recount(fresh);
-      if (!listed(fresh, key) || !offered(view) || view.fingerprints.includes(key.fingerprint)) return;
-      const signature = await sign(app.tasks, credentials, view, key, ready.rpId, origin);
+      const fresh = await recount(await rekey(ready, key));
+      if (!open(fresh, key)) return;
+      const signature = await sign(app.tasks, credentials, fresh.view, key, ready.rpId, origin);
       // the ceremony may take minutes: read again and store only while signing is still offered and the key unsigned
-      const later = await rekey(fresh, key);
-      const after = await recount(later);
-      if (!listed(later, key) || !offered(after) || after.fingerprints.includes(key.fingerprint)) return;
-      await deliver({ ...later, view: after }, signature);
+      const later = await recount(await rekey(fresh, key));
+      if (!open(later, key)) return;
+      await deliver(later, signature);
     } catch (caught) {
       const cancelled = caught instanceof CeremonyCancelled;
       setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
@@ -274,14 +281,13 @@ function Approval({
     setNotice(null);
     try {
       // sent again only on the condition of `give`; a request no longer offered drops the kept signature
-      const fresh = await rekey(ready, signature.key);
-      const view = await recount(fresh);
-      if (view.fingerprints.includes(signature.key.fingerprint)) {
+      const fresh = await recount(await rekey(ready, signature.key));
+      if (fresh.view.fingerprints.includes(signature.key.fingerprint)) {
         taken(signature);
-      } else if (!listed(fresh, signature.key) || !offered(view)) {
+      } else if (!open(fresh, signature.key)) {
         setKept(null);
       } else {
-        await deliver({ ...fresh, view }, signature);
+        await deliver(fresh, signature);
       }
     } catch {
       // nothing could be read: the kept signature waits for the next "Send again"

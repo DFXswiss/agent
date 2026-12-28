@@ -45,6 +45,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
 - While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
+  It then drives every open pull request of the task by that pull request's own facts and in parallel ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.

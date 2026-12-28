@@ -3,8 +3,9 @@
 //
 // - `loadApproval`: the target (`GET /v1/deploy-targets/{id}`; the hub answers a person who does not read its workgroup
 //   `not_found`, which the page shows as `forbidden`), found in the organization whose verified log holds its workgroup
-//   and opened with the workgroup key (`targets.ts`); beside it every entry of its mailbox (`mailbox.ts`), opened with
-//   the reader key.
+//   and opened with the workgroup key (`targets.ts`); beside it its mailbox (`mailbox.ts`) from the newest entry
+//   back, ten at a time, until everything of the request is read (`covers`), opened with the reader key; `readOn` adds
+//   what came since.
 // - `assemble` (pure but for WebCrypto, the unit tests' entry point): the proposal of the request - opened, the device's
 //   signature checked against the target's device key in `dfx-deploy-proposal`, `meta` matching the text, the text
 //   parsed with the gate's rules (`request.ts`), its repository, environment, branch and target those of the target -,
@@ -12,7 +13,7 @@
 //   when the target is retired, the request is not in the mailbox, its box does not open, the device's signature does
 //   not verify, its `meta` names another text, the gate's parser refuses the text, it names another target, it expired,
 //   a newer proposal the device signed superseded it, the device's newest status names it deployed, or the read of the
-//   mailbox stopped before its newest entries (`cut`).
+//   mailbox stopped before it had everything of the request (`cut`).
 // - Counting follows the gate's T7 as far as the page sees it: distinct fingerprints of the signatures that verify over
 //   exactly the text (a passkey with WebCrypto, an Ed25519 key of the agent tool); the same key twice is one, two keys of
 //   one person are two. The number is "signatures on the platform"; what the device counted against its own list is in
@@ -35,7 +36,16 @@ import type { ApprovalKey } from '../release/approvalKeys';
 import { approvalOptions } from '../release/releaseApproval';
 import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
-import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from './mailbox';
+import {
+  type Entry,
+  type Listed,
+  type Mailbox,
+  openEntry,
+  postSignature,
+  readEntries,
+  readNewest,
+  signatureEntry,
+} from './mailbox';
 import {
   checkTime,
   type DeployRequest,
@@ -50,6 +60,10 @@ import { type DeployTarget, openTarget } from './targets';
 
 /** The signatures one deploy needs on the device (the gate's `REQUIRED_KEYS`). */
 export const REQUIRED = 2;
+/** The entries one read of the page asks the hub for (ADR-796 C3). */
+const PAGE = 10;
+/** How far ahead of its receipt the hub lets a proposal expire (ADR-849 section 3.4: 24 hours and 5 minutes). */
+export const PROPOSAL_AHEAD_MS = (24 * 60 + 5) * 60_000;
 const REQUEST_ID = /^[0-9a-f]{64}$/;
 const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -280,7 +294,7 @@ export async function assemble(
   const status =
     newest === null ? null : { ...newest, results: newest.status.results.filter((line) => line.request === requestId) };
   if (status !== null && status.status.request === requestId) refusals.push({ kind: 'deployed' });
-  // the read stopped before the newest entries: a newer proposal or status may be among those not read
+  // the read stopped before it had everything of the request: a proposal, status or signature may be among the rest
   if (cut) refusals.push({ kind: 'cut' });
   const verifiedText = proposal?.request !== null && proposal?.request !== undefined ? proposal.text : null;
   const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin);
@@ -325,6 +339,34 @@ const hidden = (caught: unknown): never => {
 export const validAddress = (target: unknown, request: unknown): boolean =>
   typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
 
+/** Whether the entries read so far, the newest first and more of them at each call, hold everything of request
+ *  `requestId`: its proposal (so every newer one too), a status of the device, and every entry since the request can
+ *  first have been proposed - the hub takes no proposal that expires more than `PROPOSAL_AHEAD_MS` after it, and a
+ *  signature follows its proposal. Only a proposal and a status that verify count, as in `assemble`: behind one that
+ *  does not, an older one may. The target `opening` is waited for only once the headers name both. */
+export function covers(requestId: string, opening: Promise<DeployTarget>) {
+  let checked = 0;
+  let notAfter: string | null = null;
+  let status = false;
+  return async (newestFirst: readonly Listed[]): Promise<boolean> => {
+    const own = (item: Listed) => kindOf(item) === 'proposal' && requestOf(item) === requestId;
+    if (!newestFirst.some(own) || !newestFirst.some((item) => kindOf(item) === 'status')) return false;
+    const target = await opening;
+    const fresh = newestFirst.slice(checked);
+    checked = newestFirst.length;
+    for (const item of fresh) {
+      if (notAfter === null && own(item)) {
+        const opened = await openProposal(target, item);
+        if (opened.ok && (await textIdOf(opened.text)) === requestId) notAfter = opened.meta.not_after!;
+      } else if (!status && kindOf(item) === 'status') {
+        status = (await newestStatus(target, [item])) !== null;
+      }
+    }
+    if (notAfter === null || !status) return false;
+    return Date.parse(newestFirst.at(-1)!.received) < Date.parse(notAfter) - PROPOSAL_AHEAD_MS;
+  };
+}
+
 /** The page of `/deploy/<target>/<request>` (module comment); the hub's `not_found` is `forbidden` (`hidden`), and a
  *  target that does not open is refused with its code. */
 export async function loadApproval(
@@ -332,12 +374,26 @@ export async function loadApproval(
   targetId: string,
   requestId: string,
   origin: string,
-): Promise<{ readonly place: Place; readonly view: ApprovalView }> {
+): Promise<{ readonly place: Place; readonly view: ApprovalView; readonly mailbox: Mailbox }> {
   if (!validAddress(targetId, requestId)) return refused('not_found', 404);
   // the mailbox read needs only the target ID: it runs side by side with the target read (06-web.md section 12.2a);
   // a target that does not open refuses with its own code and drops the entries unread
-  const mailbox = readEntries(context, targetId).catch(hidden);
-  mailbox.catch(() => undefined);
+  const opening = openPlaced(context, targetId);
+  const opened = opening.then(({ target }) => target);
+  opened.catch(() => undefined);
+  const reading = readNewest(context, targetId, PAGE, covers(requestId, opened)).catch(hidden);
+  reading.catch(() => undefined);
+  const { place, target } = await opening;
+  const mailbox = await reading;
+  const view = await assemble(target, mailbox.entries, requestId, context.now(), origin, mailbox.cut);
+  return { place, view, mailbox };
+}
+
+/** The target `targetId` opened, and where it lives. */
+async function openPlaced(
+  context: TasksContext,
+  targetId: string,
+): Promise<{ readonly place: Place; readonly target: DeployTarget }> {
   const answer = await context.client
     .request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`)
     .catch(hidden);
@@ -348,8 +404,18 @@ export async function loadApproval(
   if (target.id !== targetId) return refused('unavailable', 200);
   // a record that does not open leaves `secret` and `reader` null with its code (`openTarget`)
   if (target.secret === null) return refused(target.code!, 200);
-  const { entries, cut } = await mailbox;
-  return { place, view: await assemble(target, entries, requestId, context.now(), origin, cut) };
+  return { place, target };
+}
+
+/** `mailbox` with the entries added since it was read: only those are asked for, so the reads of one signature stay few
+ *  (the hub answers 60 entry reads of a target per minute). */
+export async function readOn(
+  context: Pick<TasksContext, 'client'>,
+  target: string,
+  mailbox: Mailbox,
+): Promise<Mailbox> {
+  const { entries, cut } = await readEntries(context, target, mailbox.entries.at(-1)?.seq ?? 0, PAGE);
+  return { entries: [...mailbox.entries, ...entries], cut: mailbox.cut || cut };
 }
 
 /** The approval keys of the person that have not signed (by the fingerprints that verified), in their order. */

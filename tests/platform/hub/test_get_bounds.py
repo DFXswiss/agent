@@ -258,7 +258,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
     "/v1/me/subscriptions": (
-        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and every"
+        "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS; with"
+        " `list=one` those of both providers, at most 401, PR-3381) and every"
         " subscription of another owner the caller's sessions may use - never cut, what a session may be placed on is"
         " shown (ADR-788 section 2 l) -, complete by design like the membership: it grows only with the releases of"
         " the members of the caller's organizations, each an explicit act of its owner (the hub logs a caller above"
@@ -278,9 +279,9 @@ BOUNDS: dict[str, str] = {
         " kind (closed list), each line the numbers of those hours"
     ),
     "/v1/me/subscriptions/summary": (
-        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
-        " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
-        " the totals per category and provider,"
+        "structural: per own subscription (at most 200 per provider), per subscription of another owner the caller's"
+        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its"
+        " figure, the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)
@@ -444,8 +445,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
     # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
     "/v1/platform/github-capacity/breakdown": "capped:1800",
-    # ADR-1914: at most 50 identities (quota.MAX_IDENTITIES) with one value in each of at most 360 steps
-    "/v1/platform/github-quota": "structural: at most 50 GitHub identities with 360 steps each",
+    # ADR-1914: a page of at most 16 identities (quota.PAGE) with one value in each of at most 360 steps
+    "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

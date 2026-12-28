@@ -18,11 +18,12 @@ import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { HOUR_MS } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
 import { quotaName } from '../../src/ui/subscriptions/GitHubQuotaChart';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -721,6 +722,13 @@ describe('the card "My tasks" of the start page', () => {
       'href',
       `/o/${t.org}/tasks?mine=1&overview=waiting`,
     );
+    // the page asks for the ten rows it shows, of the tasks as of the open deploy requests (ADR-796)
+    const limits = (path: string) =>
+      t.client.calls
+        .filter((call) => call.target.startsWith(`${path}?`))
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+    expect(new Set(limits(`/v1/workgroups/${t.wg}/tasks`))).toEqual(new Set(['10']));
+    expect(new Set(limits(`/v1/orgs/${t.org}/deploy-attention`))).toEqual(new Set(['10']));
     // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
     const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;
     expect(frame).toHaveClass('md:max-h-[480px]', 'md:overflow-y-auto');
@@ -1179,6 +1187,7 @@ describe('the switch of the start page', () => {
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
         next_before: null,
+        total: 1,
       }));
       start(t);
       expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();
@@ -1218,10 +1227,12 @@ const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
 });
 const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
 const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
+  to: new Date(NOW + 300_000).toISOString(),
   times: [NOW / 1000 - 300, NOW / 1000],
   lines,
   scarcest,
   held,
+  next_after: null,
 });
 
 describe('the chart "GitHub quota" of "Model availability" (the owner\'s order of 2026-12-27)', () => {
@@ -1321,6 +1332,29 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
     expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^50% free$/);
     expect(screen.queryByTestId('subscriptions.github.failed')).toBeNull();
+  });
+
+  it('takes the figures of an earlier read away when a later one is denied, until one succeeds', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    let denied = false;
+    t.client.on(QUOTA, () => {
+      if (denied) throw new HubError('forbidden', 403);
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31');
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
+    denied = true;
+    const refreshes = intervals.mock.calls.filter(([, delay]) => delay === REFRESH_MS);
+    intervals.mockRestore();
+    await act(async () => refreshes.forEach(([tick]) => (tick as () => void)()));
+    expect(await screen.findByTestId('subscriptions.github.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('subscriptions.github.now')).toBeNull();
+    expect(within(screen.getByTestId('subscriptions.github')).queryByTestId('uplot')).toBeNull();
+    denied = false;
+    fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
   });
 
   it('gives more than four identities a colour each', async () => {

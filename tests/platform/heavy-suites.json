@@ -2951,7 +2951,8 @@
       "web/tests/core/work/rows.test.ts"
     ],
     "web/src/core/attention/situation.ts": [
-      "web/tests/core/attention/situation.test.ts"
+      "web/tests/core/attention/situation.test.ts",
+      "web/tests/ui/overview.test.tsx"
     ],
     "web/src/core/attention/steps.ts": [
       "web/tests/core/attention/steps.test.ts"

@@ -16,6 +16,7 @@ an extension point of ADR-032) is recorded as a note in ADR-032.
    RUN-04's built-in platform-only copy is gone.
 2. Prices are optional for the runner: a model without `price_per_mtok` costs 0 at list price (a catalog without
    prices still starts sessions); present prices must be finite, ≥ 0 and ≤ 10⁶ USD per Mtok.
+   *Amended 2026-12-28 (pull request #3612): the catalog also names the prices of the second program's models, and a model may have a higher price for long requests (CTR-02 decision 31a).*
 3. All three kinds are built-in strategies; `subscription`/`api_key` are available when the owner's credential opens
    on this device.
    The access kinds are a closed list, so the discovered extension point

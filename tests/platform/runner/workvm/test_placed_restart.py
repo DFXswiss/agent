@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import gc
 import json
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -28,7 +29,7 @@ from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
-from agent_runner.workvm import lifetime, resultfiles, runkeep, service, tasks, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, service, sync, tasks, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -358,6 +359,32 @@ def test_a_placed_run_is_never_sent_another_workspace_after_the_restart(
         assert (found.retryable, found.message) == (True, GONE)
         assert scene[DEVICE_B].world.started == []
     assert any(f"snapshot_mismatch operation_id={OP}" in line for line in scene[DEVICE_A].world.logs)
+
+
+def test_a_placed_run_is_sent_its_kept_workspace_that_could_not_be_read_for_a_moment(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: one read that failed took the workspace for another one, and the attempt failed for want of it."""
+    hub = FakeHub(choose=lambda refused: None)
+    read, failures = sync._read_exact, [OSError("away")]
+
+    def away(_size: int) -> bytes:
+        raise failures.pop()
+
+    def fails(reader: Any, size: int, write: Callable[[bytes], object]) -> str:
+        """The disk fails in the middle of the content: `sync` makes its own error from it."""
+        given: Any = SimpleNamespace(read=away) if failures else reader
+        return read(given, size, write)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        monkeypatch.setattr(sync, "_read_exact", fails)
+        hub.choose = lambda refused: DEVICE_B
+        await new.reconcile()
+        return await new.execute(again())
+
+    assert restarted(scene, hub, at=None, then=then)["state"] == "passed"
+    assert failures == []
+    assert not any("snapshot_mismatch" in line for line in scene[DEVICE_A].world.logs)
 
 
 def test_a_placed_run_of_an_operation_that_ended_over_the_restart_goes_with_its_attempt(
@@ -879,14 +906,26 @@ def test_a_disk_that_does_not_answer_never_holds_the_vm_of_a_run_that_ended(
     assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
 
 
-@pytest.mark.parametrize("looked", ["before", "after", "late", "files left"])
+def unread(target: Target, *, times: int) -> None:
+    """The store does not answer the first `times` reads of the kept results."""
+    read, failures = target._kept_results, [OSError("away")] * times
+
+    async def reads() -> list[Any]:
+        if failures:
+            raise failures.pop()
+        return await read()
+
+    target._kept_results, target.pause = reads, 0.01  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("looked", ["before", "after", "late", "files left", "unread"])
 def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, looked: str
 ) -> None:
     """The restart came between the sealed result and the removal of the run's record; the next runner looks at the runs
     before or after the source took the result, or the time to take it is over by then, or result files of another run
-    cannot be removed. Red before: it took the run up again and settled it a second time, and so did a runner after one
-    more restart."""
+    cannot be removed, or the kept results cannot be read at first. Red before: it took the run up again and settled it
+    a second time, and so did a runner after one more restart."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
 
     def left(*_args: Any) -> None:
@@ -918,9 +957,10 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
             await offer(*args, **kwargs)
 
         second._offer = waits  # type: ignore[method-assign]
+        unread(second, times=int(looked == "unread"))
         assert len(await second.runs.keep.placed()) == 1
         await until(lambda: second.resumed is not None and second.resumed.done())
-        if looked in ("before", "files left"):
+        if looked in ("before", "files left", "unread"):
             await judged(second)
             await until(lambda: second.taking is not None and second.taking.done())
         offers.set()
@@ -939,7 +979,8 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     assert carried(scene, hub, then, prepare=prepare).get("state") == (None if looked == "late" else "passed")
     logs = scene[DEVICE_B].world.logs
     assert sum("runplace ran " in line for line in logs) == 1
-    assert any("runplace files_left" in line for line in logs) == (looked == "files left")
+    said = [any(f"runplace {event} " in line for line in logs) for event in ("files_left", "results_unread")]
+    assert said == [looked == "files left", looked == "unread"]
 
 
 def test_a_result_taken_while_the_record_of_its_run_is_judged_is_never_settled_or_offered_again(
@@ -1416,7 +1457,12 @@ def untaken(runs: Any, name: str) -> None:
     runs.placed_here[name] = testrun.PlacedHere(TASK, vm, {}, runs.store.now())
 
 
-def test_an_attempt_the_target_takes_up_before_its_deletion_begins_keeps_its_vm(scene: dict[str, Device]) -> None:
+@pytest.mark.parametrize("deleting", [False, True])
+def test_an_attempt_the_target_takes_up_beside_its_deletion_never_comes_back(
+    scene: dict[str, Device], deleting: bool
+) -> None:
+    """Before its deletion begins it keeps its VM and its run goes on; while the deletion runs it is taken up with the
+    end `vm_lost`, and the deletion that ends then never names it again."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
 
     async def main() -> None:
@@ -1427,17 +1473,22 @@ def test_an_attempt_the_target_takes_up_before_its_deletion_begins_keeps_its_vm(
             deleted: list[str] = []
             taken: list[Any] = []
 
-            async def volume() -> bool:
+            async def waits() -> None:
                 looking.set()
                 await goes.wait()
+
+            async def volume() -> bool:
+                if not deleting:
+                    await waits()
                 return True
 
             async def delete(vm: Any, *, reason: str) -> bool:
                 deleted.append(vm.id)
+                await waits()
                 return True
 
             async def carries(_placement: str, here: Any) -> None:
-                taken.append(here.begun)
+                taken.append("ended" in here.begun)
 
             runs.workvms.volume_pass, runs.workvms.delete = volume, delete
             made._carry_on = carries  # type: ignore[method-assign, assignment]
@@ -1453,7 +1504,7 @@ def test_an_attempt_the_target_takes_up_before_its_deletion_begins_keeps_its_vm(
             await passing
             await until(lambda: not runs.removing)
             await asyncio.gather(*made.tasks.values())
-            assert (deleted, taken) == ([], [{}])  # nor is its run called over
+            assert (deleted, taken) == ([OP] * deleting, [deleting])
             assert (len(runs.placed_here), len(runs.forgetting)) == (0, 0)
 
     asyncio.run(main())
@@ -1496,7 +1547,8 @@ def test_a_deletion_that_keeps_failing_beside_the_pass_raises_its_alarm_once(
     scene: dict[str, Device], caught: bool
 ) -> None:
     """The deletion ends after the pass that began it, so its failure counts in the rounds after it, also one that
-    `WorkVms` caught itself; a slow next try ends the alarm no sooner than the VM is gone."""
+    `WorkVms` caught itself. The alarm ends once the VM is gone: no sooner for a next try that fails in Lima, which
+    notes nothing, or that is slow, and no later when the deletion that succeeds noted a failure on its way."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
 
     async def main() -> None:
@@ -1521,7 +1573,12 @@ def test_a_deletion_that_keeps_failing_beside_the_pass_raises_its_alarm_once(
 
             async def slow(_vm: Any, *, reason: str) -> bool:
                 await goes.wait()
+                if caught:
+                    workvms._unexpected(OSError(reason))
                 return True
+
+            async def stays(_vm: Any, *, reason: str) -> bool:
+                return False
 
             async def there(_workvm_id: str) -> bool:
                 return False
@@ -1530,6 +1587,9 @@ def test_a_deletion_that_keeps_failing_beside_the_pass_raises_its_alarm_once(
             untaken(runs, OP)
             await rounds(5)
             failing = "runner.alert pass_failing area=workvm pass=untaken_pass"
+            assert alarms() == [failing]
+            workvms.delete = stays
+            await rounds(5)
             assert alarms() == [failing]
             workvms.delete = slow
             await rounds(5)
@@ -1542,8 +1602,12 @@ def test_a_deletion_that_keeps_failing_beside_the_pass_raises_its_alarm_once(
     asyncio.run(main())
 
 
-def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(scene: dict[str, Device]) -> None:
-    """Red before: the target took up no run until the record of every run was read."""
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(
+    scene: dict[str, Device], fails: bool
+) -> None:
+    """Red before: the target took up no run until the record of every run was read; or, when the first look at a run
+    failed, it was looked at again only once the slow record was read."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
 
@@ -1555,9 +1619,14 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(scen
         keep, post = second.runs.keep, second.post
         get, alive, goes = keep.get, asyncio.Event(), asyncio.Event()
 
+        reads: list[str] = []
+
         async def slow(kind: str, task_id: str, name: str) -> Any:
+            reads.append(name)
             if name == OLD:
                 await goes.wait()
+            elif fails and reads.count(name) == 1:
+                raise MemoryError
             return await get(kind, task_id, name)
 
         async def noted(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1566,6 +1635,9 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(scen
             return await post(path, body)
 
         keep.get, second.post = slow, noted
+        if fails:
+            with pytest.raises(MemoryError):
+                await asyncio.wait_for(second.runs.reconcile(), 20)
         judging = asyncio.create_task(judged(second))
         await asyncio.wait_for(alive.wait(), 20)
         await ends(scene)
@@ -1573,6 +1645,7 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(scen
         assert not second.runs.placed_known.is_set()
         goes.set()
         await judging
+        assert reads.count(OLD) == 1  # the look that still goes on is no second time begun
         assert second.taking is not None
         await second.taking
         await until(lambda: not second.runs.forgetting and all(task.done() for task in second.tasks.values()))
@@ -1580,6 +1653,78 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(scen
         return result
 
     assert carried(scene, hub, then)["state"] == "passed"
+
+
+@pytest.mark.parametrize("ends_as", ["cancelled", "cancelled with its pass", "failed"])
+def test_a_look_no_pass_waits_for_ends_quietly_and_leaves_the_attempts_unknown(
+    scene: dict[str, Device], ends_as: str
+) -> None:
+    """The look at one attempt failed, the one at another still goes on: the shutdown cancels it, alone or with the
+    next pass that waits for it, or it fails as well."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def main() -> None:
+        async with stores(scene):
+            runs = carrier(scene, hub).runs
+            goes = asyncio.Event()
+            unread: list[Any] = []
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unread.append(context))
+
+            async def listed() -> list[tuple[str, str]]:
+                return [(TASK, OP), (TASK, OLD)]
+
+            async def looks(_task_id: str, placement: str) -> None:
+                if placement == OLD:
+                    await goes.wait()
+                raise MemoryError
+
+            runs.keep.placed, runs._placed_goes_on = listed, looks
+            with pytest.raises(MemoryError):
+                await runs._placed_go_on()
+            assert list(runs.looking) == [OLD]
+            if ends_as == "cancelled with its pass":
+                untaken(runs, OP)  # found by now, so the next pass waits for the other alone
+                passing = asyncio.create_task(runs._placed_go_on())
+                await asyncio.sleep(0.01)
+                passing.cancel()
+                await asyncio.wait({passing})
+                assert passing.cancelled()
+            if ends_as == "failed":
+                goes.set()
+            else:
+                runs.looking[OLD].cancel()
+            await until(lambda: not runs.looking)
+            gc.collect()
+            assert (unread, runs.placed_known.is_set()) == ([], False)
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("failing", ["_names", "_read"])
+def test_a_kept_file_that_cannot_be_read_for_a_moment_loses_no_run(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Red before: a directory that could not be read had no record, and a record that could not be read was removed."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    read, failures = getattr(runkeep, failing), [OSError("busy"), OSError("busy")]
+
+    def busy(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return read(*args)
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await follows(scene)
+        await stop(first)
+        monkeypatch.setattr(runkeep, failing, busy)
+        await judged(following())
+        assert not failures
+        await ends(scene)
+        return await run
+
+    assert carried(scene, hub, then)["state"] == "passed"
+    assert not any("keep_failed" in line for line in scene[DEVICE_B].world.logs)
 
 
 def test_an_attempt_that_cannot_be_looked_at_holds_no_other_and_is_looked_at_again(scene: dict[str, Device]) -> None:

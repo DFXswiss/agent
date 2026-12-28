@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.merge_held.json",
+  "title": "audit detail pr.merge_held",
+  "description": "detail of audit rows with action pr.merge_held (contracts/changes/PULL-RECORDS-MERGE-HELD.md): the hub does not merge a pull request outside the core repositories, whose row of its records is the target; its number, the reason (the first open condition, or why the merge executor took no request) and who can merge it: person, or hub once nothing is open any more. Written once per reason of a head while the hub's builds find it again. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_:]{0,58}$"
+    },
+    "merged_by": {
+      "type": "string",
+      "enum": [
+        "person",
+        "hub"
+      ]
+    }
+  },
+  "required": [
+    "number",
+    "reason",
+    "merged_by"
+  ],
+  "additionalProperties": false
+}
