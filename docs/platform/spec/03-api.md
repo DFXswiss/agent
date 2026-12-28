@@ -2695,7 +2695,7 @@ names its own in `combination_detail` (below).
   Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
   The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
   A `model_id` without a combination decides the program by its family.
-  A task a session captures (`person.request`, `task.capture`, §9) gets its combination in the same way.
+  A task a session captures (`task.capture`, §9) gets its combination in the same way.
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of

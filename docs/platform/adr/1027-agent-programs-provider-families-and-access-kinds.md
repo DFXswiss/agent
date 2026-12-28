@@ -183,7 +183,7 @@ Every other triple is refused (`400 request_invalid`).
 The accesses of the first and of the second agent program are treated the same: they take part in one choice, by the rules of the access decision ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)), implemented in `agent_hub.agents.choice`.
 
 - **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
-  A task a session captures with `person.request` or `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
+  A task a session captures with `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
   An admin-set default is checked for it as for every new task: a default whose model the catalog no longer has is refused.
   A repeated registration captures nothing anew and gets its first answer, whatever the default says since.
   A combination a person names and an admin-set default stay as they are.
@@ -219,6 +219,7 @@ The accesses of the first and of the second agent program are treated the same: 
   A subagent that names a model of its task's family runs that model, in either program.
   A task whose program was decided by a person, an admin or a model keeps it for its subagents.
   So does a task of a test workgroup: its sessions share the one VM of the task ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  For the same reason a reviewer of the other program is denied there ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27).
 - **A session keeps its program**: a restart, a resume, a recovery and a failover successor continue a checkpoint, which belongs to one program.
   This is the same for both programs.
 
@@ -292,7 +293,8 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   Nothing is tried on another program, family or access kind.
   After `credential` the task continues by itself once its owner stores a record of the pinned kind, for both agent programs alike (ADR-079 section 4).
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
-  task's model of the family's table, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
+  first one of the family's table among the model a subagent's request names, its owner's setting for subagents and the
+  task's model, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
   own default - only for a family without a named default, amendment of 2026-12-13), the family's allow-list with
   each model's context window, and the tool lists of the program (the kinds a permission request may be allowed for, the built-in
   tools switched off).
