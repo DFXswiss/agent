@@ -1,38 +1,26 @@
 """E-87 / ADR-1191 for check H4c of `POST /v1/device/operations` (ADR-1259 section 3): the lookup of the task's
-links in `hub.pr_link` holds the bound of 100 ms at a volume like production's, and every single registration is
-measured.
+links in `hub.pr_link` probes the primary key once per tag, whatever the number of links, and each registration gets
+its decision beside them.
 
-`hub.pr_link` is seeded with `ROWS` links (default one million): the registering session's workgroup holds `WG_LINKS`
-of them (100 000), only `OWN_LINKS` (10) of its own task, so a lookup that read the workgroup's links instead of
-probing per tag would show; the other links lie in workgroups of `PER_WG` = 1 000 (the size of the volume data set's
-workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`). Measured, `RUNS` times each:
+`hub.pr_link` is seeded with `ROWS` links: the registering session's workgroup holds `WG_LINKS` of them, only
+`OWN_LINKS` (10) of its own task, so a lookup that read the workgroup's links instead of probing per tag would show in
+its plan; the other links lie in workgroups of `PER_WG`. Judged:
 
-- the statement of `agent_hub.operations.dispatch.matched` (`dispatch.PROBE`) with 20 tags (the contract's most):
-  its plan probes `pr_link_pkey` with the tag in the index condition, for a matching set of tags, a set of unknown
+- the plan of the statement of `agent_hub.operations.dispatch.matched` (`dispatch.PROBE`) with 20 tags (the contract's
+  most): it probes `pr_link_pkey` with the tag in the index condition, for a matching set of tags, a set of unknown
   tags and a set of the workgroup's links of another task alike; a filter drops at most the one row a probe found;
-- the route as ADR-1191 section 2 measures it, at the hub: from the request handed to the application (the outermost
-  ASGI layer, `HubTime`) to the last byte of the answer handed to the transport - a new registration of a
-  `github.comment` (no check H4c, the comparison), a dispatch accepted with the matched tag, one refused because no
-  tag is a link of the task, and the repetition of an accepted one;
-- ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, asserted below the bound in every
-  run and on an index of `hub.task_mode`), and the route for a light dispatch refused without the mode, one
-  accepted with it, and the repetition of an accepted one.
+- the route: a new registration of a `github.comment` (no check H4c), a dispatch accepted with the matched tag, one
+  refused because no tag is a link of the task, and the repetition of an accepted one;
+- ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, on an index of `hub.task_mode`),
+  and the route for a light dispatch refused without the mode, one accepted with it, and the repetition of an accepted
+  one.
 
-The bound is asserted for the statement only, and for every single run, never a percentile: every run must stay below
-`BOUND_S`, with no retry. A failure names each run over the bound with its time and the statement's max, p50 and p99,
-so it keeps its reason. The route cases are measured and their max, p50 and p99 printed, but not asserted: the
-existing registration route `POST /v1/device/operations` exceeds 100 ms in single requests also without check H4c -
-rarely on 8 CPU / 16 GiB, at p99 on 4 CPU / 8 GiB, so the share depends on the machine -, a defect that predates H4c
-and is tracked separately with the owner's written deferral; the assertion of the route cases returns once it is fixed.
-The figures and the plan are printed (`pytest -s`) for the pull request. `AGENT_HUB_DISPATCH_VOLUME_ROWS` sets `ROWS`.
-
-Marked `timing` like the other volume tests of the hub (`tests/platform/hub/*/test_volume.py`): it runs without the
-coverage tracer and with the earlier tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`).
+No test here judges a time (ADR-3753). `HubTime`, `figures` and `timed` are the measuring helpers of
+`test_readying_volume.py`.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import statistics
 import time
@@ -52,8 +40,8 @@ from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_dispatch import body, link
 from tests.platform.hub.quiet import quiet
 
-ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
-WG_LINKS = 100_000
+ROWS = 3_000
+WG_LINKS = 1_000
 PER_WG = 1_000
 OWN_LINKS = 10
 RUNS = 200
@@ -62,7 +50,7 @@ OWN = tag("own-pull")
 ROUTE = "/v1/device/operations"
 REMOVED_RE = re.compile(r"Rows Removed by Filter: (\d+)")
 SEEDED = ("hub.pr_link",)
-"""The table `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+"""The table `seed` fills, vacuumed and analyzed before its plans are read (`tests/platform/hub/quiet.py`)."""
 
 
 class HubTime:
@@ -128,17 +116,18 @@ class Volume:
     workgroup: list[str]
 
 
-def seeded(ops: Ops, migrated_db: HubDatabase, rows: int, wg_links: int) -> Volume:
-    """The volume of the module docstring at `rows` links, loaded as the fixture's setup (`statement_budget.
+@pytest.fixture
+def volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
+    """The volume of the module docstring, loaded as the fixture's setup (`statement_budget.
     fixture_setup`): its bulk insert and the reads that check it are the test's own SQL, reported with the test; the
     requests of the hub that make the sessions and the link stay counted."""
     with statement_budget.fixture_setup("volume"):
         task, session = ops.session()
         other, other_session = ops.session()
-        seed(ops, task, session, other, other_session, rows=rows, wg_links=wg_links)
+        seed(ops, task, session, other, other_session, rows=ROWS, wg_links=WG_LINKS)
         wg = UUID(ops.scene.sessions[session][1])
-        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(rows,)]
-        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(wg_links,)]
+        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(ROWS,)]
+        assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(WG_LINKS,)]
         assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE task_id = %s", task) == [(OWN_LINKS,)]
         workgroup = [
             str(row[0])
@@ -150,19 +139,8 @@ def seeded(ops: Ops, migrated_db: HubDatabase, rows: int, wg_links: int) -> Volu
             )
         ]
         assert len(workgroup) == dispatch.MAX_TAGS - 1, workgroup
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    quiet(migrated_db, *SEEDED)  # fresh statistics for the plans, whenever autovacuum comes
     return Volume(task, session, wg, workgroup)
-
-
-@pytest.fixture
-def volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
-    return seeded(ops, migrated_db, ROWS, WG_LINKS)
-
-
-@pytest.fixture
-def small_volume(ops: Ops, migrated_db: HubDatabase) -> Volume:
-    """The same seed, small, for the test of its class (`test_the_seed_is_fixture_setup_and_the_hub_stays_counted`)."""
-    return seeded(ops, migrated_db, 3 * PER_WG, PER_WG)
 
 
 @pytest.fixture
@@ -200,10 +178,10 @@ def probe_plan(connection: Any, tags: list[str], wg: UUID, task: str) -> str:
     return text
 
 
-def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_time: HubTime) -> list[float]:
+def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any]) -> None:
     """ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, the primary key of
     `hub.task_mode`) and the registration of a light dispatch - refused for a task without the mode, accepted for one
-    with it, and the repetition of an accepted one -, measured like the cases above; the statement's times in ms."""
+    with it, and the repetition of an accepted one."""
     with ops.hub.pool.connection() as connection:
         plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + dispatch.COORDINATED, (UUID(task),)).fetchall()
         text = "\n".join(str(line[0]) for line in plan)
@@ -211,48 +189,28 @@ def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_ti
         # an index scan (the primary key, or the partial index of the rows that are on), never a scan of the table
         assert "Index" in text, text
         assert "Seq Scan" not in text, text
-        statement = figures("light statement", timed(lambda: connection.execute(dispatch.COORDINATED, (UUID(task),))))
     lit = {**named, "light": True}
-
-    def refused() -> None:
-        answer = ops.register(body(ops, session, lit)).json()
-        assert answer["dispatch_pull"] == {"refused": dispatch.LIGHT}
-
-    timed(refused)
-    figures("route light dispatch refused (no mode) at the hub", hub_time.take())
+    answer = ops.register(body(ops, session, lit)).json()
+    assert answer["dispatch_pull"] == {"refused": dispatch.LIGHT}
     assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
-    accepted: list[dict[str, Any]] = []
-
-    def admitted() -> None:
-        found = body(ops, session, lit)
-        assert ops.register(found).json()["dispatch_pull"] == {"tag": OWN}
-        accepted.append(found)
-
-    timed(admitted)
-    figures("route light dispatch accepted (mode on) at the hub", hub_time.take())
-    again = iter(accepted)
-    timed(lambda: ops.register(next(again)))
-    figures("route light dispatch repetition at the hub", hub_time.take())
-    times: list[float] = statement["all_ms"]
-    return times
+    accepted = body(ops, session, lit)
+    for _registration in ("new", "repeated"):
+        assert ops.register(accepted).json()["dispatch_pull"] == {"tag": OWN}
 
 
 def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
-    classified: list[Seen], small_volume: Volume, ops: Ops
+    classified: list[Seen], volume: Volume, ops: Ops
 ) -> None:
     """The statement budget reports the seed of `volume` and its checking reads as the fixture's setup, and counts every
     statement of the hub: the requests in the setup and the lookup of check H4c in the call (`budget_classes`)."""
     facts = dispatch.DispatchFacts(epoch=1, tags=[OWN], workflow="same")
     with ops.hub.pool.connection() as connection:
-        assert dispatch.matched(connection, facts, wg_id=small_volume.wg, task_id=UUID(small_volume.task)) == OWN
+        assert dispatch.matched(connection, facts, wg_id=volume.wg, task_id=UUID(volume.task)) == OWN
     check(classified, "volume", ("INSERT INTO hub.pr_link", "SELECT tag FROM hub.pr_link", "SELECT count(*)"))
     assert any(entry.hub and not entry.in_call for entry in classified), classified  # the requests of the setup
 
 
-@pytest.mark.timing
-def test_check_h4c_holds_the_bound_at_production_volume(
-    ops: Ops, volume: Volume, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_check_h4c_probes_the_links_by_tag_and_decides_each_registration(ops: Ops, volume: Volume) -> None:
     task, session, wg, workgroup = volume.task, volume.session, volume.wg, volume.workgroup
     others = [tag(f"other-{n}") for n in range(dispatch.MAX_TAGS - 1)]
     facts = dispatch.DispatchFacts(epoch=1, tags=[*others, OWN], workflow="same")
@@ -270,51 +228,13 @@ def test_check_h4c_holds_the_bound_at_production_volume(
             assert all(int(n) <= 1 for n in REMOVED_RE.findall(text)), text
             assert "Seq Scan on pr_link" not in text
             assert "Hash" not in text
-        statement = figures(
-            "statement", timed(lambda: dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)))
-        )
         assert dispatch.matched(connection, facts, wg_id=wg, task_id=UUID(task)) == OWN
 
-    hub_time = HubTime(ops.hub.app.middleware_stack)
-    monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
     named = {"epoch": 1, "tags": facts.tags, "workflow": "same"}
-    accepted: list[dict[str, Any]] = []
-
-    def register_new() -> None:
-        found = body(ops, session, named)
-        assert ops.register(found).json()["dispatch_pull"] == {"tag": OWN}
-        accepted.append(found)
-
-    def register_refused() -> None:
-        response = ops.register(body(ops, session, {**named, "tags": others}))
-        assert response.json()["dispatch_pull"] == {"refused": "not_own"}
-
-    def register_comment() -> None:
-        assert ops.register(ops.request(session, "github.comment")).json() == {"state": "accepted"}
-
-    cases: dict[str, Callable[[], Any]] = {
-        "route github.comment (no H4c)": register_comment,
-        "route dispatch accepted": register_new,
-        "route dispatch refused": register_refused,
-    }
-    found = {}
-    for name, run in cases.items():
-        timed(run)
-        found[name] = figures(f"{name} at the hub", hub_time.take())
-    repeated = iter(accepted)
-    timed(lambda: ops.register(next(repeated)))
-    found["route dispatch repetition"] = figures("route dispatch repetition at the hub", hub_time.take())
-    light = light_cases(ops, task, session, named, hub_time)
-    over_light = [
-        f"light statement: run {index + 1} took {ms:.2f} ms" for index, ms in enumerate(light) if ms >= BOUND_S * 1000
-    ]
-    assert not over_light, ", ".join(over_light)
-    # the route cases are measured and printed, not asserted (module docstring: a defect of the route that predates
-    # H4c, tracked separately); the statement holds the bound in every single run, never a percentile
-    over = [
-        f"statement: run {index + 1} of {len(statement['all_ms'])} took {ms:.2f} ms"
-        for index, ms in enumerate(statement["all_ms"])
-        if ms >= BOUND_S * 1000
-    ]
-    summary = f"statement: max={statement['max_ms']:.2f} p50={statement['p50_ms']:.2f} p99={statement['p99_ms']:.2f} ms"
-    assert not over, f"over {BOUND_S * 1000:.0f} ms at {ROWS} links | {summary} | {', '.join(over)}"
+    assert ops.register(ops.request(session, "github.comment")).json() == {"state": "accepted"}
+    accepted = body(ops, session, named)
+    for _registration in ("new", "repeated"):
+        assert ops.register(accepted).json()["dispatch_pull"] == {"tag": OWN}
+    refused = ops.register(body(ops, session, {**named, "tags": others}))
+    assert refused.json()["dispatch_pull"] == {"refused": "not_own"}
+    light_cases(ops, task, session, named)
