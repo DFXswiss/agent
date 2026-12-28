@@ -207,6 +207,7 @@ A draft that a person marks ready without `ci` gets no run (above).
 **Release pull requests.**
 `auto-release-pr.yaml` opens them as drafts (#880 `staging` -> `main` and #881 `develop` ->
 `staging` were both drafts of `github-actions[bot]` on 2026-12-10).
+Since 2026-12-28 `staging` -> `main` opens ready (ADR-1821 section 15); `develop` -> `staging` stays a draft.
 Their `pull_request` runs were not held as "Action
 required": on the head of #880 (`staging`, c03af7d8) the pull request runs `check`, `release source branch` and `event`
 and the push runs `static` and `web` all completed `success` (before this change the light workflows ran on drafts).
