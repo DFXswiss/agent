@@ -7,7 +7,7 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 ## Rows of measured work
 
-- A row `WORK <name>` holds work of the hub that is no route, which a test measured before ADR-3753 took the bound out of the tests: a statement of a job, a step of the read log, a read beside a held lock.
+- A row `WORK <name>` holds a figure of the hub that a test measured before ADR-3753 took the bound out of the tests and that no endpoint row gives: a statement of a job, a step of the read log, a read beside a held lock, or routes measured in a state their own rows' tests do not build, such as the counter routes at a backlog (`WORK tasks.counts_backlog`).
 - [measured-work.csv](measured-work.csv) names each such work with the one test that measures it, and `python scripts/measure_response_time.py "WORK <name>"` enters the slowest figure that test wrote (`tests/platform/hub/measured.py`).
 - The row is judged like a route's: 72 hours and the bound of 100 ms, and the measuring run of develop renews it.
 - The test fills its own data, mostly less than production holds, so its figure can lie below production's, as for a route.

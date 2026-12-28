@@ -1,7 +1,8 @@
-"""The figure of a piece of the hub's work that is no route, measured by a test for the list of the response times.
+"""A figure of the hub's work that no endpoint row gives, measured by a test for the list of the response times.
 
-A test of the software never fails for a time over a bound (docs/a38.md, ADR-3753). Where a test measures work that no
-endpoint row covers, such as a statement of a job, it hands each figure to `measured`: the figure is printed, and it is
+A test of the software never fails for a time over a bound (docs/a38.md, ADR-3753). Where a test measures what no
+endpoint row gives, such as a statement of a job, or routes in a state their own rows' tests do not build, such as the
+counter routes at a backlog, it hands each figure to `measured`: the figure is printed, and it is
 written as one line `hub.measured work=<name> ms=<ms> kind=work` on the hub's timing logger at INFO. Only a measuring
 run of the response times records that line (`scripts/response_times_recorder.py`, started by
 `scripts/measure_response_time.py "WORK <name>"`); the row `WORK <name>` of the list
