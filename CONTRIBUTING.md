@@ -177,11 +177,11 @@ The review does not change files.
   From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and names what it finds: uPlot or a part of the shared chart imported outside `web/src/ui/charts`, another chart library, a polyline, polygon, `points={…}`, `<rect>` sized from values, `Path2D` or 2D canvas outside the shared charts, and the commands of an SVG path built from values in the forms ADR-3670 point 11 lists.
-  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be; an expression it cannot judge so is reported),
+  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be, also returned by an arrow function constant of the file; an expression it cannot judge so is reported),
   it also names every `<Chart>` or `<LineChart>` given a lower `height` than above, or standing in an element of the same file with a fixed width or a maximum width below 18 rem in one of its class strings or its styles (ADR-3670 point 13);
   `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes.
-  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name, a narrow wrapper in a component of its own or in another file, a height or width that comes from a prop or a function, is bound with `let` or is computed (arithmetic, a call), or a growing `w-0` whose parent is no flex container:
-  the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+  These lists of what it finds are complete and exact; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name and the caller's forms ADR-3670 point 13 names (a wrapper in another component, a computed key, a `function` declaration …).
+  What counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.

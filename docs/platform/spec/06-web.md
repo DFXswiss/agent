@@ -6218,10 +6218,10 @@ The long-task monitor
   From 861 px that cell is a column of the table, and the open timeline keeps a least width of 18 rem (288 px) there (`inCell` of `OpenJobMemory`), so its charts span a cell that is wide enough to read their course and the page does not scroll sideways (C12).
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
   Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
-  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be; an expression it cannot judge so is reported),
+  From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be, also returned by an arrow function constant of the file; an expression it cannot judge so is reported),
   it also fails on a `<Chart>` or `<LineChart>` given a lower `height` than above or standing in an element of the same file with a fixed width or a maximum width below 18 rem in one of its class strings or its styles (ADR-3670 point 13);
   `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes.
-  A relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name, a narrow wrapper in a component of its own or in another file, a height or width from a prop or a function, bound with `let` or computed (arithmetic, a call), and a growing `w-0` whose parent is no flex container are not seen by it and are for the review;
+  These lists of what it fails on are complete and exact; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name and the caller's forms ADR-3670 point 13 names (a wrapper in another component, a computed key, a `function` declaration …);
   the two arrows of the timeline screen are accepted by their exact code, not by their file.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)

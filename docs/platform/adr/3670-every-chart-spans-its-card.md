@@ -78,10 +78,13 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     - a height lower than the rule allows: one value of `height` below 80 px on `Chart` or below 180 px on `LineChart` (point 2), on the chart or as the property of an object spread into it, also of an object chosen by a condition and under a quoted key (`compact ? 40 : 200`, `{...(compact ? LOW : HIGH)}`);
     - a place of the same file that keeps it narrower than its card: an element it stands in, up the tree of its JSX (also through a callback such as `map` or a prop that takes the chart),
       with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…`, with or without a variant such as `md:`, or the style `width` as a number or a length) or with a maximum width below 18 rem (`max-w-<n>`, `max-w-[…]`, or the style `maxWidth`);
-      the widths are read from every class string its `className` or `class` may give, each on its own (also joined from the parts of a call such as `cn('w-0', grow && 'flex-1')`), and from every object its `style` may be, whose values are read like a height.
+      the widths are read from every class string its `className` or `class` may give, each on its own (also joined from the parts of a call such as `cn('w-0', grow && 'flex-1')`, with the keys of an object as classes that may be there, and returned by an arrow function constant of the same file),
+      and from every object its `style` may be, whose values are read like a height.
     The named maximum widths start at `max-w-xs` (20 rem) and pass, and `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes; `w-0` alone, or where a condition chooses the growth apart from it (`grow ? 'flex-1' : 'w-0'`), does not.
     Its fixtures prove each form, a constant of the same name in two functions in both orders, and that a least width, a full or wide maximum width, 18 rem exactly, a height class, a width on a sibling, the heights of the rule (also on both sides of a condition), a growing `w-0` and the constant of the chart's own scope pass.
-    It leaves to the review a wrapper in a component of its own (also in the same file) or in another file, a height or width that comes from a prop, a function or another file, is bound with `let` or is computed (arithmetic, a call), a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid, a flex item that shrinks and a growing `w-0` whose parent is no flex container.
+    This list of what the check finds is complete and exact, and every other form is for the review,
+    among them a wrapper in a component of its own (also in the same file) or in another file, a height or width that comes from a prop, a function or another file, is bound with `let` or is computed (arithmetic, a call),
+    the property or index of a constant object, a destructured constant, a computed key, a `function` declaration, a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid, a flex item that shrinks and a growing `w-0` whose parent is no flex container.
 
 ## Consequences
 

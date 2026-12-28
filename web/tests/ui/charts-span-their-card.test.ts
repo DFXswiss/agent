@@ -22,10 +22,10 @@
 //
 // What a caller imposes on a chart is read from the parsed tree of each file (`callerOffences`, ADR-3670 point 13).
 // Every value is read as the list of all values it may have (`values`): a number, a text or an object literal, also
-// through a constant of its own scope (`constantOf`: the nearest block, function or file that declares the name, in any order),
-// on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a template or a
-// `+` may give; an expression with more alternatives or deeper than it reads is reported as one it cannot judge. It
-// fails on every use of `<Chart>` and `<LineChart>` in `web/src`
+// through a constant of its own scope (`constantOf`: the nearest block, function or file that declares the name, in
+// any order), on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a
+// template or a `+` may give; an expression with more alternatives or deeper than it reads is reported as one it
+// cannot judge. It fails on every use of `<Chart>` and `<LineChart>` in `web/src`
 //
 // - with a height lower than the rule allows (`LEAST_HEIGHT`): one of the values of the attribute `height` or of the
 //   property `height` of an object spread into it (also an object chosen by a condition, and a quoted key);
@@ -34,15 +34,14 @@
 //   such as `md:`; the style `width` as a number or a length) or a maximum width below 18 rem (`max-w-<n>`,
 //   `max-w-[…]`, the style `maxWidth`; the named ones start at `max-w-xs`, 20 rem, and pass), in one of the class
 //   strings its `className` or `class` may give (also joined from the parts of a call such as `cn('w-0', grow &&
-//   'flex-1')`), each judged on its own, or in one of the objects its `style` may be,
-//   whose values are read like a height. `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same
-//   class string fills the rest of its line and passes; `w-0` alone, or where a condition chooses the growth apart from
-//   it (`grow ? 'flex-1' : 'w-0'`), does not.
+//   'flex-1')`, with the keys of an object as classes that may be there, and returned by an arrow function constant of
+//   the same file), each judged on its own, or in one of the objects its `style` may be, whose values are read like a
+//   height. `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of
+//   its line and passes; `w-0` alone, or where a condition chooses the growth apart from it
+//   (`grow ? 'flex-1' : 'w-0'`), does not.
 //
-// It leaves to the review: a wrapper in a component of its own (also in the same file) or in another file, a height or
-// a width that comes from a prop, a function or another file, is bound with `let` or is computed (arithmetic, a call),
-// a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid, a flex item that shrinks, and a growing
-// `w-0` whose parent is no flex container.
+// This list is complete and exact; every other form is for the review, among them those ADR-3670 point 13 names (a
+// computed key, the property of a constant object, a `function` declaration, a growing `w-0` without a flex parent …).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -270,7 +269,7 @@ function joined(parts: readonly (readonly string[])[], separator: string): strin
  *  arithmetic, a `let`, a property of another object such as `styles.wide`). With `classes` (a `className`) an unknown
  *  part of a text gives no text, and any other expression gives the texts of its parts joined by a space
  *  (`cn('w-0', open && 'flex-1')`), so that each class string it may give is judged on its own. */
-function values(node: ts.Expression, classes = false, depth = 0): Value[] {
+function values(node: ts.Expression, classes = false, depth = 0, known = new Map<ts.Node, Value[]>()): Value[] {
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
   if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
@@ -287,7 +286,7 @@ function values(node: ts.Expression, classes = false, depth = 0): Value[] {
   if (ts.isObjectLiteralExpression(plain)) return [plain];
   if (ts.isPropertyAccessExpression(plain)) return [];
   if (depth >= DEPTH) throw new Unjudged();
-  const next = (child: ts.Expression) => values(child, classes, depth + 1);
+  const next = (child: ts.Expression) => values(child, classes, depth + 1, known);
   const either = (...lists: Value[][]): Value[] => {
     const all = lists.flat();
     if (all.length > ALTERNATIVES) throw new Unjudged();
@@ -295,8 +294,12 @@ function values(node: ts.Expression, classes = false, depth = 0): Value[] {
   };
   if (ts.isConditionalExpression(plain)) return either(next(plain.whenTrue), next(plain.whenFalse));
   if (ts.isIdentifier(plain)) {
+    // a constant is read once per call, however often it is named
     const init = constantOf(plain);
-    return init === undefined ? [] : next(init);
+    if (init === undefined) return [];
+    const found = known.get(init) ?? next(init);
+    known.set(init, found);
+    return found;
   }
   // a function of the file where a class is asked for (`className={look(name)}`): what its returns may give
   if (classes && (ts.isArrowFunction(plain) || ts.isFunctionExpression(plain)))
@@ -344,7 +347,8 @@ const objects = (node: ts.Expression): ts.ObjectLiteralExpression[] =>
 function keyOf(name: ts.PropertyName): string | null {
   const key = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
   if (ts.isStringLiteral(key) || ts.isNumericLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return key.text;
-  return ts.isIdentifier(key) ? key.text : null;
+  // a computed key that is no literal (`[key]`) names no property the guard knows
+  return ts.isIdentifier(key) && !ts.isComputedPropertyName(name) ? key.text : null;
 }
 
 /** The values of the property `name` of an object literal, also of every object that may be spread into it. */
@@ -617,6 +621,8 @@ describe('every chart spans its card (ADR-3670)', () => {
       '<LineChart title="t" series={[]} xLabels={[]} height={compact ? 180 : 220} />',
       "<div className={grow ? 'w-0 flex-1' : 'w-full'}><Chart id=\"t\" {...props} /></div>",
       "<div className={cn({ 'h-32': tall, 'max-w-3xl': wide })}><Chart id=\"t\" {...props} /></div>",
+      // a computed key is not read as the name of its variable (left to the review)
+      '<div style={{ [width]: 120 }}><Chart id="t" {...props} /></div>',
       'function A() { const H = 200; return <Chart id="a" height={H} />; }\nconst H = 40;',
       'const H = 40;\nfunction A(H: number) { return <Chart id="a" height={H} />; }',
       'let H = 40;\n<Chart id="t" height={H} />',
