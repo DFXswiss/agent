@@ -165,7 +165,11 @@ class Scene:
         self.change("head", at, old, new)
         self.owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (new, self.repo))
 
-    def merge(self, at: datetime) -> None:
+    def merge(self, at: datetime, *, green: bool = True) -> None:
+        """Merged, its light checks `green` since long before the day."""
+        if green:
+            head = self.owner.execute("SELECT head_sha FROM hub.core_pull WHERE number = 7").fetchone()[0]
+            self.run(90, AT - timedelta(days=2), AT - timedelta(days=2), head=head, event="pull_request")
         self.change("merged", at, "open", "merged")
         self.owner.execute(
             "UPDATE hub.core_pull SET state = 'merged', closed_at = %s, merged_at = %s WHERE repo_id = %s"
@@ -807,6 +811,15 @@ UNEXPLAINED: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
             lambda s: s.mirrored(merged_by="dev-one"),
         ),
         {("merge_request", "unexplained", "no_intent")},
+    ),
+    "a merge a person ordered of a head whose light checks never ran": (
+        AGENT,
+        _steps(
+            lambda s: s.intent("merge_request", needs_person="false"),
+            lambda s: s.request("merge_order", _at(1)),
+            lambda s: s.merge(_at(2), green=False),
+        ),
+        {("merge_request", "unexplained", "merged_not_green")},
     ),
     "a merge that never came": (
         OWN,
@@ -1812,6 +1825,67 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
 }
 """What the kept rows prove: a fact stands for one intent of its own departure, open cycle and time, and whole; and
 nothing is a difference the hub cannot decide."""
+PROVEN["a merge a person ordered after the hub's intent"] = (
+    AGENT,
+    _steps(
+        lambda s: s.intent("merge_request", needs_person="false"),
+        lambda s: s.request("merge_order", _at(1)),
+        lambda s: s.merge(_at(2)),
+    ),
+    {("merge_request", "explained", "person_merge")},
+)
+PROVEN["a merge of a head another pull request's run is at"] = (
+    AGENT,
+    _steps(
+        lambda s: s.run(1, _at(-30), _at(-20), event="pull_request", numbers="{8}"),
+        lambda s: s.request("merge_order", _at(1)),
+        lambda s: s.merge(_at(2), green=False),
+    ),
+    {("merge_request", "explained", "person_merge")},
+)
+PROVEN["a re-run after the pull request was handed back"] = (
+    OWN,
+    _steps(
+        lambda s: s.job(None, _at(-20)),
+        lambda s: s.job(None, _at(-10), step="handed_back", number=7),
+        lambda s: s.intent("ci_rerun"),
+        lambda s: s.run(1, _at(-20), _at(-10), **RED),
+    ),
+    {("ci_rerun", "not_judged", "no_coordinator")},
+)
+PROVEN["a re-run while another job of the task ran"] = (
+    OWN,
+    _steps(
+        lambda s: s.job(None, _at(-20), reason="other_job"),
+        lambda s: s.intent("ci_rerun"),
+        lambda s: s.run(1, _at(-20), _at(-10), **RED),
+    ),
+    {("ci_rerun", "explained", "coordinator_waited")},
+)
+PROVEN["a fix of a red check while the one of a Review 2 ran"] = (
+    AGENT,
+    _steps(
+        lambda s: s.review(1, YESTERDAY),
+        lambda s: s.review(2, _at(-60), result="defects"),
+        lambda s: s.run(1, _at(-90), _at(-80), **RED),
+        lambda s: s.job("fix_review", _at(-50)),
+        lambda s: s.job(None, _at(-49), step="fixing", reason="fix_running"),
+        lambda s: s.intent("fix_checks"),
+    ),
+    {
+        *((kind, "not_judged", "planner_waited") for kind in ("review_2", "fix_review")),
+        ("fix_checks", "explained", "coordinator_waited"),
+    },
+)
+PROVEN["a second Ready of the hub within seconds"] = (
+    OWN,
+    _steps(
+        lambda s: s.intent("ready", AT, "claimed", "done", mode="hub"),
+        lambda s: s.change("draft", _at(0.1), "true", "false"),
+        lambda s: s.intent("ready", _at(0.15), "claimed", "done", mode="hub"),
+    ),
+    {("ready", "agree", "own_write")},
+)
 PROVEN["a red run of the pull request alone on a branch another one had"] = (
     OWN,
     _steps(
@@ -2268,15 +2342,6 @@ def test_off_the_job_reads_and_writes_nothing(scene: Callable[[str], Scene], hub
     found = scene(OWN)
     assert _pass(hub_pool, clock(), frozenset()) == {}
     assert found.details() == []
-
-
-def test_the_unexplained_cases_are_listed_up_to_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(parity_store, "LISTED", 2)
-    repo = parity_store.Repo(UUID(int=1), UUID(int=2), OWN, OWN, UUID(int=3))
-    cases = [(n, parity.Case("ready", A, AT, parity.UNEXPLAINED, parity.NO_INTENT)) for n in range(1, 6)]
-    rows = parity_store.rows_of(repo, DAY, AT, cases, judged=5, unread=[])
-    assert [row.detail["event"] for row in rows] == ["counted", "difference", "difference", "compared"]
-    assert (rows[-1].detail["unexplained"], rows[-1].detail["listed"]) == (5, 2)
 
 
 def test_a_head_the_branch_returned_to_and_a_reopened_pull_request() -> None:

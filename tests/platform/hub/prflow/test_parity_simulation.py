@@ -103,6 +103,8 @@ class World:
         self.requests: list[tuple[str, str]] = []
         self.lifted: list[tuple[str, datetime]] = []
         self.merged_by: str | None = None
+        self.unfit: set[str] = set()
+        """The light workflows that were not green when it was merged."""
         self.writes = self.random.random() < 0.4
         self.linked = self.random.random() < 0.3
         self.torn: dict[tuple[str, int], datetime] = {}
@@ -512,6 +514,7 @@ class World:
         if self.state != "open":
             return
         self.state = "merged"
+        self.unfit = {*FILES} - {run.file for run in self.newest() if run.conclusion == "success"}
         self.changes.append(Change("merged", self.now, "open", "merged"))
         self.merged_by = APP if origin else PERSON
         if origin:
@@ -685,12 +688,19 @@ def _cases(history: History) -> list[parity.Case]:
     return parity.judge(history, AT - timedelta(days=1), AT + timedelta(hours=HOURS + MORE - 1))
 
 
+def _merged_in_time(history: History) -> bool:
+    return any(c.kind == "merged" and c.at < AT + timedelta(hours=HOURS + MORE - 1) for c in history.changes)
+
+
 def _agreed(cases: list[parity.Case]) -> Counter[str]:
     return Counter(case.kind for case in cases if case.result == "agree")
 
 
 def _expected(world: World, case: parity.Case) -> bool:
-    """A difference of the hub's own write: one that failed, and what GitHub took of a start it took in part."""
+    """A difference of the hub's own write: one that failed, and what GitHub took of a start it took in part; and a
+    person's merge while the light checks were not green."""
+    if case.cause == parity.MERGED_NOT_GREEN:
+        return bool(world.unfit) and world.merged_by == PERSON
     torn = case.kind in parity.STARTS and any(head == case.head for head, _ in world.torn)
     return case.cause == "write_failed" or torn
 
@@ -887,6 +897,9 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     cases = _cases(history)
     wrong = [case for case in cases if case.result == "unexplained" and not _expected(world, case)]
     assert not wrong, _told(history, wrong)
+    never = {*FILES} - {run.file for run in history.runs or () if run.head == history.head}
+    if world.unfit & never and _merged_in_time(history):
+        assert [case.cause for case in cases if case.kind == "merge_request"][-1:] == [parity.MERGED_NOT_GREEN]
     if isinstance(world, Coordinated):
         _coordinated(world, history, cases)
     over = [case for case in cases if _passed_over(history, case)]
@@ -967,7 +980,8 @@ def test_the_simulation_reaches_what_it_is_for() -> None:
     kinds = set(parity.KINDS) - set(parity.NO_FACT) - {"draft_hold"}
     assert {kind for kind, result, _ in found if result == "agree"} | {"ci_recover"} == kinds
     assert {kind for kind, _, cause in found if cause == "own_write"} >= set(WRITES) - {"ci_recover"}
-    assert {"stale", "write_failed", "run_shared", "owner_not_kept"} <= {cause for _, _, cause in found}
+    causes = {cause for _, _, cause in found}
+    assert {"stale", "write_failed", "run_shared", "owner_not_kept", "person_merge", "merged_not_green"} <= causes
     assert {kind for kind, result, _ in lost if result == "unexplained"} >= {"review_1", "review_2", "ci_dispatch"}
 
 

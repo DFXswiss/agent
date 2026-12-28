@@ -84,6 +84,11 @@ class Told:
     """When the wait for a person ended, and each earlier pull request its text names (None: it did not)."""
     platform: bool = False
     persons: bool = False
+    origin: str | None = "auto_merge"
+    merger: str | None = APP
+    """The origin of the hub's own merge request, and whom GitHub names."""
+    driven: bool = True
+    """A coordinator drives the pull request."""
     head: str = A
     intents: dict[tuple[str, int], set[str]] = field(default_factory=dict)
     """The right results of each intent by its kind and record; none: it is judged with another one."""
@@ -181,14 +186,14 @@ class Told:
             changes=tuple(sorted(self.changes, key=lambda change: change.at)),
             reviews=tuple(self.reviews),
             jobs=tuple(self.jobs),
-            drives=(Drive((Standing(parity.EVER, "observe"),)),),
+            drives=(Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
             runs=None if self.platform else runs,
             light=() if self.platform else self.light,
             platform_runs=self.platform,
             person_retries=self.persons,
             actors=(),
-            merged_by=APP,
-            requests=(("auto_merge", A),),
+            merged_by=self.merger,
+            requests=() if self.origin is None else ((self.origin, A),),
             lifted=self.lifted(),
         )
 
@@ -256,7 +261,8 @@ def reruns(told: Told) -> None:
     own = [one for one in told.tries if one.mine]
     while waits and any(one.goes(at) for one in own):
         at += 30
-    acts = at < left and (hub or told.odds(0.8))
+    told.driven = hub or told.odds(0.7)
+    acts = at < left and (hub or told.odds(0.8 if told.driven else 0.2))
     red = [one for one in own if one.conclusion in RED]
     # what the hub selects at its claim; a session is asked for what was there when the planner recorded the step
     asked = [one for one in red if (one.ended <= at if hub else one.began <= 0)]
@@ -291,7 +297,8 @@ def _reran(told: Told, asked: Sequence[Try], chosen: Sequence[Try], left: int) -
     late = any(one.ended >= left for one in told.tries if one.attempt == 2)
     if not chosen:
         nobody = not [one for one in asked if one.known is not False]
-        return {NO, *((WHY,) if left <= HOUR or nobody else ()), *((OPEN, WHY) if unsure else ())}
+        missed = NO if told.driven else OPEN  # no coordinator drove it: nobody decided the step
+        return {missed, *((WHY,) if left <= HOUR or nobody else ()), *((OPEN, WHY) if unsure else ())}
     if [one for one in asked if one not in chosen]:
         return {NO, *((OPEN, WHY) if unsure or late or left <= HOUR else ())}
     # no agreement where no row proves that one of them is the pull request's; and the rows keep the end of an attempt
@@ -381,6 +388,9 @@ def readies(told: Told) -> None:
     if done:
         told.intent("ready", 0, {YES}, "hub", "done", at)
         told.change("draft", at + told.some(1, 10), "true", "false")
+        for again in sorted({at + told.some(2, 15) for _ in range(told.chance.choice((0, 0, 1, 2)))}):
+            if told.here(again) and told.stay(again) == told.stay(at):  # the session asks once more for the same
+                told.intent("ready", again - 1, (), "hub", "done", again)
     else:
         told.intent("ready", 0, {WHY}, "hub", "stale")
     left = told.gone(before)
@@ -398,6 +408,8 @@ def holds(told: Told) -> None:
     for both. Only the end of what the planner named last can have given it a pass it did not see yet."""
     told.kinds = ("merge_request",)
     told.reviews.append(Review(1, A, _at(-9000)))
+    told.light = FILES[:1]
+    told.tries.append(Try(1, FILES[0], -8900, -8000, "success"))
 
     def end() -> int | None:
         return told.chance.choice((None, -told.some(1, 200), -told.some(200, 5000), told.some(1, 500)))
@@ -423,6 +435,37 @@ def holds(told: Told) -> None:
     newest = max(int((i.recorded - AT).total_seconds()) for i in told.planned)
     told.steps["merge_request", 0] = {NO, OPEN} if lately or newest > -2 * PASS else {NO}
     told.change("merged", 0, "open", "merged")
+
+
+def merges(told: Told) -> None:
+    """A merge by the hub, by a person's order, by a person on GitHub or by nobody the rows name, with the hub's own
+    intent or without one, of a head whose light checks are green, red, still going or never ran. A merge of a head
+    that was not green is a difference whoever did it; of the others only the hub's own can say something of the
+    hand-over."""
+    told.kinds = ("merge_request",)
+    told.reviews.append(Review(1, A, _at(-9000)))
+    told.status(-7000, "merge_allowed")
+    told.light = FILES[:2]
+    fit = True
+    for n, file in enumerate(told.light):
+        how = told.chance.choice(("green",) * 5 + ("red", "going", "never", "again"))
+        ended = told.some(100, 900) if how == "going" else -told.some(100, 6000)
+        if how != "never":
+            told.tries.append(Try(n + 1, file, -7000, ended, "failure" if how in ("red", "again") else "success"))
+        if how == "again":
+            told.tries.append(Try(n + 1, file, -7000, min(ended + 30, -70), "success", attempt=2))
+        fit = fit and how in ("green", "again")
+    told.origin, told.merger = told.chance.choice(
+        (("auto_merge", APP), ("coordinator", APP), ("merge_order", APP), ("api", APP), (None, "dev-one"), (None, None))
+    )
+    hub = told.origin in ("auto_merge", "coordinator")
+    known = {WHY} if told.origin or told.merger else {OPEN}
+    told.change("merged", 0, "open", "merged")
+    if told.odds(0.6):
+        recorded = -told.some(1, 6000)
+        told.intent("merge_request", recorded, {NO} if not fit else {YES} if hub else known)
+    else:
+        told.steps["merge_request", 0] = {NO} if not fit or hub else known
 
 
 def fixes(told: Told) -> None:
@@ -501,7 +544,7 @@ def reviews(told: Told) -> None:
     told.intent("review_2", recorded, {YES} if how == "right" else {NO})
 
 
-FAMILIES: tuple[Callable[[Told], None], ...] = (starts, reruns, cancels, readies, holds, fixes, reviews)
+FAMILIES: tuple[Callable[[Told], None], ...] = (starts, reruns, cancels, readies, holds, merges, fixes, reviews)
 
 
 def wrong(told: Told) -> list[str]:

@@ -20,10 +20,13 @@ So a session of that workgroup reads it with `list_audit` and the action `pr.par
 own. The target is the repository's row; the detail names the repository (a private one by its alias, where it has one):
 
 - `begun`: the first day of the repository, recorded before it is compared;
-- `counted`: the cases of a kind, result and cause;
-- `difference`: one unexplained case with its number, head, kind, cause and time, at most `LISTED`;
+- `counted`: the cases of a kind, result and cause; of an unexplained one also how many of them have no row of their own
+  (`unlisted`);
+- `difference`: one unexplained case with its number, head, kind, cause and time, at most `LISTED`, of which every kind
+  and cause has a fair share (`_listed`);
 - `unread`: a pull request that was not judged, at most `LISTED`;
-- `compared`, always the last row: the day's totals. `no_data` says that no case was compared, which is no parity.
+- `compared`, always the last row: the day's totals. `no_data` says that no case was compared, which is no parity, and
+  `unlisted` how many unexplained cases and unread pull requests have no row of their own.
 """
 
 from __future__ import annotations
@@ -57,9 +60,10 @@ SETTLE = timedelta(hours=6)
 """How long after a day its comparison waits, so what follows its last intents had time to happen."""
 BACK = 7
 """The most days a pass goes back for a day it missed."""
-LISTED = 100
-"""The most unexplained cases, and the most unread pull requests, one day of a repository lists; the totals count
-all."""
+LISTED = 300
+"""The most unexplained cases, and the most unread pull requests, one day of a repository lists: more than its worst
+day so far had (183). The rows of a day are one statement under the lock of the audit's chain, for which every other
+writer of the audit waits, so there is a bound (ADR-1191); what it leaves out is counted (`unlisted`)."""
 MOST = 2**63 - 1
 """The highest position of the audit."""
 PAGE = 500
@@ -321,9 +325,10 @@ def _runs(
     files: list[str],
     *,
     intents: Iterable[parity.Intent],
-) -> tuple[parity.Run, ...]:
+) -> tuple[tuple[parity.Run, ...], frozenset[str]]:
     """The light runs of the heads but those that name other pull requests alone, each with what the hub's writes may do
-    with it: each re-run among the `intents` at its own time."""
+    with it: each re-run among the `intents` at its own time. And the heads of those left out
+    (`parity.History.elsewhere`)."""
     asked = [intent for intent in intents if intent.kind == "ci_rerun"]
     rows: list[Any] = []
     others: list[Any] = []
@@ -331,7 +336,7 @@ def _runs(
         part = list(heads[start : start + HEADS])
         rows += _all(connection, RUNS, (mirror[0], part, mirror[1], files))
         others += _all(connection, OTHERS, (mirror[0], part, mirror[1], pull[0]))
-    return tuple(
+    runs = tuple(
         replace(
             parity.Run(*row[:9]),
             rerunnable_at=tuple(
@@ -345,6 +350,7 @@ def _runs(
         for row in rows
         if not row[9] or pull[0] in row[9]
     )
+    return runs, frozenset(row[0] for row in rows if row[9] and pull[0] not in row[9])
 
 
 def touched(history: parity.History, since: datetime) -> list[str]:
@@ -440,11 +446,14 @@ def read(
     mirror = _mirror(connection, repo, now, mirrored)
     events: list[Any] = []
     actors = runs = None
+    elsewhere = frozenset[str]()
     if mirror is not None:
         events = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))
         actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in events if row[1] is not None)
         branch = events[0][4:6] if events else None
-        runs = _runs(connection, mirror, (number, branch), sorted(heads), files, intents=intents) if files else ()
+        runs = ()
+        if files:
+            runs, elsewhere = _runs(connection, mirror, (number, branch), sorted(heads), files, intents=intents)
     merged = _all(connection, MERGED, (repo.org_id, repo.full_name.lower(), number))
     history = parity.History(
         head=str(head),
@@ -460,6 +469,7 @@ def read(
         measured=bool(measuring),
         person_retries=light.manual_retry(repo.full_name),
         platform_runs=light.platform_runs(repo.full_name),
+        elsewhere=elsewhere,
         actors=actors,
         merged_by=events[0][0] if events else None,
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
@@ -498,6 +508,17 @@ def _begin(pool: Any, repo: Repo, day: date, now: datetime) -> None:
             append_audits(connection, _audited(repo, day, now, [{"event": BEGUN}]))
 
 
+def _listed(cases: Sequence[tuple[int, parity.Case]]) -> list[tuple[int, parity.Case]]:
+    """The unexplained `cases` that get a row of their own, in their order: at most `LISTED`, of every kind and cause
+    the first one, then of each the second one and so on, so that a frequent one never hides a rare one."""
+    seen: Counter[tuple[str, str]] = Counter()
+    places: list[tuple[int, int]] = []
+    for n, (_, case) in enumerate(cases):
+        places.append((seen[case.kind, case.cause], n))
+        seen[case.kind, case.cause] += 1
+    return [cases[n] for n in sorted(n for _, n in sorted(places)[:LISTED])]
+
+
 def rows_of(
     repo: Repo,
     day: date,
@@ -511,10 +532,12 @@ def rows_of(
     kept = list(cases)
     counts: Counter[tuple[str, str, str]] = parity.counted(case for _, case in kept)
     differences = [(number, case) for number, case in kept if case.result == parity.UNEXPLAINED]
-    details: list[dict[str, str | int | bool | None]] = [
-        {"event": "counted", "kind": kind, "result": result, "cause": cause, "cases": count}
-        for (kind, result, cause), count in sorted(counts.items())
-    ]
+    listed = _listed(differences)
+    shown = Counter((case.kind, case.cause) for _, case in listed)
+    details: list[dict[str, str | int | bool | None]] = []
+    for (kind, result, cause), count in sorted(counts.items()):
+        left = {"unlisted": count - shown[kind, cause]} if result == parity.UNEXPLAINED else {}
+        details.append({"event": "counted", "kind": kind, "result": result, "cause": cause, "cases": count, **left})
     details += [
         {
             "event": "difference",
@@ -524,7 +547,7 @@ def rows_of(
             "cause": case.cause,
             "happened_at": format_time(case.at),
         }
-        for number, case in differences[:LISTED]
+        for number, case in listed
     ]
     details += [{"event": "unread", "number": number} for number in unread[:LISTED]]
     totals = parity.totals(counts)
@@ -534,7 +557,8 @@ def rows_of(
             "pulls": judged,
             "unread": len(unread),
             **totals,
-            "listed": min(len(differences), LISTED),
+            "listed": len(listed),
+            "unlisted": len(differences) - len(listed) + max(len(unread) - LISTED, 0),
             "no_data": totals["compared"] == 0,
         }
     )

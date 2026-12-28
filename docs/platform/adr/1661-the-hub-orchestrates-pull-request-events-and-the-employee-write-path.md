@@ -522,7 +522,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
   A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
-  - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+  - Per day and repository: the count of every kind, result and cause, at most 300 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+    The rows of a day are one statement under the lock of the audit's chain, so they have a bound; every kind and cause has a fair share of it, and `unlisted` counts what has no row of its own (#3633).
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
@@ -541,6 +542,16 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
     A dispatched run is no case of a cancel, whoever ended it.
   - `send_back_not_kept` (`not_judged`): a return to draft at a held head without an intent; no row keeps whether the pull request was to go back for the hold.
+  - A re-run the hub only records (mode `shadow`) is an order of the coordinator as well, whose session does it: one nothing followed is judged by the coordinator's rows like the others (`coordinator_waited`, `no_coordinator`, `reason_not_kept`).
+    The coordinator's own job `rerun` excuses nothing, since it decided the same and only a further attempt shows that it was done; nor does a wait excuse a re-run the hub sends itself.
+  - A running fix holds more than its own kind (`parity_waits.BESIDE_FIX`), as the machine decides it: the fix of a Review 2 holds the re-run and the fix of a red check, which come before the fix of a Review 1; the fix of a red check holds the re-run, and a Review 1 while the check is red.
+    Which of them it was is read from the kept reviews and light runs of the head.
+  - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
+  - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).
+  - `merged_not_green` (`unexplained`): an ordinary pull request was merged while the kept light runs of its head were red, still going or missing, whoever merged it.
+    It comes before `person_merge` and every agreement, so such a merge never passes unnoticed, and it stays one case with the intent it ended.
+    It is not seen while the mirror is not current, where the platform runs the light checks itself (DFXswiss/backend), for a release step or a pull request on no route, and for a head of which a light run names other pull requests alone.
+    The comparison takes the light workflows the hub knows now, so one that did not exist at the time of the merge reads as missing.
   - The rows of the coordinator are read by task and time, page by page back to the time in question (the index `audit_org_target_action_newest`), instead of the newest 1,000 of a task; `jobs_cut` remains only where the row that stood then is more than five pages older.
 - The planner orders no Review 1 for a head that adds nothing to its base (#3633), as the coordinator gives none, and its status says `no_change_yet`.
   The intent has its name from the head alone, so it is recorded in the first pass that sees a change.

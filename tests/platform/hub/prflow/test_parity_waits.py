@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -20,7 +20,7 @@ from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.coordinator import jobs, machine
 from agent_hub.coordinator.machine import Order, Review, State
 from agent_hub.prflow import parity, parity_waits
-from agent_hub.prflow.parity_waits import FORBIDS, OFF, PASS, Drive, Row, Standing
+from agent_hub.prflow.parity_waits import FORBIDS, LIGHT_RED, OFF, PASS, RETRY, REVIEW_2_FLAWED, Drive, Row, Standing
 from tests.platform.hub.coordinator.test_leads_machine import led
 from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, REPO, clean, delivered, make_id, step
 
@@ -31,6 +31,7 @@ WANTS: dict[str, dict[str, Any]] = {
     "fix_review": {"review1": Review(machine.DEFECTS, 201, NOW)},
     "fix_checks": {"review1": clean(1), "ci": "failure"},
     "conflict": {"mergeable": "conflict"},
+    RETRY: {"review1": clean(1), "ci": "failure", "rerun": ((5, 1),)},
 }
 """The facts of a head the machine gives each order for."""
 
@@ -52,9 +53,27 @@ def _given(kind: str) -> State:
 
 OPEN: dict[str, Any] = {"turn_ended": False}
 WORKS: dict[str, Any] = {"helpers_read": True, "helper_busy_since": NOW, "reviewing_since": NOW}
-WAITS: tuple[tuple[State, dict[str, Any]], ...] = (
+FLAWED: dict[str, Any] = {"review1": clean(1), "review2": Review(machine.DEFECTS, 202, NOW)}
+GOING: tuple[tuple[dict[str, Any], timedelta], ...] = (
+    ({}, MINUTE),
+    *((work, machine.FIX_WAIT + 60 * MINUTE) for work in ({"checking": True}, {"operating": True})),
+)
+"""What still goes a minute and hours after a fix was given."""
+
+
+class Wait(NamedTuple):
+    """A state of the machine and facts beside those of an order that make it wait, `later` after the job of the
+    state; `kinds`: the orders that can be wanted then."""
+
+    state: State
+    holds: dict[str, Any]
+    later: timedelta = MINUTE
+    kinds: tuple[str, ...] = tuple(WANTS)
+
+
+WAITS: tuple[Wait, ...] = (
     *(
-        (State(), holds)
+        Wait(State(), holds)
         for holds in (
             *({"held": True}, {"unchanged": True}, {"change_read": False}, OPEN, {"writing": True}, WORKS),
             *({"mergeable": "unknown"}, {"scopable": True}, {"review2_unread": True}),
@@ -62,39 +81,56 @@ WAITS: tuple[tuple[State, dict[str, Any]], ...] = (
         )
     ),
     *(
-        (delivered(_given(kind)), holds)
+        Wait(delivered(_given(kind)), holds)
         for kind in WANTS
         # GitHub reports a head clean and ends its conflict job (`Drive.cleared`)
         for holds in (OPEN, {"mergeable": "unknown"}, *(() if kind == "conflict" else ({}, {"writing": True}, WORKS)))
     ),
     *(
-        (delivered(_asked(reason, run)), holds)
+        Wait(delivered(_asked(reason, run)), holds)
         for reason, run in (("no_verdict", 1), ("no_verdict", 2), ("checks", None), ("rounds", None), ("no_push", None))
         for holds in ({}, OPEN)
     ),
+    # a running fix holds more than its own kind
+    *(
+        Wait(delivered(step(led(**FLAWED), State())), {**FLAWED, **more}, later, ("fix_review", "fix_checks", RETRY))
+        for more, later in GOING
+    ),
+    *(
+        Wait(delivered(_given("fix_checks")), {"ci": "failure", **more}, later, ("review_1", "fix_checks", RETRY))
+        for more, later in GOING
+    ),
+    *(Wait(delivered(_given("conflict")), {"mergeable": "unknown", **more}, later) for more, later in GOING[1:]),
 )
-"""States of the machine and facts beside those of an order that make it wait."""
 
 
-def _answers() -> dict[tuple[str, str, str | None], dict[str, set[bool]]]:
-    """Per step, reason and job given last: whether the machine gives each order, or waits for that reason instead."""
-    found: dict[tuple[str, str, str | None], dict[str, set[bool]]] = defaultdict(lambda: defaultdict(set))
-    waited: dict[int, list[tuple[str, State]]] = defaultdict(list)
-    for n, (state, holds) in enumerate(WAITS):
-        for kind, wants in WANTS.items():
-            facts = {**wants, **holds}
-            if kind == "conflict":
-                facts |= wants
-            waited[n].append((kind, step(led(**facts), state, MINUTE)))
-    for n, answers in waited.items():
-        before = WAITS[n][0].order
-        given = {kind for kind, after in answers if after.order is not None and _ident(after) != _ident(WAITS[n][0])}
-        for kind, after in answers:
+Shown = frozenset[str]
+"""What the head shows (`parity_waits.BESIDE_FIX`)."""
+
+
+def _shown(facts: dict[str, Any]) -> Shown:
+    flawed = getattr(facts.get("review2"), "result", None) == machine.DEFECTS
+    said = {REVIEW_2_FLAWED: flawed, LIGHT_RED: facts.get("ci") == "failure"}
+    return frozenset(fact for fact, shows in said.items() if shows)
+
+
+def _answers() -> dict[tuple[str, str, str | None], dict[tuple[str, Shown], set[bool]]]:
+    """Per step, reason and job given last, for each order at a head that shows some facts: whether the machine gives
+    it, or waits for that reason instead."""
+    found: dict[tuple[str, str, str | None], dict[tuple[str, Shown], set[bool]]]
+    found = defaultdict(lambda: defaultdict(set))
+    for state, holds, later, kinds in WAITS:
+        answers = {}
+        for kind in kinds:
+            facts = {**WANTS[kind], **holds, **(WANTS[kind] if kind == "conflict" else {})}
+            answers[kind, _shown(facts)] = step(led(**facts), state, later)
+        given = {key for key, after in answers.items() if after.order is not None and _ident(after) != _ident(state)}
+        for key, after in answers.items():
             if after.wait_reason is None:
                 continue
-            own = None if before is None or after.step != WAITS[n][0].step else before.kind
-            for other in {kind, *given}:  # the orders that come although the reason stands for another one
-                found[after.step, after.wait_reason, own][other].add(other == kind)
+            own = None if state.order is None or after.step != state.step else state.order.kind
+            for other in {key, *given}:  # the orders that come although the reason stands for another one
+                found[after.step, after.wait_reason, own][other].add(other == key)
     return found
 
 
@@ -103,15 +139,39 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
     seen = set()
     for (at, reason, own), answers in _answers().items():
         one = Standing(NOW, at, reason, own=own)
-        for kind, waits in answers.items():
-            held = one.held(kind, HEAD)
-            if waits == {True}:
+        for (kind, shows), waits in answers.items():
+            held = one.held(kind, HEAD, shows.__contains__)
+            if (kind, own) == (RETRY, machine.RERUN):
+                assert held is False  # its own job, which proves no attempt and excuses none
+            elif waits == {True}:
                 assert held is not False, (at, reason, own, kind)
                 seen.add(reason)
             else:
                 assert held is not True, (at, reason, own, kind)
     named = {"person_wait", "no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
-    assert seen >= named | {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked"}
+    named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
+    assert seen >= named
+
+
+@pytest.mark.parametrize("reason", ["fix_running", "checks_pending", "work_running"])
+def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) -> None:
+    """Of what no kept row says the case is not judged, and of work that may not be the fix's never explained."""
+    sure = None if reason == "work_running" else True
+    for (own, kind), fact in parity_waits.BESIDE_FIX.items():
+        one = Standing(NOW, "fixing", reason, own=own)
+        asked: list[str] = []
+
+        def shows(name: str, asked: list[str] = asked) -> bool:
+            asked.append(name)
+            return True
+
+        assert one.held(kind, HEAD, shows) is sure, (own, kind)
+        assert asked == ([] if fact is None else [fact]) or kind == "review_1"
+        if fact is not None:
+            assert one.held(kind, HEAD) is None
+            lifted = one.held(kind, HEAD, lambda name: False)
+            assert lifted is (None if (reason, kind) == ("work_running", "review_1") else False)
+    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is (reason == "checks_pending")
 
 
 @pytest.mark.parametrize("kind", WANTS)
@@ -122,7 +182,8 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
     for other, wants in WANTS.items():
         after = step(led(**wants), state, MINUTE).order
         assert after is not None
-        assert one.held(other, HEAD) is (after.id == state.order.id), other
+        ours = (kind, other) == (RETRY, RETRY)  # the coordinator's own job is no excuse of the missing attempt
+        assert one.held(other, HEAD) is (after.id == state.order.id and not ours), other
     assert [one.held(other, OTHER) for other in WANTS] == [False] * len(WANTS)
     question = _asked("rounds")
     assert _ident(step(led(**WANTS[kind]), question, MINUTE)) == _ident(question)
@@ -134,10 +195,11 @@ def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
     kept = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
     assert set(FORBIDS) == {reason for form in kept for reason in form["enum"]}
     assert set(FORBIDS) >= set(machine.WAITS)
-    assert parity_waits.ALL == set(parity.ORDERS) == set(WANTS)
+    assert parity_waits.ALL == {*parity.ORDERS, RETRY} == set(WANTS)
+    assert {kind for _, kind in parity_waits.BESIDE_FIX} <= parity_waits.ALL
     for always, in_step in FORBIDS.values():
         for held in (always, *in_step.values()):
-            assert held.orders | held.unsure <= {*parity.ORDERS, parity_waits.OWN}
+            assert held.orders | held.unsure <= {*parity_waits.ALL, parity_waits.OWN}
             assert not held.orders & held.unsure
     assert dict(parity_waits.DELIVERED) == {**machine._BY_STEP, machine.QUICK: machine.QUICK_RUNNING}
     assert parity_waits.NOT_SAID in parity.NOT_JUDGED

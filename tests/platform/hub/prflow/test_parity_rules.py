@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import ast
 import inspect
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache
 from itertools import product
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -97,7 +99,8 @@ def _draft(into: bool) -> Callable[[float, str], Rows]:
 
 def _merged(minutes: float, head: str) -> Rows:
     moved = (Change("head", _at(minutes - 2), A, head),) if head != A else ()
-    return {"changes": (*moved, Change("merged", _at(minutes))), "requests": (("auto_merge", head),)}
+    green = _both(-350, -340, first=80, head=head)
+    return {"changes": (*moved, Change("merged", _at(minutes))), "requests": (("auto_merge", head),), "runs": green}
 
 
 @dataclass(frozen=True)
@@ -1883,8 +1886,257 @@ def test_the_end_of_a_second_attempt_that_began_after_the_cancel_answers_none(cl
 def test_only_the_end_of_the_hold_the_status_names_gives_a_merge_its_pass(said: str, ended: str) -> None:
     """Two holds at once: the other one ended half a minute before the merge, and this one goes on."""
     merged = {"changes": (Change("merged", AT, "open", "merged"),), "requests": (("auto_merge", A),)}
+    merged["runs"] = _both(-250, -200)
     history = _reads(intents=(_says(-3600, said),), lifted=((ended, _secs(-30)),), **merged)
     assert _judged("merge_request", history) == [("not_judged", "between_passes") if said == ended else NO_INTENT]
+
+
+PERSONS = ("explained", "person_merge")
+
+
+@pytest.mark.parametrize("planned", [True, False])
+@pytest.mark.parametrize(
+    ("origins", "by", "expected"),
+    [
+        *((((origin,), APP, PERSONS)) for origin in sorted(parity.PERSON_ORIGINS)),
+        (("merge_order", "auto_merge"), APP, PERSONS),  # whichever of the two rows comes first
+        (("auto_merge", "merge_order"), APP, PERSONS),
+        ((), "dev-one", PERSONS),
+        ((), None, ("not_judged", "actor_not_kept")),
+        ((), APP, ("agree", "matched")),
+        (("auto_merge",), "dev-one", ("agree", "matched")),  # the hub's request says more than the name GitHub shows
+        (("coordinator",), APP, ("agree", "own_write")),
+    ],
+)
+def test_who_merged_comes_before_every_agreement(
+    planned: bool, origins: tuple[str, ...], by: str | None, expected: tuple[str, str]
+) -> None:
+    """A person's order minutes after the hub had recorded its merge request: that shows nothing of the hand-over."""
+    fields = {"requests": tuple((origin, A) for origin in origins), "merged_by": by}
+    rows = (_merged(5, A), *((_intent("merge_request"),) if planned else ()))
+    history = _history("merge_request", *rows, **fields)
+    assert _judged("merge_request", history) == [expected if planned or expected[0] != "agree" else NO_INTENT]
+    if by is None:
+        dark = replace(history, actors=None, runs=None)
+        assert _judged("merge_request", dark) == [("not_judged", "mirror_not_current")]
+
+
+def _lit(*runs: Run) -> tuple[Run, ...]:
+    return (_run(1, ONE, -90, -80), *runs)
+
+
+RED_MERGE = ("unexplained", "merged_not_green")
+LIGHTS: dict[str, tuple[tuple[Run, ...], bool]] = {
+    "none ever ran": ((), True),
+    "one of two never ran": (_lit(), True),
+    "one of two was red": (_lit(_run(2, TWO, -90, -30, "failure")), True),
+    "one was cancelled": (_lit(_run(2, TWO, -90, -30, "cancelled")), True),
+    "one still ran": (_lit(_run(2, TWO, -90, 30)), True),
+    "one ran the whole time without an end": (_lit(_run(2, TWO, -90, -90, None)), True),
+    "one skipped every job": (_lit(_run(2, TWO, -90, -80, "skipped")), True),
+    "a red one was green at its second attempt": (
+        _lit(_run(2, TWO, -90, -30, "failure"), _run(2, TWO, -90, -20, attempt=2)),
+        False,
+    ),
+    "a skipped one came after a green one": (_lit(_run(2, TWO, -90, -80), _run(3, TWO, -20, -19, "skipped")), False),
+    "one was green within the clocks": (_lit(_run(2, TWO, -90, 5.9)), False),
+    "one was red within the clocks": (
+        _lit(_run(2, TWO, -90, -30), _run(2, TWO, -90, 4.1, "failure", attempt=2)),
+        False,
+    ),
+    "one was green right after the clocks": (_lit(_run(2, TWO, -90, 6.1)), True),
+}
+
+
+@pytest.mark.parametrize("lights", LIGHTS)
+def test_a_merge_of_a_head_that_was_not_green_is_a_difference_whoever_merged_it(lights: str) -> None:
+    """Six merges of one day passed unnoticed, since a person had ordered them. One case with the intent it ended."""
+    runs, seen = LIGHTS[lights]
+    for origin, green in (("merge_order", PERSONS), ("auto_merge", ("agree", "matched"))):
+        for planned in (True, False):
+            rows = [_merged(5, A), *([_intent("merge_request")] if planned else [])]
+            history = _history("merge_request", *rows, runs=runs, requests=((origin, A),))
+            right = green if planned or green == PERSONS else NO_INTENT
+            assert _judged("merge_request", history) == [RED_MERGE if seen else right], (origin, planned)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"runs": None},
+        {"light": ()},
+        {"platform_runs": True},
+        {"route": "release"},
+        {"route": "off_route"},
+        {"route": None},
+        {"elsewhere": frozenset({A})},
+    ],
+)
+def test_where_no_row_says_that_the_head_was_not_green_the_merge_is_judged_as_before(fields: dict[str, Any]) -> None:
+    given: dict[str, Any] = {"runs": (), "requests": (("merge_order", A),), **fields}
+    assert _judged("merge_request", _history("merge_request", _merged(5, A), **given)) == [PERSONS]
+
+
+@pytest.mark.parametrize(
+    ("drives", "expected"),
+    [
+        ((), ("not_judged", "no_coordinator")),
+        ((_drive((-500, "observe", None), (-60, "handed_back", "not_named")),), ("not_judged", "no_coordinator")),
+        ((_drive((20, "observe", None), whole=False),), ("not_judged", "jobs_cut")),
+        ((_drive((-5, "observe", "other_job")),), WAITED),
+        ((_drive((-5, "review_2", "turn_open")),), WAITED),
+        ((_drive((-5, "observe", "turn_open")),), ("not_judged", "reason_not_kept")),
+        ((_drive((-5, "review_2", "review_running")),), NOTHING),  # a red check comes before the reviews
+        ((_drive((-5, "observe", "other_job"), (40, "observe", None)),), NOTHING),
+        ((DRIVEN,), NOTHING),
+        # the coordinator gave the job itself, so what it waits for since is no reason
+        ((Drive((Standing(_at(-5), "rerun", "rerun_pending", own="rerun"),)),), NOTHING),
+        ((Drive((Standing(_at(-5), "rerun", "turn_open", own="rerun"),)),), NOTHING),
+        ((Drive((Standing(_at(-5), "rerun", None, "rerun", A, "rerun"),)),), NOTHING),
+        ((Drive((Standing(_at(-5), "review_1", None, "review_1", A, "review_1"),)),), WAITED),
+        ((Drive((Standing(_at(-5), "fixing", "fix_running", own="fix_checks"),)),), WAITED),
+    ],
+)
+def test_a_re_run_nothing_followed_is_judged_by_what_the_coordinator_did_then(
+    drives: tuple[Drive, ...], expected: tuple[str, str]
+) -> None:
+    """The hub only recorded it, so a session does it by the coordinator's job. What the hub sends itself nothing of the
+    coordinator excuses, nor a re-run of one of two runs."""
+    history = _history("ci_rerun", _intent("ci_rerun"), LEFT, drives=drives)
+    assert _judged("ci_rerun", history) == [expected]
+    assert _judged("ci_rerun", replace(history, runs=(*(history.runs or ()), *_reran(5, A)["runs"]))) == [
+        ("agree", "matched")
+    ]
+    part = replace(history, runs=(*(history.runs or ()), *_reran(5, A, 1)["runs"]))
+    assert _judged("ci_rerun", part) == [("unexplained", "partly_followed")]
+    for outcomes, ended in (((), NOTHING), (("done",), NOTHING), (("failed",), ("unexplained", "write_failed"))):
+        own = Intent("ci_rerun", A, AT, "live", {"cycle": "0"}, frozenset(outcomes))
+        assert _judged("ci_rerun", _history("ci_rerun", {"intents": (own,)}, LEFT, drives=drives)) == [ended]
+
+
+def test_the_state_of_a_re_run_ends_with_the_next_light_run() -> None:
+    waits = _drive((-5, "observe", "other_job"), (70, "observe", None))
+    anew: Rows = {"runs": tuple(replace(run, id=run.id + 10) for run in _both(70, 95))}
+    for more, expected in ((anew, WAITED), ({}, NOTHING)):
+        assert _judged("ci_rerun", _history("ci_rerun", _intent("ci_rerun"), more, drives=(waits,))) == [expected]
+
+
+def _fixes(own: str) -> tuple[Drive, ...]:
+    return (Drive((Standing(_at(-60), "fixing", "fix_running", own=own),)),)
+
+
+def _second(minutes: float, result: str = "defects") -> Rows:
+    return {"reviews": (Review(2, A, _at(minutes), result),)}
+
+
+@pytest.mark.parametrize(
+    ("more", "expected"),
+    [
+        (_second(-90), WAITED),
+        (_second(-59), WAITED),  # the pass that gave the fix had begun right before the review
+        ({}, NOTHING),  # the fix of a Review 1: the red check comes before it
+        (_second(-90, "invalid"), NOTHING),
+        (_merge(_second(-120), _second(-90, "no_defect")), NOTHING),
+        (_merge(_second(-90), _second(30, "invalid")), NOTHING),
+        (_merge(_second(-90), _second(89, "invalid")), WAITED),  # the coordinator had no pass since
+    ],
+)
+@pytest.mark.parametrize("name", ["fix_checks", "ci_rerun"])
+def test_the_fix_of_a_review_2_holds_the_steps_of_a_red_check(
+    name: str, more: Rows, expected: tuple[str, str]
+) -> None:
+    """The fix of a red check was planned while the one of the Review 2 ran, and no job of it came."""
+    history = _history(name, _intent(name), LEFT, more, drives=_fixes("fix_review"))
+    assert _judged(name, history) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        (_both(-250, -100, "failure"), WAITED),
+        (_both(-250, 5, "failure"), WAITED),  # a red job shows the check red before its run ends
+        (_both(-250, -100), NOTHING),
+        ((), NOTHING),
+        ((*_both(-250, -100, "failure"), *_both(-250, 30, attempt=2)), NOTHING),
+        ((*_both(-250, -100, "failure"), *_both(-250, 89, attempt=2)), WAITED),
+        (None, ("not_judged", "reason_not_kept")),
+    ],
+)
+def test_the_fix_of_a_red_check_holds_a_review_1_while_the_check_is_red(
+    runs: tuple[Run, ...] | None, expected: tuple[str, str]
+) -> None:
+    history = _history("review_1", _intent("review_1"), LEFT, drives=_fixes("fix_checks"), runs=runs)
+    assert _judged("review_1", history) == [expected]
+    if runs is not None:
+        platform = replace(history, platform_runs=True)
+        assert _judged("review_1", platform) == [("not_judged", "reason_not_kept")]
+
+
+def _ready(seconds: float, outcome: str = "done") -> Intent:
+    return Intent("ready", A, _secs(seconds), "hub", outcomes=frozenset({outcome}), claimed=_secs(seconds + 1))
+
+
+@pytest.mark.parametrize("name", ["ready", "draft_hold"])
+@pytest.mark.parametrize("recorded", [True, False])
+def test_several_writes_of_one_transition_are_one_case(name: str, recorded: bool) -> None:
+    """Three updates of a session within ten seconds; the writer ends the further ones as done. A refused one is a case
+    of its own, and so is one after the draft was turned back or the head was away."""
+    into = name == "draft_hold"
+
+    def turn(seconds: float, *, back: bool = False) -> Change:
+        new = into != back
+        return Change("draft", _secs(seconds), str(not new).lower(), str(new).lower())
+
+    away = (Change("closed", _secs(30), "open", "closed"), Change("reopened", _secs(40), "closed", "open"))
+    for writes, changes, expected in (
+        ((_ready(0), _ready(4), _ready(9)), (turn(3),), [OWN]),
+        ((_ready(0), _ready(4), _ready(9)), (turn(20),), [OWN]),
+        ((_ready(0), _ready(4)), (), [NOTHING]),
+        ((_ready(0), _ready(4, "failed")), (turn(3),), [OWN, ("unexplained", "write_failed")]),
+        ((_ready(0, "failed"), _ready(4)), (turn(6),), [("unexplained", "write_failed"), OWN]),
+        ((_ready(0), _ready(50)), (turn(3), turn(30, back=True)), [OWN, NOTHING]),
+        ((_ready(0), _ready(50)), (turn(3), turn(30, back=True), turn(52)), [OWN, OWN]),
+        ((_ready(0), _ready(50)), (turn(3), *away), [OWN, NOTHING]),
+    ):
+        intents = tuple(replace(write, kind=name) for write in writes)
+        intents += (Intent(name, A, _secs(-20)),) if recorded else ()
+        found = _judged(name, _reads(intents=intents, changes=changes))
+        assert sorted(found) == sorted(expected), (writes, changes)
+
+
+def _unexplained(*groups: tuple[str, str, int]) -> list[tuple[int, parity.Case]]:
+    cases = [parity.Case(kind, A, AT, "unexplained", cause) for kind, cause, count in groups for _ in range(count)]
+    return list(enumerate([*cases, parity.Case("ready", A, AT, "agree", "matched")], 1))
+
+
+@pytest.mark.parametrize(
+    ("groups", "listed"),
+    [
+        ((("ci_dispatch", "write_failed", 9), ("ready", "no_intent", 1), ("ready", "write_failed", 2)), (3, 1, 2)),
+        ((("ci_dispatch", "write_failed", 9), ("ready", "no_intent", 9)), (3, 3)),
+        ((("ci_dispatch", "write_failed", 4), ("ready", "no_intent", 2)), (4, 2)),
+        ((), ()),
+    ],
+)
+def test_every_kind_and_cause_has_a_fair_share_of_the_rows_and_the_rest_is_counted(
+    groups: tuple[tuple[str, str, int], ...], listed: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first hundred cases of a day had hidden 83, whole kinds of them."""
+    monkeypatch.setattr(parity_store, "LISTED", 6)
+    repo = parity_store.Repo(UUID(int=1), UUID(int=2), "a/b", "a/b", UUID(int=3))
+    rows = parity_store.rows_of(repo, AT.date(), AT, _unexplained(*groups), judged=5, unread=range(1, 9))
+    details = [row.detail for row in rows]
+    differences = [d for d in details if d["event"] == "difference"]
+    assert [d["number"] for d in differences] == sorted(d["number"] for d in differences)
+    shown = Counter((d["kind"], d["cause"]) for d in differences)
+    assert shown == {(kind, cause): n for (kind, cause, _), n in zip(groups, listed, strict=True)}
+    left = {(d["kind"], d["cause"]): d["unlisted"] for d in details if d.get("result") == "unexplained"}
+    assert left == {(kind, cause): count - n for (kind, cause, count), n in zip(groups, listed, strict=True)}
+    assert [d for d in details if d.get("result") == "agree" and "unlisted" in d] == []
+    last = details[-1]
+    assert (last["event"], last["listed"], last["unread"]) == ("compared", sum(listed), 8)
+    assert last["unlisted"] == sum(left.values()) + 2
+    assert [d["event"] for d in details].count("unread") == 6
 
 
 def test_only_an_intent_itself_reads_when_it_was_recorded() -> None:
