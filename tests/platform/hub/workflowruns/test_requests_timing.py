@@ -75,6 +75,15 @@ PLANNED = {
     "CALLS": 2,
 }
 """The volume and the calls of the test of every run; `WAITING` stays, it lies just under a bound of the hub."""
+KEYS = {
+    "RUNS": ("gh_workflow_run_open", "(as_of > "),  # never the whole primary key
+    "STARTED": ("gh_workflow_run_branch", "(head_branch = "),
+    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", "(head_branch = "),
+    "NEWEST": ("gh_workflow_run_newest", "(repository_id = "),
+    "REQUESTS": ("workflow_run_request_branch", "(branch = "),
+}
+"""The index each of these statements enters and the condition that keeps it off the rows of other branches,
+repositories or times, which another index would read and filter."""
 RUN = (
     "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status, conclusion,"
     " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
@@ -307,6 +316,20 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     }
 
 
+def _entered(plan: str) -> dict[str, str]:
+    """The indexes `plan` scans, each with a condition it enters them by. The line below every scan is its `Index Cond`:
+    a walk of a whole index, which is no sequential scan either, fails."""
+    lines = plan.splitlines()
+    found = {}
+    for number, line in enumerate(lines):
+        scan = re.search(r"Index (?:Only )?Scan (?:Backward )?(?:using|on) (\w+)", line)
+        if scan is not None:
+            assert lines[number + 1 : number + 2] != [], plan
+            assert lines[number + 1].strip().startswith("Index Cond: "), plan
+            found[scan[1]] = lines[number + 1].strip()
+    return found
+
+
 def _measured(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, list[float]]:
@@ -325,7 +348,9 @@ def _measured(
             print(f"plan {name}\n{plan}")
             scanned = {f"hub.{table}" for table in re.findall(r"Seq Scan on (\w+)", plan)}
             assert not scanned & set(SEEDED), (name, plan)
-            assert name != "RUNS" or "gh_workflow_run_open" in plan, plan  # never the whole primary key
+            entered = _entered(plan)
+            index, key = KEYS.get(name, ("", ""))
+            assert key in entered.get(index, ""), (name, plan)
             taken = []
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):
@@ -337,11 +362,20 @@ def _measured(
     return took
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_every_route_answers_and_no_statement_reads_a_seeded_table_whole(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name, few in PLANNED.items():
         monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _measured(estate, owner, migrated_db, monkeypatch)
 
 
