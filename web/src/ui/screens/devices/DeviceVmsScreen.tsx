@@ -57,6 +57,8 @@ interface Shown {
   readonly reload: () => void;
 }
 
+const READ = { failed: 'devices.vms.failed', loading: 'monitoring.loading', testId: 'devices.vms' } as const;
+
 function TreePage(props: Shown) {
   const { pages, data, items, openFailed } = props;
   const { t } = useI18n();
@@ -70,7 +72,7 @@ function TreePage(props: Shown) {
         intro={
           <>
             <HubFailure code={props.deviceFailed} />
-            <StaleFailure read={read} failed="devices.vms.failed" testId="devices.vms" />
+            <StaleFailure read={read} {...READ} />
             {openFailed !== null && (
               <p className="text-red-800" role="alert" data-testid="monitoring.error">
                 {t('monitoring.failed', { code: openFailed })}
@@ -88,7 +90,7 @@ function TreePage(props: Shown) {
         ready={pages.rows !== null && data.input !== null}
         empty={
           pages.rows === null ? (
-            <ReadState read={read} failed="devices.vms.failed" loading="monitoring.loading" testId="devices.vms" />
+            <ReadState read={read} {...READ} />
           ) : (
             <p className="text-gray-600" data-testid="devices.vms.none">
               {props.none}
