@@ -44,7 +44,7 @@ them:
   second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about. The same
   question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`).
-  While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
+  While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
@@ -331,8 +331,9 @@ class Done:
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
     leads: bool = False
-    """The hub leads every pull request (switch `hub_leads_pulls`): a light run that only its time limit ended is
-    started once more (`TIME_LIMIT`); false, every plan is as before."""
+    """The hub leads the pull requests of the workgroup of the pull request's responsible task (`store.Pull.leads`,
+    `agent_hub.coordinator.hubleads`): a light run that only its time limit ended is started once more (`TIME_LIMIT`);
+    false, every plan is as before."""
     restarted_at: datetime | None = None
     """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
 

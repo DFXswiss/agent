@@ -205,7 +205,7 @@ fix's new head drops the write and records its own. A claimed write
 whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 
-**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the switch `hub_leads_pulls`; off, every
+**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the workgroup's setting `hubleads`; off, every
 decision is the one above):
 
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
@@ -768,7 +768,7 @@ class Facts:
     checked_at: datetime | None = None
     """When the newest check run of the head ended (`store.checking`); None without one."""
     leads: bool = False
-    """The switch `hub_leads_pulls` is on (module docstring, "The hub leads"); false, every decision is as before."""
+    """The hub leads the task's workgroup (`hubleads`; module docstring, "The hub leads"); false, as before."""
     operated_at: datetime | None = None
     """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
     `DELIVERY_BOUND`), read only while the hub leads."""
