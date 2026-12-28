@@ -70,9 +70,9 @@ def _epoch(studio: Studio) -> int:
 
 
 def _record(studio: Studio, owner: str, owner_kind: str, kind: str) -> str:
-    """A stored subscription record of `owner` (only its owner matters here): a header and a ciphertext of the form of
-    `contracts/common.json` (`credential_header`), so every answer that carries it passes its contract, under a key
-    nobody holds, and the placeholder signature `PLACEHOLDER_SIG` a test's client names as the record it opened."""
+    """A stored further subscription record of `owner` (only its owner matters here): a header and a ciphertext of the
+    form of `contracts/common.json` (`credential_header`), so every answer that carries it passes its contract, under a
+    key nobody holds, and the placeholder signature `PLACEHOLDER_SIG` a test's client names as the record it opened."""
     record = str(uuid7())
     sealed = studio.desk.record(
         Actor(owner, owner_kind, studio.scene.admin.identity),
@@ -93,7 +93,7 @@ def _record(studio: Studio, owner: str, owner_kind: str, kind: str) -> str:
         b64u_decode(sealed["ct"]),
         bytes(64),
         owner_kind,
-        kind != "claude_subscription",
+        kind not in scenes.KINDS,
         *((scenes.SEALED, 1) if kind in scenes.KINDS else (None, None)),
     )
     measured(studio.execute, record)
