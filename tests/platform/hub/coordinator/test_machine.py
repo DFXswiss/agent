@@ -2136,6 +2136,32 @@ def _order(kind: str, **params: object) -> Order:
     return Order(id=UUID(int=1), kind=kind, head=HEAD, at=NOW, **params)  # type: ignore[arg-type]
 
 
+def test_the_light_checks_a_review_1_job_names_come_after_the_review() -> None:
+    """ADR-1478 in the order of ADR-3478: the job names their start last, for a Review 1 without a defect."""
+    review1 = texts.text(_order("review_1", run=1), REPO, 7)
+    lit = texts.text(_order("review_1", run=1, light=("platform-pr-check.yml",), branch="feature"), REPO, 7)
+    call = (
+        f'{{"repo": "{REPO}", "workflow": "platform-pr-check.yml", "ref": "feature", "inputs": {{"pr": "7", "head":'
+        f' "{HEAD}"}}}}'
+    )
+    first = "5. Only once Review 1 of this head reported no defect (ADR-3478), start its light checks: request"
+    assert lit.index(texts.REVIEW_LOOP[0]) < lit.index(first) < lit.index(call)  # never beside the review
+    assert "in parallel" not in lit
+    assert call in lit
+    assert '"base"' not in lit  # DFXswiss/agent's light workflows take no base
+    app = texts.text(_order("review_1", run=1, light=("pr.yml",), branch="feature", base="develop"), "DFXswiss/app", 7)
+    assert (
+        f'{{"repo": "DFXswiss/app", "workflow": "pr.yml", "ref": "feature", "inputs": {{"pr": "7", "head": "{HEAD}",'
+        ' "base": "develop"}}'
+    ) in app
+    assert "0a." not in review1
+    assert first not in review1
+    # a scoped Review 1 job (ADR-1476) names the light checks as well: it is the head's only job that names them
+    scoped_lit = texts.text(_order("review_1", run=1, scope=scoped(), light=LIGHT, branch="feature"), REPO, 7)
+    assert "0. A later round: the hub scoped this Review 1" in scoped_lit
+    assert first in scoped_lit
+
+
 def test_every_job_has_the_hub_s_text() -> None:
     head = f"Platform job review_1 of the working mode coordinator for pull request {REPO}#7 at head {HEAD[:12]}"
     review1 = texts.text(_order("review_1", run=1), REPO, 7)
@@ -2171,25 +2197,7 @@ def test_every_job_has_the_hub_s_text() -> None:
     ) in rerun
     assert all(line in rerun for line in texts.RERUN_STEPS)
     assert "github.get_job_logs" not in rerun
-    # ADR-1478: the light checks of the head, and the end of a Review 1 that may still run
-    lit = texts.text(_order("review_1", run=1, light=("platform-pr-check.yml",), branch="feature"), REPO, 7)
-    call = (
-        f'{{"repo": "{REPO}", "workflow": "platform-pr-check.yml", "ref": "feature", "inputs": {{"pr": "7", "head":'
-        f' "{HEAD}"}}}}'
-    )
-    assert "0a. Start the light checks of this head now, in parallel with the review (ADR-1478)" in lit
-    assert call in lit
-    assert '"base"' not in lit  # DFXswiss/agent's light workflows take no base
-    app = texts.text(_order("review_1", run=1, light=("pr.yml",), branch="feature", base="develop"), "DFXswiss/app", 7)
-    assert (
-        f'{{"repo": "DFXswiss/app", "workflow": "pr.yml", "ref": "feature", "inputs": {{"pr": "7", "head": "{HEAD}",'
-        ' "base": "develop"}}'
-    ) in app
-    assert "0a." not in review1
-    # a scoped Review 1 job (ADR-1476) names the light checks as well: it is the head's only job that names them
-    scoped_lit = texts.text(_order("review_1", run=1, scope=scoped(), light=LIGHT, branch="feature"), REPO, 7)
-    assert "0. A later round: the hub scoped this Review 1" in scoped_lit
-    assert "0a. Start the light checks of this head now" in scoped_lit
+    # ADR-1478: the end of a Review 1 that may still run
     stop = texts.text(_order("fix_checks", run=1), REPO, 7)
     assert texts.STOP_REVIEW in stop
     assert texts.STOP_REVIEW not in texts.text(_order("fix_checks"), REPO, 7)
