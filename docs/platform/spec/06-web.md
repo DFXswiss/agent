@@ -1071,7 +1071,8 @@ A failed read, also the first one, says so at both places with "Reload" (`home.s
 While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
 Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
 A failed read of their counters says so once below the tiles (`home.work.failed`).
-When the organization changes, every tile shows a dash until the hub answered for the new one, never the number of the one before.
+When the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
+"Tasks assigned to you" counts every organization and keeps its number then, unless the page first has to load the new organization.
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
 A tile of the card leads to the tasks of this organization with the hub's filter of its state: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.

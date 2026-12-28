@@ -28,7 +28,8 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    The rows of that list are the entries the tile counts: where the tile counts one organization, its link names that organization, and the list has the tile's filter.
    Only the rows match the tile.
    The target page's own counters keep the organization, but they can count more than the tile (point 3).
-   A number belongs to the organization and filter it was read for: when the organization changes, the tiles show a dash until the hub answered for the new one.
+   A number of one organization belongs to the organization and filter it was read for: when the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one.
+   "Tasks assigned to you" counts every organization, so it keeps its number then, unless the page first has to load the new organization.
    A number that is not known is a dash, never 0, and a failed read says so below its tiles: of the deploy requests, of the organization card, of the open steps and of the reader's own tasks.
 2. **The order of the page.**
    Head, filter line, the tile of the deploy requests, the composer (with `start_net_free` off, while it is open), the organization card with the five task states, the reader's own numbers, "Model availability", the quiet links, and last the devices' part of ADR-1291.
@@ -63,7 +64,8 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    The page asks for the smallest page of the two lists it counts (`limit=1`) and takes the hub's `total`; the tasks come from the counters `GET /v1/orgs/{org}/tasks/counts`.
    No route is added or changed.
    The bars of the tokens per hour read one of two routes, never both: with `workspace_usage` on and an active organization `GET /v1/orgs/{org}/usage/hours`, otherwise `GET /v1/me/subscriptions/usage/hours`.
-   An unchanged handler says nothing about its time, and the page asks its charts' routes for periods up to 90 days, so every route the page calls was measured at the hub on 2026-12-28 ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the rows are in `docs/platform/measurements/response-times/`.
+   An unchanged handler says nothing about its time, and the page asks its charts' routes for periods up to 90 days, so the routes named here, those that the page's own parts and its composer read, were measured at the hub on 2026-12-28 ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the rows are in `docs/platform/measurements/response-times/`.
+   What the frame around every page reads (the navigation, the event stream) and what sending a task writes is not part of this list.
    The slowest request of each chart route over the page's six periods:
    - `GET /v1/orgs/{org}/usage/hours` 17.4 ms and `GET /v1/me/subscriptions/usage/hours` 19.2 ms, with up to ten readers at once (`measurements/usage-days/measure.py`).
    - `GET /v1/me/subscriptions/summary` 19.0 ms, by the same tool.
@@ -72,7 +74,15 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    - `GET /v1/monitoring/capacity` **225.2 ms, over the limit**: the first request for 90 days, whose statement waited 214 ms for data the database had not yet read from its disk; the 20 requests for 90 days that `test_capacity_timing.py` timed after it took at most 63.5 ms.
      The overrun lies in the hub's read, which the monitoring page uses as well, and this decision does not repair it.
 
-   The other routes took at most 27.5 ms (`GET /v1/orgs/{org}/tasks/counts`), measured once each.
+   The other routes were measured once each with `scripts/measure_response_time.py`:
+   - The counts: `GET /v1/orgs/{org}/tasks/counts` 27.5 ms, `GET /v1/orgs/{org}/deploy-attention` 6.0 ms, `GET /v1/me/attention/summary` 2.3 ms and `GET /v1/me/open-steps` 1.9 ms.
+   - The names of the organization: `GET /v1/scopes/{scope_id}/events` 2.5 ms.
+   - The reader's subscriptions: the list `GET /v1/me/subscriptions` 4.7 ms, and to open its records `GET /v1/subscriptions/{id}` 0.8 ms, `GET /v1/wraps` 1.7 ms, `GET /v1/orgs/{org}/log` 2.6 ms and `GET /v1/platform/log` 2.2 ms.
+   - The line of the milestones, only with `start_net_free` off: `GET /v1/orgs/{org}/milestones` 3.3 ms.
+   - The composer, only with `start_net_free` off and while it is open: `GET /v1/orgs/{org}/models` 8.8 ms, `GET /v1/me/github-identities` 5.6 ms, `GET /v1/workgroups/{wg}` 4.4 ms (only with `multi_agent` on), `GET /v1/modes` 4.1 ms and `GET /v1/orgs/{org}/task-handling` 1.9 ms (only with `task_handling` on).
+     Once its text names GitHub it also reads `GET /v1/me/credentials` and `GET /v1/me/credentials/{kind}`, 1.1 ms each.
+     This decision leaves the composer and its reads as they were.
+
    The page no longer calls `GET /v1/orgs/{org}/tasks`, and no title of a task is fetched and opened for it.
 9. **What stays although it has rows.**
    The section "GitHub quota" of "Model availability" (platform admins only) keeps its free share per identity: the rows are the legend of its chart and a figure each, no entry of work.
