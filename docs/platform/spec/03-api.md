@@ -6302,6 +6302,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     No resume ever moves to another device or gets a new disk.
     Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
+    From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
     A placement whose VM never ran is `400 request_invalid`.
     The job `workplace.kept` ends a stopped placement for the same first three reasons within a minute, and puts a resume nobody asks about back to `stopped`; its target deletes the disk once its desired state no longer lists the placement, also when it was offline meanwhile.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
