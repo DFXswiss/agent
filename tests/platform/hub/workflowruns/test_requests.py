@@ -47,6 +47,7 @@ def test_an_admin_starts_a_suite_on_develop(estate: Estate) -> None:
         "state": "queued",
     }
     assert (body["actor_id"], body["run_id"], body["failed_only"], body["run"]) == (admin.id, None, None, None)
+    assert body["outside"] is False
     [row] = audit_rows(estate.desk, store.AUDIT)
     assert (row[1], row[2], row[3]) == (
         UUID(admin.id),
@@ -712,7 +713,7 @@ def test_the_overview_names_the_permitted_workflows_and_the_newest_runs(estate: 
     estate.run(ident=newer, attempt=2, branch="main", file=None, status="queued")
     status, body = estate.overview(reader)
     assert status == 200, body
-    assert (body["repo"], body["current"], body["cut"]) == (AGENT, True, False)
+    assert (body["repo"], body["current"], body["cut"], body["outside"]) == (AGENT, True, False, False)
     suite = next(entry for entry in body["workflows"] if entry["workflow"] == SUITE)
     leads = ["develop", "staging", "main"]
     assert suite == {"workflow": SUITE, "kind": "heavy", "start": leads, "rerun": leads}

@@ -45,6 +45,7 @@
   "open": 0,
   "texts": {
     "acts.account": "consent",
+    "acts.conditions.unseen": "state",
     "acts.failed": "error",
     "acts.limit.draft": "warning",
     "acts.limit.head": "warning",
@@ -522,9 +523,7 @@
     "records.decision.blocker.release_head": "state",
     "records.decision.blocker.release_reviews": "state",
     "records.decision.blocker.stage": "state",
-    "records.earlier.limit": "state",
     "records.earlier.none": "empty",
-    "records.earlier.none_yet": "state",
     "records.failed": "error",
     "records.findings.none": "empty",
     "records.fresh": "state",

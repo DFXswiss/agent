@@ -2,15 +2,15 @@
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
 // duration, exit code and test counts, and "Open log" once it ended for a log stored before 2026-12-12 (`ui/logs/LogView`:
-// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `JobMemoryButton`: the check's one place for it, opened in the row below the check's row across the whole table, ADR-3757). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
-// limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
+// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `JobMemoryButton`: the check's one place for it, opened in the row below the check's row across the whole table, ADR-3757). The tab shows the ten newest runs and of each its first ten checks; "Show all {n}" leads to the list pages of the runs and of
+// the checks of one run (at most 20, the limit of `.agent/ci.json`; `ui/screens/task/CiScreen.tsx`), which share the parts of this file. `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
 // its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
 import { Card } from '../../calm/Card';
 import '../../../core/i18n/lazy/ci';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   CI_OPEN,
@@ -29,9 +29,10 @@ import { useSummaryText } from '../../chat-items/test.run';
 import { useSeconds } from '../../countdown/parts';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { NameWithId } from '../../calm/NameWithId';
 import { useI18n } from '../../i18n';
-import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowProps } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
@@ -128,28 +129,23 @@ function CheckLog({
   );
 }
 
-const checkKey = (check: CiCheck): string => check.check;
-const checkAttributes = (check: CiCheck) => ({
+export const checkKey = (check: CiCheck): string => check.check;
+export const checkAttributes = (check: CiCheck) => ({
   'data-testid': 'ci.check',
   'data-check': check.check,
   'data-state': check.state,
   'data-failed': String(ciFailed(check)),
 });
 
-/** The checks of one run as the design's card table: the check, its state, start, duration and log (at most 20, the
- *  limit of `.agent/ci.json`); an opened memory and CPU timeline of a check in the row below its row, across the whole
- *  table at every width, so its charts fill the table's width and never share a line with a cell (ADR-3757). */
-function CheckTable({ run }: { readonly run: CiRun }) {
+/** The columns of a check: its name, state, start, duration and log; `open` and `onToggle` for its memory and CPU
+ *  timeline, which the caller shows across the whole row (`timelinePanel`). */
+export function useCheckColumns(
+  run: CiRun,
+  open: (check: CiCheck) => boolean,
+  onToggle: (check: CiCheck) => void,
+): readonly Column<CiCheck>[] {
   const { t } = useI18n();
-  // the checks whose timeline is open, by their name (the key of a row)
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = (name: string) =>
-    setOpen((before) => {
-      const next = new Set(before);
-      if (!next.delete(name)) next.add(name);
-      return next;
-    });
-  const columns: readonly Column<CiCheck>[] = [
+  return [
     {
       id: 'check',
       header: t('ci.col.check'),
@@ -173,30 +169,43 @@ function CheckTable({ run }: { readonly run: CiRun }) {
       id: 'log',
       header: t('ci.col.log'),
       line: true,
-      cell: (check) => (
-        <CheckLog run={run} check={check} open={open.has(check.check)} onToggle={() => toggle(check.check)} />
-      ),
+      cell: (check) => <CheckLog run={run} check={check} open={open(check)} onToggle={() => onToggle(check)} />,
     },
   ];
+}
+
+/** The memory and CPU timeline of a check's job. */
+export function timelinePanel(check: CiCheck): ReactNode {
+  const job = timelineJob(check);
+  return job !== null && <JobMemoryPanel id={job} />;
+}
+
+/** The first ten checks of one run as the design's card table; an opened memory and CPU timeline of a check in the row
+ *  below its row, across the whole table at every width, so its charts fill the table's width and never share a line
+ *  with a cell (ADR-3757). */
+function CheckTable({ run }: { readonly run: CiRun }) {
+  const { t } = useI18n();
+  // the checks whose timeline is open, by their name (the key of a row)
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = ({ check: name }: CiCheck) =>
+    setOpen((before) => {
+      const next = new Set(before);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+  const columns = useCheckColumns(run, (check) => open.has(check.check), toggle);
   return (
     <ResponsiveTable
       label={t('ci.title')}
       columns={columns}
       rows={run.checks}
       getKey={checkKey}
-      limit={CHECKS_MAX}
       rowAttributes={checkAttributes}
-      below={(check) => {
-        const job = timelineJob(check);
-        return job !== null && open.has(check.check) && <JobMemoryPanel id={job} />;
-      }}
+      below={(check) => open.has(check.check) && timelinePanel(check)}
       testId="ci.checks"
     />
   );
 }
-
-/** The most checks of a run (the limit of `.agent/ci.json`). */
-const CHECKS_MAX = 20;
 
 /**
  * The failure tail of a red check (ADR-080 clarification of 2026-12-16): the last 8 KiB of its output, secrets masked
@@ -220,13 +229,20 @@ function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkI
   );
 }
 
-function RunView({ run, single }: { readonly run: CiRun; readonly single: boolean }) {
+/** A run with where it stands: `org` for the page of its checks, `tab` the path of the task page that holds the tab. */
+export interface RunItem {
+  readonly run: CiRun;
+  readonly org: string;
+  readonly tab: string;
+}
+
+function RunView({ run, org, tab, single }: RunItem & { readonly single: boolean }) {
   const { t } = useI18n();
-  const location = useLocation();
   const state = runState(run);
   return (
     <section
-      className="flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white"
+      // one run alone is a card of its own, in a list its row has the frame
+      className={`flex min-w-0 flex-col${single ? ' rounded-xl border border-gray-200 bg-white' : ''}`}
       data-testid="ci.run"
       data-run={run.run}
       data-state={state}
@@ -240,7 +256,7 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (
           <Link
-            to={{ pathname: location.pathname, search: `?tab=ci&run=${run.run}` }}
+            to={{ pathname: tab, search: `?tab=ci&run=${run.run}` }}
             className="ml-auto inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
             data-testid="ci.run.open"
           >
@@ -252,7 +268,7 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         <p className="px-4 pb-4 text-sm text-gray-900" data-testid="ci.run.replaced">
           {t('ci.run.replaced')}{' '}
           <Link
-            to={{ pathname: location.pathname, search: `?tab=ci&run=${run.replaced_by}` }}
+            to={{ pathname: tab, search: `?tab=ci&run=${run.replaced_by}` }}
             className="min-h-11 font-medium text-blue-800 hover:underline"
             data-testid="ci.run.newest"
           >
@@ -262,26 +278,34 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
       )}
       {/* the design's card table, its head on the card's surface with a line below it */}
       <CheckTable run={run} />
+      {run.checks.length > OVERVIEW_LIMIT && (
+        <div className="px-4">
+          <Overview
+            total={run.checks.length}
+            allTo={`${ciPath(org, run.task)}/checks`}
+            filters={{ run: run.run }}
+            testId="ci.checks.overview"
+          />
+        </div>
+      )}
     </section>
   );
 }
 
-/** Runs rendered at first and added per move; the most rendered at once (ADR-086 section 1). */
-const PAGE = 20;
-const MAX_ROWS = 100;
-const runKey = (run: CiRun) => run.run;
+export const runKey = ({ run }: RunItem): string => run.run;
 
-/** One run of the list (a stable component for `WindowedList`). */
-function RunRow({ item }: RowProps<CiRun>) {
-  return <RunView run={item} single={false} />;
+/** One run of a list. */
+export function RunRow({ item }: RowProps<RunItem>) {
+  return <RunView {...item} single={false} />;
 }
 
-export function CiTab({ orgId, taskId }: TaskTabProps) {
+/** The list page of the runs of a task; the one of the checks of a run stands below it. */
+const ciPath = (org: string, task: string): string => `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/ci`;
+
+/** The runs of a task, newest first, read when the view opens (with `run` also the pages of that run). */
+export function useCiRuns(orgId: string, taskId: string, run: string | null) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
-  const location = useLocation();
   const wg = useStore((state) => state.tasks.tasks[taskId]?.wg_id, app.store);
-  const run = runParam(location.search);
   const [attempt, setAttempt] = useState(0);
   // the outcome of the pull of `key`; another key (task, run, attempt) is loading until its pull ends
   const key = `${wg ?? ''} ${run ?? ''} ${attempt}`;
@@ -302,7 +326,44 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
   const runs = useStore(select, app.store);
   // the list shows the newest run of each head; an older one stays reachable by its address
   const current = useMemo(() => runs.filter((found) => found.replaced_by === null), [runs]);
+  return { load, runs, current, again: () => setAttempt((count) => count + 1) };
+}
+
+/** What stands in place of the runs: their failed read with "Try again", that they load, or `none`. */
+export function CiNothing({
+  load,
+  again,
+  none,
+}: {
+  readonly load: Load;
+  readonly again: () => void;
+  readonly none: string;
+}) {
+  const { t } = useI18n();
+  if (load.status === 'failed') return <LoadError code={load.code!} testId="ci.failed" retry={again} />;
+  if (load.status === 'loading')
+    return (
+      <p className="text-sm text-gray-600" data-testid="ci.loading">
+        {t('ci.loading')}
+      </p>
+    );
+  return (
+    // the design's card "CI checks" with its one sentence in place of the rows
+    <Card title={t('ci.title')} titleId="ci-empty" headBelow={8} testId="ci.empty.card">
+      <p className="px-4 pb-4 text-sm text-gray-600" data-testid="ci.empty">
+        {none}
+      </p>
+    </Card>
+  );
+}
+
+export function CiTab({ orgId, taskId }: TaskTabProps) {
+  const { t } = useI18n();
+  const location = useLocation();
+  const run = runParam(location.search);
+  const { load, runs, current, again } = useCiRuns(orgId, taskId, run);
   const shown = run === null ? current : runs.filter((found) => found.run === run);
+  const items = shown.map((found): RunItem => ({ run: found, org: orgId, tab: location.pathname }));
   return (
     <section
       className="flex min-w-0 flex-col gap-6"
@@ -319,36 +380,15 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
           {t('ci.run.all')}
         </Link>
       )}
-      {load.status === 'failed' && (
-        <LoadError code={load.code!} testId="ci.failed" retry={() => setAttempt((count) => count + 1)} />
+      {shown.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
+      {shown.length === 0 && (
+        <CiNothing load={load} again={again} none={t(run === null ? 'ci.empty' : 'ci.run.missing')} />
       )}
-      {shown.length === 0 && load.status === 'loading' && (
-        <p className="text-sm text-gray-600" data-testid="ci.loading">
-          {t('ci.loading')}
-        </p>
-      )}
-      {shown.length === 0 && load.status === 'ready' && (
-        // the design's card "CI checks" with its one sentence in place of the rows
-        <Card title={t('ci.title')} titleId={`${taskId}-ci`} headBelow={8} testId="ci.empty.card">
-          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="ci.empty">
-            {t(run === null ? 'ci.empty' : 'ci.run.missing')}
-          </p>
-        </Card>
-      )}
-      {run !== null && shown.length > 0 && <RunView run={shown[0]!} single />}
-      {run === null && (
-        <WindowedList
-          listId="task.ci"
-          items={current}
-          getKey={runKey}
-          Row={RunRow}
-          newest="start"
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          testId="ci.runs"
-          className="flex flex-col gap-6"
-          rowHeight="lg"
-        />
+      {run !== null && items.length > 0 && <RunView {...items[0]!} single />}
+      {run === null && items.length > 0 && (
+        <Overview total={current.length} allTo={ciPath(orgId, taskId)} testId="ci.runs.overview">
+          <OverviewList items={items} getKey={runKey} Row={RunRow} label={t('ci.title')} testId="ci.runs" />
+        </Overview>
       )}
     </section>
   );

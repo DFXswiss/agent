@@ -4,9 +4,6 @@
 //
 // - `list`: the windowed list (`<WindowedList`), which shows as many rows as there are. It belongs to a list page only
 //   (`LIST_PAGES`).
-// - `form`: a component that is told to bring rows on request only (`byHand` of `WindowedList`, also where a component
-//   passes it on): the page shows something below the list, which rows that come by themselves would push away. The
-//   place is open until its list has ten entries and a list page of its own; the form goes with the last one.
 // - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten, or that takes its
 //   attributes from a value the source does not spell out there (`{...props}`), which may hold a `limit`. Without a
 //   `limit` both show ten (their default, held by `ten-entries.test.ts`), so that is no place. In a file of
@@ -15,14 +12,25 @@
 //   place of the same kind: under its new name nothing else here would find it.
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
 //   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
-//   volume suite reads the `limit` of every request of every route (`calm.ts`, places of kind `asked`).
+//   volume suite reads the `limit` of every request of every route (`calm.ts`).
 // - `markup`: a list made by hand whose reason in `list-markup.test.ts` names a bound above ten.
 // - `control`: the use of a text that is that of a "more" control (`e2e/volume/more-controls.ts`).
 // - `text`: a text of such a control that no source names as a whole (its key is put together, or nothing uses it).
 import { dirname, join, normalize } from 'node:path';
-import type { OpenPlace } from '../../../e2e/volume/more-controls.ts';
 
 export const MOST = 10;
+
+/** One place that does not keep the rule of ten entries. */
+export interface Place {
+  /** The source file, from `web/`. */
+  readonly file: string;
+  /** What is found there (see the head of this file). */
+  readonly kind: 'list' | 'limit' | 'request' | 'markup' | 'control' | 'text';
+  /** The component, the expression, the module or the text key that is found. */
+  readonly what: string;
+  /** How often it is found. */
+  readonly count: number;
+}
 
 /** The files whose windowed list is that of a list page, each with its reason. */
 export const LIST_PAGES: Readonly<Record<string, string>> = {
@@ -122,18 +130,6 @@ export function parts(tag: string): { readonly names: readonly string[]; readonl
   return { names, spreads };
 }
 
-/** Whether a tag names the form `byHand` itself or spreads something that does. */
-const byHand = (tag: string): boolean => {
-  const { names, spreads } = parts(tag);
-  return names.includes('byHand') || spreads.some((spread) => /\bbyHand\b/.test(spread));
-};
-
-/** The components whose tags stand in `text`; only a file that says `byHand` is read. */
-const componentNames = (text: string): string[] => {
-  if (!/\bbyHand\b/.test(text)) return [];
-  return [...new Set([...text.matchAll(/<([A-Z][\w.]*)(?=[\s<>/])/g)].map(([, name]) => name!))];
-};
-
 /** Whether a spread may hold a `limit`: it names one, or it is not an object the source spells out there (`{…}`, also
  *  after a condition). */
 export function mayLimit(spread: string): boolean {
@@ -207,10 +203,10 @@ const catalogOf = (key: string): string => `src/core/i18n (${key.slice(0, key.in
 const count = (text: string, part: string): number => text.split(part).length - 1;
 
 /** Every place of the client that does not keep the rule, in a stable order. */
-export function places(sources: Sources, table: string, more: readonly string[]): OpenPlace[] {
+export function places(sources: Sources, table: string, more: readonly string[]): Place[] {
   const all = constants(sources.values());
-  const found: OpenPlace[] = [];
-  const add = (file: string, kind: OpenPlace['kind'], what: string, times: number) => {
+  const found: Place[] = [];
+  const add = (file: string, kind: Place['kind'], what: string, times: number) => {
     if (times > 0) found.push({ file, kind, what, count: times });
   };
   for (const [file, text] of sources) {
@@ -220,10 +216,6 @@ export function places(sources: Sources, table: string, more: readonly string[])
           add(file, 'list', name, tags(text, name).length);
           for (const alias of aliases(text, name)) add(file, 'list', alias, 1);
         }
-      if (!(file in LIST_PAGES)) {
-        const formed = componentNames(text).map((name) => [name, tags(text, name).filter(byHand).length] as const);
-        for (const [name, times] of formed) add(file, 'form', name, times);
-      }
       const known = seen(text, all);
       const short = file in LIST_PAGES ? [] : SHORT.flatMap((name) => tags(text, name));
       const limits = short

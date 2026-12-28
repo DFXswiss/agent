@@ -124,7 +124,7 @@ The page of such a pull request takes the run's number and offers all its jobs o
    `workflow-run rerun --own-account` re-runs a run with it in every repository.
    The command line never uses it for a release base; there the page and the release approval stay the way.
 
-A session keeps its refusals (`not_coordinated`, `merge_unsupported`); the text of `not_coordinated` names the page and the command.
+A session keeps its refusals (`not_coordinated`, `merge_unsupported`), whose texts name the page and the command.
 There is no feature switch.
 
 ## Threats and the check that stops each

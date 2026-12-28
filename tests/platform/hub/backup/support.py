@@ -1189,6 +1189,14 @@ class Estate:
                 (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now, new_id()),
             ),
             (
+                # an unsettled re-run outside the list, every column filled (20261228190500_workflow_run_outside)
+                "INSERT INTO hub.workflow_run_outside (id, org_id, repo, workflow, branch, head_sha, run_id,"
+                " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason, created_at,"
+                " claimed_at, ended_at) VALUES (%s, %s, 'dfxswiss/example', 'release.yaml', 'develop', %s, 6, 1, true,"
+                " %s, %s, 'outside-0001', 'unsettled', 'no_outcome', %s, %s, %s)",
+                (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",

@@ -17,7 +17,6 @@
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { formatNumber } from '../../../core/i18n';
 import {
   buildTree,
   type Entities,
@@ -131,8 +130,6 @@ export interface TreeData {
   readonly input: TreeInput | null;
 }
 
-export interface MonitoringData extends OverviewData, TreeData {}
-
 /** What the rows of the measured entities `overview` of `org` are built from, with the open drill-downs (module
  *  comment); null before they are loaded. */
 export function useTreeData(org: string, overview: Entities | null): TreeData {
@@ -180,12 +177,6 @@ export function useTreeData(org: string, overview: Entities | null): TreeData {
   return { tree, actions, input };
 }
 
-/** The overview of the route's org, live, with what the rows are built from. */
-export function useMonitoringData(): MonitoringData {
-  const data = useOverview();
-  return { ...data, ...useTreeData(data.org, data.overview) };
-}
-
 /** The note of a failed read of the overview. */
 export function OverviewError({ view }: { readonly view: OverviewData }) {
   const { t } = useI18n();
@@ -195,28 +186,4 @@ export function OverviewError({ view }: { readonly view: OverviewData }) {
       {t('monitoring.failed', { code: entry.code! })}
     </p>
   ) : null;
-}
-
-/** The notes of a failed read and of an overview the hub cut (sessions or devices). */
-export function OverviewNotes({ view }: { readonly view: MonitoringData }) {
-  const { t, locale } = useI18n();
-  const { overview } = view;
-  return (
-    <>
-      <OverviewError view={view} />
-      {overview?.truncated === true && (
-        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="monitoring.truncated">
-          {t('monitoring.truncated', {
-            shown: formatNumber(overview.sessions.length, locale),
-            total: formatNumber(overview.sessions_total ?? overview.sessions.length, locale),
-          })}
-        </p>
-      )}
-      {overview?.devices_truncated === true && (
-        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="monitoring.devices-truncated">
-          {t('monitoring.devicesTruncated', { shown: formatNumber(overview.devices.length, locale) })}
-        </p>
-      )}
-    </>
-  );
 }

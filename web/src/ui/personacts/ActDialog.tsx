@@ -2,9 +2,10 @@
 // condition the person passes over, for a merge its method, and one button that says "despite open conditions". The click
 // is the explicit, recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it
 // (`limitOf`). When more is open than the list showed (`conditions_changed`), the dialog shows the present list and asks
-// again; nothing is passed over unseen. The dialog holds the order it was opened with: a page that reads another base
-// meanwhile changes neither what it shows nor what is signed, and the hub refuses the order then (`base_mismatch`). A
-// merge method that a rule of the base excludes is a condition of that method alone (`METHOD_RULED`).
+// again. Of a longer list ten conditions are shown at a time, and the button stays off until the person opened every page
+// of it (`usePlacePages`), so nothing is passed over unseen. The dialog holds the order it was opened with: a page that
+// reads another base meanwhile changes neither what it shows nor what is signed, and the hub refuses the order then
+// (`base_mismatch`). A merge method that a rule of the base excludes is a condition of that method alone (`METHOD_RULED`).
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';
@@ -22,6 +23,7 @@ import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { ActionDialog, FIELD, LABEL } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
+import { usePlacePages } from '../lists/PlacePages';
 import { actName, ActingAccount, Conditions, refusalText } from './words';
 
 /** The label of the button of an act that passes `count` conditions over. */
@@ -80,6 +82,7 @@ export function ActDialog({
   const [method, setMethod] = useState<Method>(asked.method ?? usual);
   const [made, setMade] = useState<PersonAct | null>(null);
   const conditions = order.act === 'merge' && ruled.includes(method) ? [...held, METHOD_RULED] : held;
+  const shown = usePlacePages(conditions);
   const limit = limitOf(order.act, conditions);
   const run = async () => {
     try {
@@ -110,6 +113,7 @@ export function ActDialog({
       testId="acts.dialog"
       confirmLabel={label(actName(order), conditions.length)}
       danger={conditions.length > 0}
+      ready={shown.all}
       run={run}
       onDone={() => onDone(made!)}
       onClose={onClose}
@@ -124,7 +128,7 @@ export function ActDialog({
         </p>
       )}
       <ActingAccount id={asked.account} />
-      {conditions.length > 0 && <Conditions codes={conditions} testId="acts.dialog.conditions" />}
+      {conditions.length > 0 && <Conditions shown={shown} confirms testId="acts.dialog.conditions" />}
       {order.act === 'merge' && (
         <label className={LABEL}>
           {t('acts.method')}

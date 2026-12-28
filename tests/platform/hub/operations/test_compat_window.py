@@ -102,6 +102,8 @@ CARRIER = {
     "pull_page": "github.create_pull_request",
     # ADR-2032 S9: without it the hub's mirror answers the operation nothing and the device reads GitHub
     "mirror_target": "github.get_pull_request",
+    # ADR-3800: without it the runner judged the run itself
+    "rerun_target": "github.rerun",
     # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
     "handover": "github.commit",
     "boot_key": "github.commit",

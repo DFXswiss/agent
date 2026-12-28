@@ -1,0 +1,329 @@
+// The user's own GitHub accounts as the settings section "GitHub" (`Accounts.tsx`, the first ten) and their list page
+// (`AccountsScreen.tsx`) show them: `useOwnAccounts` holds the accounts and their changes, `OwnAccountRow` is one of
+// them, `OwnNotices` says what failed, `OwnDialog` asks before one is disconnected.
+import '../../../../core/i18n/lazy/github';
+import '../../../../core/i18n/lazy/identities';
+import { useState } from 'react';
+import { loadGithub } from '../../../../core/github/connection';
+import {
+  type CompanyIdentity,
+  type GithubIdentity,
+  makePrimary,
+  removeIdentity,
+} from '../../../../core/github/identities';
+import { ReleaseNotMoved } from '../../../../core/github/release';
+import { requestErrorCode } from '../../../../core/requests/client';
+import { useStore } from '../../../hooks/useStore';
+import { useI18n } from '../../../i18n';
+import { PageButtons, usePlacePages } from '../../../lists/PlacePages';
+import type { RowProps } from '../../../lists/WindowedList';
+import { Dialog } from '../../../screens/members/Dialog';
+import { useAppEnv } from '../../../shell/context';
+import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
+import { ConnectPanel } from './ConnectPanel';
+import { useDate, useIdentities, useIdentityText } from './identities';
+import { useReason } from './reason';
+
+export const BUTTON =
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
+
+type Open =
+  | { readonly kind: 'add' }
+  | { readonly kind: 'reconnect'; readonly id: string }
+  | { readonly kind: 'remove'; readonly identity: GithubIdentity }
+  | null;
+
+/** An identity of a user: verified or not verifiable, never a company account (`loadIdentities`: those are the
+ *  organization's). */
+type OwnIdentity = Exclude<GithubIdentity, CompanyIdentity>;
+
+/** One account with what its row shows and does. */
+export interface OwnItem {
+  readonly identity: OwnIdentity;
+  readonly label: string;
+  readonly busy: boolean;
+  /** Its sign-in at GitHub is open in the row. */
+  readonly connecting: boolean;
+  readonly setOpen: (open: Open) => void;
+  readonly promote: () => void;
+  readonly refresh: () => void;
+}
+
+export interface OwnAccounts {
+  /** Whether the accounts were read; they stay when a later read fails (`error`). */
+  readonly known: boolean;
+  readonly error: string | null;
+  readonly reload: () => void;
+  readonly refresh: () => void;
+  readonly items: readonly OwnItem[];
+  readonly open: Open;
+  readonly setOpen: (open: Open) => void;
+  readonly busy: boolean;
+  readonly failed: string | null;
+  readonly notMoved: ReleaseNotMoved | null;
+  readonly remove: (identity: GithubIdentity) => void;
+}
+
+export function useOwnAccounts(): OwnAccounts {
+  const { app } = useAppEnv();
+  const { state, error, reload } = useIdentities();
+  const text = useIdentityText(null);
+  const [open, setOpen] = useState<Open>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
+  // to again, whether the mark moved or not
+  const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
+  const userId = useStore((current) => current.me.userId, app.store);
+  // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
+  const own = state.identities.filter(
+    (item): item is OwnIdentity => item.status !== 'company' && item.ownerId === userId,
+  );
+  const refresh = () => {
+    setOpen(null);
+    reload();
+    loadGithub(app.tasks).catch(() => undefined);
+  };
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setFailed(null);
+    setNotMoved(null);
+    try {
+      await action();
+      refresh();
+    } catch (caught) {
+      if (caught instanceof ReleaseNotMoved) {
+        setNotMoved(caught);
+        refresh();
+      } else setFailed(requestErrorCode(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return {
+    known: state.status !== 'unknown',
+    error,
+    reload,
+    refresh,
+    items: own.map((identity) => ({
+      identity,
+      label: text(identity),
+      busy,
+      connecting: open?.kind === 'reconnect' && open.id === identity.id,
+      setOpen,
+      promote: () => void act(() => makePrimary(app.tasks, identity.id)),
+      refresh,
+    })),
+    open,
+    setOpen,
+    busy,
+    failed,
+    notMoved,
+    remove: (identity) => void act(() => removeIdentity(app.tasks, identity.id)),
+  };
+}
+
+export const ownKey = ({ identity }: OwnItem): string => identity.id;
+export const ownAttributes = ({ identity }: OwnItem) => ({
+  'data-testid': 'github.accounts.item',
+  'data-identity': identity.id,
+  'data-status': identity.status,
+});
+
+function Details({ identity }: { readonly identity: OwnIdentity }) {
+  const { t, error } = useI18n();
+  const date = useDate();
+  if (identity.status === 'unverifiable') {
+    // never used by a session (ADR-082 section 9.14): why, from the error catalog's text of its code
+    const reason = error(identity.code);
+    return (
+      <p className="text-sm text-gray-700" data-testid="github.accounts.unverifiable" data-code={identity.code}>
+        {reason.body} {reason.action}
+      </p>
+    );
+  }
+  const { account } = identity;
+  return (
+    <ul className="flex flex-col text-sm text-gray-700">
+      <li data-testid="github.accounts.source" data-source={account.source}>
+        {t('github.source', { source: t(`github.source.${account.source}`) })}
+      </li>
+      <li data-testid="github.accounts.scopes">
+        {account.scopes.length > 0
+          ? t('github.scopes', { scopes: account.scopes.join(', ') })
+          : t(`github.scopes.none.${account.source}`)}
+      </li>
+      <li data-testid="github.accounts.signing" data-signing={account.signingKey}>
+        {t(account.signingKey ? 'identities.signing.yes' : 'identities.signing.no')}
+      </li>
+      <li>{t('identities.connected-at', { date: date(account.connectedAt) })}</li>
+    </ul>
+  );
+}
+
+/** One own account: its name, its facts, its actions and, while it is connected again, the sign-in at GitHub. */
+export function OwnAccountRow({ item }: RowProps<OwnItem>) {
+  const { t } = useI18n();
+  const { identity, label, busy, connecting, setOpen, promote, refresh } = item;
+  return (
+    <div className="flex min-w-0 flex-col gap-2 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-all font-medium" data-testid="github.accounts.login">
+          {label}
+        </span>
+        {identity.primary && (
+          <span className="rounded bg-blue-100 px-2 text-xs text-blue-900" data-testid="github.accounts.primary">
+            {t('identities.primary')}
+          </span>
+        )}
+      </div>
+      <Details identity={identity} />
+      <div className="flex flex-wrap gap-2">
+        {!identity.primary && identity.status === 'verified' && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            onClick={promote}
+            data-testid="github.accounts.make-primary"
+          >
+            {t('identities.make-primary')}
+          </button>
+        )}
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
+          data-testid="github.accounts.reconnect"
+        >
+          {t('identities.reconnect')}
+        </button>
+        {!identity.primary && (
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => setOpen({ kind: 'remove', identity })}
+            data-testid="github.accounts.remove"
+          >
+            {t('github.disconnect')}
+          </button>
+        )}
+      </div>
+      {connecting && (
+        <ConnectPanel
+          title={t('identities.reconnect.title', { label })}
+          options={{ identityId: identity.id }}
+          onConnected={refresh}
+          onClose={() => setOpen(null)}
+          testId="github.accounts.reconnect-panel"
+        />
+      )}
+    </div>
+  );
+}
+
+/** The failed read of the accounts, which can be repeated. */
+export function OwnLoadFailed({ code, onRetry }: { readonly code: string; readonly onRetry: () => void }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  return (
+    <div className="flex flex-col gap-2">
+      <p role="alert" data-testid="github.accounts.load-failed">
+        {t('identities.load-failed', { reason: reason(code) })}
+      </p>
+      <button type="button" className={`${BUTTON} self-start`} onClick={onRetry} data-testid="github.accounts.reload">
+        {t('github.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** The workgroups to release the connection to again: at most 50 (`MAX_GITHUB_WGS`), ten at a time in this place. */
+function NotMoved({ notMoved }: { readonly notMoved: ReleaseNotMoved }) {
+  const { t } = useI18n();
+  const releasable = useReleasable();
+  const pages = usePlacePages(notMoved.wgs);
+  return (
+    <div role="alert" data-testid="github.accounts.release-not-moved" data-promoted={notMoved.promoted}>
+      <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>
+      {pages.shown.map((wg) => (
+        <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
+          <WorkgroupLabel
+            org={releasable.get(wg)}
+            wg={wg}
+            format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
+          />
+        </p>
+      ))}
+      <PageButtons pages={pages} testId="github.accounts.release-not-moved" />
+    </div>
+  );
+}
+
+/** What the last change left to say: a release that did not follow, or why it failed. */
+export function OwnNotices({ accounts }: { readonly accounts: OwnAccounts }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const { notMoved, failed, open } = accounts;
+  return (
+    <>
+      {notMoved !== null && <NotMoved notMoved={notMoved} />}
+      {failed !== null && open?.kind !== 'remove' && (
+        <p role="alert" data-testid="github.accounts.failed">
+          {t('identities.failed', { reason: reason(failed) })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The confirmation before an account is disconnected. */
+export function OwnDialog({ accounts }: { readonly accounts: OwnAccounts }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const text = useIdentityText(null);
+  const { open, setOpen, busy, failed, remove } = accounts;
+  if (open?.kind !== 'remove') return null;
+  const { identity } = open;
+  return (
+    <Dialog
+      title={t('identities.remove.title', { label: text(identity) })}
+      testId="github.accounts.remove.dialog"
+      busy={busy}
+      onClose={() => setOpen(null)}
+    >
+      <p>
+        {t(
+          identity.status === 'verified' && identity.account.revocable
+            ? 'github.disconnect.body.revoked'
+            : 'github.disconnect.body.kept',
+        )}
+      </p>
+      {failed !== null && (
+        <p role="alert" data-testid="github.accounts.remove.failed">
+          {t('github.disconnect.failed', { reason: reason(failed) })}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() => setOpen(null)}
+          data-testid="github.accounts.remove.cancel"
+        >
+          {t('github.cancel')}
+        </button>
+        <button
+          type="button"
+          className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+          disabled={busy}
+          onClick={() => remove(identity)}
+          data-testid="github.accounts.remove.confirm"
+        >
+          {t('github.disconnect')}
+        </button>
+      </div>
+    </Dialog>
+  );
+}

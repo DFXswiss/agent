@@ -1,11 +1,12 @@
 """Routes of the start and re-run of permitted workflows (`agent_hub.workflowruns.store`):
 
 - `POST /v1/orgs/{org}/workflow-run-requests` (`org:member`, never a session): a request, checked and stored `queued`;
-  the right it needs depends on its branch (`agent_hub.workflowruns.target`), so it is judged with the target. A
+  the right it needs depends on its branch (`agent_hub.workflowruns.target`), so it is judged with the target; outside
+  the repositories the hub coordinates it is a re-run by an admin of the organization (`outside`, ADR-3800). A
   refusal is audited in a transaction of its own.
 - `GET /v1/orgs/{org}/workflow-run-requests/{request}` (`org:member`): its state, its outcome and the run it made.
 - `GET /v1/orgs/{org}/workflow-runs?repo=<owner>/<name>[&branch=<branch>]` (`org:member`): the permitted workflows and
-  the newest kept runs.
+  the newest kept runs; of a repository the hub does not coordinate for an admin of the organization alone.
 
 No route waits for GitHub: each reads and writes the hub's own tables only, in one short transaction.
 """
