@@ -93,8 +93,7 @@ export type HubMissing = (typeof HUB_MISSING)[number];
  *  organization the browser has not loaded, and the reasons of an own row: `none` an own record that names none,
  *  `unverifiable` one that does not verify, `gone` a subscription no longer in the reader's list; `loading` while it
  *  is opened. */
-export type MissingReason =
-  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'gone';
+export type MissingReason = HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'gone';
 
 /** A sealed address as the hub returns it. */
 export interface SealedAddress {

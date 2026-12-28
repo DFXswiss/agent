@@ -27,11 +27,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import { ownFigures } from './onelist';
-import {
-  byName,
-  type QuotaWindow,
-  type SubscriptionRow,
-} from './subscriptions';
+import { byName, type QuotaWindow, type SubscriptionRow } from './subscriptions';
 
 export const SUMMARY = '/v1/me/subscriptions/summary';
 
