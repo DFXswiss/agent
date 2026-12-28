@@ -7067,7 +7067,8 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Segmented control.**
   The switch between a few views or values (`ToggleGroup`, also `Segmented` of `ui/calm`) is as wide as its labels and never stretched: the buttons on a sunken track, the chosen one raised on the surface, 40 px high from `md` and 44 px below.
 - **Charts.**
-  A chart of one or two plain lines is `LineChart` of `ui/calm`: a 2 px line in the primary colour, a second one in the tertiary text colour, three hairline gridlines, no area, a 4 px dot on the last point only, the largest value and 0 at the left and the first, the middle and the last x label below in 11 px monospace, 220 px high and 180 px below `md`, at least 180 px where a caller gives it a height, its title its accessible name and the table of its figures in the same card its accessible alternative (§12.1).
+  A chart of one or two plain lines is `LineChart` of `ui/calm`: a 2 px line in the primary colour, a second one in the tertiary text colour, three hairline gridlines, no area, a 4 px dot on the last point only, the largest value and 0 at the left and the first, the middle and the last x label below in 11 px monospace, 220 px high and 180 px below `md`;
+  at least 180 px where a caller gives it a height, its title its accessible name and the table of its figures in the same card its accessible alternative (§12.1).
 - **IDs.**
   An ID a page shows is `ShortId`: its first eight characters in the monospace, the whole ID in the tooltip, and a click copies the whole ID.
 - **Connection.**

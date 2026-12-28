@@ -174,7 +174,13 @@ function widthClass(name: string): { readonly max: boolean; readonly px: number 
 const narrow = (width: { readonly max: boolean; readonly px: number }) => !width.max || width.px < LEAST_WIDTH;
 
 const parse = (path: string, text: string): ts.SourceFile =>
-  ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  ts.createSourceFile(
+    path,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
 
 /** The initializers of the constants of a file by their name (`const X = …`, at any depth; the last of a name wins). */
 function constants(file: ts.SourceFile): ReadonlyMap<string, ts.Expression> {
@@ -196,7 +202,10 @@ function constants(file: ts.SourceFile): ReadonlyMap<string, ts.Expression> {
 
 /** An expression without what does not change its value (`as const`, parentheses, `satisfies`, `!`). */
 const unwrap = (node: ts.Expression): ts.Expression =>
-  ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)
+  ts.isAsExpression(node) ||
+  ts.isParenthesizedExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node)
     ? unwrap(node.expression)
     : node;
 
@@ -204,7 +213,11 @@ const unwrap = (node: ts.Expression): ts.Expression =>
 const DEPTH = 8;
 
 /** The plain value of an expression in its file: a number or a string, also through a constant; null for anything else. */
-function plainValue(node: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): number | string | null {
+function plainValue(
+  node: ts.Expression,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): number | string | null {
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return Number(plain.text);
   if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return plain.text;
@@ -416,9 +429,15 @@ describe('every chart spans its card (ADR-3670)', () => {
         'a fixed width (w-32)',
       ],
       // a maximum width below 18 rem
-      ['<div className="max-w-40"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'a maximum width (max-w-40)'],
+      [
+        '<div className="max-w-40"><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'a maximum width (max-w-40)',
+      ],
       ['<div className="max-w-[12rem]"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'max-w-[12rem]'],
-      ["<div style={{ maxWidth: '200px' }}><LineChart title=\"t\" series={[]} xLabels={[]} /></div>", 'maxWidth: 200px'],
+      [
+        '<div style={{ maxWidth: \'200px\' }}><LineChart title="t" series={[]} xLabels={[]} /></div>',
+        'maxWidth: 200px',
+      ],
       // a prop that takes the chart: the element that gets it encloses it
       ['<Card className="w-60" body={<Chart id="t" {...props} />} />', 'a fixed width (w-60)'],
       // a height lower than the rule: a number, a constant, an object spread into the chart

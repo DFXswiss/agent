@@ -84,8 +84,7 @@ export function aloneInParts(values: readonly (number | null)[], x: readonly num
   const near = (at: number, inPart: (at: number) => boolean) =>
     at >= 0 && at < values.length && inPart(at) && values[at] != null;
   return values.flatMap((value, at) =>
-    value != null &&
-    parts.every((inPart) => !inPart(at) || (!near(at - 1, inPart) && !near(at + 1, inPart)))
+    value != null && parts.every((inPart) => !inPart(at) || (!near(at - 1, inPart) && !near(at + 1, inPart)))
       ? [at]
       : [],
   );
