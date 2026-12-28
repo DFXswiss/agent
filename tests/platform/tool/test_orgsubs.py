@@ -172,6 +172,8 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"owner_id": self.owners[rid], "primary": False, "record": self.records[rid]}
         if (method, path) == ("POST", f"{base}/subscription-transfers"):
+            if not 1 <= len(body["subscriptions"]) <= 200:  # `orgowned.MAX_ITEMS`, both programs together
+                raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
             reserved = self.pending if body["filter"].startswith("program") else None
             logins = {*self.program, *self.further}
             if self.own_program is not None:
@@ -1575,6 +1577,70 @@ def test_a_transfer_by_domain_leaves_out_a_login_whose_renewal_is_due(account: A
     [left] = moved["left_out"]
     assert (left["id"], left["reason"], isinstance(left["retry_after"], str)) == (due, "renewal_due", True)
     assert _own_ids(account) == {due}
+
+
+def test_a_transfer_by_domain_of_more_than_one_job_holds_names_every_job(account: Account) -> None:
+    """A person may hold 200 subscriptions of each provider, a job takes 200 of both together: the matches move in
+    jobs of at most that many, `transfers` names each, and `--back --job` takes any of them."""
+    if account.hub.older:
+        return  # it names no further record of the second provider
+    _with_key(account)
+    ids = {account.own(f"{kind}-{n}@example.com", kind) for kind in (KIND, PROGRAM) for n in range(120)}
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    jobs = [transfer["id"] for transfer in moved["transfers"]]
+    assert jobs == list(account.hub.jobs)
+    assert [len(account.hub.jobs[job]["items"]) for job in jobs] == [200, 40]
+    assert moved["transfer"] == moved["transfers"][0]
+    assert {item["id"]: item["state"] for item in moved["moved"]} == dict.fromkeys(ids, "done")
+    assert {item["subscription_id"] for item in moved["items"]} == ids
+    assert _own_ids(account) == set()
+    last = {item["subscription_id"] for item in account.hub.jobs[jobs[1]]["items"]}
+    back = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=jobs[1], back=True)
+    orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
+    # the first one of the second provider back at a person without an own login becomes the primary one
+    own = account.hub.own_program
+    assert _own_ids(account) | ({own["header"]["id"]} if own is not None else set()) == last
+
+
+def test_a_stopped_transfer_of_several_jobs_goes_on(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failure names its job and the ones before it; `--job` ends that job, and the same command moves the rest."""
+    monkeypatch.setattr(orgsubs, "JOB_MAX", 2)
+    _with_key(account)
+    ids = sorted(account.own(f"{n}@example.com") for n in range(5))
+    account.hub.fail_item = ids[2]  # the first item of the second job of three
+    with pytest.raises(PlatformError) as stopped:
+        orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    first, second = account.hub.jobs
+    assert (stopped.value.fields["transfer_id"], stopped.value.fields["transfers"]) == (second, [first])
+    assert _own_ids(account) == set(ids[2:])
+    resumed = orgsubs.transfer(account, _resume_args(account, second), None)  # type: ignore[arg-type]
+    assert ([item["id"] for item in resumed["moved"]], "transfers" in resumed) == (ids[2:4], False)
+    rest = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert ([item["id"] for item in rest["moved"]], "transfers" in rest) == (ids[4:], False)
+    # a failure of the first job names no other one
+    again = account.own("again@example.com")
+    account.hub.fail_item = again
+    with pytest.raises(PlatformError) as alone:
+        orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert "transfer_id" in alone.value.fields
+    assert "transfers" not in alone.value.fields
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_subscription_set_to_measure_only_serves_nobody_at_the_organization(account: Account, kind: str) -> None:
+    """`use --measure` seals the empty use, which a move to the organization and back keeps, for both providers: only
+    a record without any use serves the organization it moves to."""
+    if account.hub.older and kind == PROGRAM:
+        return
+    _with_key(account)
+    nobody = {"pool": False, "orgs": []}
+    account.hub.own_program = _own_program(account, _login())
+    rid = account.own("seat@example.com", kind, use=nobody)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+    assert (_open_org(account, held)["use"], account.hub.uses) == (nobody, {rid: nobody})
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert (_opened(account, rid, account.ck[1])["use"], account.hub.uses) == (nobody, {rid: nobody})
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:

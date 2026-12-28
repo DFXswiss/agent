@@ -104,6 +104,12 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
     # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
     assert [item["provider"] for item in listed] == [PROVIDERS[kind]] * 3
+    # the owner's own list of both providers names the same ones in the same order
+    mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    fields = ("id", "kind", "provider", "primary", "version")
+    assert [tuple(row[name] for name in fields) for row in mine] == [
+        (item["id"], kind, PROVIDERS[kind], item["primary"], 1) for item in listed
+    ]
     # the endpoints from before still address the primary record only
     assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": legacy}
     assert [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]] == [kind]

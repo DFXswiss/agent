@@ -25,7 +25,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
   the organization's newest epoch with the same ID and the next version (`PUT .../items/{id}`), one short request per
   record; a record that does not open ends `failed` with its reason. `--job <id>` goes on with the pending items of an
-  earlier job (after an interruption). The hub shows the job to every admin.
+  earlier job (after an interruption). The hub shows the job to every admin. More than `JOB_MAX` matches move in
+  several jobs, all named in `transfers` (`_in_jobs`).
   Before any job every match is compared with the organization's subscriptions of its provider and with the matches
   before it (`_compare`, one account, one record): one of an account that is there already stays (`same_account_as`),
   and so does one whose access token is renewed soon (`renewal_due` with `retry_after`); the others move. The dry run
@@ -126,6 +127,9 @@ KIND = subscriptions.KIND
 KAS = sublist.KAS
 ORG = "org"
 DOMAIN_MAX = 253
+JOB_MAX = 200
+"""The most records of one job, of both programs together (`contracts/api/org-subscription-transfer-create.request.json`;
+the hub refuses a larger one whole). A person may hold as many of each program (`_in_jobs`)."""
 UNCHECKED_MAX = 401
 """The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs."""
 KEY_MISSING = subscriptions.KEY_MISSING
@@ -477,8 +481,8 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
 
 
 def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for the program login
-    towards the organization and for every way back: a login another job's pending item reserves is
+    """Start the job `body` (`POST .../subscription-transfers`) and move its items (`_resume`), for every move to the
+    organization and for every way back: a login another job's pending item reserves is
     `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
     every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
     no jobs), so `--job` finds it again. A start whose answer was lost or did not verify (`hub.may_have_taken_effect`)
@@ -836,7 +840,7 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --domain` (module docstring): every match is compared before any job (`_compare`), and
-    only those that nothing keeps back move (`_stays`)."""
+    only those that nothing keeps back move (`_stays`), in jobs of at most `JOB_MAX` one after another (`_in_jobs`)."""
     matching, logins = _matching(account, domain)
     skipped = _compare(account, org, matching, logins)
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
@@ -847,23 +851,37 @@ def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dic
     if left_out:
         named["left_out"] = left_out
     ensure_key(account, org)
-    job = uuid7()
-    body = {
-        "id": job,
-        "direction": "to_org",
-        "filter": f"domain={domain}",
-        "subscriptions": sorted(item["id"] for item in movable),
-    }
     try:
-        account.call("POST", f"{_base(org)}/subscription-transfers", body)
-    except PlatformError as error:
-        subscriptions.explain(error)
-        raise
-    try:
-        return {**_resume(account, org, job), **named}
+        return {**_in_jobs(account, org, f"domain={domain}", sorted(item["id"] for item in movable)), **named}
     except PlatformError as error:
         error.fields.update(named)  # `--job` ends this move later without a comparison of its own
         raise
+
+
+def _in_jobs(account: Account, org: str, filter_text: str, wanted: list[str]) -> dict[str, Any]:
+    """Move `wanted` to the organization in jobs of at most `JOB_MAX`, each started when the one before it is through
+    (`_started_job`). One job answers as ever; of several, `moved` and `items` hold those of all, `transfer` is the
+    first and `transfers` names every one, since `--job` and `--back --job` take one job each. A failure names its job
+    (`transfer_id`), and in `transfers` the IDs of the ones before it; what no job took yet stays the caller's, and the
+    same command moves it."""
+    answers: list[dict[str, Any]] = []
+    for first in range(0, len(wanted), JOB_MAX):
+        part = wanted[first : first + JOB_MAX]
+        body = {"id": uuid7(), "direction": "to_org", "filter": filter_text, "subscriptions": part}
+        try:
+            answers.append(_started_job(account, org, body))
+        except PlatformError as error:
+            if answers:
+                error.fields["transfers"] = [answer["transfer"]["id"] for answer in answers]
+            raise
+    if len(answers) == 1:
+        return answers[0]
+    return {
+        **answers[0],
+        "transfers": [answer["transfer"] for answer in answers],
+        "moved": [entry for answer in answers for entry in answer["moved"]],
+        "items": [item for answer in answers for item in answer["items"]],
+    }
 
 
 def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, Any]:

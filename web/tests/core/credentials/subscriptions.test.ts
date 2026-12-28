@@ -376,7 +376,7 @@ describe('changes', () => {
     await setSubscriptionUse(t.context, A, { pool: true, orgs: [] });
     expect((await hub.opened(A)).use).toEqual({ pool: true, orgs: [] });
     await setSubscriptionUse(t.context, A, null);
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     // logged out it keeps what its owner set: the name and whom it serves
     const use = { pool: false, orgs: [ORG] };
     await setSubscriptionUse(t.context, A, use);

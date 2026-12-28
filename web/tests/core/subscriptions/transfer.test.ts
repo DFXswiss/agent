@@ -5,6 +5,7 @@
 // that is renewed within the next minutes, one whose account the organization already holds and one the hub refuses do
 // not move and say why; a move that ended half-way goes on with its job. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
+import { setSubscriptionUse } from '../../../src/core/credentials/subscriptions';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
@@ -71,6 +72,23 @@ describe('a move to an organization', () => {
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect((await w.opened(FURTHER)).use).toBeUndefined();
     expect(uses().slice(4)).toEqual([own, nobody]);
+  });
+
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('keeps one of %s that is set to measure only from serving the organization', async (...one) => {
+    const [provider, login, second] = one;
+    const w = await filled();
+    const nobody = { pool: false, orgs: [] };
+    await w.put(FURTHER, login({ email: 'further@example.com' }), { program: second, own: true });
+    await setSubscriptionUse(w.t.context, FURTHER, null);
+    await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+    expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
+    expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
+    // the change and both moves send it as the mirror
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, nobody, nobody]);
   });
 
   it('writes the item once more without the use for a hub that does not know it', async () => {
