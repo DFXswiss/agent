@@ -35,7 +35,8 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
 The entries of Part 1 name only what differs from these rules.
 
 - **Before the cutover** (RA-01 to RA-04 and RA-08 deployed): records, assignments, the proposal, the repository rules and the requests exist, and every decision is still made from today's place.
-- **At the cutover** (a job of RA-05): the repository rules replace the values of the workgroup.
+- **At the cutover** (a job of RA-05): the repository rules take effect beside the values of the workgroup.
+  Until the workgroup is `done`, a merge needs both the effective rule and the workgroup's own current constraints; from then on the repository rules alone decide.
   What an admin confirmed of the proposal is applied workgroup by workgroup in short transactions, and the assignments decide for a workgroup once its last one is made (section 10.3 of the specification).
 - **After the cutover**: today's place decides nothing any more.
   It stays stored until RA-10, which ends its writes and removes the code that read it.
@@ -289,13 +290,14 @@ Common to all of them today:
   The table ends: the hub holds the rules themselves.
 - **Migration.**
   It is one source of RA-04, for items 2 and 5.
-  A missing, stale or disputed row is no source: the rules it would give stay undecided, and the hub refuses its merges in the repository as today.
+  A missing, stale or disputed row is no source: the rules it would give stay undecided, and the hub refuses its merges in the repository, for every workgroup that shares it.
   The publication, or an admin who sets the rules, ends that (section 2.10 of the specification).
-  The cutover checks it again when it switches a workgroup over.
+  The cutover checks it again when it switches a workgroup over, and an assignment made meanwhile brings the constraints of its workgroup in.
 - **After.**
-  The table and its routes stay until RA-10 and decide nothing from RA-05 on.
+  The table and its routes stay until RA-10 and decide nothing for a workgroup that is `done`.
+  Until the last workgroup is `done`, they still count for a repository assigned after that (section 2.10 of the specification).
 - **Package.**
-  RA-04 reads it as a source, RA-05 ends its effect, RA-10 removes the routes.
+  RA-04 reads it as a source, RA-05 ends its effect with the last `done`, RA-10 removes the routes.
 
 ### The cutover of the list
 
@@ -338,7 +340,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 | `hub.merge_request.repo`, `hub.merge_grant.repo` | merges and permissions to merge |
 | `hub.auto_merge_order.repo` | standing merge orders |
 
-- A clear name counts only with GitHub's ID proven at the time of its row (section 2.14 of the specification), because another repository may bear the name today.
+- A clear name counts only with an ID of GitHub bound to its row (section 2.14 of the specification), because another repository may bear the name today or may have borne it then.
+  Most of these rows have none, so they stay unresolved in the proposal, and what the runners report counts.
 - `hub.operation` is no source for the past: its parameters are sealed, so a repository a task only read left no name at the hub before RA-02.
   A repository only a person's own account reaches and that no task used in the time of collection is missing from the proposal, and its first use after the cutover is held with an access request.
 - `hub.installation_reach` (`M/20261222193000_pr_link_pull.sql:90-95`) is the only clear list of what the installations reach.
@@ -580,8 +583,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The tables of the first three lines get `repository_id`, and so does `hub.core_repo`.
 - **Migration.**
   RA-01 creates the records from the installations and joins `hub.core_repo`; RA-05 adds and fills the column of the other tables, and it decides from RA-06 on.
-  A row gets the repository whose GitHub ID is proven at the time of the row, never the one that bears the name today (section 2.14 of the specification).
-  A row without that proof keeps `repository_id` empty, grants nothing and is shown to admins only, who can name the repository; an "off" on it still holds.
+  A row gets a repository only by an ID of GitHub bound to the row itself or to an immutable object it refers to, never by its name, nor by number and head of a pull request (section 2.14 of the specification).
+  `hub.core_repo.github_id` binds nothing, because every read overwrites it.
+  A row without such an ID keeps `repository_id` empty, grants nothing and is shown to admins only, who can name the repository; an "off" on it still holds.
   `hub.core_pull_overview` keeps its names, `hub.installation_reach` is replaced by the records in RA-10, and `hub.github_delivery_raw` is never changed after it is written.
 - **Package.**
   RA-01, RA-05, RA-06 and RA-10.

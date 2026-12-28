@@ -209,14 +209,19 @@ The overview setting is the one of [ADR-1516](1516-open-pull-request-overview-fr
 - The verdict profile, the fixed task and the merge account have no order of strictness: where they differ, the rule is marked undecided, and the hub never picks a value.
 - The hub's merge executor refuses every merge while passed verdicts are asked for or separate duties are on, because it can judge neither ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)).
   Where the workgroups differ and one of them has neither rule, the strict value would stop that workgroup's merges, so this rule is marked undecided too.
-- Merge constraints of a workgroup that are missing, stale or disputed give no value: the rules stay undecided, and the hub refuses its merges in the repository, as it does today for that workgroup.
+- Merge constraints of a workgroup that are missing, stale or disputed give no value: the rules stay undecided, and the hub refuses its merges in the repository.
+  Today it refuses only those of that workgroup.
+  **During the cutover stale constraints of one workgroup therefore stop the hub's merges in a shared repository for every workgroup.**
   Reason: a carried-over guess could be weaker than what the workgroup set.
   The publication ends it, or an admin in one step by setting the rules, so it never locks an admin out ([E-102](../KONZEPT.md#e-102)).
+- A workgroup that gets a repository while the cutover runs contributes its rules from that assignment on.
+  The set of contributing workgroups has a version, and no workgroup is switched over on rules that miss one of them.
 - An undecided rule waits for an admin's choice, and RA-05 is not released before it is made.
 - Every open merge grant and merge order is kept, because it is a permission; the proposal names each whose effect gets wider.
 - **A stored name is no proof of the repository**, because another repository can take the name after a rename.
-  An older row gets its repository only by GitHub's ID proven at the time of the row.
-  Without that proof it grants nothing until an admin names the repository, and an "off" on it still holds.
+  An older row gets its repository only by an immutable ID of GitHub bound to the row itself or to an immutable object it refers to, such as the webhook delivery of exactly its event.
+  The same name before and after the row, or the same number and head of a pull request, prove nothing.
+  Without such an ID it grants nothing until an admin names the repository, and an "off" on it still holds.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.
 - The **link of a pull request to its task** stays with the workgroup and sealed, because the task belongs to it.
@@ -284,7 +289,9 @@ They hold until the owner decides otherwise.
    - Only a workgroup that was never confirmed gets nothing, and the release condition of point 6 excludes that case.
    - One short transaction per workgroup checks the newest list, the confirmation and the exclusions under their lock and fixes the set, so no change falls between check and decision.
    - The set is then assigned in small batches.
-     A last transaction checks under the lock of a settings save that the rules rest on the present settings, and switches the workgroup over; until then its operations are decided as today, so nobody meets a half-assigned workgroup.
+     A last transaction checks under the lock of a settings save that the rules rest on the present settings and on all contributing workgroups, and switches the workgroup over.
+     Until then its operations are decided as today, so nobody meets a half-assigned workgroup, and a merge needs the rules of the repository and the workgroup's own.
+   - A step that cannot finish holds up no other workgroup, and the admins are told.
    - From then on empty means nothing for this workgroup, and the devices no longer read its sealed list.
    - Reason for the short transactions: one transaction over all workgroups would make every request about repositories wait for the whole cutover, against the 100 ms of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 8. The protection comes package by package, and the [threat model](../repository-access/threat-model.md) names the package that closes each detour:

@@ -97,6 +97,7 @@ GitHub redirects an old name, so an operation may name one.
   A name that another repository took over therefore resolves to the new one only.
   That is the rule for a name somebody uses now; a name in a row stored earlier is resolved by the proof of section 2.14.
 - `since` is the time of the oldest fact of GitHub that shows the name with this ID, never an earlier guess: the first list of RA-01, or an older stored delivery.
+  The table shows what was observed and proves no continuous owner, so it resolves no older row (section 2.14).
 - History: `hub.keep_row('org','org_id','repository_id,name,since','','','')`.
 
 ### 2.4 `hub.org_repository_sync`: the state of discovery (RA-01)
@@ -182,7 +183,8 @@ Triggers do it, not the callers, so no writer can forget it.
 | `last_at` | time | `timestamptz` | NOT NULL | none | |
 
 It is filled from the reports of section 4.2 and, once, from the clear names the hub already holds per workgroup: `hub.pr_link_pull.repo`, `hub.pull_record_pull.repo`, `hub.core_pull_task.repo_id` (through the task), `hub.merge_request.repo`, `hub.merge_grant.repo`, `hub.auto_merge_order.repo` and `hub.ci_start.repo`.
-A use enters the proposal by its `github_id`: the reported one, or for a clear name the one proven at the time of its row (section 2.14); without either the entry stays unresolved and is not assigned.
+A use enters the proposal by its `github_id`: the reported one, or for a clear name the one bound to its row (section 2.14); without either the entry stays unresolved and is not assigned.
+Most clear names have no such ID, so the reports of the devices are the source that counts; an admin can assign an unresolved one with R4.
 A fork the runner found by itself (section 4.2) is no use of its own: the use is that of its parent, so the proposal names no fork.
 History: `hub.keep_row('wg','wg_id','wg_id,name','','','','last_at')`.
 From RA-05 on nothing decides by it; RA-10 stops writing it.
@@ -283,13 +285,19 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
   - A repository first used after the confirmation waits for an admin's release at the cutover: the task is held with a request and goes on by itself after the release (section 4.5).
 - **An assignment an admin removes is not brought back by the cutover.**
   - R5 takes the workgroup's advisory lock for requests, then its row of `hub.repository_cutover_count`, and ends the assignment.
-    In the same transaction it excludes every entry of the workgroup with that `repository_id`, as R11 does, whatever name the entry has.
+    In the same transaction every entry of the workgroup with that `repository_id` is excluded, as R11 does, whatever name the entry has.
   - An entry the job makes later is excluded at once when the workgroup's newest row in `hub.workgroup_repository` for that ID is a removed one, unless an admin lifted the exclusion since.
+  - **Between RA-02 and RA-03** the tables of this section do not exist yet, and R5 works all the same.
+    It keeps the removal under the same advisory lock in `hub.workgroup_repository`, which is there from RA-02 on.
+    - RA-03 creates a trigger on `hub.workgroup_repository` together with the tables: the end of an assignment locks the count row, excludes the entries and writes count and `digest` anew.
+      So a removal by a hub process of the older version that still runs during the deployment excludes too.
+    - The first computation of a workgroup's proposal takes the advisory lock for requests, reads the removals and writes entries, exclusions and the count row in one transaction.
+    - Without a count row R26 answers `unknown` for the workgroup, so nothing can be confirmed before the earlier removals are in the proposal.
   - The cutover itself leaves out every ID whose newest row was removed after the applied confirmation, also without an entry (section 10.3).
   - An explicit R4 or R18 afterwards assigns the repository, and that assignment stays.
     To let the cutover assign it instead, an admin lifts the exclusion (R11) and confirms again.
-- R4, R5, R9, R11, R18, R26, the job `repositories.proposal` and the freeze of the cutover lock the workgroup's row of `hub.repository_cutover_count` before they read or change any of this, so version and contents always fit together.
-  R4, R5 and R18 take the advisory lock for requests before it; `confirmed_at` and `removed_at` are read from the clock after the lock, so their order is the order of the transactions.
+- R4, R5, R9, R11, R18, R26, the job `repositories.proposal` and the freeze of the cutover lock the workgroup's row of `hub.repository_cutover_count` before they read or change any of this, so version and contents always fit together; before RA-03 there is no such row, and the advisory lock alone orders R4 and R5.
+  R4, R5, R18 and the job `repositories.proposal` take the advisory lock for requests before it; `confirmed_at` and `removed_at` are read from the clock after the lock, so their order is the order of the transactions.
 - History: `hub.keep_row('wg','wg_id','id','','','')`.
 
 `hub.repository_cutover_state` (RA-05) says per workgroup how far the cutover is (section 10.3):
@@ -308,6 +316,7 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 
 - The state goes one way, `waiting` → `frozen` → `done`; only the job `repositories.cutover` changes it, and no route, setting or person does.
 - `rules_version` is the hash of the workgroup's newest settings event and of event, contents and dispute of its rows in `hub.wg_merge_constraints` and `hub.wg_repository_list`.
+  It covers what one workgroup contributes; which workgroups contribute to a repository is versioned in `hub.org_repository_contribution` (section 2.10).
 - The migration of RA-05 inserts one row per workgroup that exists.
 - **A workgroup without a row counts as `done`**, so one made later is decided by its assignments from its first moment, and a lost row closes and never opens.
 - It is no projection and is part of the backup, because it says which workgroups the hub decides for.
@@ -340,7 +349,11 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
 - `undecided` holds only these names: `verdict_profile`, `fixed_task_id`, `merge_identity_id`, `protected_branches`, `passed_verdicts`, `separate_duties`, `checks_green`, `github_approvals`.
 - **Unknown constraints weaken nothing.**
   When the constraints of one contributing workgroup are missing, stale or disputed (section 2.8), all six rules they hold are `undecided`, and `differences` names the workgroup and the reason.
-  - While one of the six is `undecided` for this reason in an effective row, the hub refuses every merge of its own in the repository with `merge_criteria`, as it does today for that workgroup.
+  - While one of the six is `undecided` for this reason in an effective row, the hub refuses every merge of its own in the repository with `merge_criteria`.
+    Today only the merges of that workgroup are refused.
+    **In the time of the cutover stale constraints of one workgroup therefore stop the hub's merges in a shared repository for every workgroup.**
+    The remedy is their publication, or one R13 of an admin; the page of the cutover names repository, workgroup and both ways.
+    R13 frees the other workgroups at once, and the workgroup itself with its own `done`, because its own constraints apply until then (section 10.3).
   - It ends by itself once the workgroup's current constraints are published and undisputed: the job computes the row again, also after the cutover.
   - An admin ends it in one step with R13, which sets every rule, so nothing is refused for good (E-102).
     A person's own act on GitHub does not ask these rules (ADR-3726).
@@ -369,6 +382,37 @@ Strictness, where several workgroups differ:
     The row holds the strict value until then, and the cutover waits for the choice (section 10.2).
   - Where all workgroups of the repository have such a value already, the hub merges nothing there today, and the value is carried over without a question.
   - An admin who sets one of the two rules later sees the same sentence before saving.
+
+`hub.org_repository_contribution` (RA-04) versions which workgroups contribute to the rules of a repository:
+
+| Column | Kind | Type | NULL | Default | Key or check |
+|---|---|---|---|---|---|
+| `repository_id` | key | `uuid` | NOT NULL | none | PRIMARY KEY, `REFERENCES hub.org_repository(id)` |
+| `org_id` | scope | `uuid` | NOT NULL | none | |
+| `generation` | counter of the membership | `bigint` | NOT NULL | `1` | `CHECK (generation > 0)` |
+| `computed` | generation the rule row rests on | `bigint` | NOT NULL | `0` | `CHECK (computed BETWEEN 0 AND generation)` |
+
+- Index: `(org_id, repository_id) WHERE computed < generation`.
+- **Who contributes:** a workgroup that is not `done` and has the repository as an assignment or in the set its cutover assigns, and a `done` one with an assignment made after its `done_at`.
+  That set is `repository_ids` of its state, or before its freeze of its newest confirmation.
+  What a workgroup contributed before its `done` stays in the row.
+- **Every change of an assignment raises `generation` in its own transaction**, by a trigger on `hub.workgroup_repository`: R4, R18, R5, the batches of the cutover and any later writer.
+  The trigger makes a missing row, locks several rows in the order of their IDs, and runs after the one of `hub.repository_revision`.
+  A freeze that comes after the first batch of rules raises it for its set too (section 10.3).
+- It is raised until every workgroup of the organization is `done`.
+  From then on the rules belong to the repository alone, and an assignment changes none of them.
+- **`computed < generation` makes the effective rules incomplete**, from the commit of the assignment on.
+  Until they are computed again, a merge of the hub in the repository also needs the own current constraints of every contributing workgroup; unknown ones refuse it.
+  One statement reads rule, both numbers and those constraints before the merge, so there is neither a gap nor a pause of merges.
+- **Computing again** is done by the job, on the signal of the assignment and before every `done`.
+  - It locks the contribution rows of its batch, reads generation and constraints, writes the rules and sets `computed` to that generation.
+  - Every rule takes the stricter one of the row and the new contribution, and a repository without a row gets one that is effective at once.
+  - A row an admin set keeps the admin's values; what the new workgroup had stricter is named in `differences`.
+    R13 itself locks the contribution row and sets `computed` to the present generation, so the admin's one step completes the rules.
+  - After a removal the values stay; only an `undecided` whose reason was the removed workgroup's unknown constraints ends.
+- The migration of RA-04 makes the row of every assigned repository with `computed` 0.
+- It is part of the backup.
+  History: `hub.keep_row('org','org_id','repository_id','','','','generation,computed')`.
 
 ### 2.11 `hub.repository_access_request` (RA-08)
 
@@ -502,26 +546,39 @@ The columns marked RA-06 are added and filled with RA-05 and decide from RA-06 o
 
 **How a stored row gets its `repository_id`.**
 A name alone proves nothing, because a repository can be renamed and another one can take its old name.
-A row is resolved only when GitHub's immutable ID **at the time of the row** is proven, by one of these:
+A row is resolved only by an immutable repository ID of GitHub that is **bound to the row itself**, by one of these:
 
-- the row, or a row it refers to, holds the ID itself;
-- a stored delivery or read of the same pull request under that ID has the same number and head;
-- `hub.org_repository_name` or the stored deliveries show the name with that ID before or at the time of the row and again after it, and nothing in between shows the name with another ID, or a rename, transfer or deletion of the repository.
+- the row holds the ID (`github_id`, or `repository_id` since the column exists);
+- the row refers by key to a stored object that holds the ID and never changes it: the webhook delivery of exactly the event that wrote the row, or a row that is itself keyed by the ID.
 
-The time of a row is when it was written or last named its repository (`set_at`, `named_at`, `created_at`).
+Nothing else is a proof, however likely it looks:
+
+- **The same name with the same ID before and after the row** proves no owner in between: a rename, a use of the name by another repository and the way back can all happen unobserved.
+- **The same number and head of a pull request** are not unique: a fork or a copy can hold the same commit under the same number.
+- **`hub.core_repo.github_id`** is overwritten by every read with the ID the name has then (`src/agent_hub/pulls/store.py`), so a row that refers to such an entry by `repo_id` is not resolved by it.
+
 Everything else is **ambiguous**:
 
-- The row keeps `repository_id` NULL, grants nothing and is shown to organization admins only; no later rename or new record resolves it by its name.
+- The row keeps `repository_id` NULL, grants nothing and is shown to organization admins only; no later rename, read or new record resolves it by its name.
 - **What restricts keeps restricting.**
   An `off` on a link that is not resolved holds every pull request with that number in each repository that bears or bore the name.
-- R27 lists the ambiguous rows that would have an effect: open merge grants and merge orders, and links with a setting.
+- R27 lists the ambiguous rows that would have an effect: open merge grants and merge orders, and links with a setting or with a pull request not known as merged or closed.
   With R28 an admin says which repository was meant, among those that bore the name; who set the row stays as it was, and the answer is audited.
-  Otherwise the grant is ended or set anew by the people who may do so today.
-- RA-06 is released only when no open merge grant or merge order is ambiguous (section 10.1).
+  One request settles up to 50 rows, because most rows from before RA-05 hold no ID.
+  Otherwise the grant is ended or set anew by the people who may do so today; a new row holds the ID.
+- RA-06 is released only when no open merge grant or merge order is ambiguous, and no `off` of a pull request that is not known as merged or closed (section 10.1).
+  So no `off` rests on a name whose earlier owner nobody observed.
+
+**`hub.core_repo.repository_id`** says which repository a list entry means now, and nothing about older rows.
+
+- It is set only from one answer of GitHub that names ID and present name together, never from the stored `github_id` alone.
+- Once set it never changes: when GitHub answers another ID for the name, the hub ends the entry (`unlisted_at`) and makes a new one.
+- A row that hangs on an entry by `repo_id` and was written before the entry had its `repository_id` counts as ambiguous until the reader has read it again under that ID.
+  The reader does so in the background from RA-01 on; what it cannot read again stays with the admins.
 
 Further rules of these columns:
 
-- Of the other tables of `20261228123000_person_acts`, `hub.github_right` needs no column, because its `repo_id` is a row of `hub.core_repo`, which has one; `hub.github_account` names no repository.
+- Of the other tables of `20261228123000_person_acts`, `hub.github_right` needs no column, because its `repo_id` is a row of `hub.core_repo`, which has one (a right read before that entry had it is read again); `hub.github_account` names no repository.
 - `hub.audit` is append-only, so old rows stay without the column; it is a search column outside the hash of the row (`src/agent_hub/audit/chain.py`).
   An old row whose detail names a repository is shown to admins and to its actor only.
 - `hub.task_attention` gains `repository_ids`, a derived list, `uuid[]`, NOT NULL, default `'{}'` (RA-07): the repositories of the pull requests its `category` and `reason` rest on.
@@ -545,7 +602,7 @@ Further rules of these columns:
   No list is left in the schema, and none is added: the foreign key of `repository_id` says which repository is meant, and the reach says who may use the grant.
 - RA-05 adds the column, makes every writer set it, and a job fills older rows by the proof above in batches; RA-06 makes every reader decide by it alone.
   `repo` stays filled as the name at the time of the grant, for the history; its form check stays and decides nothing.
-- An open grant whose repository is not proven has no effect and is listed to the admins.
+- An open grant that holds no bound ID and that no admin settled has no effect and is listed to the admins.
 - Where one person holds several open grants with the same repository, base and `release`, the one with the latest end stays (no end is the latest), and the others are revoked by the hub with an audit row each.
 - RA-10 drops NOT NULL of `repo`, so new rows need no name.
 
@@ -1368,7 +1425,7 @@ The admin assigns it to one or more workgroups or puts it aside; a request for i
   - An ID that already belongs to a record of the organization under another name makes no assignment: the admin sees that record and assigns it, or refuses.
 - **Audit:** `repository.request`, `repository.decide`, `repository.assign`, `repository.remove`, `repository.aside`, `repository.rules`, `repository.cutover_exclude`, `repository.cutover_confirm`, `repository.hold`, `repository.hold_end`.
   The detail holds IDs; the asked name stands only in the row of the workgroup that asked.
-- **Notifications:** `repository.requested` to the admins, `repository.decided` to the requester, `repository.new` to the admins.
+- **Notifications:** `repository.requested` to the admins, `repository.decided` to the requester, `repository.new` to the admins; from RA-05 on `repository.cutover_stuck` to the admins (section 10.3).
   `ref` holds IDs only; the name is read when the notification is opened.
 
 ### 7.4 The texts
@@ -1425,7 +1482,7 @@ Every write is audited in its transaction.
 | R23 | `DELETE /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | | `{removed_at}` | `404` | RA-09 |
 | R25 | `PUT /v1/deploy-targets/{id}/repository` | admin in person | `{repository_id}` | the target | `404`, `409 named` | RA-09 |
 | R27 | `GET /v1/orgs/{org}/ambiguous-repositories` | `org:admin` | `kind=merge_grant,merge_order,link`, list | ambiguous rows with the records that bore the name | `404` | RA-05 |
-| R28 | `POST /v1/orgs/{org}/ambiguous-repositories` | admin in person | `{kind, key, repository_id}` | the row | `404`, `409 resolved`, `409 not_a_candidate` | RA-05 |
+| R28 | `POST /v1/orgs/{org}/ambiguous-repositories` | admin in person | the rows to settle (below) | the rows | `404`; per item `resolved`, `not_a_candidate` | RA-05 |
 
 The bodies too long for the table:
 
@@ -1439,6 +1496,7 @@ The bodies too long for the table:
 - R20, answer: `{enforced, repositories:[{name, decision, github_id?, current_name?, rules?, held_until?, retry_after_seconds?, text?}]}`.
   `decision` is `allowed`, `public`, `metadata`, `held` or `refused`; the registration never accepts `metadata`.
 - R26, request: `{items:[{wg, digest}]}`, 1 to 50; each is confirmed or refused for itself.
+- R28, request: `{items:[{kind, key, repository_id}]}`, 1 to 50; each is settled or refused for itself.
 
 R24 is not used.
 Every answer with a figure of section 2.17 also has `figures_state`, `ready` or `updating`.
@@ -1487,6 +1545,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 | S14 decision about a fork | R20, registration | 1 row per table | `(org_id, github_id)`, unique assignment |
 | S15 state of the cutover | R11, R20, R26, registration | 1 row | key of `hub.repository_cutover_state` |
 | S16 ambiguous rows | R27 | one page of one kind | per table `(org_id) WHERE repository_id IS NULL` |
+| S17 incomplete rules | the hub's merges; job | 1 row, and the constraints of the contributing workgroups | keys; unique assignment by repository |
 
 - No route calls GitHub, waits for a device or builds a derived row (E-101).
 - No statement of a route counts, adds up or groups: a test reads the statements of the routes of section 6.2 and fails on an aggregate function that is not entered with its reason.
@@ -1539,7 +1598,8 @@ The order is:
 RA-01 → RA-02 → RA-03 → RA-04 → RA-08 → RA-05 → RA-06 → RA-07 → RA-09 → RA-10, then RA-11 and RA-12.
 
 RA-08 comes before RA-05, because a held task needs a request an admin can decide.
-RA-05, RA-06 and RA-07 follow each other in directly following releases; RA-06 waits until the cutover of every workgroup is `done` (section 10.4) and no open merge grant or merge order is ambiguous (section 2.14), and until RA-07 the detours of the read routes stay open as they are today.
+RA-05, RA-06 and RA-07 follow each other in directly following releases; until RA-07 the detours of the read routes stay open as they are today.
+RA-06 waits until the cutover of every workgroup is `done` (section 10.4), and until no open merge grant, no open merge order and no `off` of a pull request that may still be open is ambiguous (section 2.14).
 
 | Stage | What decides | Open detours |
 |---|---|---|
@@ -1553,7 +1613,7 @@ RA-05, RA-06 and RA-07 follow each other in directly following releases; RA-06 w
 
 What each package closes, by the numbers of `threat-model.md`:
 
-- **RA-05:** T1, T2, T4 to T8, T10, T12, T45, T57, T59, T60, T68, T74, T75 and T77; T3 and T9 for the operations of a task; T22 for operations; T67 for `web.request`.
+- **RA-05:** T1, T2, T4 to T8, T10, T12, T45, T57, T59, T60, T68, T74, T75, T77 and T78; T3 and T9 for the operations of a task; T22 for operations; T67 for `web.request`.
 - **RA-06:** T13, T14, T20 to T23, T27, T28 and T76; the rest of T9; T25 together with RA-07; the order in T72.
 - **RA-07:** section 4 of the threat model, T29, and the page in T72.
 - **RA-08:** T44.
@@ -1597,22 +1657,45 @@ No transaction holds locks of two workgroups, and none works on more than one wo
    - **Freeze**, one transaction per workgroup, in the order of the workgroup IDs.
      It locks the row of `hub.repository_cutover_count`, then the row of the state, and reads the published list, the newest confirmation and the entries with their exclusions.
      It stores the result of point 2 in `repository_ids` and sets `frozen`.
-   - **Rules**, once every workgroup is frozen: point 3, at most 50 repositories per transaction.
+   - **Rules**, once every workgroup is frozen or the bound below has passed: point 3, at most 50 repositories per transaction.
      A workgroup's `rules_version` is stored with its first batch; a batch that finds another version starts that workgroup's rules again.
+     Each batch sets `computed` of its repositories (section 2.10).
    - **Assign**, workgroup by workgroup, at most 50 repositories per transaction.
      It takes the workgroup's advisory lock for requests first (section 4.5), then the row of the state, inserts the assignments, ends the requests they answer and moves `position`.
+     Its inserts raise `generation` like every other one.
+     The rules already rest on the frozen set, so where both numbers were equal before, the batch raises `computed` with it.
    - **Done**, one transaction of its own per workgroup, checks once more and then sets `done` and `applied_at` of the confirmation.
      It takes the advisory lock for requests, the row of `hub.repository_cutover_count`, the row of the state, the advisory lock of the publication of constraints, and the workgroup's row of `hub.scope_head` with `FOR SHARE`.
      A settings save raises that last row (`src/agent_hub/events/store.py`), so neither a save nor a publication commits between check and activation.
-     When `rules_version` is no longer the present one, nothing is activated: the job computes the rules of this workgroup's repositories again, in batches, and then tries again.
+     It activates only when `rules_version` is the present one **and** every repository assigned to the workgroup has an effective rule row with `computed` equal to `generation`.
+     Otherwise nothing is activated: the job computes the rules of this workgroup's repositories again, in batches, and then tries again.
+     R4, R5 and R18 to this workgroup take the advisory lock for requests too, so none commits in between.
+     One to another workgroup may; it makes the rules of that repository incomplete, and section 2.10 covers that from its commit on.
      From the commit of `done` on the hub decides for this workgroup.
 
    Until `done` the assignments decide nothing and today's place decides, so a half-assigned workgroup is never enforced and nobody is interrupted.
    After a restart the job goes on at `state` and `position`; a second process finds the row changed and does nothing twice.
-   A step that fails is tried again, the other workgroups go on, and the admins are told; the rules wait until every workgroup is frozen.
+
+   **The job never waits for the audit lock.**
+   - Every transaction of the job takes the global audit lock as its last lock and without waiting (`try_audit_lock`, `src/agent_hub/audit/chain.py`).
+     While another transaction holds it, the step is rolled back and tried again.
+   - A settings save holds the audit lock before it asks for the row of `hub.scope_head` (`src/agent_hub/events/store.py`), and a publication of constraints asks for the audit lock while it holds its own advisory lock.
+     So `done` may wait for either of them, but neither of them ever waits for a transaction that waits for the audit lock, and no cycle can arise.
+
+   **No step waits for ever.**
+   - A step that fails or finds a lock taken is tried again after a short pause, and the job goes on with the other workgroups in between.
+   - **Freeze:** the rules start once every workgroup is frozen, at the latest 10 minutes after the first freeze.
+     For a workgroup that is not frozen by then they are computed from its newest confirmation, which its freeze only narrows.
+     Its later freeze raises `generation` for its set, because the confirmation may be a newer one by then.
+   - **Done:** a workgroup not `done` 10 minutes after its last assignment is put aside and tried once a minute, after all others.
+   - In both cases the admins get the notification `repository.cutover_stuck` with workgroup, step and reason, once per workgroup and step.
+     The page of the cutover shows the same until the workgroup is `done`.
+   - Nobody is interrupted meanwhile, because the workgroup is decided as today.
+     These times bound the waiting of the job and end no transaction; the limits below stay as they are.
 
    **What a route does meanwhile.**
-   - R4 and R18 assign at once, in every state; nothing has to be recorded for later.
+   - R4 and R18 assign at once, in every state.
+     Their transaction raises `generation` of the repository, so a stricter workgroup counts from its assignment on, also when the batch of rules has run already (section 2.10).
      A batch skips a repository that is assigned already.
    - R5 removes at once, in every state, and what it removed is not assigned again.
      Freeze and batches read the removals under the lock R5 takes too, and leave out every ID whose newest row was removed after `confirmed_at` of the applied confirmation.
@@ -1624,6 +1707,7 @@ No transaction holds locks of two workgroups, and none works on more than one wo
 
    **The bound.**
    - A freeze reads the entries of one workgroup, at most 1,000 repositories; every other transaction writes at most 50 assignments or 50 rules.
+     A freeze after the first batch of rules also raises `generation` of those repositories, in one statement.
    - Each statement stays within 100 ms, and each whole transaction, from its first lock to its commit, within 50 ms, at the size of section 10.4.
      So a route that meets the job waits for one such transaction at most, not for the cutover, and its answer stays within 100 ms.
    - The lock on `hub.repository_revision` (section 2.6) is held by an assigning transaction for the same short time.
@@ -1641,8 +1725,9 @@ No transaction holds locks of two workgroups, and none works on more than one wo
    Another `digest` than the confirmed one does not matter here: a settings save or the first use of another repository takes nothing from the workgroup.
 3. It sets `effective_at` on the rule rows, computed with the strictness of section 2.10 from the workgroups that hold the repository in their frozen set or as an assignment; a row an admin already set keeps the admin's values.
    This comes before the first assignment of the cutover, so no workgroup is `done` while a repository of its set has no rule in force.
-   - Each batch reads today's constraints of every contributing workgroup again; unknown ones leave the rules `undecided`, and the hub's merges there are refused as today (section 2.10).
+   - Each batch reads today's constraints of every contributing workgroup again; unknown ones leave the rules `undecided`, and the hub's merges there are refused for every workgroup (section 2.10).
    - Until a workgroup is `done`, a merge for it needs the effective rule **and** its own constraints of today, so a save in this time weakens nothing.
+     This holds for a repository without an effective row too: there its own constraints decide alone, as today.
    - Computing a row again before all its workgroups are `done` only makes it stricter or `undecided`; the contribution of one that is `done` stays as it was activated.
      Only the publication that ends an `undecided` of section 2.10 replaces unknown values by the real ones.
 4. **What is new since the confirmation is never assigned.**
@@ -1675,12 +1760,22 @@ Its first use after the cutover is held and can be released in one step.
   - A repository assigned by its batch first and removed afterwards stays removed, also after a restart of the job.
   - An explicit R4 after the removal assigns it, before and after the cutover, and it stays assigned.
   - A lifted exclusion with a new confirmation lets the cutover assign it.
+  - **Across the deployment of RA-03:** the removal commits with RA-02 alone, while the migration of RA-03 runs, by a process of the older version after the migration, and at the same time as the first computation of the proposal, in both orders.
+    Each time the entry is excluded before the first confirmation is accepted, and the cutover does not assign it.
 - **Test of unknown constraints:** a workgroup of a shared repository has constraints that are missing, stale or disputed, with a current published list.
   - The release query is not 0; after the publication or after R13 it is.
-  - The hub refuses every merge in the repository with `merge_criteria`, and one R13 of an admin ends that.
+  - The hub refuses every merge in the repository with `merge_criteria`, for every workgroup.
+    One R13 of an admin ends that, for the workgroup with the unknown constraints once it is `done`.
+- **Test of a late assignment:** after the batch of rules of a repository, R4 and R18 each assign it to another workgroup that protects one more branch, and once to one whose constraints are disputed.
+  This happens before the batch of assignments, between it and `done`, at the same time as `done` in both orders, and after the `done` of either workgroup while a third is not `done`.
+  - No merge into that branch passes from the commit of the assignment on, for no workgroup, before and after the rules are computed again; with disputed constraints no merge of the hub in the repository passes.
+  - No workgroup becomes `done` with `computed` below `generation` in one of its repositories.
+  - The batches of the cutover alone never make a rule row incomplete, and a removal by R5 weakens no value.
+  - An assignment after the last `done` changes no rule.
+- **Test of the waiting:** a workgroup whose freeze always fails, and one whose `done` always finds the audit lock taken, stop no other workgroup; the admins get one notification for each, and both go on once the cause is gone.
 - **Test of a settings change at the activation:** a save that protects a branch commits before the rules, between the rules and `done`, and at the same time as `done`, in both orders, with and without its publication.
   When the save commits before `done`, no later merge for that workgroup into that branch passes on the older values, before `done` or after it.
-  No run deadlocks.
+  No run deadlocks, also with a save, a publication and `done` at the same time in every order of their locks.
 - **Test of the lock order:** R4, R5 and R18 change an assignment while the job assigns, R4 and R18 one with an open request, in both orders: once to the workgroup the job works on, also a repository of the same batch, and once to another one.
   No run ends in a deadlock; the one that comes second waits for one transaction at most, an assignment exists at most once, and the request of an assigned repository ends as `assigned`.
 - **Test of the states:** the job is stopped after every single transaction and started again.
@@ -1787,9 +1882,11 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Tables:** 2.2, 2.3, 2.4; `hub.core_repo.repository_id`.
 - **Routes and rights:** R1 for admins only, R6.
 - **Command line and web:** `repos org`, `repos aside`; the page with "New repositories".
-- **Migration and backfill:** the tables; the first `repositories.sync` fills the records at the start of the hub; `hub.core_repo.repository_id` by `github_id`; a listed repository without one gets the ID GitHub gives for its name in that read, because the list names it by its present name.
+- **Migration and backfill:** the tables; the first `repositories.sync` fills the records at the start of the hub; `hub.core_repo.repository_id` gets the ID GitHub gives for the listed name in that read, because the list names it by its present name.
+  The stored `github_id` alone sets nothing, and rows that hang on the entry from before are read again (section 2.14).
   Records of the first run are marked as known (`first_seen_at` = time of the migration) and send no notification.
 - **Acceptance:** a repository created at GitHub appears within 10 seconds by the event and within 5 minutes without it; a rename keeps the ID and resolves both names; a deleted and recreated name gets a new record; a partial list marks nothing as unreachable; a fork in the installation gets its owner's ID and no parent; two organizations with the same repository have two records.
+  A listed name that another repository takes over ends its list entry and starts a new one, and no older row moves to it.
 - **Depends on:** nothing.
 - **For users on the day:** admins see a new page; nothing else changes.
 
@@ -1812,7 +1909,8 @@ Tables, columns and types are those of section 2, routes those of section 8.
   - `github.rebase` without `upstream` asks for the parent with ID and `read` before its first access to it, and the registration holds both entries;
   - the decision of a person for `write` is refused for a person who only reads the workgroup with the assignment, who writes only in another workgroup, whose workgroup is archived, or whose access is only `inherited`; it is allowed for a writer there and for an admin without any assignment;
   - a registration and the removal of an assignment, an access, a membership or an admin role, or the archiving, run against each other in both orders: none commits after the removal, and no pair deadlocks;
-  - an operation runs unchanged when the ask fails, because nothing is enforced yet.
+  - an operation runs unchanged when the ask fails, because nothing is enforced yet;
+  - R4 and R5 work without the tables of RA-03, and every removal stays in `hub.workgroup_repository` with its time (section 2.9).
 - **Depends on:** RA-01.
 - **For users on the day:** admins see who reaches what and what a person gains; an assignment has no effect yet, and the page says so.
 
@@ -1823,9 +1921,10 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Tables:** 2.8, 2.9.
 - **Routes and rights:** R9 to R11, R26.
 - **Command line and web:** `repos cutover`, `repos publish`; the page of the cutover.
-- **Migration and backfill:** the tables; workgroups without a `settings.workgroup` event are `empty` at once; the job `repositories.proposal` recomputes after every change and every 5 minutes and keeps exclusions.
+- **Migration and backfill:** the tables and the trigger on `hub.workgroup_repository`; the first computation takes over the removals made since RA-02 as exclusions, before anything can be confirmed (section 2.9); workgroups without a `settings.workgroup` event are `empty` at once; the job `repositories.proposal` recomputes after every change and every 5 minutes and keeps exclusions.
 - **Acceptance:** the four list states; an unknown list is never shown or applied as empty; a stale or foreign event is refused as with the merge constraints; an exclusion survives a recomputation; the stored counts and the digest equal the entries after every change.
   A version that changed since the page was read is not confirmed; a member, a session and an admin's session cannot confirm; a publication after a confirmation leaves the confirmation as it is and shows the difference.
+  A removal before, during and after the deployment is an exclusion before the first confirmation (section 10.4).
 - **Depends on:** RA-01, RA-02.
 - **For users on the day:** nothing; admins see the proposal and confirm it.
 
@@ -1837,9 +1936,13 @@ Tables, columns and types are those of section 2, routes those of section 8.
 - **Routes and rights:** R12, R13.
 - **Command line and web:** `repos rules`; rules on the page of a repository; differences on the page of the cutover.
 - **Migration and backfill:** the table; the proposal job computes rows with `effective_at` NULL from `hub.wg_merge_constraints`, `hub.wg_repository_list` and `hub.auto_merge_release`, and recomputes them until an admin sets one.
-  Readers take an effective row and otherwise the workgroup's value, so nothing changes before RA-05.
+  Readers of merge rules take the effective row **and** the workgroup's own current constraints until the workgroup is `done`, and only the workgroup's own without an effective row (section 10.3).
+  No row is effective before RA-05, so nothing changes before.
+  `hub.org_repository_contribution` gets its trigger and its rows.
 - **Acceptance:** missing, stale and disputed constraints each leave the six rules undecided.
-  One workgroup gives identical values; each row of the strictness table has a test; every difference is named; a value that would stop the hub's merges for another workgroup is undecided until an admin sets the rules; an admin's value is never recomputed; an effective row decides also where R20 answers `enforced: false`.
+  Every path that changes an assignment raises `generation` in its transaction (section 2.10).
+  One workgroup gives identical values; each row of the strictness table has a test; every difference is named; a value that would stop the hub's merges for another workgroup is undecided until an admin sets the rules; an admin's value is never recomputed.
+  Where R20 answers `enforced: false`, a merge needs the effective row and the workgroup's own current constraints; the stricter of both decides.
 - **Depends on:** RA-03.
 - **For users on the day:** nothing.
 
@@ -1874,15 +1977,18 @@ Deployed before RA-05.
   - hub, the reads for an operation (section 6.2): `ghmirror/`, `contexts/`;
   - runner, vault items in `web.request` (`vaultuse/`): refused to the hosts of GitHub;
   - runner: `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
-- **Tables:** 2.12 and `hub.repository_cutover_state` (2.9); the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
+- **Tables:** 2.12 and `hub.repository_cutover_state` (2.9); the kind `repository.cutover_stuck` in `notification_kind_check`; the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
 - **Routes and rights:** R19, R27, R28; R20 with `enforced: true` and the registration binding, for every workgroup that is `done`.
 - **Command line and web:** the waiting card; `repos list` and `wg settings` read the new place; the release of a vault item into a VM says that a key or a token can open repositories the platform does not decide on.
 - **Migration and backfill:** section 10.3; `repository_id` of older rows by the proof of section 2.14, in batches by a job.
 - **Acceptance:**
   - section 10.4;
   - a repository is renamed and another one takes its old name before the backfill: an older grant, order, link and use never gets the ID of the new one;
-    with proof it gets the old repository, without it stays NULL, grants nothing and is in R27;
-  - the same when the name goes back to the first repository, and when the row was written between rename and reuse;
+    with an ID bound to it, it gets the old repository, without one it stays NULL, grants nothing and is in R27;
+  - the same when the row was written between rename and reuse;
+  - the name goes to a second repository and back to the first, and the hub observed neither: a row written in between stays NULL, although the name had the same ID before and after it;
+  - two repositories have a pull request with the same number and the same head: a link, grant, order or use that names only number and head stays NULL, although a stored delivery of one of them matches;
+  - a row that refers to the delivery of its own event gets the ID of that delivery, and one that hangs on `hub.core_repo` does not get the ID the entry has now;
   - R28 accepts only a repository that bore the name, only from an admin in person, and is audited;
   - every `github.*` type with an unassigned repository sends no request to GitHub that carries a credential able to open it;
   - every type of `contracts/ops/` with a field `repo` or `upstream`, `review.verdict`, `security.report`, `pull.note` and `pull.note_list` included, is refused `runner_outdated` without `repositories` and `repository_not_released` for an unassigned one;
@@ -1928,7 +2034,7 @@ Deployed before RA-05.
 - **Routes and rights:** the changed routes of section 8.2; grants and orders by repository.
 - **Command line and web:** grants and orders move to the page of the repository.
 - **Migration and backfill:** `hub.repository_pull_merge` from the resolved links; the columns of section 2.14 are filled since RA-05.
-  A merge grant whose repository is proven or was named by an admin keeps its effect: it already names person, repository and base.
+  A merge grant that holds the bound ID or whose repository an admin named keeps its effect: it already names person, repository and base.
 - **Acceptance:**
   - an assignment removed between request and merge stops the merge;
   - a session's request is judged by its task's workgroup, a person's by the person's decision for `write`, so a reader's merge request is refused and an admin's own merge needs no assignment;
@@ -2073,6 +2179,8 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 24. Until RA-10 what replaces a key of the workgroup is also written to its old place, so a revert loses no "off" (section 10.5).
     No revert takes back the check of a package or returns to the sealed list.
 25. A vault item goes to no host of GitHub by `web.request`; what a session does with a key in its work VM stays the responsibility of the owner who released it (`threat-model.md`, T67).
-26. A stored row gets its repository only by GitHub's ID proven at the time of the row; an ambiguous one grants nothing until an admin names the repository, and what it restricts stays (section 2.14).
-27. Rules from unknown constraints stay undecided and block the hub's merges as today, until they are published or an admin sets the rules (section 2.10).
-28. An assignment an admin removed is an exclusion for the cutover (section 2.9).
+26. A stored row gets its repository only by an immutable ID of GitHub bound to the row itself or to an immutable object it refers to; neither its name nor number and head of a pull request prove it.
+    An ambiguous one grants nothing until an admin names the repository, and what it restricts stays (section 2.14).
+27. Rules from unknown constraints stay undecided and block the hub's merges in the repository for every workgroup, until they are published or an admin sets the rules (section 2.10).
+28. An assignment an admin removed is an exclusion for the cutover, also one removed before the proposal existed (section 2.9).
+29. Which workgroups contribute to the rules of a repository has a version; an assignment during the cutover makes the rules incomplete at once, and no workgroup is `done` on incomplete rules (section 2.10).
