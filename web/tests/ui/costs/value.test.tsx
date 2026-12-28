@@ -1196,6 +1196,38 @@ describe('the counted subscriptions and their tiers', () => {
     ]);
   });
 
+  it.each([
+    { locale: 'en', owned: true, counted: 'use', shown: 'Belongs to the organization' },
+    { locale: 'en', owned: true, counted: 'both', shown: 'Belongs to the organization and served its sessions' },
+    // an older hub counts a record the organization owns by its sessions alone
+    { locale: 'en', owned: true, counted: 'served', shown: 'Belongs to the organization and served its sessions' },
+    { locale: 'en', owned: false, counted: 'use', shown: 'Assigned to the organization' },
+    { locale: 'en', owned: false, counted: 'both', shown: 'Assigned and served its sessions' },
+    { locale: 'en', owned: false, counted: 'served', shown: 'Served its sessions' },
+    { locale: 'de', owned: true, counted: 'use', shown: 'Gehört der Organisation' },
+    { locale: 'de', owned: true, counted: 'both', shown: 'Gehört der Organisation und hat ihre Sitzungen bedient' },
+    { locale: 'de', owned: false, counted: 'use', shown: 'Der Organisation zugewiesen' },
+    { locale: 'de', owned: false, counted: 'both', shown: 'Zugewiesen und hat ihre Sitzungen bedient' },
+  ] as const)('says why it counts a record of either program: $locale, owned $owned, $counted', async (row) => {
+    const both = fixtureOf('both-programs.json').subscriptions as Record<string, unknown>[];
+    expect(both.map((item) => item.provider)).toEqual(['claude', 'openai']);
+    const subscriptions = both.map((item) => ({
+      ...item,
+      owner_id: row.owned ? ORG : ADA,
+      counted_by: row.counted,
+    }));
+    open(
+      PAGE,
+      hub(() => closed(answerOf({ subscriptions }))),
+      { role: 'admin', locale: row.locale },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.counted').map((item) => item.textContent)).toEqual([
+      row.shown,
+      row.shown,
+    ]);
+  });
+
   it('names the cut of the hub and a period without subscriptions', async () => {
     open(
       PAGE,

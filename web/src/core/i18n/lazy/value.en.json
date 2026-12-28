@@ -143,5 +143,7 @@
   "subscription.created": "Since {time}",
   "counted.use": "Assigned to the organization",
   "counted.served": "Served its sessions",
-  "counted.both": "Assigned and served its sessions"
+  "counted.both": "Assigned and served its sessions",
+  "counted.owned": "Belongs to the organization",
+  "counted.owned.served": "Belongs to the organization and served its sessions"
 }

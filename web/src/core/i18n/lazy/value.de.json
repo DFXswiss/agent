@@ -143,5 +143,7 @@
   "subscription.created": "Seit {time}",
   "counted.use": "Der Organisation zugewiesen",
   "counted.served": "Hat ihre Sitzungen bedient",
-  "counted.both": "Zugewiesen und hat ihre Sitzungen bedient"
+  "counted.both": "Zugewiesen und hat ihre Sitzungen bedient",
+  "counted.owned": "Gehört der Organisation",
+  "counted.owned.served": "Gehört der Organisation und hat ihre Sitzungen bedient"
 }

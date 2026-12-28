@@ -129,20 +129,52 @@ def test_a_subscription_takes_the_plans_of_its_provider_only(ai: Value, kind: st
         assert [(row["subscription_id"], row["tier"]) for row in body["assignments"]] == [(record, choice)]
 
 
+@pytest.mark.parametrize("served", [False, True], ids=["owned only", "owned and served"])
 @pytest.mark.parametrize("kind", value.PLANS)
-def test_an_organization_counts_the_records_it_owns_and_no_others(ai: Value, kind: str) -> None:
+def test_an_organization_counts_the_records_it_owns_and_no_others(ai: Value, kind: str, served: bool) -> None:
+    """The ownership counts without a use assignment, also beside served sessions; `owner_id` names it to a client."""
     top = ai.hour()
     own, foreign = ai.record(kind, top - 12 * H), ai.record(kind, top - 12 * H)
+    if served:
+        _task, session = ai.costs.session()
+        ai.served(own, session, top - 2 * H)
     ai.costs.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), foreign)
     # a member's primary record that never served the organization is the member's alone
     private = ai.record(kind, top - 12 * H, ai.scene.writer)
     body = ai.read(**_span(ai, 24))
-    assert [(row["subscription_id"], row["counted_by"]) for row in body["subscriptions"]] == [(own, "use")]
+    assert [(row["subscription_id"], row["counted_by"], row["owner_id"]) for row in body["subscriptions"]] == [
+        (own, "both" if served else "use", ai.org)
+    ]
     assert body["unassigned"]["subscriptions"] == 1
     plan = value.PLANS[kind][0]
     for other in (foreign, private):
         assert _assign(ai, (own, plan), (other, plan)) == _refused("/assignments/1/subscription_id")
     assert _assign(ai, (own, plan))[0] == 200
+
+
+def test_the_shared_example_of_a_settings_write_is_one_exchange(ai: Value) -> None:
+    """The request `both-programs.json` with records of this database gets the answers of that name: the same rows
+    written, prices and tiers, a first price of none among them, in the write's answer and in the read after it."""
+    fixtures = CONTRACTS / "fixtures" / "api"
+    sent, written, stored = (
+        json.loads((fixtures / f"org-costs-value-{name}" / "valid" / "both-programs.json").read_text())
+        for name in ("settings-put.request", "settings-put.response", "settings.response")
+    )
+    records = {}
+    for row, kind in zip(sent["assignments"], value.PLANS, strict=True):
+        records[row["subscription_id"]] = ai.record(kind, ai.hour() - 12 * H)
+    entries = [{**row, "subscription_id": records[row["subscription_id"]]} for row in sent["assignments"]]
+    answer = ai.settings({"prices": sent["prices"], "assignments": entries})
+    assert answer["written"] == written["written"] == {"prices": 3, "assignments": 2}
+
+    def prices(settings: dict[str, Any]) -> list[Any]:
+        return [(row["tier"], row["monthly_price_micro_usd"]) for row in settings["prices"]]
+
+    for got, example in ((answer, written), (ai.stored().json(), stored)):
+        assert prices(got) == prices(example) == prices(sent)
+        assert {row["subscription_id"]: (row["provider"], row["tier"]) for row in got["assignments"]} == {
+            records[row["subscription_id"]]: (row["provider"], row["tier"]) for row in example["assignments"]
+        }
 
 
 def test_the_records_of_an_organization_are_found_by_an_index(ai: Value) -> None:

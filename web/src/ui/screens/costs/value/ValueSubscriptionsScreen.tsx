@@ -4,7 +4,8 @@
 // address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row carries), below it
 // its owner from the organization's member list, the organization when it holds the record itself, the operator's pool
 // or that no member of the organization owns it, the ID on request - its provider, its stored tier, when its record was
-// created, its active days and cost, and why it is counted.
+// created, its active days and cost, and why it is counted: it belongs to the organization, is assigned to it or
+// served its sessions.
 // The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it,
 // the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the
 // answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member
@@ -29,8 +30,10 @@ import { QUIET, type SubscriptionLabel, tierName, useDays, useSubscriptionLabel,
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
-/** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
+/** What a row needs beside its subscription: the organization that counts it, its name, the stored tiers (null while not
+ *  read), and the save. */
 interface Editing {
+  readonly org: string;
   readonly label: (row: ValueSubscription) => SubscriptionLabel;
   readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
@@ -43,6 +46,13 @@ const EditingContext = createContext<Editing | null>(null);
 
 /** The value of the select for "no tier". */
 const NONE = '';
+
+/** The text why the organization `org` counts a subscription. One it owns counts by the ownership and has no use
+ *  assignment, so it never reads "assigned" (ADR-1164 section 5). */
+function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): string {
+  if (ownerId !== org) return `value.counted.${countedBy}`;
+  return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
+}
 
 /** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read), the record's
  *  creation, the active days, the cost and why it is counted. */
@@ -92,7 +102,7 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
         <span data-testid="value.subscription.days">{days(item.activeDays)}</span>
         <span data-testid="value.subscription.cost">{money(item.costMicroUsd)}</span>
         <span className={QUIET} data-testid="value.subscription.counted">
-          {t(`value.counted.${item.countedBy}`)}
+          {t(countedKey(item, editing.org))}
         </span>
       </span>
     </div>
@@ -138,7 +148,7 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
   const back = `${valuePath(org)}/assumptions${viewSearch(period.search, view)}`;
   const tiers = stored.answer?.tiers ?? null;
   return (
-    <EditingContext.Provider value={{ label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
+    <EditingContext.Provider value={{ org, label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
       <FullListPage<ValueSubscription>
         title={t('value.subscriptions.title')}
         // what the tier of a subscription decides, behind the (i) of the list
