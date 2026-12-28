@@ -268,11 +268,10 @@ class SubscriptionPoller:
         known = await self.facts_of(owner, version)
         if known is None or known[0] != version or not known[2].renewable:
             return None
-        async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, owner, KIND)
-        if current is None or (current[0], str(current[1]["header"]["id"])) != known[:2]:
+        current = await self._cached(owner)
+        if current is None or (current.version, current.id) != known[:2]:
             return None
-        return Subscription(known[1], owner, True, version, current[1]), known[2]
+        return current, known[2]
 
     async def renew_due(self, owner: str, version: int, now: float) -> bool:
         """Write a renewal the hub has not confirmed, or renew the login when it is due; True when the record may have a
@@ -357,6 +356,12 @@ class SubscriptionPoller:
     def ref(self, owner: str, version: int) -> str | None:
         known = self.refs.get(owner)
         return known[1] if known is not None and known[0] == version and account.api(self.desired) else None
+
+    async def _cached(self, owner: str) -> Subscription | None:
+        """The owner's cached record."""
+        async with store_session(self.context.pool) as conn:
+            found = await cache.cached(conn, owner, KIND)
+        return None if found is None else Subscription(str(found[1]["header"]["id"]), owner, True, *found)
 
     async def _login(self, owner: str) -> tuple[str, int] | None:
         """The ID and the version of the owner's cached record."""
@@ -486,20 +491,18 @@ class SubscriptionPoller:
         known = self.facts.get(owner)
         if known is not None and known[0] == version:
             return known
-        async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, owner, KIND)
+        current = await self._cached(owner)
         state = self.owners.get(owner)
         if current is None:
             return None
-        if state is not None and state.record_id not in (None, str(current[1]["header"]["id"])):
+        if state is not None and state.record_id not in (None, current.id):
             return None
-        opened, record = current
         try:
-            body = await cache.open_record(self.context, owner, KIND, record)
+            body = await cache.open_record(self.context, owner, current.kind, current.record)
         except cache.CredentialUnavailable:
             return None
         try:
-            known = (opened, str(record["header"]["id"]), need.facts(body, record))
+            known = (current.version, current.id, need.facts(body, current.record))
         finally:
             body.clear()
         self.facts[owner] = known
@@ -514,10 +517,18 @@ class SubscriptionPoller:
         opened, record_id, found = known
         record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, None, found=found)
+        if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
+            item = await self._cached(owner)
+            if item is None or (item.version, item.id) != (opened, record_id):
+                return  # replaced since: judged with the next reading
+            read = await need.reread(self.context, item)
+            if read is None or not read.empty:
+                if read is not None:
+                    self.facts[owner] = (opened, record_id, read)
+                return
         if wanted is not None:
-            item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
-            item |= self._named(wanted, record_id)
-            await self.enqueue(item)
+            report = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
+            await self.enqueue(report | self._named(wanted, record_id))
             self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
 
     async def with_need(

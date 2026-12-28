@@ -507,6 +507,14 @@ def _created_under(connection: Connection, kind: str, record_id: UUID, now: date
         addresses.clear(connection, record_id, now)
 
 
+def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
+    """A new primary subscription starts without the reading and the refusal of the one before it
+    (`agent_hub.subscriptions.outcomes.forget`)."""
+    from agent_hub.subscriptions import outcomes  # noqa: PLC0415 - the subscriptions area imports this module
+
+    outcomes.forget(connection, owner=owner, kind=kind)
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -680,6 +688,7 @@ def put_record(
             connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
         )
         _created_under(connection, kind, record_id, now)
+        _first_of(connection, owner, kind)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:

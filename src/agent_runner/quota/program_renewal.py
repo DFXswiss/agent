@@ -363,8 +363,8 @@ class ProgramRenewer(OwnLogins):
     clock: Callable[[], float] = time.monotonic
     began: float = field(default_factory=time.monotonic)
     """The platform's own logins (`own_logins.OwnLogins`)."""
-    sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
-    """Record ID -> (version, the need last reported for it)."""
+    sent: dict[str, need.Told] = field(default_factory=dict)
+    """Record ID -> (version, the need last reported for it, when)."""
     readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
     """Record ID -> (version, the usage endpoint refused it with a `401`) of its last settled reading
     (`usage_settled`)."""
@@ -568,20 +568,25 @@ class ProgramRenewer(OwnLogins):
             if token is not None and token.blocker != unattended.MAILBOX_MISSING and not renewed:
                 self.start(record, now)
             wanted = self._judged(owner, record_id, known, token, now)
-            before = self.sent.get(record_id)
-            if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
+            if need.told(self.sent.get(record_id), version, wanted, now):
                 continue
             read = self.readings.get(record_id)
             settled = read is not None and read[0] == version
             if wanted is None and found.token and not settled and self._reads(owner, record_id):
                 continue  # only a settled reading of this version withdraws a need
+            if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
+                anew = await need.reread(self.context, record) if record.version == version else None
+                if anew is None or not anew.empty:
+                    if anew is not None:
+                        self.facts[record_id] = (version, anew)
+                    continue
             item: dict[str, Any] = {"owner_id": owner, "subscription_id": record_id, "unavailable": True}
             item["fetched_at"] = time_text(now)
             if wanted is not None:
                 item["need"] = wanted.body()
             if not await self._enqueue(item, version):
                 continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
-            self.sent[record_id] = (version, wanted)
+            self.sent[record_id] = (version, wanted, now)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
 
