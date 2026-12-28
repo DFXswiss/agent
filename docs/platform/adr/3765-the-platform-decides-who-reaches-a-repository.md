@@ -73,7 +73,10 @@ Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inve
 - The reach of a **task** is exactly the set of repositories assigned to its workgroup.
   Its GitHub identity decides who acts, never whether it may: the organization's App and a person's own account released to a workgroup have the same bound.
 - The reach of a **person** is the union over the workgroups the person can read by explicit or default access.
-- An **admin** reaches every repository record of the organization.
+  That is what the person may read.
+  To **write**, the person needs one workgroup, not archived, that holds the assignment and in which that same person has write access.
+  Reading in the workgroup with the repository and writing in another one allows no write.
+- An **admin** reaches every repository record of the organization, to read and to write, by role.
 - An empty list means nothing.
 - Every session has the reach of its task's workgroup, a subagent included, also when the task owner is an admin and also on the routes of the organization.
 
@@ -146,8 +149,8 @@ Only what GitHub already received finishes, and a token already minted lives for
 - An admin sees and manages every record, every assignment and every request.
 - A task of an admin is bound to the assignments of its workgroup like any other, because its contents are visible to all members of that workgroup.
 - The admin makes a missing assignment in one step, also directly from the waiting task, which then goes on.
-- A merge request of a session is judged for its task's workgroup, and one a person makes by that person's reach.
-  So a merge an admin asks for in person needs no assignment.
+- A merge request of a session is judged for its task's workgroup, and one a person makes by that person's own write decision (section 2).
+  An admin passes by role, so a merge an admin asks for in person needs no assignment.
   So the platform refuses an admin nothing for good that GitHub allows ([E-102](../KONZEPT.md#e-102)).
 
 ### 7. What people see
@@ -275,7 +278,7 @@ Smaller workgroups give a finer bound, and each one costs something:
 
 So a new workgroup is worth it where the people differ, not where only the repository differs.
 
-## What the rebuild cannot undo
+## What the rebuild cannot undo or enforce
 
 - Whoever could read a repository until the cutover may have its contents: in the history of a task, in a whiteboard, in a checkpoint, or in a copy outside the platform.
   Taking the assignment away ends every new access and takes nothing back.
@@ -283,6 +286,11 @@ So a new workgroup is worth it where the people differ, not where only the repos
   A private repository that a large workgroup reaches today stays open to all its members until an admin takes it out, before the cutover or after it.
 - The platform's decision binds the platform.
   Who has rights at GitHub itself, a clone or an own token still reaches the repository there.
+- **A key or token from the agent vault, used in a work VM, passes no decision of the hub.**
+  It opens whatever it opens at GitHub, also a repository not assigned to the task's workgroup.
+  The hub sees neither the command nor the host, and it cannot tell what a sealed key opens, so this cannot be closed.
+  What bounds it: the item's owner releases it in person, to one task, for a limited time, only in a workgroup in which nobody else may write, and every use is audited.
+  `web.request` with such an item is refused to the hosts of GitHub from RA-05 on (T67 of the [threat model](../repository-access/threat-model.md)).
 - A member who leaves a workgroup loses its key by rotation, not what they read before.
 
 ## Relation to other decision records
@@ -305,7 +313,7 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md): who reads.
 - [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
 - [ADR-1049](1049-milestones.md): the figures and the shown state of a milestone follow the reader's reach, and hidden pull requests are not counted.
-- [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): the switch and the opt-out of auto-merge, and whose reach a merge request needs.
+- [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): the switch and the opt-out of auto-merge, and the write decision a merge request needs.
 - [ADR-1145](1145-one-review-comment-per-head.md): the claim of a review is unique per repository, no longer per workgroup.
 - [ADR-1759](1759-one-github-app-for-dfx-agent.md), [ADR-1778](1778-github-access-is-the-organizations-decision.md), [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): the scope of the organization is the outer bound, and the assignment decides within it.
 
@@ -328,7 +336,7 @@ So a new workgroup is worth it where the people differ, not where only the repos
 ## Consequences
 
 - A new private repository is closed to everybody but the admins until one of them assigns it.
-- A person not released for a repository learns nothing of it through the platform from the cutover on, except what section "What the rebuild cannot undo" names; the [threat model](../repository-access/threat-model.md) lists each detour with the package that closes it.
+- A person not released for a repository learns nothing of it through the platform from the cutover on, except what section "What the rebuild cannot undo or enforce" names; the [threat model](../repository-access/threat-model.md) lists each detour with the package that closes it.
 - Admins get work they do not have today: they assign new repositories and decide requests.
 - Members see fewer pull requests and smaller numbers where a repository is not theirs.
 - The hub knows in the clear which workgroup works with which repository, and the merge rules of each; until now both were sealed.

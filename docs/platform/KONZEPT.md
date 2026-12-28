@@ -4745,6 +4745,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **What the rebuild cannot undo:** contents a member could read until the cutover may be in task messages, whiteboards, checkpoints, reports or copies outside the platform; taking an assignment away ends new access and takes nothing back.
   Because the rollout restores today's state, a repository with sensitive content that a large workgroup reaches today stays open to it until an admin takes it out.
   Rights a person has at GitHub itself stay there.
+  A key or token a person releases from the agent vault to a task's work VM opens what it opens at GitHub, without a decision of the hub.
 - **Wortlaut:** Anweisungen des Auftraggebers vom 2026-12-28: „agent muss eigene rechteverwaltung besitzen die unabhängig von github ist“.
   „neue repos zuerst nur für admins, nutzer haben nur auf das zugriff was ihnen explizit freigegen wird, nutzer sollen um zugriffsrecht bitten können“.
   „niemals darf es passieren dass ein mitarbeiter der nicht explizit für dieses repo freigegeben worden ist über umwege dann doch zugriff auf die inhalte von diesem repo bekommt“.

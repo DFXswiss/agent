@@ -423,7 +423,7 @@ request a device registered keeps getting its outcome from that device (`POST /v
     A pull request of a repository the reader does not reach is neither shown nor counted, and `hidden.prs` ends.
   - A pull request linked in two workgroups counts once.
   - The hub computes figures and state per reach in the background and stores them; a request only reads them ([E-101](../KONZEPT.md#e-101)).
-  - The recorded transition stays one fact over every live row: it decides when the milestone has ended.
+  - The recorded transition stays one fact over every live row: it decides when the milestone has ended, and only admins see it.
     A notification says only what its recipient reaches, and it is sent only when the state also holds within that reach.
   - Tasks stay as above: `hidden.tasks` names no repository.
 
