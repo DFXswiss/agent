@@ -1493,15 +1493,19 @@ def _tries(runs: Iterable[Run]) -> dict[int, list[Run]]:
 
 
 def _alike(runs: Iterable[Run]) -> tuple[Run, ...]:
-    """The runs, each attempt with all the mirror keeps of when its run was made (`Run.made`)."""
+    """The runs, each attempt with all the mirror keeps of when its run was made (`Run.made`) and of what started it:
+    both belong to the run, whichever attempt says it."""
     kept = tuple(runs)
-    if all(run.created_at is not None for run in kept):
+    if all(run.created_at is not None and run.dispatched is not None for run in kept):
         return kept
     known = {
         ident: (next((run.created_at for run in own if run.created_at is not None), None), min(r.ended for r in own))
         for ident, own in _tries(kept).items()
     }
-    return tuple(replace(run, created_at=known[run.id][0], there=known[run.id][1]) for run in kept)
+    event = {run.id: run.dispatched for run in kept if run.dispatched is not None}
+    return tuple(
+        replace(run, created_at=known[run.id][0], there=known[run.id][1], dispatched=event.get(run.id)) for run in kept
+    )
 
 
 def _gaps(attempts: Sequence[Run]) -> list[tuple[Run | None, Run]]:
@@ -1748,7 +1752,7 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     for head, found in _by_head(history, *STARTS).items():
         for intent in found:
             planned.setdefault((head, intent.detail.get("cycle", "0")), []).append(intent)
-    firsts = [own[0] for own in _tries(runs).values()]  # each attempt has the time its run was made (`_alike`)
+    firsts = [own[0] for own in _tries(runs).values()]  # each has the time and the event of its run (`_alike`)
     begun, unknown = _dispatched(history, firsts)
     cases = []
     placed: set[int] = set()  # the runs without a known begin that a case speaks of

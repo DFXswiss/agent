@@ -97,7 +97,7 @@ class Kept:
         elif statement == parity_store.NEWEST_HEADS:
             repo, numbers, _ = params
             still = [n for n in numbers if (None, True) in self.moves.get((repo, n), ((None, True),))]
-            self.found = [(n, sha) for n in still for sha in sorted(self.holders[repo][n])]
+            self.found = [(n, sha, None, None) for n in still for sha in sorted(self.holders[repo][n])]
         elif statement == parity_store.HOLDERS:
             repo, numbers = params[3], params[0]
             held = [(n, sha, *move) for n in numbers for sha in self.holders[repo][n] for move in self._moved(repo, n)]

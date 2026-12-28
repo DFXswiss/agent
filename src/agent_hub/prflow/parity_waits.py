@@ -16,7 +16,8 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   of them a row is of: only a head that one of them alone had does. For a third one those two count as one that had the
   heads of both, so a row may be unclear for it that a look at each of the two would settle.
 - A row has the time its pass began. So one within a pass before the task was linked to a further pull request may be of
-  that one already, and without a number or a head nobody knows whose it is (`PASS`).
+  that one already, and without a number or a head nobody knows whose it is (`PASS`). The same holds for a link of
+  another task that came while the pass went.
 - A reason stands until the next step, job or reason. A job is its own reason until a session gets it, however often it
   is told (`ABOUT_JOB`), and from then on the reason of its step is (`DELIVERED`). An error beside a wait (`BESIDE`)
   ends nothing.
@@ -34,6 +35,10 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   task handed back several of which such a row can be, no row says which of them it took again, and `_Whose` goes on
   with each. A hand-back without a number is of a place that names no pull request, so never of one the coordinator
   drove.
+- A hand-back ends as well when its pull request is closed or merged (`coordinator.store._INVOLVED`): then it is the
+  task's newest one again if it has the highest number, and so the row of its close has no number. Such a row is of
+  the one that was closed by then (`Link.ended`, `Link.reopened`), and of two such ones nobody knows it. One closed
+  for good has no later row: where a row without a number comes and a higher one is handed back, that one is back.
 - One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
   row of that: of several that seem to, the one with the newest row does (`together`). From the link of another task
   with the mode on no row keeps which of them drove it: a row without a number is of one of the pull requests the
@@ -53,7 +58,8 @@ cause of a missing order. What a running fix or re-run holds beside its own kind
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -347,7 +353,7 @@ class Drive:
         rows: Sequence[Row],
         number: int,
         heads: Iterable[str],
-        links: Iterable[tuple[int, datetime, datetime | None]],
+        links: Iterable[Link],
         *,
         whole: bool = True,
         led: Led = ALWAYS,
@@ -356,15 +362,13 @@ class Drive:
         since: datetime | None = None,
     ) -> Drive:
         """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
-        pull requests of the task, each with the time it was linked, and since when another task could drive it; `led`:
-        when the hub led its workgroup; `beside`: the other pull requests of the task that had each head, also one
-        that is none of `heads`.
+        pull requests of the task; `led`: when the hub led its workgroup; `beside`: the other pull requests of the task
+        that had each head, also one that is none of `heads`.
         `links` and `beside` name those of every repository by their number: one of another repository with the same
         `number` is there as well. `times`: when each of `beside` had the head, and this one under None; without them
         it always had it; `since`: when the task was linked to this very pull request, else the first of `links` with
         its `number` is it: no row of a pass before is of it."""
-        places = [_Place(*link) for link in links]
-        whose = _Whose(number, set(heads), places, beside or {}, times or {}, since)
+        whose = _Whose(number, set(heads), list(links), beside or {}, times or {}, since)
         jobs: list[Job] = []
         unclear: list[Job] = []
         found: list[Standing] = []
@@ -499,13 +503,17 @@ def gave(drives: Iterable[Drive], job: str, head: str, since: datetime, until: d
     return None if unread or unclear or None in times else False
 
 
-class _Place(NamedTuple):
+class Link(NamedTuple):
     """A pull request of the task, in whichever repository."""
 
     number: int
     linked: datetime
-    rival: datetime | None
+    rival: datetime | None = None
     """Since when another task could drive it."""
+    ended: datetime | None = None
+    """When it was closed or merged for good; None while it is open."""
+    reopened: datetime | None = None
+    """When it was reopened last."""
 
 
 class _State(NamedTuple):
@@ -513,16 +521,24 @@ class _State(NamedTuple):
 
     handed: frozenset[int] = frozenset()
     """Those the task handed back and did not take again."""
-    closed: int | None = None
-    """The one the row before closed."""
+    closed: frozenset[int] = frozenset()
+    """Those of whose close a row told, and no row of them came after it."""
     unlisted: bool = False
     """The newest one is none the task is known to be linked to: a row named its highest one by the number, or a head
     that none of them had."""
 
 
+_Told = tuple[int | None, _State]
+"""Whose a row is in one of the ways, by the index in `_Whose.places`, and what the way is then."""
 STATES = 64
-"""The most states `_Whose` keeps. With more it follows them no longer: from then on only a number, or a head that one
-pull request alone had, says whose a row is."""
+"""The most states `_Whose` keeps. The first one beyond ends it: from then on only a number, or a head that one pull
+request alone had, says whose a row is."""
+WORK = 8_192
+"""The most looks at a pull request in a state `_Whose` takes for one row; the first one beyond ends it as well."""
+
+
+class _Beyond(Exception):
+    """A row leaves more than `STATES`, or takes more than `WORK`."""
 
 
 @dataclass
@@ -537,7 +553,7 @@ class _Whose:
 
     number: int
     own: Set[str]
-    places: list[_Place]
+    places: list[Link]
     """Those of the task, the highest number first."""
     beside: Mapping[str, Set[int]]
     times: Mapping[tuple[str, int | None], Sequence[Time]]
@@ -545,42 +561,49 @@ class _Whose:
     """When the task was linked to this one, which tells it from another one with the same number."""
     mine: int = 0
     states: set[_State] = field(default_factory=lambda: {_State()})
+    """Empty once there were too many (`STATES`, `WORK`), and from then on."""
     seen: datetime = EVER
     """The time of the row before."""
+    links: list[datetime] = field(default_factory=list)
+    """When the task was linked to each, in this order."""
+    near: list[int] = field(default_factory=list)
+    """Those a row can be of by its time (`_near`)."""
+    work: int = 0
+    """The looks the last row took."""
 
     def __post_init__(self) -> None:
         its = [place for place in self.places if place.number == self.number]
         if not its:
-            its = [_Place(self.number, EVER, None)]
+            its = [Link(self.number, EVER)]
             self.places += its
         self.places.sort(key=lambda place: (-place.number, place.linked))
         own = next((place for place in its if place.linked == self.first), min(its, key=lambda place: place.linked))
         self.mine = self.places.index(own)
+        self.links = sorted(place.linked for place in self.places)
 
     def says(self, row: Row) -> bool | None:
         """The `row` is of this pull request; None where nobody knows it."""
-        # a row has the time its pass began, so it may be of a pull request that was linked while the pass went
-        near = [index for index, place in enumerate(self.places) if place.linked <= row.at + PASS]
+        near = self._near(row.at)
         if not near:
             return False
-        if any(self.seen < self.places[index].linked <= row.at for index in near):
+        if bisect_right(self.links, row.at) > bisect_right(self.links, self.seen):
             self.states = {state._replace(unlisted=False) for state in self.states}
         self.seen = row.at
         may = self._may(row, near)
-        owners: set[int | None] = {*may}
-        if len(self.states) <= STATES:
-            if row.number is not None:
-                every = ((state, index) for state in self.states for index in may)
-                told = {one for state, index in every for one in self._numbered(row, near, state, index)}
-            elif row.head is None:
-                told = {one for state in self.states for one in self._newest(row, near, state)}
-            else:
-                told = self._headed(row, near, may)
-            owners = {owner for owner, _ in told}
-            self.states = {state for _, state in told} or self.states
+        owners = self._follow(row, near, may) if self.states else None
+        if owners is None:
+            owners = {*may}
         if self.mine not in owners or (row.head is not None and row.head not in self.own):
             return False
         return True if len(owners) == 1 else None
+
+    def _near(self, at: datetime) -> list[int]:
+        """Those a row of `at` can be of: it has the time its pass began, so also one that was linked while the pass
+        went."""
+        count = bisect_right(self.links, at + PASS)
+        if count != len(self.near):
+            self.near = [index for index, place in enumerate(self.places) if place.linked <= at + PASS]
+        return self.near
 
     def _may(self, row: Row, near: list[int]) -> list[int]:
         """Those of `near` the `row` can be of by its number and its head alone. Where the kept changes give the head to
@@ -602,27 +625,83 @@ class _Whose:
         others = self.beside.get(head, frozenset())
         return [i for i in of if (head in self.own if i == self.mine else self.places[i].number in others)]
 
-    def _sure(self, index: int, at: datetime) -> bool:
-        """The task had it for certain at `at` and no other task could drive it: while it is not handed back, the
-        newest one is no lower one."""
-        place = self.places[index]
-        return place.linked <= at and (place.rival is None or place.rival > at)
+    def _follow(self, row: Row, near: list[int], may: list[int]) -> set[int | None] | None:
+        """Whose the `row` can be in the states kept, which become those it leaves. They are built one by one, and the
+        first one beyond the bounds drops them all for good (None)."""
+        owners: set[int | None] = set()
+        states: set[_State] = set()
+        self.work = 0
+        try:
+            for owner, state in self._told(row, near, may):
+                owners.add(owner)
+                states.add(state)
+                self._look(1)
+                if len(states) > STATES:
+                    raise _Beyond
+        except _Beyond:
+            self.states = set()
+            return None
+        self.states = states or self.states
+        return owners
 
-    def _numbered(self, row: Row, near: list[int], state: _State, index: int) -> Iterable[tuple[int | None, _State]]:
+    def _look(self, count: int) -> None:
+        self.work += count
+        if self.work > WORK:
+            raise _Beyond
+
+    def _told(self, row: Row, near: list[int], may: list[int]) -> Iterator[_Told]:
+        """What the `row` leaves of the states, one after the other."""
+        if row.number is not None:
+            for state in self.states:
+                for index in may:
+                    yield from self._numbered(row, near, state, index)
+        elif row.head is not None:
+            yield from self._headed(row, near, may)
+        elif row.step == machine.CLOSED:
+            yield from self._ended(row, near)
+        else:
+            for state in self.states:
+                yield from self._newest(row, near, state)
+
+    def _sure(self, index: int, at: datetime) -> bool:
+        """The task had it for certain and no other task could drive it in the whole pass that began at `at`: while it
+        is not handed back, the newest one is no lower one."""
+        place = self.places[index]
+        return place.linked <= at and (place.rival is None or place.rival > at + PASS)
+
+    def _above(self, near: list[int], index: int) -> Iterator[int]:
+        """Those of `near` that may be newer than `index`, the highest first: with a higher number, or the same."""
+        for other in near:
+            if self.places[other].number < self.places[index].number:
+                break
+            self._look(1)
+            if other != index:
+                yield other
+
+    def _numbered(self, row: Row, near: list[int], state: _State, index: int) -> Iterator[_Told]:
         """What a `row` leaves of `state` that names the pull request `index` by its number: it was handed back, or the
         coordinator drives it beside a newer one."""
         if row.step == machine.HANDED_BACK:
-            closed = None if state.closed == index else state.closed
-            return [(index, state._replace(handed=state.handed | {index}, closed=closed))]
-        rest = state._replace(handed=state.handed - {index})
-        above = [i for i in near if i != index and self.places[i].number >= self.places[index].number]
-        if rest.unlisted or any(i not in rest.handed and self._sure(i, row.at) for i in above):
-            return [(index, rest)]
-        if not above:
-            return [(index, rest._replace(unlisted=True))]
-        # one that is not handed back but may not be the task's is the newer one, or one that was taken again is
-        back = [(index, rest._replace(handed=rest.handed - {i})) for i in above if i in rest.handed]
-        return [*back, *([(index, rest)] if len(back) < len(above) else [])]
+            yield index, state._replace(handed=state.handed | {index}, closed=state.closed - {index})
+            return
+        rest = _of_it(state, index, row)
+        back, other = [], rest.unlisted
+        if not rest.unlisted:
+            above = 0
+            for i in self._above(near, index):
+                above += 1
+                if i in rest.handed:
+                    back.append(i)
+                elif self._sure(i, row.at):
+                    yield index, rest
+                    return
+            # one that is not handed back but may not be the task's is the newer one, or one that was taken again is
+            other = len(back) < above
+            rest = rest if above else rest._replace(unlisted=True)
+        for i in back:
+            yield index, rest._replace(handed=rest.handed - {i})
+        if other or not back:
+            yield index, rest
 
     def _walk(self, at: datetime, near: list[int], state: _State) -> tuple[list[int], list[int], bool]:
         """Those that can be the newest one at `at` in `state`, those that can once they are taken again, and whether
@@ -633,49 +712,92 @@ class _Whose:
         for index in near:
             if last is not None and self.places[index].number < last:
                 break
+            self._look(1)
             (held if index in state.handed else free).append(index)
             if index not in state.handed and self._sure(index, at):
                 last = self.places[index].number
         return free, held, last is not None
 
-    def _newest(self, row: Row, near: list[int], state: _State) -> Iterable[tuple[int | None, _State]]:
-        """What a `row` leaves of `state` that names neither a number nor a head: it is of the newest one. One of those
-        handed back was taken again only where there is no other one, or the one there is was closed just now."""
-        if state.unlisted:
-            return [(None, state._replace(closed=None))]
-        free, held, sure = self._walk(row.at, near, state)
-        if row.step == machine.CLOSED:
-            return [(index, state._replace(closed=index)) for index in free] or [(None, state._replace(closed=None))]
-        over = state._replace(closed=None)
-        above: list[int] = []
-        if state.closed in free:
-            above = [i for i in held if self.places[i].number > self.places[state.closed].number]
-        again = above if sure else held
-        gone = any(self._sure(index, row.at) for index in above)
-        return [
-            *((index, over) for index in free if not gone or index != state.closed),
-            *((index, over._replace(handed=over.handed - {index})) for index in again),
-        ]
+    def _over(self, at: datetime, state: _State, free: Iterable[int], held: Iterable[int]) -> set[int]:
+        """Those of `free` that are closed for good, as a row told, below one of `held` the task had for certain: the
+        coordinator writes nothing of them any more, so that one was taken again."""
+        told = state.closed.intersection(free)
+        top = max((self.places[i].number for i in held if self._sure(i, at)), default=0) if told else 0
+        return {i for i in told if self.places[i].number < top and _by(self.places[i].ended, at)}
 
-    def _headed(self, row: Row, near: list[int], may: list[int]) -> set[tuple[int | None, _State]]:
+    def _newest(self, row: Row, near: list[int], state: _State) -> Iterator[_Told]:
+        """What a `row` leaves of `state` that names neither a number nor a head: it is of the newest one. One of those
+        handed back was taken again only where there is no other one, or the one there is was closed."""
+        if state.unlisted:
+            yield None, state
+            return
+        free, held, sure = self._walk(row.at, near, state)
+        over = self._over(row.at, state, free, held)
+        if sure:
+            low = min((self.places[i].number for i in state.closed.intersection(free)), default=None)
+            held = [] if low is None else [i for i in held if self.places[i].number > low]
+        for index in (*(i for i in free if i not in over), *held):
+            yield index, _of_it(state, index, row)
+
+    def _ended(self, row: Row, near: list[int]) -> Iterator[_Told]:
+        """What the `row` of a close leaves of the states that names no number: the newest one was closed. That ends a
+        hand-back as well, so it can be one of those handed back. It is one that was closed by then as far as the hub
+        keeps it, and none of whose close a row told before; where no state has such a one, that says nothing."""
+        for new, shown in ((True, True), (True, False), (False, False)):
+            found = False
+            for state in self.states:
+                if state.unlisted:
+                    continue
+                free, held, _ = self._walk(row.at, near, state)
+                for index in (*free, *held):
+                    if not (new and index in state.closed) and (not shown or self._closed(index, row.at)):
+                        found = True
+                        yield index, _of_it(state, index, row)
+            if found:
+                break
+        yield from ((None, state) for state in self.states if state.unlisted)
+
+    def _closed(self, index: int, at: datetime) -> bool:
+        """It may have been closed in the pass that began at `at`: the last time is known, and an earlier one only by
+        the last time it was reopened."""
+        place = self.places[index]
+        return _by(place.ended, at + PASS) or (place.reopened is not None and place.reopened >= at)
+
+    def _headed(self, row: Row, near: list[int], may: list[int]) -> Iterator[_Told]:
         """What a `row` leaves of the states that names a head and no number: it is of the newest one, which is one of
         `may`. A state in which none of them can be it is none, unless that is so in every one: then the newer ones
         were handed back without a row, or where none of the task ever had the head, the newest is not listed."""
-        told: set[tuple[int | None, _State]] = set()
+        of, found = {*may}, False
         for state in self.states:
             free, held, _ = self._walk(row.at, near, state)
-            for index in {*free, *held} & {*may}:
-                told.add((index, _State(state.handed - {index}, index if row.step == machine.CLOSED else None)))
-        if told:
-            return told
+            free, held = [i for i in free if i in of], [i for i in held if i in of]
+            over = self._over(row.at, state, free, held)
+            for index in (*(i for i in free if i not in over), *held):
+                found = True
+                yield index, _of_it(state, index, row)._replace(unlisted=False)
+        if found:
+            return
         if not self._ever(row.head or "", may):
-            return {(None, state._replace(closed=None, unlisted=True)) for state in self.states}
+            yield from ((None, state._replace(unlisted=True)) for state in self.states)
+            return
         for state in self.states:
             for index in may:
                 number = self.places[index].number
-                newer = {i for i in near if self.places[i].number > number and self._sure(i, row.at)}
-                told.add((index, _State((state.handed | newer) - {index})))
-        return told
+                newer = {i for i in self._above(near, index) if self.places[i].number > number}
+                newer = {i for i in newer if self._sure(i, row.at)}
+                yield index, _of_it(_State(state.handed | newer, state.closed - newer), index, row)
+
+
+def _of_it(state: _State, index: int, row: Row) -> _State:
+    """The `state` after a `row` of the pull request `index`: it is not handed back, and it is closed or it is not."""
+    if row.step != machine.CLOSED and index not in state.handed and index not in state.closed:
+        return state
+    closed = state.closed | {index} if row.step == machine.CLOSED else state.closed - {index}
+    return state._replace(handed=state.handed - {index}, closed=closed)
+
+
+def _by(at: datetime | None, until: datetime) -> bool:
+    return at is not None and at <= until
 
 
 def _had(times: Sequence[Time] | None, row: Row) -> bool:

@@ -612,8 +612,12 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where two can be that one, or one was handed back beside another or (since #3841) both were, it counts for neither (`jobs_cut`).
     Since #3903 the head changes of the task's pull requests are read page by page, at most 20,000 (`parity_store.MOVES`): with more the pull request is `unread`.
     Since #3903 the comparison keeps every state of the hand-backs the rows before allow, at most 64, and a row counts for a pull request only where each of them says so.
+    The first state beyond ends that for good, and so does a row that takes more than 8,192 looks at a pull request in a state (`parity_waits.STATES`, `parity_waits.WORK`): from then on only a number or a head that one of them alone had says whose a row is.
     `test_parity_whose.py` holds that against a reference of its own over every state two or three pull requests can come to.
     A row of the pass in which the task was linked to a further pull request may be of that one already, so without a number or a head it counts for neither.
+    The same holds since #3903 where the link of another task came in that pass.
+    The row of a close without a number is since #3903 of the one that was closed by then, by the time the hub keeps of its last close and its last reopening (`parity_store.NEWEST_HEADS`): it can be one the task had handed back.
+    Where two were, it counts for neither, and one closed for good has no later row.
     Since #3841 the pull requests of the task in every repository are asked, since no row names one: where two of them have one number and the same commit, not even a row with that number says which is meant.
     Only one that had the head within a pass of the row counts, by the kept changes of its head; where they give it to none then, each that ever had it does.
     A job that counts for none is asked for only within its own stay at the head, like every other one.
@@ -634,7 +638,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     It holds only where the kept rows prove all of it: when the job was given, its delivery, that the hub led then, and no Review 2 of the head since.
   - `no_coordinator` is judged per pull request, for all of the time the state of the order stood: no coordinator drove it for a pass then.
     Before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything until a later row drives it again.
-    A hand-back ends without a row of its own once the coordinator can drive the pull request (ADR-3398), so it lasts until the first row that can only come from that; while another open pull request of the task has the rows without a number, that can be later than the end itself.
+    A hand-back ends without a row of its own once the coordinator can drive the pull request (ADR-3398) or once that is closed or merged, so it lasts until the first row that can only come from that; while another open pull request of the task has the rows without a number, that can be later than the end itself.
   - A job counts for an intent up to 60 seconds before the state it answers was recorded (`parity.BEGAN`), since every row of a pass of the coordinator has the time the pass began, and a pass takes at most about its interval.
     Where the rows do not show every part of that state, the planner's status estimates the rest; a job from before a part they do show answers nothing and is excused by nothing.
   - Without an intent a stay at a head has one case for each attempt of an order (`parity._attempt`): the fix of a red check, the one for missing rows and the fix of each review are looked at on their own.
@@ -666,6 +670,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
 - Since #3690 every input a verdict rests on has one place in the code that all rules ask, and one that is not proven gives `not_judged`, never `explained` nor `agree` (the docstring of `agent_hub.prflow.parity`):
   - The light checks of a head: of each run the latest attempt, then the run made last, then the higher ID, as the merge gate decides (`automerge.hubfacts.workflow_runs`).
     Since #3766 the end of a run never stands for the time it was made: where the mirror does not know that time, a run may be the last one or not, and a verdict that depends on it is not judged.
+    Since #3903 what started a run is known by any of its attempts, as the time it was made is.
     Since #3841 the begin of a run is a type without a plain time (`parity.Made`), so every rule has to say what an unknown one means: it lies before the first kept end.
     So the light checks can have shown one of several things at a time, also where an attempt between or before the kept ones is missing, which may have ended either way (`parity._may_show`), and a state then stands since a time between two bounds (`parity.Since`).
     A wait or a departure explains no fix, re-run or start that such a run may have ended or followed.

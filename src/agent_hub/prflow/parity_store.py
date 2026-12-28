@@ -206,9 +206,14 @@ task that ever had the mode, by the index `core_pull_task_pull`. Until then the 
 then on `coordinator.store.SOLE` chose one of them by what no row keeps (the responsible task, the mode, a hand-back, a
 closed task as they were then), so nobody takes today's answer for that time."""
 NEWEST_HEADS = (
-    "SELECT p.number, p.head_sha FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = ANY(%s::integer[]) LIMIT %s"
+    "SELECT p.number, p.head_sha, CASE WHEN p.state <> 'open' THEN p.closed_at END,"
+    " (SELECT max(c.at) FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'reopened') FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = ANY(%s::integer[]) LIMIT %s"
 )
-"""The head each of the pull requests of the task has now, by the key of the repository and number."""
+"""The head each of the pull requests of the task has now, when it was closed or merged, where it is, and when it was
+reopened last, by the key of the repository and number and one probe of the index `core_pull_change_cycle` each: a
+row of the coordinator that tells of a close without a number is of one that was closed by then
+(`parity_waits._Whose`)."""
 HOLDERS = (
     "SELECT c.number, c.at, c.id, c.from_value, c.to_value"
     " FROM unnest(%s::integer[], %s::timestamptz[], %s::uuid[]) n (number, at, id) CROSS JOIN LATERAL"
@@ -455,8 +460,12 @@ def _driven(
     linked = min((link[1] for link in links if (link[2], link[0]) == pull), default=None)
     if linked is None:
         return parity_waits.Drive()
-    newest = [(int(link[0]), link[1], link[3]) for link in links]
-    beside, times = _beside(connection, pull, links) if len(links) > 1 else ({}, {})
+    # of the only one every row is that names no other number
+    beside, times, closes = _beside(connection, pull, links if len(links) > 1 else ())
+    newest = [
+        parity_waits.Link(int(number), at, rival, *closes.get((repo, int(number)), (None, None)))
+        for number, at, repo, rival in links
+    ]
     begin = max(since, linked) - parity_waits.PASS
     stops = [parity_waits.Row(row[0], parity_waits.OFF) for row in connection.execute(STOPS, (task, ROWS, task))]
     rows: list[Any] = []
@@ -481,14 +490,20 @@ def _driven(
     return drive
 
 
+Ends = dict[tuple[UUID, int], tuple[datetime | None, datetime | None]]
+"""When a pull request was closed for good, and when it was reopened last (`parity_waits.Link`)."""
+
+
 def _beside(
     connection: Any, pull: tuple[UUID, int], links: Iterable[Sequence[Any]]
-) -> tuple[dict[str, set[int]], dict[tuple[str, int | None], list[parity_waits.Time]]]:
+) -> tuple[dict[str, set[int]], dict[tuple[str, int | None], list[parity_waits.Time]], Ends]:
     """The other pull requests of the task than `pull` that had each head, and when each did, it itself under None
-    (`parity_waits.Drive.of`). Every head of theirs counts, also one `pull` never had: whose the row before was says
-    which of them the task still drives. `TooMany` where their heads changed more than `MOVES` times."""
+    (`parity_waits.Drive.of`), and when each of all was closed and reopened. Every head of theirs counts, also one
+    `pull` never had: whose the row before was says which of them the task still drives. `TooMany` where their heads
+    changed more than `MOVES` times."""
     beside: dict[str, set[int]] = {}
     times: dict[tuple[str, int | None], list[parity_waits.Time]] = {}
+    ends: Ends = {}
     numbers: dict[UUID, set[int]] = {}
     for number, _, repo, _ in links:
         numbers.setdefault(repo, set()).add(int(number))
@@ -497,8 +512,9 @@ def _beside(
         for start in range(0, len(every), PLACES):
             part = sorted(every)[start : start + PLACES]
             moves: dict[tuple[int, str], set[tuple[datetime | None, bool]]] = {}
-            for number, sha in _all(connection, NEWEST_HEADS, (repo, part)):
+            for number, sha, ended, reopened in _all(connection, NEWEST_HEADS, (repo, part)):
                 moves[int(number), str(sha)] = {(None, True)}
+                ends[repo, int(number)] = ended, reopened
             for number, at, old, new in _moves(connection, repo, part, MOVES - count):
                 count += 1
                 for sha, came in ((old, False), (new, True)):
@@ -509,7 +525,7 @@ def _beside(
                 times.setdefault((sha, None if own else number), []).extend(parity_waits.times_at(kept))
                 if not own:
                     beside.setdefault(sha, set()).add(number)
-    return beside, times
+    return beside, times, ends
 
 
 def _moves(

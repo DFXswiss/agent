@@ -1,15 +1,35 @@
 """U-HUB-prflow parity (whose): of which pull request of a task a row of its coordinator is
 (`agent_hub.prflow.parity_waits._Whose`, ADR-1417 section 3), against a reference that knows every pull request.
 
-The reference repeats nothing of the code. It takes the coordinator's own rules, tries every way in which a row can have
-come about and keeps the set of all states of the hand-backs that are left (`After`):
+The reference repeats nothing of the code. It takes the coordinator's own rules from `agent_hub.coordinator`, tries
+every way in which a row can have come about and keeps the set of all states that are left (`After`). The rules and
+where each stands (`store` and `machine` are the coordinator's):
 
-- Without a number the coordinator drives the newest one: the highest number of those the task is linked to and did not
-  hand back. A row that names one by its number says that it drives a newer one beside it.
-- A row has the time its pass began, so a link of the same pass may count or not, and so may one that another task may
-  drive as well.
-- A hand-back ends without a row. It lasts until a row can come only from its end, and then no more of them ended than
-  that row needs (`_least`). The one closed just now is the newest no longer once a higher one can be taken again.
+1. A pull request is the task's by a link of its own or by its title (`store._TASK_LINK`), and a row can only be of one
+   that was linked by then.
+2. The newest one is the one with the highest number that is not handed back, open or not: `store._PULL` has no
+   condition on the state (`_newest`). A row without a number is of it, a row of each other one has its number
+   (`store.step`: `Decision(None, ...)` and `store.others`). So a row that names one by its number says that the task
+   has a newer one beside it (`_numbered`).
+3. While a pull request is open, one task alone drives it (`store.SOLE`), and no row says which: from the link of
+   another task with the mode on it is the task's or not. A closed one stays with every task (the same condition), which
+   makes it more certain; that is not used.
+4. A task hands an open one back by a row with its number (`store.hand_backs`), and the hand-back lasts
+   (`store.UNHANDED`) until the coordinator can drive it again (`store._DRIVABLE`), or until it is closed or merged
+   (`store._INVOLVED` keeps the open ones alone). No row says either. So it lasts until a row can come only from its
+   end, and then no more of them ended than that row needs (`_least`).
+5. The close is told once, by the row `closed` (`machine._closed`; `store._closed` for one that is not the newest). By
+   rules 2 and 4 one that was handed back can be the newest one then, so the row of its close has no number. The hub
+   keeps when each was closed last and reopened last: the row is of one that was closed by then, and never of one whose
+   close was told already (`_ending`).
+6. After its close no row of it comes, unless it is reopened: then the coordinator starts over (`machine._observed`).
+   So a row without a number is never of one that is closed for good where a higher one can be taken again.
+7. A row has the time its pass began (`store.step`, `now`), and every fact is read after that: a link, another task's
+   link and a close of the same pass may count or not (`Pull.there`, `Pull.shut`).
+8. A row names a head only with its job (`store._job`), which is the head of its pull request then.
+
+`test_parity.test_the_coordinator_itself_drives_the_one_the_reference_names` asks the coordinator's own statement about
+rules 2 to 4, and its own step about rule 5.
 
 A row is of one pull request for certain only where every state says so. As the states are finite, `_Whose` is compared
 over every state both can come to together, so over sequences of rows of whatever length, and in random longer ones."""
@@ -17,6 +37,7 @@ over every state both can come to together, so over sequences of rows of whateve
 from __future__ import annotations
 
 import random
+import tracemalloc
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -27,7 +48,7 @@ import pytest
 
 from agent_hub.coordinator import machine
 from agent_hub.prflow import parity_waits
-from agent_hub.prflow.parity_waits import PASS, UNREAD, Drive, Row
+from agent_hub.prflow.parity_waits import PASS, UNREAD, Drive, Link, Row
 from tests.platform.hub.coordinator.test_machine import NOW
 
 MINUTE = timedelta(minutes=1)
@@ -35,6 +56,8 @@ LINKED = -90.0
 SHARED = "f" * 40
 NOBODY = "0" * 40
 """A head none of them had."""
+LONG = PASS / MINUTE
+"""A pass in minutes."""
 
 
 class Pull(NamedTuple):
@@ -45,20 +68,33 @@ class Pull(NamedTuple):
     heads: tuple[str, ...]
     linked: float = LINKED
     rival: float | None = None
+    ended: float | None = None
+    """When it was closed for good, and when it was reopened last."""
+    reopened: float | None = None
 
     def there(self, at: float) -> bool | None:
-        """The task is linked to it and drives it alone at `at`; None: maybe."""
-        if self.linked > at + PASS / MINUTE:
+        """The task is linked to it and drives it alone in the pass that began at `at`; None: maybe."""
+        if self.linked > at + LONG:
             return False
-        return True if self.linked <= at and (self.rival is None or self.rival > at) else None
+        return True if self.linked <= at and (self.rival is None or self.rival > at + LONG) else None
+
+    def shut(self, at: float) -> bool:
+        """It may be closed in the pass that began at `at`: for good, or until it was reopened."""
+        return (self.ended is not None and self.ended <= at + LONG) or (
+            self.reopened is not None and self.reopened >= at
+        )
+
+    def over(self, at: float) -> bool:
+        """It is closed for good when the pass begins."""
+        return self.ended is not None and self.ended <= at
 
 
 class After(NamedTuple):
-    """What may be true after the rows so far: which are handed back, which was closed just now, and that the newest one
-    is none of them."""
+    """What may be true after the rows so far: which are handed back, of whose close a row told without a later row of
+    it, and that the newest one is none of them."""
 
     handed: frozenset[Pull] = frozenset()
-    closed: Pull | None = None
+    closed: frozenset[Pull] = frozenset()
     beyond: bool = False
 
 
@@ -76,6 +112,11 @@ class Asked(NamedTuple):
     def at(self, at: float) -> Row:
         job = "review_1" if self.head is not None else None
         return Row(NOW + at * MINUTE, self.step, None, job, self.head, self.number)
+
+    def of(self, pull: Pull, state: After, ends: frozenset[Pull] = frozenset()) -> Told:
+        """The row is of `pull` where the hand-backs of `ends` are over."""
+        closed = state.closed | {pull} if self.step == machine.CLOSED else state.closed - {pull}
+        return pull, state._replace(handed=state.handed - ends - {pull}, closed=closed)
 
 
 def _some(of: Iterable[Pull]) -> Iterator[frozenset[Pull]]:
@@ -98,12 +139,12 @@ def _newest(of: Iterable[Pull]) -> set[Pull]:
 Fits = Callable[[Pull, frozenset[Pull]], bool]
 
 
-def _least(handed: frozenset[Pull], fits: Fits, of: Iterable[Pull]) -> set[Told]:
-    """Each of `of` a row can be of, with the fewest ends of hand-backs with which it `fits`."""
+def _least(row: Asked, state: After, fits: Fits, of: Iterable[Pull]) -> set[Told]:
+    """Each of `of` the `row` can be of, with the fewest ends of hand-backs with which it `fits`."""
     found: set[Told] = set()
     for pull in of:
-        ends = [some for some in _some(handed) if fits(pull, handed - some)]
-        found |= {(pull, After(handed - some)) for some in ends if not any(other < some for other in ends)}
+        ends = [some for some in _some(state.handed) if fits(pull, state.handed - some)]
+        found |= {row.of(pull, state, some) for some in ends if not any(other < some for other in ends)}
     return found
 
 
@@ -111,18 +152,35 @@ def _newest_of(linked: frozenset[Pull]) -> Fits:
     return lambda pull, left: pull in _newest(linked - left)
 
 
-def _plain(state: After, row: Asked, linked: frozenset[Pull]) -> set[Told]:
+def _above(of: Iterable[Told], state: After, told: Iterable[Pull]) -> set[Told]:
+    """Those `of` that were handed back and are higher than one whose close was `told`."""
+    low = min((pull.number for pull in told), default=None)
+    return {one for one in of if low is not None and one[0] in state.handed and one[0].number > low}
+
+
+def _plain(state: After, row: Asked, linked: frozenset[Pull], at: float) -> set[Told]:
     if state.beyond:
-        return {(None, state._replace(closed=None))}
+        return {(None, state)}
     now = _newest(linked - state.handed)
-    if row.step == machine.CLOSED:
-        return {(pull, state._replace(closed=pull)) for pull in now}
-    back = _least(state.handed, _newest_of(linked), state.handed & linked)
-    stays: set[Told] = {(pull, After(state.handed)) for pull in now}
-    if state.closed in now:
-        higher = {one for one in back if one[0] is not None and one[0].number > state.closed.number}
-        return higher | {one for one in stays if one[0] != state.closed} if higher else stays
-    return stays or back
+    back = _least(row, state, _newest_of(linked), state.handed & linked)
+    higher = _above(back, state, now & state.closed)
+    silent = {pull for pull in now & state.closed if pull.over(at)} if higher else set()
+    return {row.of(pull, state) for pull in now - silent} | higher or back
+
+
+def _ending(states: Iterable[After], row: Asked, ways: Iterable[frozenset[Pull]], at: float) -> set[Told]:
+    """Rule 5; where no state has one that can have been closed then, what the hub keeps of the closes says nothing."""
+    of = {
+        (pull, state)
+        for state in states
+        if not state.beyond
+        for linked in ways
+        for left in (state.handed, *(state.handed - {one} for one in state.handed & linked))
+        for pull in _newest(linked - left)
+    }
+    new = {(pull, state) for pull, state in of if pull not in state.closed}
+    shut = {(pull, state) for pull, state in new if pull.shut(at)}
+    return {row.of(pull, state) for pull, state in shut or new or of} | {(None, one) for one in states if one.beyond}
 
 
 def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: Iterable[Pull]) -> set[Told]:
@@ -132,8 +190,13 @@ def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: Iterable[P
         newer = {one for one in linked - left if one.number >= pull.number and one != pull}
         return pull in linked and pull not in left and (state.beyond or bool(newer))
 
-    ends = _least(state.handed, fits, may)
-    return {(pull, after._replace(closed=state.closed, beyond=state.beyond)) for pull, after in ends}
+    return _least(row, state, fits, may)
+
+
+def _headed(state: After, row: Asked, linked: frozenset[Pull], had: Iterable[Pull], at: float) -> set[Told]:
+    found = {(pull, after._replace(beyond=False)) for pull, after in _least(row, state, _newest_of(linked), had)}
+    told = {pull for pull, _ in found if pull in state.closed and pull.over(at)}
+    return {one for one in found if one[0] not in told or not _above(found, state, {one[0]})}
 
 
 def told(states: Iterable[After], row: Asked, pulls: Sequence[Pull], at: float, asked: Pull) -> set[Told]:
@@ -147,30 +210,29 @@ def told(states: Iterable[After], row: Asked, pulls: Sequence[Pull], at: float, 
         found = set[Told]()
         for state in states:
             if row.step == machine.HANDED_BACK:
-                found |= {
-                    (pull, After(state.handed | {pull}, None if state.closed == pull else state.closed, state.beyond))
-                    for pull in may
-                }
+                back = [(pull, state.handed | {pull}, state.closed - {pull}) for pull in may]
+                found |= {(pull, After(handed, closed, state.beyond)) for pull, handed, closed in back}
                 continue
             found |= {one for linked in ways for one in _numbered(state, row, linked, may)} or {
-                (pull, state._replace(handed=state.handed - {pull}, beyond=True)) for pull in may
+                row.of(pull, state._replace(beyond=True)) for pull in may
             }
         return found or {(None, state) for state in states}
     if row.head is None:
-        every = {state: {one for linked in ways for one in _plain(state, row, linked)} for state in states}
-        # nobody drives one: only the end of a pull request can have a row then
-        return {one for state, some in every.items() for one in some or {(None, state._replace(closed=None))}}
+        if row.step == machine.CLOSED:
+            return _ending(states, row, ways, at) or {(None, state) for state in states}
+        every = {state: {one for linked in ways for one in _plain(state, row, linked, at)} for state in states}
+        return {one for state, some in every.items() for one in some or {(None, state)}}
     known = [pull for pull in near if row.head in pull.heads]
     had = known or [pull for pull in near if pull != asked]
-    found = {one for state in states for linked in ways for one in _least(state.handed, _newest_of(linked), had)}
+    found = {one for state in states for linked in ways for one in _headed(state, row, linked, had, at)}
     if not known:
-        return found or {(None, After(state.handed, beyond=True)) for state in states}
+        return found or {(None, state._replace(beyond=True)) for state in states}
     # none can be the newest one: every newer one was handed back, and no row was kept of it
-    lost: set[Told] = {
-        (pull, After((state.handed | {one for one in near if one.there(at) and one.number > pull.number}) - {pull}))
-        for state in states
-        for pull in had
-    }
+    lost: set[Told] = set()
+    for state in states:
+        for pull in had:
+            newer = {one for one in near if one.there(at) and one.number > pull.number}
+            lost.add(row.of(pull, After(state.handed | newer, state.closed - newer)))
     return found or lost
 
 
@@ -202,10 +264,10 @@ def _reads(pull: Pull, pulls: Sequence[Pull]) -> dict[str, Any]:
     """What the job reads for `pull`: the numbers of the others that had each head, never of which repository."""
     beside: dict[str, set[int]] = {}
     for one in pulls:
-        for head in one.heads if one is not pull else ():
+        for head in one.heads if one != pull else ():
             beside.setdefault(head, set()).add(one.number)
     links = [
-        (one.number, NOW + one.linked * MINUTE, None if one.rival is None else NOW + one.rival * MINUTE)
+        Link(one.number, *(None if at is None else NOW + at * MINUTE for at in one[3:]))  # type: ignore[arg-type]
         for one in pulls
     ]
     return {"number": pull.number, "links": links, "beside": beside, "since": NOW + pull.linked * MINUTE}
@@ -213,8 +275,7 @@ def _reads(pull: Pull, pulls: Sequence[Pull]) -> dict[str, Any]:
 
 def _whose(pull: Pull, pulls: Sequence[Pull]) -> parity_waits._Whose:
     own = _reads(pull, pulls)
-    places = [parity_waits._Place(*link) for link in own["links"]]
-    return parity_waits._Whose(pull.number, set(pull.heads), places, own["beside"], {}, own["since"])
+    return parity_waits._Whose(pull.number, set(pull.heads), own["links"], own["beside"], {}, own["since"])
 
 
 def _pulls(*more: tuple[str, int, bool, float, float | None]) -> tuple[Pull, ...]:
@@ -234,6 +295,11 @@ def _three(*sharing: int, late: int = 0, rival: int = 0) -> tuple[Pull, ...]:
     )
 
 
+def _but(pulls: tuple[Pull, ...], number: int, **fields: Any) -> tuple[Pull, ...]:
+    """The `pulls` with other times of the one with the `number`."""
+    return tuple(pull._replace(**fields) if pull.number == number else pull for pull in pulls)
+
+
 WORLDS: dict[str, tuple[Pull, ...]] = {
     "each has heads of its own": _three(),
     "7 and 8 share a head": _three(7, 8),
@@ -248,9 +314,17 @@ WORLDS: dict[str, tuple[Pull, ...]] = {
     "two have it, and a newer one": _pulls(
         ("a", 7, True, LINKED, None), ("b", 7, False, LINKED + 1, None), ("c", 8, True, LINKED, None)
     ),
+    "another task's link comes in a pass": _but(_three(7, 8), 8, rival=10),
+    "the middle one is closed in a pass": _but(_three(7, 8), 8, ended=10),
+    "the lowest one is closed in a pass": _but(_three(7, 8), 7, ended=10),
+    "two are closed in a pass": _but(_but(_three(7, 9), 7, ended=10), 9, ended=10),
+    "one is closed as the next one is linked": _but(_three(8, 9, late=9), 8, ended=10),
+    "one is closed for good, a higher one was reopened": _but(_but(_three(7, 8), 7, ended=10), 8, reopened=10),
+    "one is closed for good, another task may drive a higher one": _but(_three(7, 8, rival=8), 7, ended=10),
+    "one was reopened and closed again": _but(_three(8, 9), 9, reopened=5, ended=10),
 }
 TIMES = (0.0, 9.0, 11.0)
-"""Of the rows: long before, in the pass of, and right after the link of the one linked late, at 10."""
+"""Of the rows: long before, in the pass of, and right after what happens at 10."""
 
 
 def rows_of(pulls: Sequence[Pull]) -> list[Asked]:
@@ -286,7 +360,7 @@ def _compare(pull: Pull, pulls: tuple[Pull, ...]) -> tuple[int, dict[tuple[bool 
     paths: dict[Node, Path] = {first: ()}
     todo, count = [first], 0
     differ: dict[tuple[bool | None, bool | None], Path] = {}
-    times = TIMES if any(one.linked == 10 for one in pulls) else TIMES[:1]
+    times = TIMES if any(10 in one[3:] for one in pulls) else TIMES[:1]
     rows, known = rows_of(pulls), _known(pull, pulls)
     for node in todo:
         for time in range(node.time, min(node.time + 2, len(times))):
@@ -325,14 +399,15 @@ def _drawn(chance: random.Random) -> tuple[Pull, ...]:
             number,
             (name * 40, *((SHARED,) if chance.random() < 0.5 else ())),
             LINKED + index if chance.random() < 0.6 else chance.randint(0, 40) + index / 10,
-            chance.randint(0, 60) + 0.5 if chance.random() < 0.15 else None,
+            *(chance.randint(0, 60) + 0.5 if chance.random() < odds else None for odds in (0.15, 0.4, 0.2)),
         )
         for index, (name, number) in enumerate(zip("abcd", numbers, strict=False))
     )
 
 
 def test_longer_rows_are_told_as_every_state_says() -> None:
-    """Up to four pull requests with links and rivals at any time, read as the job reads them (`Drive.of`)."""
+    """Up to four pull requests with links, rivals and closes at any time, read as the job reads them
+    (`Drive.of`)."""
     chance = random.Random(3903)
     seen: set[bool | None] = set()
     for _ in range(600):
@@ -356,7 +431,9 @@ def test_longer_rows_are_told_as_every_state_says() -> None:
     assert seen == {True, False, None}
 
 
-BACK, NUMBER = machine.HANDED_BACK, "observe"
+BACK, NUMBER, CLOSED = machine.HANDED_BACK, "observe", machine.CLOSED
+JOB = "review_1"
+TWO = _three(7, 8)[:2]
 FOUND: dict[str, tuple[tuple[Pull, ...], list[tuple[float, Asked]], dict[int, bool | None]]] = {
     # the pull requests, the rows, and whose the last one is: True, False or unclear for each
     "a number proves that a higher one is back, not which": (
@@ -385,6 +462,63 @@ FOUND: dict[str, tuple[tuple[Pull, ...], list[tuple[float, Asked]], dict[int, bo
         [(5, Asked("review_1", None, SHARED))],
         {7: True, 8: False},
     ),
+    # Review 2 at 1e01107a: `store.SOLE` is read after the pass began
+    "another task's link came 30 seconds after the pass began": (
+        _but(TWO, 8, rival=12.5),
+        [(12, Asked(JOB, None, SHARED))],
+        {7: None, 8: None},
+    ),
+    "another task's link came 121 seconds after the pass began": (
+        _but(TWO, 8, rival=12 + 121 / 60),
+        [(12, Asked(JOB, None, SHARED))],
+        {7: False, 8: True},
+    ),
+    # Review 1 at 1e01107a: a close ends a hand-back as well
+    "one was closed while it was handed back": (
+        _but(TWO, 8, ended=19),
+        [(1, Asked(BACK, 8)), (2, Asked()), (20, Asked(CLOSED))],
+        {7: False, 8: True},
+    ),
+    "one was closed while it was handed back, and the next one is linked in that pass": (
+        (*_but(TWO, 8, ended=19), Pull("c", 9, ("c" * 40,), 21)),
+        [(1, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: False, 8: True, 9: False},
+    ),
+    "the lower one was closed, and the one handed back stays open": (
+        _but(TWO, 7, ended=19),
+        [(1, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: True, 8: False},
+    ),
+    "the lower one was closed and reopened later": (
+        _but(TWO, 7, reopened=60),
+        [(1, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: True, 8: False},
+    ),
+    "both were closed in the pass": (
+        _but(_but(TWO, 7, ended=19), 8, ended=19.5),
+        [(1, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: None, 8: None},
+    ),
+    "the close of the lower one was told long before": (
+        _but(_but(TWO, 7, ended=1), 8, linked=5, ended=19),
+        [(1, Asked(CLOSED)), (6, Asked()), (7, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: False, 8: True},
+    ),
+    "one is closed for good, and a higher one is handed back": (
+        _but(TWO, 7, ended=2),
+        [(1, Asked(BACK, 8)), (3, Asked(CLOSED)), (5, Asked(JOB, None, SHARED))],
+        {7: False, 8: True},
+    ),
+    "one is closed for good, and another task may drive the higher one that was handed back": (
+        _but(_but(TWO, 7, ended=2), 8, rival=6),
+        [(1, Asked(BACK, 8)), (3, Asked(CLOSED)), (8, Asked(JOB, None, SHARED))],
+        {7: None, 8: None},
+    ),
+    "one was closed and reopened, and a higher one is handed back": (
+        _but(TWO, 7, reopened=4),
+        [(1, Asked(BACK, 8)), (3, Asked(CLOSED)), (5, Asked(JOB, None, SHARED))],
+        {7: None, 8: None},
+    ),
 }
 
 
@@ -408,4 +542,60 @@ def test_beyond_the_bound_only_a_number_or_a_head_of_one_alone_says_whose_a_row_
     whose = _whose(pulls[0], pulls)
     said = [whose.says(row.at(at / 100)) for at, row in enumerate(rows)][count:]
     assert said == [None, None, True, True, None, False, None]
-    assert len(whose.states) == count
+    assert whose.states == set()
+
+
+def _wide(count: int, first: int) -> tuple[Pull, ...]:
+    """`count` pull requests; the `first` ones share one head, all others another one."""
+    return tuple(Pull(str(n), n, (SHARED if n <= first else NOBODY,)) for n in range(1, count + 1))
+
+
+@pytest.mark.parametrize("asked", [1, 256])
+def test_a_row_that_leaves_too_many_states_builds_none_beyond_the_bound(
+    asked: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 at 1e01107a: 256 pull requests handed back, a job at the head of 64 of them, then one at the head of
+    the others. Before, the second one built 12,288 states."""
+    pulls = _wide(256, parity_waits.STATES)
+    whose = _whose(pulls[asked - 1], pulls)
+    built: list[int] = []
+    told_of = parity_waits._Whose._told
+
+    def counted(self: parity_waits._Whose, *args: Any) -> Iterator[Any]:
+        built.append(0)
+        for one in told_of(self, *args):
+            built[-1] += 1
+            yield one
+
+    monkeypatch.setattr(parity_waits._Whose, "_told", counted)
+    for pull in pulls:
+        assert whose.says(Asked(BACK, pull.number).at(pull.number / 100)) is (pull.number == asked)
+    ours = asked <= parity_waits.STATES
+    assert whose.says(Asked(JOB, None, SHARED).at(5)) is (None if ours else False)
+    assert len(whose.states) == parity_waits.STATES
+    tracemalloc.start()
+    try:
+        assert whose.says(Asked(JOB, None, NOBODY).at(8)) is (False if ours else None)
+        assert tracemalloc.get_traced_memory()[1] < 2**21
+    finally:
+        tracemalloc.stop()
+    assert built[-2:] == [parity_waits.STATES, parity_waits.STATES + 1]
+    assert whose.states == set()
+    # and it stays so: a row asks no state any more, and guesses no owner
+    later = [Asked(), Asked(JOB, None, SHARED), Asked(CLOSED), Asked(NUMBER, asked), Asked(NUMBER, 100), Asked()]
+    said = [whose.says(row.at(9 + at)) for at, row in enumerate(later)]
+    assert said == [None, None if ours else False, None, True, False, None]
+    assert len(built) == len(pulls) + 2
+
+
+def test_a_row_that_takes_too_much_work_ends_the_states_as_well() -> None:
+    """Few states over very many pull requests: each is walked through for every row."""
+    pulls = _wide(1_000, 60)
+    whose = _whose(pulls[0], pulls)
+    for pull in pulls:
+        whose.says(Asked(BACK, pull.number).at(pull.number / 1_000))
+    assert whose.says(Asked(JOB, None, SHARED).at(5)) is None
+    assert len(whose.states) == 60
+    assert whose.says(Asked().at(8)) is None
+    assert whose.states == set()
+    assert parity_waits.WORK < whose.work <= parity_waits.WORK + len(pulls)

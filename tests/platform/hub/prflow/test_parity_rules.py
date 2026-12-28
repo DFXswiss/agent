@@ -40,7 +40,7 @@ from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, ro
 from agent_hub.prflow import runs as own_runs
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.parity_waits import Drive, Row, Standing
+from agent_hub.prflow.parity_waits import Drive, Link, Row, Standing
 from agent_hub.prflow.plan import Assessment, Done, LightState
 from tests.platform.hub.automerge.test_conditions import PASSING
 from tests.platform.hub.prflow.test_parity_reference import Kept
@@ -2451,6 +2451,19 @@ def test_a_start_counts_by_the_first_kept_attempt_of_each_run() -> None:
     assert _judged("ci_dispatch", _history("ci_dispatch", runs=dark)) == [("not_judged", "starter_not_kept")]
 
 
+@pytest.mark.parametrize("planned", [True, False])
+@pytest.mark.parametrize("first", [1, 2])
+def test_what_started_a_run_is_known_by_any_of_its_attempts(first: int, planned: bool) -> None:
+    """Review 2 at 1e01107a: the first kept attempt does not say it, and one of two days later does."""
+    kept = _both(1, 30, attempt=first, dispatched=None)
+    later = _both(1, 3000, attempt=3, dispatched=True)
+    given = (_intent("ci_dispatch"),) if planned else ()
+    lone = _judged("ci_dispatch", _history("ci_dispatch", *given, runs=kept))
+    assert lone == ([("not_judged", "event_not_kept")] if planned else [])
+    found = _judged("ci_dispatch", _history("ci_dispatch", *given, runs=(*kept, *later)))
+    assert found == ([("agree", "matched")] if planned else [NO_INTENT])
+
+
 @pytest.mark.parametrize(
     ("first", "made", "expected"),
     [
@@ -2572,7 +2585,7 @@ def test_a_re_run_nothing_followed_is_judged_by_what_the_coordinator_did_then(
 def _ordered(*rows: tuple[float, str, str | None, str | None], head: str = A, **more: Any) -> Drive:
     """The drive of the rows (when, step, reason, job) of one coordinator, each job of `head`."""
     kept = [Row(_at(at), step, reason, job, None if job is None else head) for at, step, reason, job in rows]
-    return Drive.of(kept, 7, (A, B), ((7, _at(-9000), None),), **more)
+    return Drive.of(kept, 7, (A, B), (Link(7, _at(-9000)),), **more)
 
 
 FIXED = ((1.5, "fixing", None, "fix_checks"), (3, "fixing", "fix_running", None))
@@ -2784,7 +2797,7 @@ def test_a_job_of_the_pass_in_which_its_double_was_linked_is_of_nobody(before: f
 def test_a_change_of_a_head_that_is_read_twice_counts_once() -> None:
     moves = [(_at(-30), False), (_at(-20), True), (_at(-10), False)]
     found = [
-        parity_store._beside(Kept([], {7: {A}}, moves={(HERE, 7): kept}), (HERE, 7), [(7, AT, HERE, None)])
+        parity_store._beside(Kept([], {7: {A}}, moves={(HERE, 7): kept}), (HERE, 7), [(7, AT, HERE, None)])[:2]
         for kept in (moves, [move for move in moves for _ in range(2)])
     ]
     assert found[0] == found[1] == ({}, {(A, None): [(parity.EVER, _at(-30)), (_at(-20), _at(-10))]})

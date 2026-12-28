@@ -2,7 +2,8 @@
 call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, with `CHANGED` kept
-changes, a page of the others with intents of their own, those of `MOVING` with `MOVES` moves between two heads more,
+changes, a page of the others with intents of their own, those of `MOVING` with `MOVES` moves between two heads and
+`REOPENED` reopenings more,
 `OPEN` open ones, all of a task the coordinator drove, each
 with a wait for a person that ended and as many earlier pull requests as its text can name, and one pull request with
 nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses,
@@ -47,6 +48,8 @@ MOVING, WHOLE = [*range(1_001, 1_001 + parity_store.PLACES)], 20
 MOVES = parity_store.MOVES // WHOLE - 20
 """Ended pull requests that went back and forth between the two heads `BETWEEN`, each so often that the changes of the
 first `WHOLE` of them, with the others they have, are nearly as many as the comparison reads of a task."""
+REOPENED = 100
+"""How often each of them was reopened."""
 LAST = f"{3:040x}"
 """The head the last one of those came to with its newest change."""
 BETWEEN = [f"{number:040x}" for number in (1, 2)]
@@ -202,6 +205,12 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
             " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
             (ORG, repo, MOVING[WHOLE - 1], now, BETWEEN[1], LAST),
+        )
+        run(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " SELECT gen_random_uuid(), %s, %s, p, %s::timestamptz - k * interval '1 minute', 'reopened', 'closed',"
+            " 'open', 'reconcile' FROM unnest(%s::integer[]) p, generate_series(1, %s::integer) k",
+            (ORG, repo, now, MOVING, REOPENED),
         )
         run(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
@@ -363,9 +372,12 @@ def _check_moves(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> 
     links = [(number, now, repo, None) for number in MOVING]
     for _ in range(CALLS // 4):
         watched = Watched(writer)
-        beside, times = parity_store._beside(watched, (repo, first), links[:WHOLE])
+        beside, times, ends = parity_store._beside(watched, (repo, first), links[:WHOLE])
         assert len(watched.taken) == 1 + parity_store.MOVES // parity_store.ROWS
         print(f"heads of {WHOLE} pull requests: longest of {len(watched.taken)} {max(watched.taken):.1f} ms")
+    assert {reopened for _, reopened in ends.values()} == {now - minute}
+    assert len(ends) == WHOLE
+    assert all(ended is not None for ended, _ in ends.values())
     one, two = (times[sha, None] for sha in BETWEEN)
     assert one == [(now - k * minute, now - (k - 1) * minute) for k in range(MOVES, 0, -2)]
     assert two == [
@@ -381,6 +393,8 @@ def _check_moves(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> 
         with pytest.raises(parity_store.TooMany):
             parity_store._beside(watched, (repo, first), many)
         assert len(watched.taken) <= 2 + parity_store.MOVES // parity_store.ROWS
+    closes = "\n".join(r[0] for r in writer.execute("EXPLAIN " + parity_store.NEWEST_HEADS, (repo, MOVING, 201)))
+    assert "core_pull_change_cycle" in closes, closes
     plan = "\n".join(row[0] for row in writer.execute("EXPLAIN " + parity_store.HOLDERS, _page(repo, MOVING)))
     assert "core_pull_change_head" in plan, plan
     assert not [step for step in ("Unique", "Aggregate", "Sort", "Seq Scan") if step in plan], plan
@@ -438,6 +452,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),
         ("pull requests of the task", parity_store.LINKS, (TASK, most), ROWS),
         ("newest heads", parity_store.NEWEST_HEADS, (repo, held, most), parity_store.PLACES),
+        ("those reopened often", parity_store.NEWEST_HEADS, (repo, MOVING, most), parity_store.PLACES),
         ("holders of the heads", parity_store.HOLDERS, _page(repo, held), whole),
         ("holders that moved often", parity_store.HOLDERS, _page(repo, MOVING), whole),
         ("their later page", parity_store.HOLDERS, _page(repo, MOVING, now - timedelta(minutes=MOVES // 2)), whole),
