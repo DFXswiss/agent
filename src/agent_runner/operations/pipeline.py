@@ -355,10 +355,11 @@ WAITING_TEXTS = {
 }
 """The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
 VM_ROOM_TEXT = (
-    "{said} The platform asks again by itself and ends the wait at {time} UTC when no room came free. Do not request"
-    " the operation again; read its result with get_operation or wait for the notice that it finished."
+    "{said} The platform asks again by itself and ends the wait at {time} UTC at the latest when no room came free. Do"
+    " not request the operation again; read its result with get_operation or wait for the notice that it finished."
 )
-"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures."""
+"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures,
+`{time}` this device's own bound; the hub ends a wait for disk earlier (`agent_hub.capacity.starts.BACKSTOP`)."""
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
