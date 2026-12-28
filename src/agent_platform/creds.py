@@ -1085,7 +1085,8 @@ def _register_program(tree: Tree) -> None:
         group,
         "login",
         _program_login,
-        "log a device in to your ChatGPT subscription, or with --org to the organization's (the device stores it; needs multi_agent)",
+        "log a device in to your ChatGPT subscription, or with --org to the organization's (the device stores it; needs"
+        " multi_agent)",
         writes=True,
         example="agent-platform program login",
         words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"
