@@ -3,10 +3,11 @@
 //
 // - `useFollowEnd`: the protocol opens at its newest line, like a terminal or a chat, and stays there while new lines
 //   arrive. Once the person scrolls away from the end it no longer moves (`away`), and `toNewest` brings it back and
-//   follows again. While the person is away, the first line in view stays where it is: its place is noted on every
-//   scroll, and when the content changes (a further page of the list, which `ScrollKeeper` of `WindowedList` corrects
-//   at once, and lines above the view that the browser draws only later at their real height) the box scrolls back by
-//   the distance that line moved. Browsers with scroll anchoring do the same themselves; Safari before 27 has none.
+//   follows again. While the person is away, the first line that begins in view stays where it is: its place is noted on
+//   every scroll, and when the content changes (a further page of the list, which `ScrollKeeper` of `WindowedList`
+//   corrects at once, and lines that begin above the view and that the browser draws only later at their real height)
+//   the box scrolls back by the distance that line moved. Browsers with scroll anchoring do the same themselves; Safari
+//   before 27 has none.
 // - `useFillHeight`: in the page frame the protocol fills the height the window has left below its top, so its own box
 //   scrolls and the input stays docked at its bottom instead of the page growing with every line.
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
@@ -23,18 +24,24 @@ interface Line {
   readonly offset: number;
 }
 
-/** The first line in view; when it is the first of all, the session's header, also the line in view `gap` rows below. */
+/** The first line that begins in view; when it is the first of all, the session's header, also the line in view `gap` rows below. */
 interface Anchor extends Line {
   readonly below: (Line & { readonly gap: number }) | null;
 }
 
 const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>('[data-key]')];
 
-/** The first line whose bottom is below the top edge of `node`, with its distance from that edge. */
+/** The first line that begins in the visible part of `node`, with its distance from the top edge: a line that begins
+ *  above that edge may still get its real height, which moves every line below it. Without one, the line that fills the
+ *  view. */
 function firstInView(node: Element): Anchor | null {
   const { top: edge, bottom } = node.getBoundingClientRect();
   const rows = rowsOf(node);
-  const row = rows.find((item) => item.getBoundingClientRect().bottom > edge);
+  const begins = (item: HTMLElement) => {
+    const { top } = item.getBoundingClientRect();
+    return top >= edge && top < bottom;
+  };
+  const row = rows.find(begins) ?? rows.find((item) => item.getBoundingClientRect().bottom > edge);
   if (row === undefined) return null;
   const line = (item: HTMLElement): Line => ({
     key: item.dataset.key!,

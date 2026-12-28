@@ -2826,13 +2826,14 @@ the look of Claude Code started locally.
   it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
   lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
   again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does).
-  While it is away, the first line in view stays in its place: a further page and lines above the view that the
-  browser draws only later at their real height move nothing the person sees.
+  While it is away, the first line that begins in view stays in its place: a further page and lines that begin above the
+  view and that the browser draws only later at their real height move none of the lines from there on.
+  Where no line begins in view, the line that fills it stays.
   The browser's scroll anchoring holds
   them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
-  changed by the same pull request), and `useFollowEnd` notes that line and its place on every scroll and scrolls it
-  back when the content changes or changes its size.
+  changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
+  scroll and scrolls it back when the content changes or changes its size.
   While a part of the header is still in view, both hold the first line that begins below it as soon as older lines come
   in between the two.
   In full screen the status line says "esc to exit full screen" /
