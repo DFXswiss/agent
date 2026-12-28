@@ -662,8 +662,9 @@ def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_f
     checkpoints: Checkpoints, owner: psycopg.Connection[Any]
 ) -> None:
     """An admin's first pages and pages behind a cursor of one target (`cases`): both scans of the audit go through the
-    index of the filters, without statistics of the table and with them, for a custom and a generic plan. A target scattered over the table costs the rows of one page of the list, or the window of
-    `query.TARGET_SCAN` rows where no row matches, and at most a page of the table per row."""
+    index of the filters, without statistics of the table and with them, for a custom and a generic plan. A target
+    scattered over the table costs the rows of one page of the list, or the window of `query.TARGET_SCAN` rows where no
+    row matches, and at most a page of the table per row."""
     org, wg = str(checkpoints.scene.org), str(checkpoints.scene.wg)
     deep = _audit(
         owner,
