@@ -7,6 +7,8 @@ against a real PostgreSQL. Off by default; nothing here sets a feature switch.""
 from __future__ import annotations
 
 import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -17,6 +19,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.coordinator import enrol, hubleads, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
 from agent_hub.modes import catalog
 from agent_hub.modes import choice as mode_choice
 from agent_hub.modes import store as mode_store
@@ -26,13 +29,16 @@ from agent_hub.sessions.effects import Effects
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator.support import lead
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _on, _pull, _session, _state, _sweep
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _state, _sweep
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 DEFAULT = {"enabled": False, "set_by": None, "set_at": None}
+WAIT = 0.5
+"""Seconds a change that waits for a lock stays unfinished in the tests of two transactions at once; an unlocked one ends
+in milliseconds."""
 
 
 def _path(ops: Ops, wg: str | None = None) -> str:
@@ -145,6 +151,66 @@ def test_an_archived_workgroup_is_not_set_but_still_read(ops: Ops) -> None:
     assert _put(ops, False)[0] == 403
     assert error(ops.scene.reader.browser.get(_path(ops)))[1]["enabled"] is True
     assert len(audit_rows(ops.desk, hubleads.AUDIT)) == 1
+
+
+def _change(ops: Ops, user: str, *, enabled: bool = True) -> dict[str, Any]:
+    """`hubleads.put` of `user` in a transaction of its own, as the route runs it."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        now = ops.hub.app.state.hub.clock()
+        return hubleads.put(connection, UUID(user), UUID(ops.desk.wg), enabled=enabled, now=now)
+
+
+@pytest.mark.parametrize("change", ["demoted", "archived"])
+def test_a_demotion_or_an_archiving_that_commits_meanwhile_refuses_the_change(ops: Ops, change: str) -> None:
+    """`hubleads.put` holds the organization's row `FOR SHARE` before it reads the admin right and the archived state: an
+    append to the organization's log, which holds that row `FOR UPDATE` (`orgs.append`), and demotes the admin or
+    archives the workgroup is waited for, and the change is refused."""
+    desk = ops.desk
+    executor = ThreadPoolExecutor(1)
+    try:
+        with transaction(ops.hub.pool) as appender:
+            appender.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(desk.org),))
+            if change == "demoted":
+                appender.execute(
+                    "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s",
+                    (UUID(desk.org), UUID(ops.scene.admin.id)),
+                )
+            else:
+                appender.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", (UUID(desk.wg),))
+            putting = executor.submit(_change, ops, ops.scene.admin.id)
+            time.sleep(WAIT)
+            assert not putting.done()  # it waits for the append
+        with pytest.raises(HubError) as refused:
+            putting.result(timeout=30)
+    finally:
+        executor.shutdown(wait=True)
+    assert refused.value.code == "forbidden"
+    assert _rows(ops) == []
+    assert audit_rows(desk, hubleads.AUDIT) == []
+
+
+def test_two_admins_who_switch_it_on_at_once_write_it_once(ops: Ops) -> None:
+    """Two first changes to on for a workgroup without a row: the second waits for the row the first inserts, writes
+    nothing and answers the first one's row - one audit row, no history, the winner's `set_by` (`hubleads._WRITE`)."""
+    desk, scene = ops.desk, ops.scene
+    desk.execute(
+        "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", desk.org, scene.writer.id
+    )
+    executor = ThreadPoolExecutor(1)
+    try:
+        with ops.hub.pool.connection() as first, first.transaction():
+            now = ops.hub.app.state.hub.clock()
+            won = hubleads.put(first, UUID(scene.admin.id), UUID(desk.wg), enabled=True, now=now)
+            second = executor.submit(_change, ops, scene.writer.id)
+            time.sleep(WAIT)
+            assert not second.done()  # it waits for the row the first inserted
+        lost = second.result(timeout=30)
+    finally:
+        executor.shutdown(wait=True)
+    assert (lost["enabled"], lost["set_by"]) == (True, scene.admin.id) == (won["enabled"], won["set_by"])
+    assert _rows(ops) == [(desk.wg, desk.org, True, scene.admin.id)]
+    assert len(audit_rows(desk, hubleads.AUDIT)) == 1
+    assert history(desk.hub.pool, "wg_hub_leads") == []
 
 
 def test_a_session_reads_it_and_only_the_hosted_orchestrator_sets_it(ops: Ops) -> None:
@@ -286,3 +352,36 @@ def test_auto_fix_leaves_a_conflict_to_the_machine_only_while_the_workgroup_lead
     assert not leading()
     lead(ops.desk, wg=new_id())  # another workgroup's setting counts for nothing here
     assert not leading()
+
+
+def test_a_conflict_the_machine_ordered_while_leading_is_never_ordered_again_by_auto_fix(ops: Ops) -> None:
+    """`store.leading` (`machine.conflict_ordered_led`): the machine orders the conflict of the head while the hub
+    leads, the setting goes off before auto-fix's next decision, and auto-fix still leaves that conflict alone. A
+    conflict job of a machine that never led, a task whose mode is off and a new head are auto-fix's, as before."""
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    _session(ops, session, "idle")
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+
+    def leading() -> bool:
+        with transaction(ops.hub.pool) as connection:
+            return store.leading(connection, UUID(task), pull_id)
+
+    lead(ops.desk)
+    _sweep(ops, _now(ops))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.leads, ordered.conflict_given) == ("conflict", True, True)
+    lead(ops.desk, enabled=False)  # switched off between the machine's order and auto-fix's next decision
+    assert leading()
+    kept = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)[0][0]
+    never = {**kept, "conflict_given": False, "order": {**kept["order"], "leads": False}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(never), task)
+    assert not leading()  # a conflict job of a machine that never led: auto-fix's after its wait, as before
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), task)
+    assert leading()
+    ops.desk.execute("UPDATE hub.task_mode SET state = 'off' WHERE task_id = %s", task)
+    assert not leading()  # the mode off: as before
+    ops.desk.execute("UPDATE hub.task_mode SET state = 'on' WHERE task_id = %s", task)
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE id = %s", "f" * 40, pull_id)
+    assert not leading()  # a new head is a new conflict of a workgroup that is off: auto-fix's

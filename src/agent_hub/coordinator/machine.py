@@ -1656,6 +1656,14 @@ def conflict_ordered(stored: dict[str, Any]) -> bool:
     return stored.get("conflict_given") is True or (stored.get("order") or {}).get("kind") == CONFLICT
 
 
+def conflict_ordered_led(stored: dict[str, Any]) -> bool:
+    """`conflict_ordered`, but only an order the machine gave while the hub led (`State.conflict_given`, `Order.leads`):
+    it keeps auto-fix off for its head also once the setting of the workgroup is off (`store.leading`). A conflict job
+    of a machine that never led - given after auto-fix's `AUTO_FIX_WAIT` - leaves auto-fix as before."""
+    order = stored.get("order") or {}
+    return stored.get("conflict_given") is True or (order.get("kind") == CONFLICT and order.get("leads") is True)
+
+
 _BY_STEP = {
     REVIEW_1: REVIEW_RUNNING,
     REVIEW_2: REVIEW_RUNNING,

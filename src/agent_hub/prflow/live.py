@@ -779,7 +779,8 @@ def _revalidated(
     connection: Any, row: Sequence[Any], assessor: Assessor, now: datetime, *, mirror: bool = False
 ) -> Write | str:
     """The write of a pending row against the reader's newest row (module docstring, step 1); `stale` when it is
-    stale, `DEFERRED` when the head has no assessment now or the write needs data that is missing, `HELD` with a reason
+    stale - also the second start after a time limit (`restarts`) of a pull request the hub no longer leads
+    (`store.Pull.leads`: the setting of the workgroup went off, or it has no responsible task now) -, `DEFERRED` when the head has no assessment now or the write needs data that is missing, `HELD` with a reason
     when the hub cannot name what it would write, `FOREIGN` when the
     repository belongs to another organization than the intent. `mirror`: the mirror's switches are on."""
     org, repo_id, number, head_sha, kind, _, detail = row[:7]
@@ -792,6 +793,9 @@ def _revalidated(
     left = _left(row, view, now)
     if left is not None:
         return left
+    if restarts(str(kind), dict(detail)) and not pull.leads:
+        # planned while the hub led: the setting went off or the pull request lost its responsible task since
+        return "stale"
     allowed = _allowed(connection, pull, row, assessor)
     if allowed and kind == "ci_rerun":
         ordered = _ordered(connection, cast(UUID, repo_id), int(number), str(head_sha))
