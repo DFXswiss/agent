@@ -56,7 +56,7 @@ import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info, InfoRow } from '../../calm/Info';
-import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
@@ -617,9 +617,9 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
  *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
 const KEYS_SHOWN = 2;
 
-/** The person's first ten keys in their loaded order, as many as a list of a landing page may hold (06-web.md section
- *  12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind "{n} more approval keys –
- *  show", and while the hub has more than these (`more`) the link "Show all" to the sub-page of every key. */
+/** The first `KEYS_SHOWN` of the person's keys in their loaded order, and with more of them the link "Show all" to the
+ *  sub-page of every key, which signs from there as well (06-web.md section 12.3c, C3 and C4). `more`: the hub has more
+ *  than `items`. */
 function KeyList({
   items,
   more,
@@ -630,9 +630,8 @@ function KeyList({
   readonly allTo: string;
 }) {
   const { t } = useI18n();
-  const rest = items.slice(KEYS_SHOWN, OVERVIEW_LIMIT);
   return (
-    <>
+    <Overview more={more || items.length > KEYS_SHOWN} allTo={allTo} testId="deploy.keys.all">
       <OverviewList
         items={items}
         getKey={keyOf}
@@ -641,29 +640,7 @@ function KeyList({
         limit={KEYS_SHOWN}
         testId="deploy.keys"
       />
-      {rest.length > 0 && (
-        <Disclosure
-          summary={t('deploy.keys.rest', { n: rest.length })}
-          testId="deploy.keys.rest"
-          // "Show all" beside the toggle: visible at rest, whether the rest is open or closed (C3)
-          {...(more && {
-            aside: (
-              <Link className={LINK} to={allTo} data-testid="deploy.keys.all">
-                {t('calm.overview.show-all.more')}
-              </Link>
-            ),
-          })}
-        >
-          <OverviewList
-            items={rest}
-            getKey={keyOf}
-            Row={KeyRow}
-            label={t('deploy.keys.more.label')}
-            testId="deploy.keys.rest.list"
-          />
-        </Disclosure>
-      )}
-    </>
+    </Overview>
   );
 }
 

@@ -53,13 +53,78 @@ export const releaseOverview = (change: Record<string, unknown> = {}): Record<st
   ...change,
 });
 
+type Row = { name: string; state: string };
+type Series = { series: string; names: string[] };
+const STATES = ['failed', 'missing', 'running', 'skipped', 'passed'];
+const unpassed = (check: Row) => !['skipped', 'passed'].includes(check.state);
+
+/** The answer of the hub to `?limit=`: at most that many entries of each list, the checks that did not pass first, then
+ *  the ones an exception must name, and how many there are. */
+export function limited(answer: Record<string, unknown>, limit: number): Record<string, unknown> {
+  const checks = answer.checks as Row[];
+  const named = answer.open as string[];
+  const rank = (check: Row) => (unpassed(check) ? 0 : named.includes(check.name) ? 1 : 2);
+  const exception = answer.exception as { reason: string | null; checks: string[] } | null;
+  const switches = answer.switches as unknown[] | null;
+  let left = limit;
+  return {
+    ...answer,
+    checks: [...checks].sort((a, b) => rank(a) - rank(b)).slice(0, limit),
+    checks_total: checks.length,
+    checks_not_passed: checks.filter(unpassed).length,
+    open: named.slice(0, limit),
+    open_total: named.length,
+    exception: exception && {
+      ...exception,
+      checks: exception.checks.slice(0, limit),
+      checks_total: exception.checks.length,
+    },
+    pulls: (answer.pulls as unknown[] | null)?.slice(0, limit) ?? null,
+    migrations:
+      (answer.migrations as Series[] | null)?.map(({ series, names }) => {
+        const shown = names.slice(0, left);
+        left -= shown.length;
+        return { series, names: shown, total: names.length };
+      }) ?? null,
+    switches: switches?.slice(0, limit) ?? null,
+    switches_total: switches?.length ?? null,
+  };
+}
+
+/** The answer of the hub to `?part=`: one page of one list behind `before`, here the number of entries before it. */
+export function paged(answer: Record<string, unknown>, query: URLSearchParams): Record<string, unknown> {
+  const part = query.get('part')!;
+  const start = Number(query.get('before') ?? '0');
+  const end = start + Number(query.get('limit') ?? '50');
+  const { pull, head, base, read_at, checks_state, open, exception, lock } = answer;
+  const pair = { pull, head, base, read_at, part };
+  const rest = (total: number) => ({ total, next_before: end < total ? String(end) : null });
+  if (part === 'checks') {
+    const checks = [...(answer.checks as Row[])].sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state));
+    return { ...pair, checks: checks.slice(start, end), checks_state, open, exception, lock, ...rest(checks.length) };
+  }
+  if (read_at === null) return { ...pair, [part]: null, total: null, next_before: null };
+  if (part !== 'migrations') {
+    const list = answer[part] as unknown[];
+    const total = part === 'pulls' ? (answer.pulls_total as number) : list.length;
+    return { ...pair, [part]: list.slice(start, end), ...rest(list.length), total };
+  }
+  const list = (answer.migrations as Series[]).flatMap(({ series, names }) => names.map((name) => ({ series, name })));
+  const shown = list.slice(start, end);
+  const migrations = ['hub', 'runner'].map((series) => ({
+    series,
+    names: shown.filter((item) => item.series === series).map((item) => item.name),
+  }));
+  return { ...pair, migrations, ...rest(list.length) };
+}
+
 export class TargetsHub {
   readonly rows: TargetRow[] = [];
   readonly entries = new Map<string, Listed[]>();
   readonly signatures: { target: string; body: unknown }[] = [];
   readonly approvals: unknown[] = [];
-  /** What `GET release-overview` answers (`releaseOverview`; set by a test). */
-  overview: () => unknown = () => releaseOverview();
+  /** What `GET release-overview` answers without `limit` and `part` (`releaseOverview`; set by a test). */
+  overview: () => Record<string, unknown> = () => releaseOverview();
   /** The target an operator bound, as `GET release-approvals` names it; undefined: the newest target in use. */
   bound: string | null | undefined = undefined;
   /** The requests that created a target, by ID (a repeat with the same bytes answers the same ID). */
@@ -75,12 +140,15 @@ export class TargetsHub {
   constructor(client: FakeClient, wg: string, user: string) {
     this.client = client;
     client.on(`GET /v1/workgroups/${wg}/deploy-targets`, (_body, target) => {
+      // the hub checks the signature over the address without a bare `?`, so it refuses one that was signed with it
+      if (target.endsWith('?')) throw new Error(`the hub refuses the signature of ${target}`);
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       const limit = Number(query.get('limit') ?? '20');
       const before = query.get('before');
       const start = before === null ? 0 : this.rows.findIndex((row) => row.id === before) + 1;
       const page = this.rows.slice(start, start + limit);
-      return { targets: page, more: start + limit < this.rows.length };
+      const total = query.get('total') === 'true' ? { total: this.rows.length } : {};
+      return { targets: page, more: start + limit < this.rows.length, ...total };
     });
     client.on(`POST /v1/workgroups/${wg}/deploy-targets`, (body) => {
       const data = body as Record<string, unknown>;
@@ -116,7 +184,12 @@ export class TargetsHub {
       target: this.bound === undefined ? (this.rows.find((row) => row.retired_at === null)?.id ?? null) : this.bound,
       ...(this.canary !== undefined && { canary: this.canary }),
     }));
-    client.on(`GET /v1/workgroups/${wg}/release-overview`, () => this.overview());
+    client.on(`GET /v1/workgroups/${wg}/release-overview`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      const limit = query.get('limit');
+      if (query.has('part')) return paged(this.overview(), query);
+      return limit === null ? this.overview() : limited(this.overview(), Number(limit));
+    });
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));
   }
 
