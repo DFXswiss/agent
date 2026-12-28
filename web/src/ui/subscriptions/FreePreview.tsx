@@ -71,7 +71,6 @@ export function ChartWithPreview({
         title={title}
         info={info}
         quietTable={compact}
-        fullSpark
         data={data}
         labels={labels}
         format={percent}
