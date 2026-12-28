@@ -18,6 +18,7 @@ import pytest
 
 from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import CI_START_ACTION
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_end, device_open
@@ -370,7 +371,7 @@ def test_what_is_committed_right_before_the_insert_leaves_no_stale_start(
     itself asks whether the head is still owed one. Red on the old state: the statement that asked had already run, so
     the start was stored and audited."""
     repo = _scene(checkpoints)
-    make, happened = store.uuid7, []
+    make, happened = uuid7, []
 
     def between(at: int) -> str:
         MEANWHILE[name](checkpoints, repo)
