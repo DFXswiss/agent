@@ -1455,7 +1455,11 @@ class Reader:
 
     def loops(self, tokens: Sequence[Token]) -> bool:
         """Whether the `of` behind `tokens` is the word of a loop (`for (const x of xs)`) and no name: what the loop
-        binds, or a value, ends in front of it."""
+        binds, or a value, ends in front of it.
+
+        A known limit: only what stands before the `of` counts, so in `for (i < b, a > of / 2 / 3; ;)` the name `of` is
+        taken for the word and `/ 2 /` for a regular expression. That hides no kind, because such a stretch is also
+        read as code (`doubted`)."""
         if not self.looping() or self.declares(tokens):
             return False
         if tokens[-1].text == ">":  # it closes a type (`for (a as Array<b> of xs)`) and compares nothing

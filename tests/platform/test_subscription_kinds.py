@@ -21,6 +21,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from importlib import resources
+from itertools import product
 from pathlib import Path
 from random import Random
 from types import ModuleType
@@ -1591,6 +1592,25 @@ def test_every_generated_script_is_read_to_its_end() -> None:
         code = kind_generated.script_case(random)
         assert problem(code) == "", code
         assert here("web/src/rule.ts", code, code.count("\n") + 1, {}) == {"kind": 1, "built": 1}, code
+
+
+def test_an_of_taken_for_the_word_of_a_loop_hides_nothing() -> None:
+    """The limit `Reader.loops` names: a name `of` behind a comparison is taken for the word of a loop, so a division
+    behind it is read as a regular expression. The source is still read to its end and every kind in it found."""
+    kind = "'claude_subscription'"
+    compared = ("i < b, a > of", "i = 0, a < b, a > of", "i < (b), a[1] > of", "a < b, c, d > of")
+    divided = ("2 / 3", f"f({kind}) / 3", f"2 / f({kind})", "(a ? 1 : 2) / of")
+    more = (
+        "",
+        ", x = b > /'/.exec(c)",
+        ", x = yield /'/",
+        ", x = f(() => { { a; } /'/.test(r); })",
+        ", a > of / 2 / 3",
+    )
+    for before, by, behind, last in product(compared, divided, more, more):
+        code = f"function* g() {{ for ({before} / {by}{behind}{last}; ;) f({kind}); }}"
+        assert TOOL.Reader(code, False).problem == "", code
+        assert here("web/src/rule.ts", code, 1, {}) == {"kind": code.count(kind)}, code
 
 
 def test_what_earlier_versions_of_the_script_found_is_found() -> None:
