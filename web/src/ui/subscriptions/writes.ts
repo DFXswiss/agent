@@ -3,14 +3,25 @@
 // per subscription and owner (the person or an organization), as long as the browser is unlocked with the same keys.
 //
 // - `inTurn`: the saves of name and note, use and mailbox run one after the other, in the order they were sent, so an
-//   older one - its read, its write and its second try - never writes over a later one.
+//   older one - its read, its write and its second try - never writes over a later one. A write that is not done in
+//   time is given up (`WRITE_MS`), so none holds the later ones back for ever, and none starts under other keys.
 // - `outcome`: what failed since the last write was started, and the labels written since the record shown was read.
 //   Whichever card is there shows them.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
+import { HubError, type RequestOptions } from '../../core/net/signedFetch';
+import { HEARTBEAT_TIMEOUT_MS } from '../../core/net/sse';
+import type { RequestsContext } from '../../core/requests/client';
+import type { Store } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { failureCode } from './refusal';
+
+/** How long a write may take from its first request on: as long as the client waits for a sign of the hub before it
+ *  counts the connection as gone. */
+export const WRITE_MS = HEARTBEAT_TIMEOUT_MS;
+
+const unavailable = () => new HubError('unavailable', 0);
 
 /** What the form "Name and note" edits, '' for none. */
 export interface Labels {
@@ -41,6 +52,9 @@ export class Writes {
   private readonly listeners = new Set<() => void>();
   private readonly readers = new Set<() => void>();
 
+  /** `unlocked`: whether the browser is still unlocked with the keys these writes were sent under. */
+  constructor(private readonly unlocked: () => boolean) {}
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -53,10 +67,39 @@ export class Writes {
     for (const listener of this.listeners) listener();
   }
 
-  inTurn<T>(write: () => Promise<T>): Promise<T> {
-    const turn = this.last.then(write);
+  /** Runs `write` once the ones before are over, with the `context` its requests go through. */
+  inTurn<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
+    const turn = this.last.then(() => this.bounded(context, write));
     this.last = turn.catch(() => undefined);
     return turn;
+  }
+
+  /** `write` for at most `WRITE_MS`: then its request is aborted, no further one is sent, and it failed as
+   *  `unavailable`. The hub may have stored the aborted one all the same: the list is read again, and a later write
+   *  reads the record anew as every one does. No request is sent once the keys changed. */
+  private async bounded<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
+    const abort = new AbortController();
+    const sends = () => !abort.signal.aborted && this.unlocked();
+    if (!sends()) throw unavailable();
+    const client = {
+      request: async (method: string, target: string, options?: RequestOptions) => {
+        if (!sends()) throw unavailable();
+        return context.client.request(method, target, { ...options, signal: abort.signal });
+      },
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(unavailable());
+        abort.abort();
+        for (const read of this.readers) read();
+      }, WRITE_MS);
+    });
+    try {
+      return await Promise.race([write({ store: context.store, now: () => context.now(), client }), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** A write is started: the failures of the ones before are over. One that waits for its turn leaves theirs. */
@@ -95,12 +138,12 @@ export class Writes {
 /** By the store of the app and the keys it is unlocked with: nothing of a person is kept for the next one. */
 const kept = new WeakMap<object, WeakMap<object, Map<string, Writes>>>();
 
-function writesOf(store: object, keys: object, name: string): Writes {
+function writesOf(store: Store, keys: object, name: string): Writes {
   const unlocked = kept.get(store) ?? new WeakMap<object, Map<string, Writes>>();
   kept.set(store, unlocked);
   const found = unlocked.get(keys) ?? new Map<string, Writes>();
   unlocked.set(keys, found);
-  const writes = found.get(name) ?? new Writes();
+  const writes = found.get(name) ?? new Writes(() => (store.getState().me.identity ?? store) === keys);
   found.set(name, writes);
   return writes;
 }

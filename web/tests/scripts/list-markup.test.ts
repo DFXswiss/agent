@@ -726,10 +726,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'an earlier write (a handful, as a rule one), each a sentence below its card',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
-    count: 1,
+    count: 2,
     reason:
       'the notices of the organisations the user is an admin of (a handful); their subscriptions are the WindowedList ' +
-      'of the page (ADR-1892)',
+      'of the page (ADR-1892); in a row the mailbox writes that failed since the last one was started, as on its card ' +
+      '(`SubscriptionCard.tsx`: a handful, as a rule one)',
   },
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,

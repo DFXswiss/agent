@@ -21,6 +21,7 @@ import {
   type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
+import type { RequestsContext } from '../../core/requests/client';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
 import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
@@ -32,6 +33,7 @@ import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useFocusReturn } from './focusReturn';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
@@ -235,23 +237,25 @@ export function SubscriptionCard({
   // the form whose save runs or waits for its turn: it closes with that save, so nothing is typed there meanwhile, and
   // it sends no second one
   const [saving, setSaving] = useState<number | null>(null);
+  const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
+    const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
     let unsaved: Partial<Labels> = {
       ...(edited(name, seen.name) && { name: name.trim() }),
       ...(edited(note, seen.note) && { note: note.trim() }),
     };
-    const save = async () => {
+    const save = async (context: RequestsContext) => {
       const { name: newName, note: newNote } = unsaved;
       if (newName !== undefined) {
-        await renameManaged(app.tasks, item, newName);
+        await renameManaged(context, item, newName);
         wrote({ name: newName }, shown());
         unsaved = newNote === undefined ? {} : { note: newNote };
       }
       if (newNote === undefined) return;
       try {
-        await noteManaged(app.tasks, item, newNote);
+        await noteManaged(context, item, newNote);
       } catch (error) {
         // the new name is written all the same, so the list is read again below the open form
         if (newName !== undefined) changed();
@@ -262,7 +266,16 @@ export function SubscriptionCard({
     setSaving(form);
     void run(
       () => unsaved,
-      () => writes.inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
+      async () => {
+        try {
+          await writes.inTurn(app.tasks, save);
+        } catch (error) {
+          returnFocus();
+          throw error;
+        } finally {
+          setSaving((now) => (now === form ? null : now));
+        }
+      },
       () => {
         // closes its own form alone, neither a later one nor another form opened meanwhile
         if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
