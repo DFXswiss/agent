@@ -5021,8 +5021,11 @@ After every write that was done, and after every one that ended without an answe
 A record says something about a write only when its read was started after that write had ended (`core/subscriptions/order.ts`): the list read after a write can hang or fail, and the row then still shows the record of before; the refresh of the page every minute is such a later read as well.
 Until such a record is there, the forms start from what the last write left and the message of a write that failed stays, also when no row showed the subscription as it failed.
 A write that got no answer but whose name, note or logout such a record holds is no failure: nothing says that it failed, and after a logout the row says where to revoke the token; the name and the note are judged each by itself, and only the one that is not stored is named.
-A name or note whose save got no answer is written again whatever is typed, until such a record says what the hub holds; whether a save has something to write is decided at its turn, after the ones before it.
-A choice of the form "Use" whose save got no answer is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back.
+A name or note whose save got no answer is written again whatever is typed, until such a record says what the hub holds.
+What a save has to write is decided once, when it is sent: every field typed in, but for one the hub surely holds that way while no other save of it runs or waits.
+At its turn it leaves nothing out and reads no row, because the row it was sent from may be gone or show an older record than another one.
+A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
+A choice of the form "Use" whose save got no answer is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; when several saves of the use got none, this holds for the choices of all of them.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

@@ -164,9 +164,7 @@ export function UseEditor({
     const from = assumed(seen, doubt, mine);
     try {
       start(
-        await writes.chooseUse(app.tasks, { use: seen, doubt: sent }, (context) =>
-          setSubscriptionUse(context, id, from, wanted),
-        ),
+        await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)),
       );
       setState({ kind: 'saved' });
       returnFocus();

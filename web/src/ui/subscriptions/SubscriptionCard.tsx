@@ -210,11 +210,6 @@ export function SubscriptionCard({
   // unless it opened and only what it needs is not known (`needCode`)
   const locked = owned === undefined && item.primary && item.provider !== 'openai';
   const changeable = !locked && isOpened(item);
-  // the newest record, for a save that waits for its turn
-  const lastItem = useRef(item);
-  useEffect(() => {
-    lastItem.current = item;
-  }, [item]);
   // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
   // person chose there
   const [lastUse, setLastUse] = useState(item.use);
@@ -245,18 +240,20 @@ export function SubscriptionCard({
   const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
+    const labels = writes.changes(item, typed);
+    if (Object.keys(labels).length === 0) {
+      // nothing is written, so what failed before is still to say
+      setOpen('none');
+      writes.reload();
+      return;
+    }
     const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
     setSaving(form);
     writes.start();
     writes
-      .saveLabels(
-        app.tasks,
-        typed,
-        () => lastItem.current,
-        // one write, so either both are stored or neither
-        (context, labels) => labelManaged(context, item, labels),
-      )
+      // one write, so either both are stored or neither
+      .saveLabels(app.tasks, labels, (context) => labelManaged(context, item, labels))
       .then(
         // closes its own form alone, neither a later one nor another form opened meanwhile
         () => shown() && setOpen((now) => (now === 'edit' ? 'none' : now)),

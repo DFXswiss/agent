@@ -15,11 +15,16 @@
 // A record on the screen may be older than the last write: the list read after it hangs or fails. So one rule stands
 // before every comparison with a record (`proves`): it says something about a write only when it opened and its read was
 // started after that write had ended (`core/subscriptions/order.ts`). Until then the last write says what the hub holds
-// (`Left`): what it stored, or that nobody knows, because it got no answer.
+// (`Known`): what it stored, or that nobody knows, because it got no answer.
 //
-// - `labels`, `changes`: what the form "Name and note" opens with, and what a save has to write, decided at its turn.
+// - `labels`, `changes`: what the form "Name and note" opens with, and what a save has to write.
 // - `useNow`, `chooseUse`: the same for the form "Use".
 // - `rest`: what of a failure is still to say.
+//
+// The second rule: a write that waits is settled when it is sent. What it is to write is decided then, once; at its turn
+// it leaves nothing out, reads no record of a card - the card may be gone, or an older one than another card's - and
+// writes onto the record it reads from the hub itself. What it leaves is joined to what the writes before it left by
+// then, never to what was known when it was sent.
 //
 // No subscription is kept (CONTRIBUTING.md "The frontend shows what the database holds"): what a write left goes with the
 // first record that proves more, and at the latest with the last list and card of its owner. A subscription is forgotten
@@ -68,14 +73,6 @@ const NOTHING: Outcome = { failures: [] };
 
 const FIELDS = ['name', 'note'] as const;
 
-/** What the last write of a label left: at its end (`at`) the hub held `value`, or, without an answer (`sure` false),
- *  `value` or what was sent. */
-interface Left {
-  readonly at: number;
-  readonly value: string;
-  readonly sure: boolean;
-}
-
 /** The choices of the form "Use" whose write got no answer: nobody knows whether the hub holds the one before or after. */
 export interface Doubt {
   readonly pool: boolean;
@@ -96,6 +93,59 @@ export const isOpened = (item: Subscription): boolean =>
 
 /** Whether `item` says what the hub holds after a write that ended `at` (module comment). */
 const proves = (item: Subscription, at: number): boolean => isOpened(item) && (item.readAt ?? 0) > at;
+
+/** What is known of one value of the subscription - its name, its note or its use - beside the record a card shows. */
+class Known<T> {
+  /** What the last answered write stored and when it ended, until a record proves more. */
+  private stored: { readonly value: T; readonly at: number } | null = null;
+  /** When the last write ended that may have changed it, answered or not (0: none). The number alone is kept once a record
+   *  proved more, as another card may still show an older one. */
+  private ended = 0;
+  private proven = true;
+  /** The saves of it that run or wait. */
+  pending = 0;
+
+  /** A write stored `value` just now, or found it `at` its end. */
+  store(value: T, at = nextInOrder()): void {
+    this.stored = { value, at };
+    this.doubt(at);
+  }
+
+  /** A write that ended `at` got no answer: nobody knows whether it changed it. */
+  doubt(at: number): void {
+    this.ended = at;
+    this.proven = false;
+  }
+
+  /** A card shows `item`. */
+  show(item: Subscription): void {
+    if (this.stored !== null && proves(item, this.stored.at)) this.stored = null;
+    if (proves(item, this.ended)) this.proven = true;
+  }
+
+  /** The last value the hub is known to have held: what was stored, or what a later record `item` says, `read`. */
+  now(item: Subscription, read: T): T {
+    return this.stored === null || proves(item, this.stored.at) ? read : this.stored.value;
+  }
+
+  /** Whether the hub surely holds `now`, and nothing sent is still to change it. */
+  sure(item: Subscription): boolean {
+    if (this.pending > 0) return false;
+    if (this.ended === 0) return isOpened(item);
+    return this.stored?.at === this.ended || proves(item, this.ended);
+  }
+
+  /** Whether a write left something no record has proved yet. */
+  open(): boolean {
+    return !this.proven;
+  }
+
+  clear(): void {
+    this.stored = null;
+    this.ended = 0;
+    this.proven = true;
+  }
+}
 
 /** Whether `value` is another text than `held`: a stored one is never written again, also one with spaces around it, and
  *  neither is a change that is stored as `held` (it is stored trimmed). */
@@ -176,9 +226,10 @@ class Unlocked {
 export class Writes {
   private last: Promise<unknown> = Promise.resolve();
   private current: Outcome = NOTHING;
-  /** What the last write of a label and of the use left, until a record proves more. */
-  private left: Partial<Record<keyof Labels, Left>> = {};
-  private leftUse: (UseStart & { readonly at: number }) | null = null;
+  private readonly label = { name: new Known<string>(), note: new Known<string>() };
+  private readonly use = new Known<SubscriptionUse>();
+  /** The choices of every write of the use without an answer since the last one that had one. */
+  private useDoubt: Doubt = NO_DOUBT;
   /** When each write that failed ended, by its error. */
   private readonly ends = new WeakMap<object, number>();
   /** The writes that run or wait. */
@@ -197,13 +248,17 @@ export class Writes {
   keep(): void {
     const used = this.listeners.size > 0 || this.pending > 0;
     if (!used && !this.unlocked.shows(this.owner)) this.drop();
-    const left = Object.keys(this.left).length > 0 || this.leftUse !== null;
+    const left = this.known().some((known) => known.open());
     this.unlocked.hold(this.name, this, used || left || this.current.failures.length > 0);
   }
 
+  private known(): readonly Known<unknown>[] {
+    return [this.label.name, this.label.note, this.use];
+  }
+
   private drop(): void {
-    this.left = {};
-    this.leftUse = null;
+    for (const known of this.known()) known.clear();
+    this.useDoubt = NO_DOUBT;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -319,96 +374,89 @@ export class Writes {
 
   /** A card shows the record as `item` read it: what it proves is over. */
   show(item: Subscription): void {
-    const left = Object.entries(this.left).filter(([, { at }]) => !proves(item, at));
-    this.left = Object.fromEntries(left);
-    if (this.leftUse !== null && proves(item, this.leftUse.at)) this.leftUse = null;
+    for (const known of this.known()) known.show(item);
+    if (this.use.sure(item)) this.useDoubt = NO_DOUBT;
     const { failures } = this.current;
     const open = failures.map((failure) => rest(failure, item));
     if (open.some((failure, index) => failure !== failures[index]))
       this.set(open.filter((failure) => failure !== null));
   }
 
-  /** What the last write of `field` left, null when `item` proves more or there was none. */
-  private leftOf(item: Subscription, field: keyof Labels): Left | null {
-    const left = this.left[field];
-    return left === undefined || proves(item, left.at) ? null : left;
-  }
-
   /** The name and the note as they are known now, with which the form opens. */
   labels(item: Subscription): Labels {
-    const [name, note] = FIELDS.map((field) => this.leftOf(item, field)?.value ?? item[field] ?? '');
-    return { name: name!, note: note! };
+    const { name, note } = this.label;
+    return { name: name.now(item, item.name ?? ''), note: note.now(item, item.note ?? '') };
   }
 
   /** Whether the subscription surely has neither a name nor a note. */
   unlabelled(item: Subscription): boolean {
-    return FIELDS.every((field) => (this.leftOf(item, field)?.sure ?? true) && this.labels(item)[field] === '');
+    const held = this.labels(item);
+    return FIELDS.every((field) => this.label[field].sure(item) && held[field] === '');
   }
 
-  /** What of `typed`, the fields the person typed in, is to be written: what is not surely held already. */
+  /** What of `typed`, the fields the person typed in, a save sent now has to write: all but what the hub surely holds,
+   *  with no save of it on its way. */
   changes(item: Subscription, typed: Partial<Labels>): Partial<Labels> {
-    const known = this.labels(item);
+    const held = this.labels(item);
     const open = FIELDS.filter((field) => {
       const value = typed[field];
-      if (value === undefined) return false;
-      const left = this.leftOf(item, field);
-      return !(left === null ? isOpened(item) : left.sure) || edited(value, known[field]);
+      return value !== undefined && (!this.label[field].sure(item) || edited(value, held[field]));
     });
     return Object.fromEntries(open.map((field) => [field, typed[field]!.trim()]));
   }
 
-  /** Writes with `send` what `typed` changes of the record, decided at its turn against the newest `item` and the writes
-   *  before; says what failed itself. */
+  /** Writes `labels` (`changes`) with `send`, all of them at its turn; says what failed itself. */
   saveLabels(
     context: RequestsContext,
-    typed: Partial<Labels>,
-    item: () => Subscription,
-    send: (context: RequestsContext, labels: Partial<Labels>) => Promise<void>,
+    labels: Partial<Labels>,
+    send: (context: RequestsContext) => Promise<void>,
   ): Promise<void> {
+    const sent = FIELDS.filter((field) => labels[field] !== undefined);
+    for (const field of sent) this.label[field].pending += 1;
     return this.turn(async () => {
-      const labels = this.changes(item(), typed);
-      if (Object.keys(labels).length === 0) return;
-      const before = this.labels(item());
-      const leave = (values: Partial<Labels>, at: number, sure: boolean) => {
-        if (!this.unlocked.open()) return;
-        const fields = FIELDS.filter((field) => labels[field] !== undefined);
-        const left = Object.fromEntries(fields.map((field) => [field, { at, value: values[field]!, sure }]));
-        this.left = { ...this.left, ...left };
-      };
       try {
-        await this.bounded(context, (bound) => send(bound, labels));
-        leave(labels, nextInOrder(), true);
+        await this.bounded(context, send);
+        if (this.unlocked.open()) for (const field of sent) this.label[field].store(labels[field]!);
       } catch (error) {
-        if (unanswered(failureCode(error))) leave(before, this.endOf(error), false);
+        if (this.unlocked.open() && unanswered(failureCode(error)))
+          for (const field of sent) this.label[field].doubt(this.endOf(error));
         this.failed(labels, error);
         throw error;
+      } finally {
+        for (const field of sent) this.label[field].pending -= 1;
       }
     });
   }
 
   /** What the form "Use" starts from, `read` being the use the record was last read with. */
   useNow(item: Subscription, read: SubscriptionUse): UseStart {
-    return this.leftUse === null || proves(item, this.leftUse.at) ? { use: read, doubt: NO_DOUBT } : this.leftUse;
+    return { use: this.use.now(item, read), doubt: this.use.sure(item) ? NO_DOUBT : this.useDoubt };
   }
 
-  /** Writes a use with `send`, which returns the one the record then holds; `seen` is the one its form started from and
-   *  `doubt` what nobody knows of it when this write gets no answer. */
+  /** Writes a use with `send`, which returns the one the record then holds; `sent` is what nobody knows of it when this
+   *  write gets no answer, beside what the ones before it left in doubt by then. */
   chooseUse(
     context: RequestsContext,
-    { use: seen, doubt }: UseStart,
+    sent: Doubt,
     send: (context: RequestsContext) => Promise<SubscriptionUse>,
   ): Promise<SubscriptionUse> {
     return this.turn(async () => {
-      const leave = (start: UseStart, at: number) => {
-        if (this.unlocked.open()) this.leftUse = { ...start, at };
+      const store = (use: SubscriptionUse, at?: number) => {
+        if (!this.unlocked.open()) return;
+        this.use.store(use, at);
+        this.useDoubt = NO_DOUBT;
       };
       try {
         const use = await this.bounded(context, send);
-        leave({ use, doubt: NO_DOUBT }, nextInOrder());
+        store(use);
         return use;
       } catch (error) {
-        if (error instanceof UseChanged) leave({ use: error.use, doubt: NO_DOUBT }, this.endOf(error));
-        else if (unanswered(failureCode(error))) leave({ use: seen, doubt }, this.endOf(error));
+        if (error instanceof UseChanged) store(error.use, this.endOf(error));
+        else if (this.unlocked.open() && unanswered(failureCode(error))) {
+          const { pool, orgs } = this.useDoubt;
+          this.useDoubt = { pool: pool || sent.pool, orgs: [...new Set([...orgs, ...sent.orgs])] };
+          this.use.doubt(this.endOf(error));
+        }
         throw error;
       }
     });
