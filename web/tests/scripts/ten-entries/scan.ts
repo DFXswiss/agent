@@ -17,8 +17,7 @@
 //   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
 //   volume suite reads the `limit` of every request of every route (`calm.ts`, places of kind `asked`).
 // - `markup`: a list made by hand whose reason in `list-markup.test.ts` names a bound above ten.
-// - `control`: the use of a text that is that of a "more" control (`e2e/volume/more-controls.ts`), or of a component
-//   that is one (`CONTROLS`).
+// - `control`: the use of a text that is that of a "more" control (`e2e/volume/more-controls.ts`).
 // - `text`: a text of such a control that no source names as a whole (its key is put together, or nothing uses it).
 import { dirname, join, normalize } from 'node:path';
 import type { OpenPlace } from '../../../e2e/volume/more-controls.ts';
@@ -45,9 +44,6 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/subscriptions/UnfiguredList.tsx':
     'the rows of the list page "All subscriptions" while an older hub has not answered their figures',
 };
-
-/** The components that are "more" controls. */
-const CONTROLS = ['WindowMoves'];
 
 /** The lists that show as many rows as there are, and the previews that show at most their `limit`. */
 const LONG = ['WindowedList'];
@@ -247,7 +243,6 @@ export function places(sources: Sources, table: string, more: readonly string[])
             add(file, 'request', module, 1);
       }
     }
-    for (const name of CONTROLS) add(file, 'control', name, tags(text, name).length);
     for (const key of more) add(file, 'control', key, count(text, `'${key}'`) + count(text, `"${key}"`));
   }
   const named = new Set(found.map((place) => place.what));

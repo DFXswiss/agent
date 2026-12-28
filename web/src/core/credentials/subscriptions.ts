@@ -31,8 +31,10 @@
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
-//   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
-//   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
+//   what the person changed, onto the use the record holds then) build on it. Of the first provider's primary record
+//   the use alone is changed here (else `invalid_argument`). A primary record of either provider whose use is set is
+//   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
+//   (ADR-1882, amendment of 2026-12-28).
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
@@ -107,10 +109,12 @@ import {
 } from '../subscriptions/addresses';
 import { SUBSCRIPTIONS } from '../subscriptions/kinds';
 import {
+  type FirstRows,
   isSeen,
   NEED_LOADING,
   type NeedFound,
   needIn,
+  ownFirst,
   ownList,
   readById,
   removeById,
@@ -336,12 +340,16 @@ export function readingOf(value: unknown): SubscriptionReading | null {
 
 /** The user's own subscriptions of both providers (`ownList`); a malformed answer is `unavailable`. */
 export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
-  return (await readList(context)).metas;
+  return readList(await ownList(context)).metas;
 }
 
-/** The list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
-async function readList(context: RequestsContext): Promise<{ readonly metas: Meta[]; readonly held: unknown }> {
-  const body = await ownList(context);
+/** The rows of the list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
+interface Listed {
+  readonly metas: Meta[];
+  readonly held: unknown;
+}
+
+function readList(body: unknown): Listed {
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
   }
@@ -509,14 +517,8 @@ function keptNeed(item: Subscription, before: Subscription | undefined): Subscri
   return before.needVersion === item.needVersion ? { ...item, status: before.status } : item;
 }
 
-/** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
- *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
- *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
- *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
- *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
- *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
- *  record is read and only such a need was still to come. The figures are asked for only while `live`.
- *  `readAt`: when this read was started (`Subscription.readAt`). */
+/** Every own subscription (module comment), most room first (`openListed`); `readAt`: when this read was started
+ *  (`Subscription.readAt`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
@@ -524,10 +526,103 @@ export async function loadSubscriptions(
   live: () => boolean = () => true,
   readAt?: number,
 ): Promise<Subscription[]> {
-  const { metas, held } = await readList(context);
+  return openListed(context, readList(await ownList(context)), onPart, shown, byRoom, live, { readAt });
+}
+
+/** What the hub says of the whole list beside its first rows. */
+export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting' | 'unlisted'>;
+
+/** The IDs of the subscriptions whose card has an open form now, asked for whenever a read needs them. */
+export type OpenForms = () => ReadonlySet<string>;
+export const NO_FORMS: OpenForms = () => new Set();
+
+/** Whether the first rows of a list hold every one that waits for a person: they stand first, so one the hub does not
+ *  name there waits for nobody. Not known from a hub that names no such number. */
+export const holdsWaiting = (waiting: number | null, listed: number): boolean => waiting !== null && waiting <= listed;
+
+/** The subscription `before` of an earlier read, which has an open form and which the first rows no longer name: read
+ *  again by its ID, so the page never keeps what the hub said before. That answer names no reading and no need:
+ *  `settled` (`holdsWaiting`) says that it waits for nobody, else its need is not known. Null when it is gone or
+ *  belongs to somebody else now (a move). */
+export async function readBeyond(
+  context: RequestsContext,
+  before: Subscription,
+  keys: readonly { readonly epoch: number; readonly key: OwnKey['key'] }[],
+  incomplete: boolean,
+  settled: boolean,
+  org?: string,
+): ReturnType<typeof entryFrom> {
+  const { id, provider, primary } = before;
+  const meta: Meta = { id, provider, primary, reading: null, ...(!settled && { need_code: 'unavailable' }) };
+  let answer: unknown;
+  try {
+    answer = await fetchSubscription(context, id, org === undefined && provider === 'openai');
+  } catch (error) {
+    return { item: { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) }, body: null };
+  }
+  const owner = org ?? context.store.getState().me.userId;
+  if (!isRecord(answer) || answer.owner_id !== owner) return null;
+  // that answer names no address either: one the record does not name is not known, never "none"
+  return entryFrom(context, meta, answer, keys, incomplete, undefined, org);
+}
+
+/** The first own subscriptions in the hub's order, what waits for a person first (`ownFirst`); `onNumbers` gets the
+ *  hub's numbers of all of them before a record is read. One of `shown` with an open form (`open`) that they no longer
+ *  name stands behind them (`readBeyond`). `readAt`: as for `loadSubscriptions`. */
+export async function loadFirstSubscriptions(
+  context: RequestsContext,
+  onNumbers: (numbers: FirstNumbers) => void,
+  onPart: (rows: readonly Subscription[], all: boolean) => void,
+  shown: readonly Subscription[],
+  live: () => boolean,
+  open: OpenForms = NO_FORMS,
+  readAt?: number,
+): Promise<Subscription[]> {
+  const { body, total, waiting, unlisted } = await ownFirst(context);
+  const listed = readList(body);
+  onNumbers({ total, waiting, unlisted });
+  const settled = holdsWaiting(waiting, listed.metas.length);
+  return openListed(context, listed, onPart, shown, () => 0, live, { open, settled, readAt });
+}
+
+/** The rows of `shown` with an open form that the list just read does not name (`listed`). */
+export const beyondList = (
+  shown: readonly Subscription[],
+  listed: readonly { readonly id: string }[],
+  open: OpenForms,
+): Subscription[] => {
+  const ids = open();
+  return shown.filter((item) => ids.has(item.id) && listed.every((row) => row.id !== item.id));
+};
+
+/** The subscriptions of the list just read (`metas`) in the order of `compare`, the records read side by side (at most
+ *  `RECORD_READS` at once), so one that is slow holds back no other. `onPart` gets the rows read so far after each
+ *  record, with the ones of `shown` (an earlier read) for the listed records that are still to come; one that cannot be
+ *  read is a row of its own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a
+ *  login needs that an older hub names in its figures alone (`needIn`) is read beside the records and holds back none:
+ *  until it is there that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all`
+ *  says that every record is read and only such a need was still to come. The figures are asked for only while `live`.
+ *  A row of `shown` with an open form (`open`) that `metas` does not name stands last, as shown until it is read again
+ *  by its ID (`settled`: `readBeyond`). Every record this read opens says when it was started (`readAt`), also such a
+ *  row: only then does it prove what became of a write (`subscriptions/order.ts`). */
+async function openListed(
+  context: RequestsContext,
+  { metas, held }: Listed,
+  onPart: (rows: readonly Subscription[], all: boolean) => void,
+  shown: readonly Subscription[],
+  compare: (a: Subscription, b: Subscription) => number,
+  live: () => boolean,
+  {
+    open = NO_FORMS,
+    settled = false,
+    readAt,
+  }: { readonly open?: OpenForms; readonly settled?: boolean; readonly readAt: number | undefined },
+): Promise<Subscription[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
-  const keys = metas.length === 0 ? [] : await ownKeys(context, userId, identity);
+  // asked for each time: a form opens and closes while the list is read
+  const beyond = () => beyondList(shown, metas, open);
+  const keys = metas.length === 0 && beyond().length === 0 ? [] : await ownKeys(context, userId, identity);
   const { me, orgs } = context.store.getState();
   const incomplete = logsIncomplete(
     orgs,
@@ -536,10 +631,12 @@ export async function loadSubscriptions(
   const before = new Map(shown.map((item) => [item.id, item]));
   const known = new Map<string, Subscription | null>(before);
   const rows = () =>
-    metas
-      .map((meta) => known.get(meta.id) ?? null)
+    [...metas, ...beyond()]
+      .map(({ id }) => known.get(id) ?? null)
       .filter((item) => item !== null)
-      .sort(byRoom);
+      .sort(compare);
+  const opened = (found: Awaited<ReturnType<typeof entryFrom>>): Subscription | null =>
+    found === null || readAt === undefined ? (found?.item ?? null) : { ...found.item, readAt };
   const read = async (meta: Meta): Promise<Subscription | null> => {
     let answer: unknown;
     try {
@@ -549,9 +646,7 @@ export async function loadSubscriptions(
       return { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) };
     }
     if (answer === null) return null;
-    const found = await entryFrom(context, meta, answer, keys, incomplete, held);
-    if (found === null) return null;
-    return readAt === undefined ? found.item : { ...found.item, readAt };
+    return opened(await entryFrom(context, meta, answer, keys, incomplete, held));
   };
   const waiting = metas.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();
@@ -576,6 +671,12 @@ export async function loadSubscriptions(
       if (item !== undefined) keep(id, item);
     }),
   ]);
+  const again = new Set<string>();
+  const next = () => (live() ? beyond().find(({ id }) => !again.has(id)) : undefined);
+  for (let item = next(); item !== undefined; item = next()) {
+    again.add(item.id);
+    known.set(item.id, opened(await readBeyond(context, item, keys, incomplete, settled)));
+  }
   return rows();
 }
 
@@ -905,7 +1006,7 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
+/** The rows of one batch at most (ADR-100): the form of one task, no preview of a list with a page of its own. */
 export const MAX_BATCH = 200;
 
 /** The requests of one entry of a batch at most: the login posted, the first read of its row (`watchRequest`) and,
@@ -1049,8 +1150,9 @@ async function changeOnce(
   context: RequestsContext,
   id: string,
   edit: Edit,
-  org?: string,
-  only?: Seen,
+  org: string | undefined,
+  only: Seen | undefined,
+  released: boolean,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -1059,7 +1161,7 @@ async function changeOnce(
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
-  const primary = (answer as Record<string, unknown>).primary !== false;
+  const primary = (answer as Record<string, unknown>).primary !== false && !released;
   if (provider === 'claude' && primary) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
@@ -1078,7 +1180,7 @@ async function changeOnce(
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
-  const released = use.orgs.filter((item) => !before.includes(item));
+  const added = use.orgs.filter((item) => !before.includes(item));
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
@@ -1087,7 +1189,7 @@ async function changeOnce(
   const addresses =
     second && !same
       ? await addressFields(state, { id, owner, epoch: latest.epoch, key: latest.key }, email, [], ownOrgs(state))
-      : await orgAddresses(state, id, email, released, kept);
+      : await orgAddresses(state, id, email, added, kept);
   const header = newHeader({
     id,
     owner,
@@ -1111,19 +1213,21 @@ async function changeOnce(
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an
  *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). With `only` the record
- *  in this state alone: any other is `version_conflict`, and nothing is written. */
+ *  in this state alone: any other is `version_conflict`, and nothing is written. `released`: the edit sets the use, which
+ *  every own subscription takes, the primary one too. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
   only?: Seen,
+  released = false,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org, only)) return;
-  if (!(await changeOnce(context, id, edit, org, only))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org, only, released)) return;
+  if (!(await changeOnce(context, id, edit, org, only, released))) refuse('version_conflict');
 }
 
-/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
+/** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one and stays it. */
 export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
 /** What its owner calls a subscription and notes of it, '' for no note. */
@@ -1208,7 +1312,7 @@ export class UseChanged extends RequestError {
   }
 }
 
-/** Writes what the person changed of the use of a further subscription onto the one its record holds at the write:
+/** Writes what the person changed of the use of an own subscription onto the one its record holds at the write:
  *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
  *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
  *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
@@ -1224,9 +1328,7 @@ export async function setSubscriptionUse(
   const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
   if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
   let written = mine;
-  await changeSubscription(context, id, (body, _provider, primary) => {
-    // a person's primary one of either provider serves its owner's sessions alone
-    if (primary) refuse('invalid_argument');
+  const edit: Edit = (body) => {
     const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
     const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
     if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
@@ -1238,7 +1340,8 @@ export async function setSubscriptionUse(
     };
     if (!isUse(written)) refuse('invalid_argument');
     body.use = written;
-  });
+  };
+  await changeSubscription(context, id, edit, undefined, undefined, true);
   return written;
 }
 

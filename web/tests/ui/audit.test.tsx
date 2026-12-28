@@ -18,6 +18,7 @@ import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
 import { choices, choose } from './lists/choose';
 import { mount, names } from './org-world';
+import { readOn, toEnd } from './reach';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
 import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
@@ -273,7 +274,8 @@ describe('audit view', () => {
       await router.navigate(`/o/${w.org}/audit?action=event`);
     });
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(3);
-    fireEvent.click(screen.getByTestId('audit.more'));
+    // the reader scrolls to the end of the list: the next page is read, no control asks for it
+    readOn('audit.rows');
     await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(5));
     expect(screen.queryByTestId('audit.more')).toBeNull();
     answer = () => {
@@ -294,9 +296,9 @@ describe('audit view', () => {
         : { rows: [], next_before: 'c1' },
     );
     mountScreen(w);
-    const more = await screen.findByTestId('audit.more');
+    await screen.findByTestId('audit.rows.older');
     expect(screen.queryByTestId('audit.empty')).toBeNull();
-    fireEvent.click(more);
+    readOn('audit.rows');
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(2);
     expect(screen.queryByTestId('audit.more')).toBeNull();
   });
@@ -318,30 +320,23 @@ describe('audit view', () => {
         : { rows: page(300, 150), next_before: 'c1' },
     );
     mountScreen(w);
-    // an audit row is heavy: at most `MAX_ROWS` (100) rows of the first hub page stand in the card table at a time
+    // an audit row is heavy: at most `MAX_ROWS` (100) rows of the first hub page stand in the list at a time
     expect(MAX_ROWS).toBe(100);
-    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
+    await waitFor(() => expect(screen.getAllByTestId('audit.row').length).toBeGreaterThan(0));
     const list = screen.getByTestId('audit.rows');
-    expect(list).toHaveAttribute('data-layout', 'card');
-    // the shared list `audit` (core/lists/ids.ts) with the rows it shows and was given, as the volume checks read it
-    expect(list).toHaveAttribute('data-list', 'audit');
-    expect(list.querySelector('tbody')).toHaveAttribute('data-shown', String(MAX_ROWS));
+    // the shared list `audit` (core/lists/ids.ts), as the volume checks read it
+    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'audit');
     expect(row(300)).toBeInTheDocument();
     expect(within(row(300)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
-    expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('50 more entries – show');
-    fireEvent.click(screen.getByTestId('audit.more'));
-    await waitFor(() => expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('200 more entries – show'));
+    toEnd('audit.rows');
+    readOn('audit.rows');
+    await waitFor(() => expect(list).toHaveAttribute('data-total', '300'));
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('before=c1');
-    expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
-    for (let move = 0; move < 4; move += 1) fireEvent.click(screen.getByTestId('audit.rows.below'));
-    expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
+    toEnd('audit.rows');
+    expect(screen.getAllByTestId('audit.row').length).toBeLessThanOrEqual(MAX_ROWS);
     expect(row(1)).toBeInTheDocument();
-    expect(screen.getByTestId('audit.rows.above')).toHaveTextContent('200 newer entries – show');
-    // the time column orders the rows; a second click turns the order round
-    const time = screen.getAllByTestId('audit.rows.sort').find((button) => button.dataset.column === 'time')!;
-    fireEvent.click(time);
-    fireEvent.click(time);
-    expect(screen.getAllByTestId('audit.row')[0]).toHaveAttribute('data-seq', '201');
+    // the hub's order is the log's: nothing orders a loaded part of it
+    expect(screen.queryByTestId('audit.rows.sort')).toBeNull();
     // the titles are read per list and workgroup (`task.meta` pages, core/tasks/list.ts `titles`), never per row
     const pulls = w.client
       .of(`GET /v1/scopes/${wg}/events`)
@@ -357,22 +352,21 @@ describe('audit view', () => {
   it('names the date of a kept row once the local day changed, as of a new row (rows are memoized)', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
-    // one move (50 rows) past the window: the rows 150 to 51 first, then 100 to 1
-    const rows = Array.from({ length: MAX_ROWS + 50 }, (_, i) =>
-      auditRow(MAX_ROWS + 50 - i, T0 + MAX_ROWS + 50 - i, { action: 'event.append', wg_id: wg, task_id: TASK }),
+    const page = (seq: number) => auditRow(seq, T0 + seq, { action: 'event.append', wg_id: wg, task_id: TASK });
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) =>
+      target.includes('before=') ? { rows: [page(1)], next_before: null } : { rows: [page(2)], next_before: 'c1' },
     );
-    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows, next_before: null }));
     mountScreen(w);
-    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
     const time = (seq: number) => within(row(seq)).getByTestId('audit.row.time').textContent;
+    await screen.findByTestId('audit.row');
     // today: the time alone
-    expect(time(60)).not.toContain('/');
-    // two days later the window moves: the row it keeps and the row that came in both name their date
+    expect(time(2)).not.toContain('/');
+    // two days later a further page comes in: the row that was there and the new one both name their date
     w.hub.now = T0 + 2 * 86_400_000;
-    fireEvent.click(screen.getByTestId('audit.rows.below'));
-    await waitFor(() => expect(row(1)).toBeInTheDocument());
+    readOn('audit.rows');
+    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(2));
     expect(time(1)).toContain('/');
-    expect(time(60)).toContain('/');
+    expect(time(2)).toContain('/');
   });
 
   it('marks rows written by an agent: the name of an own agent, else "by agent" (11-agent-access.md section 7)', async () => {
@@ -813,25 +807,6 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(offered()).not.toContain('future.thing');
   });
 
-  it('orders the rows by the words each column shows, rows without a workgroup last', async () => {
-    const { w, wg } = await world();
-    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
-    mountScreen(w);
-    await screen.findAllByTestId('audit.row');
-    const order = (column: string) => {
-      const heads = screen.getAllByTestId('audit.rows.sort');
-      fireEvent.click(heads.find((head) => head.dataset.column === column)!);
-      return screen.getAllByTestId('audit.row').map((node) => Number(node.dataset.seq));
-    };
-    expect(order('action')).toEqual([5, 9, 7, 6, 8]);
-    // Failed before Passed
-    expect(order('result')[0]).toBe(8);
-    // Ada, Device without a name, Hub, Mac Studio, Name not known yet
-    expect(order('actor')).toEqual([9, 5, 7, 8, 6]);
-    // Default, Workgroup without a name, then the rows of none
-    expect(order('wg').slice(0, 2)).toEqual([9, 8]);
-  });
-
   it('keeps the further filters open while the person clears the last of them', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
@@ -875,6 +850,9 @@ describe('audit task tab', () => {
     const element = <AuditTab orgId={w.org} taskId={TASK} />;
     const { router } = mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit`);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(1);
+    // at most ten rows are asked for; a task with no more of them needs no link
+    expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain('limit=10');
+    expect(screen.queryByTestId('audit.newest.show-all')).toBeNull();
     // the tab's rows are the shared list `task.audit`, not the org's `audit`
     expect(screen.getByTestId('audit.rows')).toHaveAttribute('data-list', 'task.audit');
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
@@ -889,6 +867,28 @@ describe('audit task tab', () => {
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('?tab=audit');
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain(`task=${TASK}`));
+  });
+});
+
+describe('the link of the task tab', () => {
+  it('leads to the list page with the task and the filters, and names no number the hub does not give', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: 'c1' }));
+    const element = <AuditTab orgId={w.org} taskId={TASK} />;
+    mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit&action=event`);
+    const link = await screen.findByTestId('audit.newest.show-all');
+    expect(link).toHaveTextContent(/^Show all$/);
+    expect(link).toHaveAttribute('href', `/o/${w.org}/audit?action=event&task=${TASK}`);
+    expect(screen.queryByTestId('audit.more')).toBeNull();
+  });
+
+  it('never calls a first page without a row empty that names a next one, and still leads to the list page', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: 'c1' }));
+    const element = <AuditTab orgId={w.org} taskId={TASK} />;
+    mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit`);
+    expect(await screen.findByTestId('audit.newest.show-all')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
   });
 });
 

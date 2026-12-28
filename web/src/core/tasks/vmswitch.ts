@@ -53,6 +53,10 @@ export interface VmUpgrade {
   readonly sessions: readonly string[];
   readonly status: SwitchStatus;
   readonly without_state: readonly WithoutState[];
+  /** The number of all of each list: more than its rows in an answer that names the first ones (`outdated`). */
+  readonly holds_total: number;
+  readonly sessions_total: number;
+  readonly without_state_total: number;
 }
 
 const KNOWN: ReadonlySet<string> = new Set(HOLD_REASONS);
@@ -77,6 +81,9 @@ const holdOf = (value: unknown): VmUpgradeHold | null => {
   };
 };
 
+const totalOf = (value: unknown, rows: readonly unknown[]): number =>
+  Number.isSafeInteger(value) ? (value as number) : rows.length;
+
 /** The switch status of a VM (module comment), null when absent or malformed. */
 export function upgradeOf(value: unknown): VmUpgrade | null {
   if (!isRecord(value) || typeof value.golden_version !== 'string') return null;
@@ -85,6 +92,9 @@ export function upgradeOf(value: unknown): VmUpgrade | null {
   const sessions = Array.isArray(value.sessions)
     ? value.sessions.filter((item): item is string => typeof item === 'string')
     : [];
+  const without = Array.isArray(value.without_state)
+    ? value.without_state.map(withoutOf).filter((item) => item !== null)
+    : [];
   return {
     golden_version: value.golden_version,
     golden_built_at: typeof value.golden_built_at === 'string' ? value.golden_built_at : null,
@@ -92,9 +102,10 @@ export function upgradeOf(value: unknown): VmUpgrade | null {
     holds,
     sessions,
     status: statusOf(value.status),
-    without_state: Array.isArray(value.without_state)
-      ? value.without_state.map(withoutOf).filter((item) => item !== null)
-      : [],
+    without_state: without,
+    holds_total: totalOf(value.holds_total, holds),
+    sessions_total: totalOf(value.sessions_total, sessions),
+    without_state_total: totalOf(value.without_state_total, without),
   };
 }
 

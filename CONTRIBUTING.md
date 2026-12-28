@@ -647,6 +647,8 @@ Where it does not today, that is a bug.
 Every page of agent.dfx.swiss loads within 100 ms.
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
@@ -862,7 +864,9 @@ If that run is red, the suite starts only when the fixes for its failures are in
 Otherwise the run does not start; the fixes go into the branch first.
 A run whose red result is known in advance proves nothing and holds runners that other pull requests wait for.
 
-The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
+Then `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller starts none of these checks here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for each of them.
 For this repository the CI controller starts no heavy check by itself, on a release pull request neither ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 Its code can do that for a repository whose controller entry names `release=staging>main` ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), so the live controller entry of this repository must not name it.
 The owner checks that setting on the controller's device; `tests/platform/runner/ci/test_start_rule.py` pins only the documented entry.

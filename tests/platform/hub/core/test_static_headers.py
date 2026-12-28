@@ -355,11 +355,12 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
     # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
     # and the workgroups one item of the agent vault may be used in (06-web.md section 8.5); and the repositories of a
-    # GitHub owner with how much each ignores (ADR-3234); and the list pages of a task, of the versions of a whiteboard
-    # entry and of the muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3),
-    # with the two of a released task that its conversation in the support area leads to (ADR-096); and the full list of
-    # the platform's GitHub identities with their free share (06-web.md section 4.0)
-    assert len(SPA_ROUTES) == 184
+    # GitHub owner with how much each ignores (ADR-3234); and the list pages of the administration, the account and the
+    # settings (06-web.md section 12.3c); and the list pages of a task, of the versions of a whiteboard entry and of the
+    # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
+    # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
+    # GitHub identities with their free share (06-web.md section 4.0)
+    assert len(SPA_ROUTES) == 212
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -418,6 +419,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/costs",
         "/o/{org}/costs/people",
         "/o/{org}/costs/people/{user}",
+        "/o/{org}/costs/people/{user}/tasks",
         "/o/{org}/costs/people/{user}/models",
         "/o/{org}/costs/tasks",
         "/o/{org}/costs/models",

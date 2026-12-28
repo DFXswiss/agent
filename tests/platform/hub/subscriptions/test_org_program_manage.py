@@ -268,8 +268,8 @@ def test_nobody_but_an_admin_of_the_organization_manages_a_record(desk: Any, mak
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 def test_a_persons_own_records_are_managed_by_id(desk: Any, kind: str) -> None:
     """The routes by ID know a person's own records of both programs by one rule (owner order of 2026-12-27): the
-    primary one is read and removed there and written through its own route alone, a new one is stored as a further one
-    with its use, and nobody else reads it."""
+    primary one is read and removed there and, without a use, written through its own route alone, a new one is stored
+    as a further one with its use, and nobody else reads it."""
     studio = _studio(desk)
     admin, writer = studio.scene.admin, studio.scene.writer
     login = PROGRAM_LOGIN if kind == KIND else first_program._body()

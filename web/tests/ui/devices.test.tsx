@@ -3,6 +3,7 @@
 // device invitations, assigning a platform device (only verified candidates) or an org device, the platform-access
 // hint (ADR-026), unassign, unpair and rename – in jsdom against the org world of tests/core/org/world.ts.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
 import m6Fixture from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-reasons.json';
@@ -15,14 +16,8 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { CapacityBars } from '../../src/ui/screens/devices/Capacity';
-import {
-  deviceListRows,
-  DevicesScreen,
-  POLL_MS,
-  RETIRED_SHOWN,
-  RetiredNotices,
-  sameListRow,
-} from '../../src/ui/screens/devices/DevicesScreen';
+import { detailRows, sameDetailRow } from '../../src/ui/screens/devices/DeviceDetail';
+import { DevicesScreen, POLL_MS, RetiredNotices } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { AppParts } from './app-stand-in';
@@ -124,6 +119,10 @@ async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean; sel
 
 const at = [{ path: '/o/:org/devices', element: <DevicesScreen /> }];
 
+/** The reads of the newest devices: the ones a poll repeats (the retired devices are read on log changes only). */
+const reads = (w: OrgWorld) =>
+  w.client.of(`GET /v1/orgs/${w.org}/devices`).filter((call) => call.target.includes('retired=none'));
+
 /** The device's card: its detail, opened from the device table (`device-detail.ts`). */
 const item = deviceCard;
 
@@ -165,7 +164,7 @@ describe('device list', () => {
     expect(within(away).getByTestId('devices.item.last-seen')).not.toHaveTextContent('Never seen');
   });
 
-  it('lists the devices as a sortable card table whose name opens the detail with the card', async () => {
+  it('lists the devices as a card table whose name opens the detail with the card', async () => {
     const { w } = await deviceWorld({ as: 'bob' });
     label(w, w.others.dev1.id, 'Studio');
     mount(w, at, `/o/${w.org}/devices`);
@@ -175,17 +174,8 @@ describe('device list', () => {
     expect(row.getByTestId('devices.item.online')).toHaveTextContent('Limited');
     expect(row.getByTestId('devices.item.meter')).toHaveAccessibleName('8 / 8 GiB memory in use');
     expect(within(deviceRow(w.others.dev2.id)!).getByTestId('devices.item.online')).toHaveTextContent('Offline');
-    // the name orders the rows; a second click turns the order round
-    const sort = screen.getAllByTestId('devices.table.sort').find((button) => button.dataset.column === 'name')!;
-    const names = () =>
-      screen
-        .getAllByTestId('devices.item')
-        .filter((node) => node.dataset.detail === undefined)
-        .map((node) => within(node).getByTestId('devices.item.name').textContent);
-    fireEvent.click(sort);
-    const ascending = names();
-    fireEvent.click(sort);
-    expect(names()).toEqual([...ascending].reverse());
+    // the ten newest devices keep the hub's order: no column orders a part of a list
+    expect(screen.queryByTestId('devices.table.sort')).toBeNull();
     // the name opens the detail: the device's card, titled by its name, closed with "Close"
     fireEvent.click(row.getByTestId('devices.item.name'));
     const detail = screen.getByTestId('devices.detail');
@@ -193,33 +183,6 @@ describe('device list', () => {
     expect(within(detail).getByTestId('devices.item.version')).toBeVisible();
     fireEvent.click(screen.getByTestId('devices.detail.dismiss'));
     expect(screen.queryByTestId('devices.detail')).toBeNull();
-  });
-
-  it('orders the devices by each column, one the hub reports nothing of last', async () => {
-    const { w, pdev } = await deviceWorld({ private: true });
-    const { dev1, dev2 } = w.others;
-    mount(w, at, `/o/${w.org}/devices`);
-    // the platform device has no row of the hub: neither memory nor a last contact
-    await waitFor(() => expect(within(deviceRow(dev1.id)!).getByTestId('devices.item.meter')).toBeVisible());
-    expect(within(deviceRow(pdev.id)!).queryByTestId('devices.item.meter')).toBeNull();
-    const order = (column: string) => {
-      const heads = screen.getAllByTestId('devices.table.sort');
-      fireEvent.click(heads.find((button) => button.dataset.column === column)!);
-      return screen.getAllByTestId('devices.item').map((node) => node.dataset.device);
-    };
-    // Own device before Platform device, and round
-    expect(order('kind').at(-1)).toBe(pdev.id);
-    expect(order('kind')[0]).toBe(pdev.id);
-    // limited, offline, unknown
-    expect(order('state')).toEqual([dev1.id, dev2.id, pdev.id]);
-    // the fullest first, then the emptiest; without a figure last both times
-    expect(order('capacity')).toEqual([dev1.id, dev2.id, pdev.id]);
-    expect(order('capacity')).toEqual([dev2.id, dev1.id, pdev.id]);
-    // "Default" twice before "Default, One"
-    expect(order('workgroups').at(-1)).toBe(dev1.id);
-    // dev2 was never seen
-    expect(order('seen')[0]).toBe(dev1.id);
-    expect(order('seen')[0]).toBe(dev1.id);
   });
 
   it('names a device without a label by its hardware name, a label always first', async () => {
@@ -416,15 +379,98 @@ describe('device list', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { w, devices } = await deviceWorld({ as: 'bob' });
     mount(w, at, `/o/${w.org}/devices`);
-    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
+    await waitFor(() => expect(reads(w)).toHaveLength(1));
     devices[1] = { ...devices[1]!, online: true };
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
-    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
+    await waitFor(() => expect(reads(w)).toHaveLength(2));
     await waitFor(() =>
       expect(within(item(w.others.dev2.id)).getByTestId('devices.item.online')).toHaveTextContent('Online'),
     );
+  });
+});
+
+describe('the retired devices beside the newest', () => {
+  it('reads them again after a failed read, and its error ends with it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld();
+    let fail = true;
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      if (!String(target).includes('retired=only')) return { devices: [...devices] };
+      if (fail) throw new HubError('unavailable', 503);
+      return { devices: [] };
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    expect(await screen.findByTestId('devices.error')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(screen.queryByTestId('devices.error')).toBeNull());
+    // read once more and then on log changes only, as before
+    const retired = () =>
+      w.client.of(`GET /v1/orgs/${w.org}/devices`).filter((call) => call.target.includes('retired=only')).length;
+    const before = retired();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    });
+    expect(retired()).toBe(before);
+  });
+
+  it('names their failed read to admins only', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const failed = vi.fn();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      if (!String(target).includes('retired=only')) return { devices: [...devices] };
+      failed();
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    await waitFor(() => expect(failed).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('devices.error')).toBeNull();
+  });
+});
+
+describe('the open detail', () => {
+  it('stays when its device leaves the first ten, and closes when the organization no longer has it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld();
+    const { dev1, dev2 } = w.others;
+    let first = devices;
+    const list = `GET /v1/orgs/${w.org}/devices`;
+    w.client.on(list, (_body, target) => {
+      if (target.includes('retired=only')) return { devices: [], next_before: null, total: 0 };
+      if (target.includes('retired=none')) return { devices: [...first], next_before: 'c1', total: 137 };
+      return { devices: [hubRow(dev1.id, { agent_version: '0.2.0' })], next_before: null, total: 138 };
+    });
+    /** The reads of the list of every device, which ends once it names the open one. */
+    const whole = () => w.client.of(list).filter((call) => !call.target.includes('retired=')).length;
+    label(w, dev1.id, 'Studio');
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    expect(whole()).toBe(0);
+    // newer devices push it out of the first ten
+    first = [devices[1]!];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(deviceRow(dev1.id)).toBeUndefined());
+    expect(deviceRow(dev2.id)).toBeDefined();
+    const detail = screen.getByTestId('devices.detail');
+    expect(within(detail).getByRole('heading', { level: 2 })).toHaveTextContent('Studio');
+    // with what the hub says of it now, never what the list said before
+    await waitFor(() => expect(within(detail).getByTestId('devices.item.version')).toHaveTextContent('Version 0.2.0'));
+    expect(whole()).toBe(1);
+    await act(async () => {
+      await w.world.batch(w.others.ada, [{ type: 'remove', subject: dev1.id }]);
+      await w.sync();
+    });
+    await waitFor(() => expect(screen.queryByTestId('devices.detail')).toBeNull());
   });
 });
 
@@ -435,20 +481,20 @@ describe('hidden tabs (KOR-05, A-25)', () => {
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     const { w } = await deviceWorld({ as: 'bob' });
     const view = mount(w, at, `/o/${w.org}/devices`);
-    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
+    await waitFor(() => expect(reads(w)).toHaveLength(1));
     visibility = 'hidden';
     document.dispatchEvent(new Event('visibilitychange'));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS * 3);
     });
-    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1);
+    expect(reads(w)).toHaveLength(1);
     visibility = 'visible';
     document.dispatchEvent(new Event('visibilitychange'));
-    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
+    await waitFor(() => expect(reads(w)).toHaveLength(2));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
-    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(3));
+    await waitFor(() => expect(reads(w)).toHaveLength(3));
     // leaving the screen ends the polling and the listener
     await act(async () => {
       await view.router.navigate('/elsewhere');
@@ -457,7 +503,7 @@ describe('hidden tabs (KOR-05, A-25)', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
-    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(3);
+    expect(reads(w)).toHaveLength(3);
   });
 });
 
@@ -467,7 +513,8 @@ describe('stale answers', () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     const slow: (() => void)[] = [];
     let calls = 0;
-    w.client.on(`GET /v1/orgs/${w.org}/devices`, async () => {
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, async (_body, target) => {
+      if (String(target).includes('retired=only')) return { devices: [] };
       calls += 1;
       const snapshot = devices.map((row) => ({ ...row }));
       if (calls === 2) {
@@ -502,116 +549,37 @@ describe('stale answers', () => {
 });
 
 describe('hub paging', () => {
-  it('lists the devices of the loaded pages, loads the next one and re-reads the loaded range on a poll', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it('shows ten devices and one link with the total of the hub, and asks for no more', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
-    const { dev1, dev2 } = w.others;
-    let failing = false;
-    // newest enrolment first: dev2, then dev1 (a fresh array per answer)
-    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
-      if (failing) throw new HubError('unavailable', 503);
-      return String(target).includes('before=')
-        ? { devices: [{ ...devices[0]! }], next_before: null }
-        : { devices: [{ ...devices[1]! }], next_before: 'c1' };
-    });
+    // newest enrolment first: dev2; the hub has more of them than the page shows
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('retired=only')
+        ? { devices: [], next_before: null, total: 0 }
+        : { devices: [{ ...devices[1]! }], next_before: 'c1', total: 137 },
+    );
     mount(w, at, `/o/${w.org}/devices`);
-    await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(1));
-    // an open card adds its rows to the entries of the list (the overview lists no VM of it: "No VMs")
-    await waitFor(() => expect(within(item(dev2.id)).getByTestId('devices.item.vms-toggle')).toBeVisible());
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
-    expect(screen.getByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev2.id);
-    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '2');
-    fireEvent.click(within(item(dev2.id)).getByTestId('devices.item.vms-toggle'));
-    expect(item(dev2.id)).toHaveAttribute('aria-setsize', '1');
-    fireEvent.click(screen.getByTestId('devices.detail.dismiss'));
-    fireEvent.click(screen.getByTestId('devices.list.load-more'));
-    await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
-    expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Limited');
-    expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
-    // the poll reads both loaded pages again
-    devices[0] = { ...devices[0]!, online: false };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
-    });
-    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Offline'));
+    const link = await screen.findByTestId('devices.newest.show-all');
+    expect(link).toHaveTextContent('Show all 137');
+    expect(link).toHaveAttribute('href', `/o/${w.org}/devices/all`);
+    // only what the hub named: the other device of the log stands on a further page of its list
+    expect(screen.getAllByTestId('devices.item').map((node) => node.dataset.device)).toEqual([w.others.dev2.id]);
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
-      `/v1/orgs/${w.org}/devices?limit=200`,
-      `/v1/orgs/${w.org}/devices?before=c1&limit=200`,
-      `/v1/orgs/${w.org}/devices?limit=200`,
-      `/v1/orgs/${w.org}/devices?before=c1&limit=200`,
+      `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
     ]);
-    // a failing re-read keeps the rows
-    failing = true;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
-    });
-    await waitFor(() => expect(screen.getByTestId('devices.error')).toHaveAttribute('data-code', 'unavailable'));
-    expect(screen.getAllByTestId('devices.item').filter((node) => node.dataset.detail === undefined)).toHaveLength(2);
-    expect(screen.queryByTestId('devices.truncated')).toBeNull();
   });
 
-  it('offers "Load more" while a page names no device of the log, and shows a failing or late page', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it('names no number the hub did not count to its end', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
-    const slow: { release: () => void; fail: boolean }[] = [];
-    w.client.on(`GET /v1/orgs/${w.org}/devices`, async (_body, target) => {
-      if (!String(target).includes('before=')) return { devices: [hubRow('not-in-the-log')], next_before: 'c1' };
-      const pending: { release: () => void; fail: boolean } = { release: () => undefined, fail: false };
-      await new Promise<void>((resolve) => {
-        pending.release = resolve;
-        slow.push(pending);
-      });
-      if (pending.fail) throw new HubError('forbidden', 403);
-      return { devices: devices.map((row) => ({ ...row })), next_before: null };
-    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('retired=only')
+        ? { devices: [] }
+        : { devices: [{ ...devices[1]! }], next_before: 'c1', total: 10_001 },
+    );
     mount(w, at, `/o/${w.org}/devices`);
-    const more = await screen.findByTestId('devices.list.load-more');
-    expect(screen.queryByTestId('devices.item')).toBeNull();
-    expect(screen.queryByTestId('devices.empty')).toBeNull();
-    // a page that arrives after a poll started is dropped
-    fireEvent.click(more);
-    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toHaveTextContent('Loading…'));
-    expect(screen.getByTestId('devices.list.load-more')).toBeDisabled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
-    });
-    await act(async () => {
-      slow[0]!.release();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toHaveTextContent('Load more'));
-    expect(screen.queryByTestId('devices.item')).toBeNull();
-    // a late failure is dropped as well
-    fireEvent.click(screen.getByTestId('devices.list.load-more'));
-    await waitFor(() => expect(slow).toHaveLength(2));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
-    });
-    await act(async () => {
-      slow[1]!.fail = true;
-      slow[1]!.release();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getByTestId('devices.list.load-more')).toBeEnabled());
-    expect(screen.queryByTestId('devices.error')).toBeNull();
-    // a failing page is shown
-    fireEvent.click(screen.getByTestId('devices.list.load-more'));
-    await waitFor(() => expect(slow).toHaveLength(3));
-    await act(async () => {
-      slow[2]!.fail = true;
-      slow[2]!.release();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getByTestId('devices.error')).toHaveAttribute('data-code', 'forbidden'));
-    // and the next one arrives
-    fireEvent.click(screen.getByTestId('devices.list.load-more'));
-    await waitFor(() => expect(slow).toHaveLength(4));
-    await act(async () => {
-      slow[3]!.release();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getAllByTestId('devices.item')).toHaveLength(2));
-    expect(screen.queryByTestId('devices.error')).toBeNull();
+    const link = await screen.findByTestId('devices.newest.show-all');
+    expect(link).toHaveTextContent(/^Show all$/);
+    expect(link).not.toHaveAttribute('data-total');
   });
 
   it('repeats the request without paging on an old hub and says when it cut the list', async () => {
@@ -629,33 +597,28 @@ describe('hub paging', () => {
     // without the hub's row and without measured values the card has no capacity: no section of measured values
     expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.values')).toBeNull();
     expect(within(item(w.others.dev2.id)).getByTestId('devices.item.values')).toBeInTheDocument();
-    expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
+    expect(screen.queryByTestId('devices.newest.show-all')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
-      `/v1/orgs/${w.org}/devices?limit=200`,
+      `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
+      `/v1/orgs/${w.org}/devices`,
       `/v1/orgs/${w.org}/devices`,
     ]);
   });
 
-  it('pages the open device invitations and the platform candidates', async () => {
+  it('shows ten open device invitations with the link to all, and says when an old hub cut the candidates', async () => {
     const { w, one, pdev } = await deviceWorld({ private: true });
     w.world.add(pdev);
-    // the newest page holds no open invitation: "Load more" without rows; the older one is cut by an old cap
-    w.client.on(`GET /v1/orgs/${w.org}/invites`, (_body, target) => {
-      const rows = [...w.hub.invites.values()].map(({ package_ct: _p, ...row }) => row);
-      return String(target).includes('before=')
-        ? { invites: rows, next_before: null, truncated: true }
-        : { invites: [], next_before: 'c1' };
-    });
+    // the log confirms no invitation of the page: no row and no "none", the link leads on
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => ({ invites: [], next_before: 'c1', total: 23 }));
     mount(w, at, `/o/${w.org}/devices`);
-    await screen.findByTestId('devices.invites.rows.load-more');
-    fireEvent.click(screen.getByTestId('devices.add.open'));
-    fireEvent.click(screen.getByTestId('devices.add.submit'));
-    await screen.findByTestId('devices.add.code');
-    fireEvent.click(screen.getByTestId('devices.add.done'));
+    const link = await screen.findByTestId('devices.invites-list.show-all');
+    expect(link).toHaveTextContent('Show all 23');
+    expect(link).toHaveAttribute('href', `/o/${w.org}/devices/invites`);
     expect(screen.queryByTestId('devices.invites.empty')).toBeNull();
-    fireEvent.click(screen.getByTestId('devices.invites.rows.load-more'));
-    await waitFor(() => expect(screen.getAllByTestId('devices.invites.item')).toHaveLength(1));
-    expect(screen.getByTestId('devices.invites.truncated')).toHaveTextContent('only the newest device invitations');
+    expect(w.client.of(`GET /v1/orgs/${w.org}/invites`).map((call) => call.target)).toEqual([
+      `/v1/orgs/${w.org}/invites?kind=device&state=open&limit=10`,
+    ]);
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
     const candidate = {
       device_id: pdev.id,
@@ -665,59 +628,91 @@ describe('hub paging', () => {
       capacity: CAPACITY,
       capacity_low: false,
     };
-    let release: () => void = () => undefined;
-    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, async (_body, target) => {
-      if (!String(target).includes('before=')) return { candidates: [{ ...candidate }], next_before: 'k1' };
-      await new Promise<void>((resolve) => (release = resolve));
-      return { candidates: [{ ...candidate, device_id: 'other' }], next_before: null, truncated: true };
-    });
+    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({
+      candidates: [candidate],
+      next_before: null,
+      truncated: true,
+    }));
     fireEvent.click(screen.getByTestId('devices.assign.open'));
     fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
     await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('devices.assign.load-more'));
-    await waitFor(() => expect(screen.getByTestId('devices.assign.load-more')).toHaveTextContent('Loading…'));
-    release();
-    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(2));
     expect(screen.getByTestId('devices.assign.truncated')).toHaveTextContent('only part');
-    expect(screen.queryByTestId('devices.assign.load-more')).toBeNull();
+    expect(screen.queryByTestId('devices.assign.reading')).toBeNull();
+    expect(screen.queryByTestId('devices.assign.candidates.partial')).toBeNull();
   });
 
-  it('renders a bounded number of candidates however many are loaded, searchable by device ID', async () => {
+  it('asks the hub for ten candidates and searches them there, the chosen one staying chosen', async () => {
     const { w, one, pdev } = await deviceWorld({ private: true });
     w.world.add(pdev);
-    const many = Array.from({ length: 25 }, (_, index) => ({
-      device_id: `cand-${String(index).padStart(2, '0')}`,
+    const candidate = (id: string) => ({
+      device_id: id,
       platform_seq: 2,
       pub: pdev.identity.public(),
       online: false,
       capacity: null,
       capacity_low: false,
-    }));
+    });
+    // more than ten devices; the last one is certified in the platform log, so it can be chosen
+    const every = [...Array.from({ length: 25 }, (_, index) => `cand-${String(index).padStart(2, '0')}`), pdev.id];
+    const path = `GET /v1/workgroups/${one}/device-candidates`;
+    const asked = () => w.client.of(path).map((call) => new URL(call.target, 'https://hub.example').searchParams);
+    let broken = false;
+    let held: Promise<void> | null = null;
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
-    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({
-      // the last one is certified in the platform log, so it can be chosen
-      candidates: [...many, { ...many[0]!, device_id: pdev.id }],
-      next_before: null,
-    }));
+    w.client.on(path, async (_body, target) => {
+      await held;
+      if (broken) throw new HubError('unavailable', 503);
+      const search = new URL(String(target), 'https://hub.example').searchParams.get('search') ?? '';
+      const found = every.filter((id) => id.includes(search));
+      return {
+        candidates: found.slice(0, 10).map(candidate),
+        next_before: found.length > 10 ? 'k1' : null,
+        total: found.length,
+      };
+    });
     mount(w, at, `/o/${w.org}/devices`);
     fireEvent.click(screen.getByTestId('devices.assign.open'));
     fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
-    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(10));
-    expect(screen.getByTestId('devices.assign.candidates.more')).toHaveTextContent('Showing 10 of 26');
+    const shown = () => screen.queryAllByTestId('devices.assign.candidate').map((row) => row.dataset.device);
+    await waitFor(() => expect(shown()).toHaveLength(10));
+    expect(screen.getByTestId('devices.assign.candidates.partial')).toHaveTextContent('There are more');
+    expect(asked().map(String)).toEqual(['limit=10']);
     const search = screen.getByTestId('devices.assign.candidates.search');
-    fireEvent.change(search, { target: { value: 'cand-24' } });
-    expect(screen.getAllByTestId('devices.assign.candidate').map((row) => row.dataset.device)).toEqual(['cand-24']);
+    // one the first answer does not hold: the hub finds it, asked once for the whole text
+    fireEvent.change(search, { target: { value: pdev.id.slice(0, 20) } });
+    fireEvent.change(search, { target: { value: ` ${pdev.id} ` } });
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(shown()).toEqual([pdev.id]));
+    expect(asked().map(String)).toEqual(['limit=10', `search=${pdev.id}&limit=10`]);
+    expect(screen.queryByTestId('devices.assign.reading')).toBeNull();
     expect(screen.queryByTestId('devices.assign.candidates.chosen')).toBeNull();
-    // the chosen device stays named while the search hides it, and stays chosen
-    fireEvent.change(search, { target: { value: pdev.id } });
+    expect(screen.getByTestId('devices.assign.confirm')).toBeDisabled();
     fireEvent.click(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio'));
+    expect(screen.getByTestId('devices.assign.confirm')).toBeEnabled();
+    // the chosen device stays named while the search hides it, and stays chosen
+    let answer: () => void = () => undefined;
+    held = new Promise((resolve) => (answer = resolve));
     fireEvent.change(search, { target: { value: 'no such device' } });
-    expect(screen.queryAllByTestId('devices.assign.candidate')).toHaveLength(0);
+    expect(await screen.findByTestId('devices.assign.reading')).toBeInTheDocument();
+    answer();
+    await waitFor(() => expect(screen.getByTestId('devices.assign.candidates.none')).toBeInTheDocument());
     expect(screen.getByTestId('devices.assign.candidates.chosen')).toHaveTextContent(
       `Chosen (1): Device without a name · ID: ${pdev.id}`,
     );
-    fireEvent.change(search, { target: { value: pdev.id } });
-    expect(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio')).toBeChecked();
+    expect(screen.getByTestId('devices.assign.confirm')).toBeEnabled();
+    // a search that fails is said, and the next one is asked for
+    broken = true;
+    fireEvent.change(search, { target: { value: 'cand-2' } });
+    expect(await screen.findByTestId('devices.assign.load-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('devices.assign.reading')).toBeNull();
+    broken = false;
+    fireEvent.change(search, { target: { value: 'cand-24' } });
+    await waitFor(() => expect(shown()).toEqual(['cand-24']));
+    expect(screen.queryByTestId('devices.assign.load-error')).toBeNull();
+    // another workgroup has candidates of its own: nothing is chosen or searched there
+    fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: w.world.defaultWg } });
+    expect(await screen.findByTestId('devices.assign.none')).toBeInTheDocument();
+    expect(screen.getByTestId('devices.assign.confirm')).toBeDisabled();
   });
 });
 
@@ -865,7 +860,7 @@ describe('admin controls', () => {
     );
   });
 
-  it('orders the open invitations by their workgroups and their expiry', async () => {
+  it('shows the open invitations newest first', async () => {
     const { w, one } = await deviceWorld();
     mount(w, at, `/o/${w.org}/devices`);
     const add = async (count: number) => {
@@ -882,17 +877,9 @@ describe('admin controls', () => {
     fireEvent.change(screen.getByTestId('devices.add.expiry'), { target: { value: '72' } });
     await add(2);
     const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
-    // the newest first until a column is chosen
+    // the ten newest keep the hub's order: no column orders a part of a list
     expect(labels()).toEqual(['One', 'Default']);
-    const orderBy = (column: string) =>
-      fireEvent.click(
-        screen.getAllByTestId('devices.invites.rows.sort').find((button) => button.dataset.column === column)!,
-      );
-    orderBy('invitation');
-    expect(labels()).toEqual(['Default', 'One']);
-    // the longest valid first
-    orderBy('expires');
-    expect(labels()).toEqual(['One', 'Default']);
+    expect(screen.queryByTestId('devices.invites.rows.sort')).toBeNull();
   });
 
   it('names an open invitation by its workgroups, by "Workgroup" without a name and by none it no longer has', async () => {
@@ -1685,8 +1672,8 @@ describe('the whole organization (ADR-075)', () => {
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
       /^16 GiB installed; the bar leaves out the reserve of the system$/,
     );
-    // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
-    expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
+    // the VMs of the user's workgroups are the drill-down of the card (the monitoring's, none here)
+    expect(await within(row).findByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
     expect(screen.queryByTestId('devices.vm')).toBeNull();
     const other = item(w.others.dev2.id);
     // no number of VM places and no sessions per VM on any card (VM-SLOTS)
@@ -1876,32 +1863,38 @@ describe('retired devices (ADR-1006)', () => {
     await waitFor(() => expect(screen.queryByTestId('devices.retired')).toBeNull());
   });
 
-  it('names at most five at a time and counts the rest', () => {
-    const items = Array.from({ length: RETIRED_SHOWN + 2 }, (_, index) => ({
+  it('names at most ten and leads to every one with the total of the hub', () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
       row: { id: `d${index}`, label: `Mac ${index}`, hub: null } as unknown as DeviceRow,
       retired: RETIRED,
     }));
     const onRemove = vi.fn();
-    render(
-      <I18nProvider value={createI18n('en')}>
-        <RetiredNotices items={items} onRemove={onRemove} />
-      </I18nProvider>,
-    );
-    const shown = screen.getAllByTestId('devices.retired.item');
-    expect(shown.map((node) => node.dataset.device)).toEqual(['d0', 'd1', 'd2', 'd3', 'd4']);
-    expect(screen.getByTestId('devices.retired.more')).toHaveTextContent(
-      'Further retired devices: 2. They appear here once these are removed.',
-    );
-    fireEvent.click(within(opened(shown[4]!)).getByTestId('devices.retired.remove'));
+    const shown = (count: number, total: number | null) =>
+      render(
+        <I18nProvider value={createI18n('en')}>
+          <MemoryRouter>
+            <RetiredNotices
+              items={items.slice(0, count)}
+              total={total}
+              more={false}
+              allTo="/o/o1/devices/all?state=retired"
+              onRemove={onRemove}
+            />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+    shown(12, 12);
+    const rows = screen.getAllByTestId('devices.retired.item');
+    expect(rows.map((node) => node.dataset.device)).toEqual(items.slice(0, 10).map((item) => item.row.id));
+    const link = screen.getByTestId('devices.retired-list.show-all');
+    expect(link).toHaveTextContent('Show all 12');
+    expect(link).toHaveAttribute('href', '/o/o1/devices/all?state=retired');
+    fireEvent.click(within(opened(rows[4]!)).getByTestId('devices.retired.remove'));
     expect(onRemove).toHaveBeenCalledWith(items[4]!.row);
     cleanup();
-    render(
-      <I18nProvider value={createI18n('en')}>
-        <RetiredNotices items={items.slice(0, RETIRED_SHOWN)} onRemove={onRemove} />
-      </I18nProvider>,
-    );
-    expect(screen.getAllByTestId('devices.retired.item')).toHaveLength(RETIRED_SHOWN);
-    expect(screen.queryByTestId('devices.retired.more')).toBeNull();
+    shown(10, 10);
+    expect(screen.getAllByTestId('devices.retired.item')).toHaveLength(10);
+    expect(screen.queryByTestId('devices.retired-list.show-all')).toBeNull();
   });
 
   it('says that there is no device when every device of the log is retired', async () => {
@@ -1915,7 +1908,7 @@ describe('retired devices (ADR-1006)', () => {
   });
 });
 
-describe('the rows of the list', () => {
+describe('the rows of the detail', () => {
   it('re-renders a card only when its content changed, a VM row by its fields', async () => {
     const { w } = await deviceWorld({ as: 'bob' });
     const row = (online: boolean) => ({
@@ -1933,16 +1926,16 @@ describe('the rows of the list', () => {
       hub: hubRow(w.others.dev1.id, { online }),
     });
     const context = { admin: false, toOrg: false, names: new Map<string, string>(), onOpen: () => undefined };
-    const [first] = deviceListRows([row(true)], context, null);
-    const [again] = deviceListRows([row(true)], context, null);
-    const [offline] = deviceListRows([row(false)], context, null);
+    const [first] = detailRows('o', row(true), context, null);
+    const [again] = detailRows('o', row(true), context, null);
+    const [offline] = detailRows('o', row(false), context, null);
     expect(first).not.toBe(again);
-    expect(sameListRow(first!, again!)).toBe(true);
-    expect(sameListRow(first!, offline!)).toBe(false);
+    expect(sameDetailRow(first!, again!)).toBe(true);
+    expect(sameDetailRow(first!, offline!)).toBe(false);
     const none = { kind: 'none' as const, key: 'nv d', level: 1, of: 'device' as const, id: 'd' };
-    expect(sameListRow(none, { ...none })).toBe(true);
-    expect(sameListRow(none, { ...none, id: 'e' })).toBe(false);
-    expect(sameListRow(first!, none)).toBe(false);
+    expect(sameDetailRow(none, { ...none })).toBe(true);
+    expect(sameDetailRow(none, { ...none, id: 'e' })).toBe(false);
+    expect(sameDetailRow(first!, none)).toBe(false);
   });
 });
 

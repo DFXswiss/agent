@@ -38,6 +38,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
+import { LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withHostName, withNameHint } from '../org/name-hint';
@@ -130,6 +131,9 @@ export interface FleetDevice extends CapacityFigures {
   /** The features by which the device differs from the other runner devices (rule E-78); null or absent when it does
    *  not differ, is not compared, or an older hub sent none. */
   readonly feature_difference?: DeviceFeatureDifference | null;
+  /** The device's number among the listed devices of the same name the hub knows (its host name, else its hardware
+   *  name), the oldest enrolment first; null while that name is its own, absent from an older hub. */
+  readonly name_number?: number | null;
 }
 
 /** The free part (0-1) of each resource of a device, null where the hub has no figure. */
@@ -319,6 +323,27 @@ export interface Fleet {
    *  shown, but not as live, with its `built_at`. Absent while it is fresh, from an older hub, or without a valid
    *  `built_at` (nothing to name); the client judges no age of its own. */
   readonly outdated?: true;
+  /** Only in a part of the overview (`overviewTarget`, `deviceTarget`): the hub's number of all listed devices. */
+  readonly devices_total?: number;
+  /** Only on the first page (`overviewTarget`): what the hub counts beside the few devices it names. */
+  readonly first?: FirstDevices;
+  /** Only on the page of one device (`deviceTarget`): the hub's word on each group of its VMs. */
+  readonly groups?: Readonly<Record<VmGroup, GroupWord>>;
+}
+
+/** The first page of the overview: the number of the devices under its filters, and the first devices that central
+ *  work starts wait for, the oldest wait first, with the number of all of those. */
+export interface FirstDevices {
+  readonly total: number;
+  readonly waiting: readonly FleetDevice[];
+  readonly waitingTotal: number;
+}
+
+/** A group of a device's VMs: their number in the state asked for, and whether one of them needs attention, whatever
+ *  its state. */
+export interface GroupWord {
+  readonly total: number;
+  readonly attention: boolean;
 }
 
 /** An answer the hub marked outdated, with the time it was built for. */
@@ -545,6 +570,9 @@ function device(item: unknown): FleetDevice | null {
     load_use: loadUseOf(item.load_use),
     free_shares: freeSharesOf(item.free_shares),
     feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
+    ...((item.name_number === null || (count(item.name_number) && item.name_number > 0)) && {
+      name_number: item.name_number,
+    }),
   };
 }
 
@@ -648,6 +676,24 @@ function diskTotalOf(
   };
 }
 
+/** What only a part of the overview names (`Fleet`); a malformed member makes the body `unavailable`. */
+function partOf(body: Record<string, unknown>): Pick<Fleet, 'devices_total' | 'first' | 'groups'> {
+  if (body.part === undefined) return {};
+  const { devices_total: listed, total, waiting_total: waitingTotal, groups } = body;
+  if (!count(listed)) throw new HubError('unavailable', 200);
+  if (body.part === 'overview') {
+    if (!count(total) || !count(waitingTotal)) throw new HubError('unavailable', 200);
+    return { devices_total: listed, first: { total, waiting: items(body.waiting, device), waitingTotal } };
+  }
+  const word = (group: VmGroup): GroupWord => {
+    const found = isRecord(groups) ? groups[group] : null;
+    if (!isRecord(found) || !count(found.total)) throw new HubError('unavailable', 200);
+    return { total: found.total, attention: found.attention === true };
+  };
+  const words = Object.fromEntries(GROUPS.map((group) => [group, word(group)])) as Record<VmGroup, GroupWord>;
+  return { devices_total: listed, groups: words };
+}
+
 /** The body of `GET /v1/platform/fleet`; malformed items are left out, a malformed body (also its `summary`) is
  *  `unavailable`. */
 export function parseFleet(body: unknown): Fleet {
@@ -668,12 +714,87 @@ export function parseFleet(body: unknown): Fleet {
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),
     ...(isTime(body.built_at) && { built_at: body.built_at, ...(body.outdated === true && { outdated: true }) }),
+    ...partOf(body),
   };
 }
 
-/** `GET /v1/platform/fleet` (`forbidden` for anyone but a platform admin). */
-export async function readFleet(client: Client): Promise<Fleet> {
-  return parseFleet(await client.request('GET', '/v1/platform/fleet'));
+/** The VMs of one device as the list page of them asks the hub (`?part=vms`, LISTS-ADMIN): of a group and in a state,
+ *  each '' for any. */
+export interface FleetVmFilter {
+  readonly device: string;
+  readonly group: string;
+  readonly state: string;
+}
+
+/** What the row of a VM reads beside the VM itself: the orgs and the CI pulls of the answer it came with. */
+export type VmSource = Pick<Fleet, 'orgs' | 'ci_pulls'>;
+
+export interface FleetVmRow {
+  readonly vm: FleetVm;
+  readonly source: VmSource;
+}
+
+/** One page of a device's VMs, by kind and ID, with the hub's number of them under the filter. */
+export async function readFleetVms(
+  client: Client,
+  filter: FleetVmFilter,
+  before: string | null,
+): Promise<ListPage<FleetVmRow>> {
+  const params = new URLSearchParams({ part: 'vms', device: filter.device, limit: String(LIMIT) });
+  if (filter.group !== '') params.set('group', filter.group);
+  if (filter.state !== '') params.set('state', filter.state);
+  if (before !== null) params.set('before', before);
+  const body = await client.request('GET', `/v1/platform/fleet?${params.toString()}`);
+  if (!isRecord(body) || !(body.next_before === null || isText(body.next_before))) {
+    throw new HubError('unavailable', 200);
+  }
+  const shared = sharedOf(body.images, body.assignment_cap);
+  const source: VmSource = { orgs: items(body.orgs, org), ci_pulls: ciPullsOf(body.ci_pulls) };
+  return {
+    rows: items(body.vms, (item) => vm(item, shared)).map((found) => ({ vm: found, source })),
+    nextBefore: body.next_before,
+    truncated: false,
+    ...pageTotal(body),
+  };
+}
+
+/** The whole overview, for the pages whose one purpose is a list of every device. */
+export const WHOLE_FLEET = '/v1/platform/fleet';
+
+/** What the first page of the overview shows of the devices: those of one state and one kind ('' for any), in the order
+ *  of a column (null: the newest enrolment first). */
+export interface FirstFilter {
+  readonly state: string;
+  readonly kind: string;
+  readonly sort: { readonly column: string; readonly direction: 'asc' | 'desc' } | null;
+}
+
+/** The first page of the overview (`part=overview`, LISTS-ADMIN): the figures of the platform and at most `PREVIEW`
+ *  devices of each of its two lists. The one state of a device is the hub's order `status`; its order `load` is by the
+ *  use, so the free capacity the page shows is that order turned round: the least free first is the most used first. */
+export function overviewTarget({ state, kind, sort }: FirstFilter): string {
+  const params = new URLSearchParams({ part: 'overview', limit: String(PREVIEW) });
+  if (state !== '') params.set('state', state);
+  if (kind !== '') params.set('kind', kind);
+  if (sort !== null) {
+    params.set('sort', sort.column === 'state' ? 'status' : sort.column);
+    const turned = sort.direction === 'asc' ? 'desc' : 'asc';
+    params.set('dir', sort.column === 'load' ? turned : sort.direction);
+  }
+  return `${WHOLE_FLEET}?${params.toString()}`;
+}
+
+/** The page of one device (`part=device`): the device and the first `limit` VMs of each group in `state` ('' for
+ *  any). */
+export function deviceTarget(device: string, state: string, limit: number): string {
+  const params = new URLSearchParams({ part: 'device', device, limit: String(limit) });
+  if (state !== '') params.set('state', state);
+  return `${WHOLE_FLEET}?${params.toString()}`;
+}
+
+/** `GET /v1/platform/fleet`, whole or the part of `target` (`forbidden` for anyone but a platform admin). */
+export async function readFleet(client: Client, target: string = WHOLE_FLEET): Promise<Fleet> {
+  return parseFleet(await client.request('GET', target));
 }
 
 // --- groups ---
@@ -682,15 +803,23 @@ export interface VmGroupEntry {
   readonly group: VmGroup;
   /** The hub's count of the device's VMs in the group. */
   readonly count: number;
+  /** The hub's number of them in the state asked for. */
+  readonly total: number;
+  /** One of them needs attention, whatever its state (the hub's word). */
+  readonly attention: boolean;
+  /** The first ones, as many as the page asked for. */
   readonly vms: readonly FleetVm[];
 }
 
-/** The VMs of one device in the groups the hub gave them (every group, empty ones too), each in the hub's order. */
+/** The groups of one device's VMs as its page reads them (`deviceTarget`; every group, empty ones too), each with its
+ *  first VMs in the hub's order. */
 export function groupsOf(fleet: Fleet, device: FleetDevice): VmGroupEntry[] {
   const mine = fleet.vms.filter((item) => item.device_id === device.device_id);
   return GROUPS.map((group) => ({
     group,
     count: device.group_counts[group],
+    total: fleet.groups?.[group].total ?? device.group_counts[group],
+    attention: fleet.groups?.[group].attention ?? false,
     vms: mine.filter((item) => item.group === group),
   }));
 }
@@ -717,7 +846,7 @@ export type OrgName =
   | { readonly kind: 'team'; readonly id: string };
 
 /** The name of an org for the admin (module comment); an org the hub did not describe counts as a team. */
-export function orgName(fleet: Fleet, names: KnownNames, orgId: string): OrgName {
+export function orgName(fleet: Pick<Fleet, 'orgs'>, names: KnownNames, orgId: string): OrgName {
   const own = names.orgs.get(orgId);
   if (own !== undefined) return { kind: 'named', name: own };
   const found = fleet.orgs.find((item) => item.org_id === orgId);

@@ -4,7 +4,7 @@
 // says so where its course would stand.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ADA, BOB, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
+import { ADA, BOB, ORG, overview, person, shared, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
 import { open, paramsOf } from './world';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
@@ -16,6 +16,9 @@ const COSTS = `/o/${ORG}/costs`;
 const orderBy = (testId: string, column: string) =>
   fireEvent.click(screen.getAllByTestId(`${testId}.sort`).find((button) => button.dataset.column === column)!);
 
+/** The totals of a span whose lists of people and tasks have `count` rows: the heads order whole lists only. */
+const whole = (count: number) => ({ totals: { ...shared().totals, people: count, tasks: count } });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -23,7 +26,9 @@ afterEach(() => {
 
 describe('the tables of the overview', () => {
   it('order the people by name, tasks and both kinds of costs, numbers from the largest', async () => {
-    const { targets } = open(COSTS, () => overview({ people: [person(BOB, 5, 3, 1), person(ADA, 1, 9, 2)] }));
+    const { targets } = open(COSTS, () =>
+      overview({ people: [person(BOB, 5, 3, 1), person(ADA, 1, 9, 2)], extra: whole(2) }),
+    );
     const users = () => screen.getAllByTestId('costs.person.row').map((row) => row.dataset.user);
     await waitFor(() => expect(users()).toEqual([BOB, ADA]));
     for (const [column, order] of [
@@ -45,7 +50,7 @@ describe('the tables of the overview', () => {
       real_micro_usd: real,
       computed_micro_usd: computed,
     });
-    open(COSTS, () => overview({ topTasks: [task(TASK_B, 42, 5, 3), task(TASK_A, 7, 1, 9)] }));
+    open(COSTS, () => overview({ topTasks: [task(TASK_B, 42, 5, 3), task(TASK_A, 7, 1, 9)], extra: whole(2) }));
     const tasks = () => screen.getAllByTestId('costs.task.row').map((row) => row.dataset.task);
     await waitFor(() => expect(tasks()).toEqual([TASK_B, TASK_A]));
     for (const [column, order] of [
@@ -56,6 +61,13 @@ describe('the tables of the overview', () => {
       orderBy('costs.tasks.list', column);
       expect(tasks(), column).toEqual(order);
     }
+  });
+
+  it('leave the rows in the order of the hub while it has more of them', async () => {
+    open(COSTS, () => overview({ people: [person(BOB, 5, 3, 1), person(ADA, 1, 9, 2)], extra: whole(7) }));
+    await screen.findAllByTestId('costs.person.row');
+    expect(screen.queryAllByTestId('costs.people.list.sort')).toHaveLength(0);
+    expect(screen.getByTestId('costs.people.overview.show-all')).toHaveAttribute('data-total', '7');
   });
 
   it('order the models by each column, the model not known before the named ones', async () => {

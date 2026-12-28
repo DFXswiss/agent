@@ -113,6 +113,8 @@ PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 EXPECTED_FAILURE = "pytest.xfail"
 """The type of the `<skipped>` pytest writes for a test that failed as expected."""
+NEVER_STARTED = "[NOTRUN]"
+"""How the message of such a `<skipped>` begins when the mark says `run=False`: pytest did not start the test."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
 """The test directories of the Playwright configurations of the repository."""
 TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -245,7 +247,9 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             bad = case.find("failure") is not None or case.find("error") is not None
             left_out = case.find("skipped")
             # a test that failed as its `xfail` says ran, and pytest writes it as a skip of this type
-            did_run = left_out is None or left_out.get("type") == EXPECTED_FAILURE
+            did_run = left_out is None or (
+                left_out.get("type") == EXPECTED_FAILURE and not left_out.get("message", "").startswith(NEVER_STARTED)
+            )
             result = "fail" if bad else "pass" if did_run else skip_result(left_out) or ""
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")

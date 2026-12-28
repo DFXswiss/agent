@@ -132,6 +132,10 @@ function timeOr(value: unknown, fallback: number): number {
   }
 }
 
+/** The time an event has in the timeline: its signed time; of one that is not verified its unchecked one, else the hub's. */
+export const eventTime = (entry: EventEntry): number =>
+  entry.status === 'verified' ? timeOr(entry.header!.ts, 0) : timeOr(rawHeader(entry).ts, timeOr(entry.receivedAt, 0));
+
 const isDeny = (body: unknown): boolean => isRecord(body) && body.decision === 'deny';
 
 /**
@@ -156,7 +160,7 @@ function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, f
     key: `e${entry.scopeSeq}`,
     kind,
     source: 'event',
-    at: timeOr(header.ts, 0),
+    at: eventTime(entry),
     seq: entry.scopeSeq,
     sessionId: session,
     author: header.author as string,
@@ -174,7 +178,7 @@ function unverifiableItem(entry: EventEntry): TimelineItem {
     key: `e${entry.scopeSeq}`,
     kind: 'unverifiable',
     source: 'unverifiable',
-    at: timeOr(header.ts, timeOr(entry.receivedAt, 0)),
+    at: eventTime(entry),
     seq: entry.scopeSeq,
     sessionId: typeof header.session === 'string' && header.session !== '' ? header.session : null,
     author: null,

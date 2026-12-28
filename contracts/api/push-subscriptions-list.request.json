@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/push-subscriptions-list.request.json",
   "title": "GET /v1/me/push-subscriptions request",
-  "description": "Query parameters, both optional (03-api.md section 4.9, contracts/changes/LISTS-ACCOUNT.md): without one of them every push subscription of the caller; with one of them at most limit rows (1 to 20, default 20), the total and own, the row of the browser whose endpoint has the SHA-256 endpoint_sha256.",
+  "description": "Query parameters, both optional (03-api.md section 4.9, contracts/changes/LISTS-ACCOUNT.md): without one of them every push subscription of the caller, oldest first; with one of them the newest limit rows (1 to 20, default 20), newest first, the total and own, the row of the browser whose endpoint has the SHA-256 endpoint_sha256.",
   "type": "object",
   "properties": {
     "limit": {

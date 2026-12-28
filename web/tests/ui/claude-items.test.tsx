@@ -919,9 +919,12 @@ describe('file changes, tool calls and hooks', () => {
     const group = within(await screen.findByTestId('chat.files'));
     fireEvent.click(group.getByTestId('chat.files.toggle'));
     expect(group.getAllByTestId('chat.file')).toHaveLength(10);
+    const [first, last] = [files[0]!, files[10]!];
+    const place = (entry: EventEntry) => `${Date.parse(entry.header!.ts as string)}.${entry.scopeSeq}`;
     expect(group.getByTestId('chat.files.show-all')).toHaveAttribute(
       'href',
-      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${files[0]!.scopeSeq}&to=${files[10]!.scopeSeq}`,
+      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${first.scopeSeq}&to=${last.scopeSeq}` +
+        `&first=${place(first)}&last=${place(last)}`,
     );
   });
 

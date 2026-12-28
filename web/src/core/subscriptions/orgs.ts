@@ -61,8 +61,8 @@ export interface OrgSubscriptionRow {
   readonly org: string;
   /** Its provider (`providerName`), null when the hub names a provider or a kind this version does not know. */
   readonly provider: Program | null;
-  /** The login names the record's ID: every record but the second provider's primary one without a name and a note,
-   *  whose plain login every device takes. */
+  /** The login names the record's ID: every record but the second provider's primary one without a name, a
+   *  note and a mailbox, whose plain login every device takes. */
   readonly byId: boolean;
   readonly name: string | null;
   readonly email: string | null;
@@ -163,7 +163,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
         ...base,
         // the signed kind of an opened record names its provider
         provider: found.provider,
-        // the plain login of the primary record keeps none of what the owner set
+        // on an older device, and where the record does not open, the plain login keeps none of what the owner set
         byId:
           found.provider === 'claude' ||
           !item.primary ||

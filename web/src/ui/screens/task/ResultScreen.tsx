@@ -100,6 +100,10 @@ export function ResultPage({
       live = false;
     };
   }, [app, row.task_id, operation, pull, round]);
+  // an answer that does not verify, or events signed for another task than the hub says, are a failure and no empty list
+  const refused = found.result.status === 'unverifiable' ? found.result.code : null;
+  const checked = taskOf === row.task_id ? refused : 'header_invalid';
+  const failure = read.done ? checked : read.code;
   const { listing, issue } = view;
   const entries = listing?.entries ?? NONE;
   const comments = issue?.comments ?? NONE;
@@ -122,10 +126,10 @@ export function ResultPage({
     ready: known,
     testId: 'task.result.page',
     empty:
-      read.code !== null && !known ? (
+      failure !== null && !known ? (
         <FailedRead
           textKey="operations.detail.failed"
-          code={read.code}
+          code={failure}
           retry={() => {
             setRead({ done: false, code: null });
             setRound((value) => value + 1);
