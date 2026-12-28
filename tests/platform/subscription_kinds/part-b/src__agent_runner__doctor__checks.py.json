@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/doctor/checks.py",
+  "why": "The doctor checks the login program of one provider only.",
+  "found": {
+    "provider": 1
+  }
+}

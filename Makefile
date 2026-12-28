@@ -41,12 +41,14 @@ platform-ci-concurrent:
 
 # Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH. The migration series
 # are checked here, without a database, so a duplicate number fails the static job (scripts/check_migrations.py), and
-# so is the layout of every tracked Markdown file: one sentence per line, no prose in table cells (ADR-1040).
+# so is the layout of every tracked Markdown file: one sentence per line, no prose in table cells (ADR-1040). The last
+# one finds code that treats one kind of subscription apart from the others (ADR-3383).
 platform-lint:
 	$(PYTHON) -m ruff check $(PY_PATHS)
 	$(PYTHON) -m ruff format --check $(PY_PATHS)
 	$(PYTHON) scripts/check_migrations.py
 	$(PYTHON) scripts/check_markdown.py
+	$(PYTHON) scripts/subscription_kinds.py
 
 platform-types:
 	$(PYTHON) -m mypy $(if $(MYPY_WORKERS),--num-workers $(MYPY_WORKERS))

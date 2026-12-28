@@ -1,0 +1,7 @@
+{
+  "source": "web/src/core/subscriptions/orgs.ts",
+  "why": "The answer holds the records of one kind in a field of its own.",
+  "found": {
+    "provider": 1
+  }
+}

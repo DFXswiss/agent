@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/outbox/bodies.py",
+  "why": "The body of a measurement names the family of one provider only, and a missing one means the other.",
+  "found": {
+    "value": 1
+  }
+}
