@@ -13,6 +13,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/people',
     '/o/:org/people/:person',
     '/o/:org/deploys',
+    '/o/:org/github-quota',
   ],
   tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
   'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],

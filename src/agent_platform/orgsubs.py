@@ -250,10 +250,19 @@ def _header(item: dict[str, Any]) -> dict[str, Any]:
     return header if isinstance(header, dict) else {}
 
 
-def has_primary_program(account: Account, org: str) -> bool:
-    """Whether the organization holds its primary subscription of the second provider."""
-    rows = rows_of(sublist.of_org(account, org), "subscriptions")
-    return any(row.get("kind") == PROGRAM_KIND and row.get("primary") is True for row in rows)
+def primary_holds_mailbox(account: Account, org: str) -> bool:
+    """Whether the organization's primary subscription of the second provider holds a mailbox, or may: one that does not
+    open here, and one the list does not name yet, which may be the primary one."""
+    rows = [row for row in _rows(account, org) if row.get("primary") is not False]
+    found = False
+    for _record_id, _version, body in _org_logins(account, org, rows, PROGRAM_KIND):
+        if isinstance(body, str):
+            found = True
+            continue
+        found = found or "mailbox" in body
+        body.pop("mailbox", {}).clear()
+        body.clear()
+    return found
 
 
 def _org_logins(
@@ -395,6 +404,33 @@ def _not_compared(record_id: str, code: str, kind: str) -> dict[str, str]:
     return {"id": record_id, "provider": BY_KIND[kind].family, "unverifiable": code}
 
 
+COMPARISONS = 3
+"""How often `refuse_same_account` compares a login whose record changes between the comparison and the way back."""
+
+
+def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen) -> bool:
+    """Take the compared login back: remove the record it created, log out one that existed. Only the record in the
+    compared state `seen`, at this organization: False when it changed, moved or went meanwhile, and nothing is done.
+    A hub that cannot remove one state alone (`sublist.older`) logs the new record out instead."""
+    try:
+        if seen[0] == 1:
+            try:
+                sublist.discard(account, record_id, only=seen)
+                return True
+            except PlatformError as error:
+                if not sublist.older(error):
+                    raise
+        subscriptions.change(
+            account, record_id, _refused_login, owner=org, program_edit=_refused_program_login, only=seen
+        )
+    except PlatformError as error:
+        gone = error.code == "not_found" or error.fields.get("reason") == "owner_changed"
+        if gone or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            return False
+        raise
+    return True
+
+
 def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any]:
     """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
     `record_id` of `kind` ended, by the client of the admin who followed it: a login learns its account only
@@ -412,7 +448,19 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     Returned are the fields the login's result says of a login that stays: `address_fallback` when a stored address
     decided that it is not of an earlier one's account, and `not_compared`, the subscriptions this login was not
     compared with (`_not_compared`) because they do not open here, or because one of the two logins names no address.
-    The login's own record is among them when it does not open: then it was compared with none."""
+    The login's own record is among them when it does not open: then it was compared with none.
+
+    Only the compared login is ever taken back (`_taken_back`): when another write reached the record meanwhile, it is
+    compared again from the start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`."""
+    for _attempt in range(COMPARISONS):
+        found = _compared_login(account, org, record_id, kind)
+        if found is not None:
+            return found
+    raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def _compared_login(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any] | None:
+    """One comparison of `refuse_same_account`; None when the login changed before it was taken back."""
     rows = _rows(account, org)
     written = {str(row.get("id")): str(_header(row).get("ts")) for row in rows}
     found: dict[str, tuple[int, Login]] = {}
@@ -431,7 +479,7 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
     if record_id not in found:
         return {} if ended else named
-    version, ours = found[record_id]
+    ours = found[record_id][1]
     nameless = [
         held for held, (_version, theirs) in found.items() if held != record_id and None in (ours[0], theirs[0])
     ]
@@ -446,10 +494,9 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     if same is None:
         reasons = (_decided_by(ours, theirs) for theirs in earlier.values())
         return {**subaddresses.fallback_field(next(filter(None, reasons), None)), **named}
-    if version == 1:
-        subscriptions.discard(account, record_id)
-    else:
-        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_program_login)
+    seen = next((sublist.seen(row["record"]) for row in rows if row.get("id") == record_id), None)
+    if seen is None or not _taken_back(account, org, record_id, seen):
+        return None
     revoke_at = subscriptions.REVOKE_PAGES[kind]
     decided = subaddresses.fallback_field(_decided_by(ours, earlier[same]))
     raise PlatformError(

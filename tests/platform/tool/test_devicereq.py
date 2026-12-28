@@ -314,6 +314,32 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     assert tool.run("program", "login", "--request", github)[1]["reason"] == "request_kind"
 
 
+def test_a_program_login_by_hand_never_loses_the_mailbox_of_the_record(tool: Tool, hub: HubFake, account: User) -> None:
+    """Review 2 of #3379, with runners of both versions: one that takes no options stores the login without the
+    record's mailbox, so it gets no login of such a record; one that takes them gets the same plain body."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]] * 2
+    box = {"imap_host": "h.example.com", "imap_port": 993, "imap_user": "u", "imap_password": "p"}
+    login = {"token": "t", "refresh_token": "r", "account_id": "acc", "kind": "oauth_login"}
+    boxed = {**login, "mailbox": {**box, "email": "seat@example.com"}}
+    device_record(hub, account, device, "openai_subscription", boxed)
+    for argv in ((), ("--device", device)):
+        code, refused = tool.run("program", "login", "--wait", "5", *argv)
+        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
+    assert not relay(hub).requests
+    state_of(hub).options.add(device)
+    code, started = tool.run("program", "login", "--wait", "5")
+    assert (code, started["step"]) == (0, "authorize")
+    assert opened(hub, started["request_id"]) == {"kind": "openai_subscription"}
+    # without a mailbox the older runner takes the login as before
+    state_of(hub).options.clear()
+    device_record(hub, account, device, "openai_subscription", login)
+    assert tool.run("program", "login", "--wait", "5")[1]["step"] == "authorize"
+
+
 def test_program_login_only_on_a_hub_with_multi_agent(tool: Tool, hub: HubFake, account: User) -> None:
     """While the hub has `multi_agent` off (or names no switches) the tool sends nothing: `hub_refused` with
     `multi_agent_off`, as for every part of the further programs."""

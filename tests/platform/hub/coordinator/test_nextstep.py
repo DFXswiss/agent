@@ -837,9 +837,9 @@ def test_a_conflict_auto_fix_repairs_ends_when_the_machine_acts_again() -> None:
     assert (early.wait_reason, early.wait_until) == (machine.AUTO_FIX, cases.NOW + machine.CHECKS_WAIT)
 
 
-def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
+def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, datetime]]:
     """Waits whose end the reason and the step do not tell: the facts, the state before, when a pass sees them, the
-    reason it names, and the end."""
+    reason it names (none for this wait without the hub's lead), and the end."""
     at, minute, second = cases.NOW, timedelta(minutes=1), timedelta(seconds=1)
     led = cases.facts(leads=True)
     conflict = replace(led, mergeable="conflict", fix_open=True)
@@ -923,6 +923,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
             "review2_unread",
             at + 10 * minute + machine.FIX_WAIT,
         ),
+        "unread review beside another that runs": (
+            replace(unread, ci="success", helpers_read=True, helper_busy_since=at, reviewing_since=at),
+            State(),
+            0 * minute,
+            "review2_unread",
+            at + machine.REVIEW_WAIT,
+        ),
+        "earlier review without the hub's lead": (
+            replace(reviewed, leads=False),
+            cases.delivered(cases.step(cases.facts(records=True), State())),
+            10 * minute,
+            None,
+            at + 9 * minute + machine.CARRY_WAIT,
+        ),
+        "earlier review while the author writes": (
+            replace(led, scopable=True, writing=True),
+            State(),
+            0 * minute,
+            "carry_pending",
+            at + machine.AUTHOR_WAIT,
+        ),
     }
 
 
@@ -945,6 +966,23 @@ def test_the_end_of_a_wait_is_when_the_machine_acts(name: str) -> None:
     for late, acts in ((timedelta(0), False), (timedelta(seconds=1), True)):
         after = cases.step(found, kept, end - cases.NOW + late)
         assert ((None if after.order is None else after.order.id) != given) is acts
+
+
+def test_an_unread_review_without_the_hub_s_lead_has_no_end() -> None:
+    """The machine itself: without the hub's lead no time ends the wait for the model of a Review 2. Red before: the
+    field named the end of the delivered review job, at which nothing happens (Review 1 of #3836)."""
+    unread = cases.facts(review1=cases.clean(1), review2_unread=True, helpers_read=True)
+    given = cases.delivered(cases.step(cases.facts(), State()))
+    minute = timedelta(minutes=1)
+    kept = cases.step(unread, given, minute)
+    assert (kept.step, kept.wait_until, kept.endless) == ("review_1", None, True)
+    now, pull = cases.NOW + minute, Pull(unread.head, hub=False)
+    assert State.of(kept.json(now)) == kept
+    for live in (None, Live(nextstep.OPERATION, OP, now)):
+        assert derive(pull, kept.json(now), live, now).until is None
+    assert cases.step(unread, kept, 2 * machine.CHECKS_WAIT).order == kept.order
+    read = cases.step(replace(unread, review2_unread=False), kept, 2 * minute)
+    assert (read.step, read.endless) == ("review_2", False)
 
 
 @pytest.mark.parametrize("conflict", [False, True], ids=["fix_review", "conflict"])

@@ -179,7 +179,7 @@ describe('a release that was withdrawn', () => {
       await card.findByTestId('subuse.saved');
       expect(hub.puts).toHaveLength(sent + 1);
       expect.soft(hub.puts.at(-1), 'the mirror the hub grants by').toEqual({ pool: false, orgs: [] });
-      expect((await w.opened(one.id)).use, 'the sealed use').toBeUndefined();
+      expect((await w.opened(one.id)).use, 'the sealed use').toEqual({ pool: false, orgs: [] });
     },
   );
 
@@ -190,7 +190,7 @@ describe('a release that was withdrawn', () => {
     fireEvent.click(card.getByTestId('subuse.save'));
     await card.findByTestId('subuse.saved');
     expect.soft(hub.puts.at(-1), 'the mirror the hub grants by').toEqual({ pool: false, orgs: [] });
-    expect((await w.opened(one.id)).use, 'the sealed use').toBeUndefined();
+    expect((await w.opened(one.id)).use, 'the sealed use').toEqual({ pool: false, orgs: [] });
   });
 
   // once a later read of the list is there before the form opens, nothing is in doubt
@@ -208,7 +208,7 @@ describe('a release that was withdrawn', () => {
     fireEvent.click(next.getByTestId(`subuse.org.${B}`));
     fireEvent.click(next.getByTestId('subuse.save'));
     await next.findByTestId('subuse.saved');
-    expect((await w.opened(one.id)).use).toBeUndefined();
+    expect((await w.opened(one.id)).use).toEqual({ pool: false, orgs: [] });
   });
 });
 
@@ -231,7 +231,7 @@ describe('a release that was given without an answer', () => {
     fireEvent.click(card.getByTestId('subuse.measure'));
     fireEvent.click(card.getByTestId('subuse.save'));
     await card.findByTestId('subuse.saved');
-    expect((await w.opened(one.id)).use).toBeUndefined();
+    expect((await w.opened(one.id)).use).toEqual({ pool: false, orgs: [] });
   });
 });
 

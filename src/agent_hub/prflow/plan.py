@@ -107,12 +107,14 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
 carried out (`store.read_done`), so no `ci_recover` follows it, and the question `ci_lost` only once `TRIES` of them are
-used up. So does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
+used up. One that ended `stale` counts as unsent and uses up none, so a head never loses its start to checks before the
+claim that refused it; the first is followed at once, each further one in a row after the wait of the one before it. So
+does one GitHub answered with its rate limit before it accepted any request of it (`store.LIMITED`): no run
 began. Of one head, open cycle and reason at most `LIMITED_TRIES` such starts are repeated, dispatch and recovery
 together; the next is spent. That budget is its own: they use up none of `TRIES`. Any other start that may have reached
 GitHub is spent as before.
 So every sequence of lost starts ends: with a start, with the recovery after one that is spent, or, once `TRIES` starts
-or recoveries expired or were `stale`, with the question `ci_lost` at once.
+or recoveries expired, with the question `ci_lost` at once.
 
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
@@ -183,8 +185,8 @@ CARRIED: frozenset[IntentKind] = WRITES - RECORDED
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
 """The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
-that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
-not counted. Not for a `status` (module docstring)."""
+that never left the hub (`Done.unsent`, a marked start that was `stale` among them) or that GitHub's rate limit refused
+(`Done.rate_refused`, `LIMITED_TRIES`) are not counted. Not for a `status` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3

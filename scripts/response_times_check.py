@@ -9,6 +9,9 @@ inventory, `scripts/response_times.py`). `--root` names another checkout to judg
 runs. The release gate (`platform-release-gate.yml`) runs it on the head of `staging` -> `main`; the light check of a
 pull request into `develop` and of `develop` itself judges the same rows earlier (`platform-pr-check`).
 
+A route here is also a piece of measured work that `measured-work.csv` beside the file names (`WORK <name>`,
+`scripts/response_times.py`): its row is judged like a route's.
+
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
 There is no margin: the verdict holds for the moment of the run and names no time until which it does.
@@ -251,7 +254,7 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
 
     file = times.FILE.relative_to(times.ROOT)
-    files = [f"/{path.as_posix()}" for path in (file, file.with_name(times.COUNTS))]
+    files = [f"/{path.as_posix()}" for path in (file, file.with_name(times.COUNTS), file.with_name(times.WORK_FILE))]
     files.append(f"/{times.entries.folder(file).as_posix()}/")
     try:
         git("init", "--quiet")
@@ -287,7 +290,7 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
         file = root / times.FILE.relative_to(times.ROOT)
         rows, counts = rows_of(times.list_text(file)), times.counts_beside(file)
-        verdict = judge(rows, times.endpoints(root), now or datetime.now(UTC), counts)
+        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts)
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:

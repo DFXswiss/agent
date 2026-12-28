@@ -215,6 +215,8 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
     fireEvent.click(screen.getByTestId('submailbox.save'));
     expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the connection is back: the login reads the stored record before it goes to a device
+    t.client.request = request;
     fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
     expect(await d.opened(0)).toMatchObject({ kind: 'openai_subscription', owner: t.org, subscription_id: plain });

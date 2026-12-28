@@ -108,8 +108,13 @@ agent-platform task create --help           # the options of one command, its pu
 Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
 take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
-the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
+the last event it returned (a cut page of `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`).
+`audit --limit N` reads only N rows (at most 100) and names `next_before` for the next ones; while `next_before` is
+set, more may follow, even after a page with fewer rows or none.
+A command that fails with `hub_timeout` reached the hub, which did not answer in time: run a read again, and check
+whether a write took effect before you repeat it.
+`hub_unreachable` means there was no connection, or it broke.
 A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
 code (`search no_device`) also gives that error's next step.
 
@@ -1887,7 +1892,8 @@ agent-platform claude service remove                             # stop the back
 agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
 agent-platform program login           # your ChatGPT subscription on a device (multi_agent on): your
-                                       # user opens the address and enters the code; the device stores the login
+                                       # user opens the address and enters the code; the device stores the login;
+                                       # --mode automatic [--email <address>] signs in through the mailbox
 agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally

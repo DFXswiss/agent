@@ -1,10 +1,11 @@
 // The charts of the platform overview (06-web.md section 7.6; 03-api.md section 4.11; contracts/changes/FLEET-STATE.md):
-// the platform's load, the devices behind it and the work it carries over time (`GET /v1/platform/fleet/series`), and
-// the course of one device's CPU, memory, disk and load (`GET /v1/platform/fleet/{device}/series`), each for a range of
-// the other charts (`CAPACITY_RANGES`, 1 h to 90 days).
+// the platform's free capacity, the devices behind it and the work it carries over time (`GET /v1/platform/fleet/series`),
+// and the course of what is free of one device and of its CPU, memory and disk (`GET /v1/platform/fleet/{device}/series`),
+// each for a range of the other charts (`CAPACITY_RANGES`, 1 h to 90 days).
 //
-// The hub computes every figure (the load of the platform weighted by the cores of the measured devices, the counts,
-// the core hours) in a background pass; this module only reads the answers and lays the steps out for the shared chart.
+// The hub computes every figure (the free capacity of the platform weighted by the cores of the measured devices, the
+// counts, the core hours; contracts/changes/FLEET-FREE-CAPACITY.md); this module only reads the answers and lays the
+// steps out for the shared chart: it takes no share from 100 itself.
 // A step without a figure stays a gap (null), never a zero, and so does a step the pass has not computed yet
 // (`computed: false`), whatever counts it carries. A malformed answer is `unavailable`. Nothing here keeps an answer:
 // the page holds the newest one of its range while the chart is open (`useHubRead`).
@@ -16,9 +17,9 @@ import type { ChartData, HubWindow } from '../monitoring/series';
 /** One step of the platform's series: Unix ms of its start and the hub's figures of that step. */
 export interface FleetStep {
   readonly at: number;
-  /** The platform's load in percent (0-100), null where no device was measured or the step is not computed. */
-  readonly load: number | null;
-  /** The devices that reported a load measurement in the step, and those of them with a load figure. */
+  /** The platform's free capacity in percent (0-100), null where no device was measured or the step is not computed. */
+  readonly free: number | null;
+  /** The devices that reported a measurement in the step, and those of them the figure is made of. */
   readonly devices: number | null;
   readonly measured: number | null;
   /** The CPU cores of the measured devices. */
@@ -32,13 +33,14 @@ export interface FleetSeries {
   readonly steps: readonly FleetStep[];
 }
 
-/** One step of a device's series: its CPU, memory, disk and load in percent, each null where it has no figure. */
+/** One step of a device's series: what is free of it (the resource of which least is) and of its CPU, memory and disk in
+ *  percent, each null where it has no figure. */
 export interface DeviceStep {
   readonly at: number;
+  readonly free: number | null;
   readonly cpu: number | null;
   readonly memory: number | null;
   readonly disk: number | null;
-  readonly load: number | null;
 }
 
 export interface DeviceSeries {
@@ -96,13 +98,13 @@ export function parseFleetSeries(body: unknown): FleetSeries {
       body,
       (item, at) => ({
         at,
-        load: percentOf(item.load_pct),
+        free: percentOf(item.free_pct),
         devices: amountOf(item.devices),
         measured: amountOf(item.measured),
         cores: amountOf(item.cores),
         coreHours: amountOf(item.core_hours),
       }),
-      (at) => ({ at, load: null, devices: null, measured: null, cores: null, coreHours: null }),
+      (at) => ({ at, free: null, devices: null, measured: null, cores: null, coreHours: null }),
     ),
   };
 }
@@ -116,12 +118,12 @@ export function parseDeviceSeries(body: unknown): DeviceSeries {
       body,
       (item, at) => ({
         at,
-        cpu: percentOf(item.cpu_pct),
-        memory: percentOf(item.memory_pct),
-        disk: percentOf(item.disk_pct),
-        load: percentOf(item.load_pct),
+        free: percentOf(item.free_pct),
+        cpu: percentOf(item.free_cpu_pct),
+        memory: percentOf(item.free_memory_pct),
+        disk: percentOf(item.free_disk_pct),
       }),
-      (at) => ({ at, cpu: null, memory: null, disk: null, load: null }),
+      (at) => ({ at, free: null, cpu: null, memory: null, disk: null }),
     ),
   };
 }
@@ -144,13 +146,13 @@ export async function loadDeviceSeries(context: RequestsContext, device: string,
 
 const seconds = (steps: readonly { readonly at: number }[]): number[] => steps.map((step) => step.at / 1000);
 
-/** The chart of the platform's load: one line, the total, a step without a figure a gap. */
-export function loadChartData(series: FleetSeries): ChartData {
-  return { x: seconds(series.steps), series: [{ metric: 'load', values: series.steps.map((step) => step.load) }] };
+/** The chart of the platform's free capacity: one line, the total, a step without a figure a gap. */
+export function freeChartData(series: FleetSeries): ChartData {
+  return { x: seconds(series.steps), series: [{ metric: 'free', values: series.steps.map((step) => step.free) }] };
 }
 
-/** The chart of the devices behind the load: those that reported and those of them with a load figure, so a device
- *  without a figure is told and never hidden in the line of the load. */
+/** The chart of the devices behind the free capacity: those that reported and those of them with a figure, so a device
+ *  without a figure is told and never hidden in the line. */
 export function devicesChartData(series: FleetSeries): ChartData {
   return {
     x: seconds(series.steps),
@@ -170,9 +172,10 @@ export function workChartData(series: FleetSeries): ChartData {
 }
 
 /** The lines of a device's chart, in their order. */
-export const DEVICE_LINES = ['load', 'cpu', 'memory', 'disk'] as const;
+export const DEVICE_LINES = ['free', 'cpu', 'memory', 'disk'] as const;
 
-/** The chart of one device: its load, CPU, memory and disk in percent per step. */
+/** The chart of one device: what is free of it and of its CPU, memory and disk in percent per step, every line in the
+ *  same direction. */
 export function deviceChartData(series: DeviceSeries): ChartData {
   return {
     x: seconds(series.steps),

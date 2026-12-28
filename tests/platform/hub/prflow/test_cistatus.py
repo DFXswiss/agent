@@ -1587,6 +1587,33 @@ def test_two_pull_requests_with_one_head_share_the_entry_of_the_lower_number(
     )
     assert _shown(hub_pool, clock())[2] == PAGE_URL
     assert _pass(hub_pool, clock(), Posting()) == {}
+    # the refused row of the higher number is named too, with its pull request. Red before: nothing said it
+    refused = json.dumps(OWN_ROW)
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = 8", (refused,))
+    said = _shown(hub_pool, clock())
+    assert (said[1], said[2]) == (f"{UNLED}; ignore_own_task: #8 hub/pull request flow", PAGE_URL)
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s", (refused,))
+    assert _shown(hub_pool, clock())[1] == f"{UNLED}; ignore_own_task: #7 hub/pull request flow (+1 more)"
+
+
+def test_a_refused_row_that_changes_is_told_also_when_the_mirror_holds_the_run_no_more(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Review 2 of #3780. Red before: the entry kept its first words for ever."""
+    _facts(owner, repo, **OWN_ROW)
+    _run(owner, 901, "completed", clock(), conclusion="success")
+    assert _shown(hub_pool, clock())[1] == "passed; ignore_own_task: hub/pull request flow"
+    owner.execute("DELETE FROM hub.gh_workflow_run")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, check_details={"ignores": [["web", "ignore_task_closed"]]})
+    assert _shown(hub_pool, clock()) == ("success", "passed; ignore_task_closed: web", _run_url(901))
+    _facts(owner, repo)
+    assert _shown(hub_pool, clock()) == ("success", "passed", _run_url(901))
+
+
+def test_a_row_is_shown_on_one_line() -> None:
+    said = cistatus._with_refused(Entry("pending", "waits", PAGE_URL), [("a\nb\u2028c", "ignore_unnamed")]).description
+    assert said == "waits; ignore_unnamed: a b c"
 
 
 def test_a_failed_write_is_tried_again_later_and_later(

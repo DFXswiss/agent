@@ -43,7 +43,18 @@ import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-fa
 import { withHostName, withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
-import { type DeviceStatus, type LoadUse, loadUseOf, type StateCounts, stateCountsOf, statusOf } from './fleet-status';
+import {
+  type DeviceStatus,
+  type LoadUse,
+  loadUseOf,
+  type PlatformFree,
+  platformFreeOf,
+  type Resource,
+  RESOURCES,
+  type StateCounts,
+  stateCountsOf,
+  statusOf,
+} from './fleet-status';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
 import { parseWorkStarts, type WorkStartsState } from './work-starts';
 
@@ -110,13 +121,19 @@ export interface FleetDevice extends CapacityFigures {
   /** The one state of the device with its reasons (`fleet-status.ts`, the hub's `status`); null or absent from an older
    *  hub ("not known", never a state of the page's own). */
   readonly status?: DeviceStatus | null;
-  /** The share of the resource that binds most on the host (`fleet-status.ts`, the hub's `load_use`); null or absent
-   *  when the hub has no figure or is older. */
+  /** The free share of the resource of which least is free on the host (`fleet-status.ts`, the hub's `load_use`); null
+   *  or absent when the hub has no figure or is older. */
   readonly load_use?: LoadUse | null;
+  /** The free part (0-1) of the CPU, memory and disk of the newest sample (the hub's `free_shares`), each null where the
+   *  hub has none; null or absent from an older hub. */
+  readonly free_shares?: FreeShares | null;
   /** The features by which the device differs from the other runner devices (rule E-78); null or absent when it does
    *  not differ, is not compared, or an older hub sent none. */
   readonly feature_difference?: DeviceFeatureDifference | null;
 }
+
+/** The free part (0-1) of each resource of a device, null where the hub has no figure. */
+export type FreeShares = Readonly<Record<Resource, number | null>>;
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
 export const runnerOutdated = (device: FleetDevice): DeviceRunnerVersion | null =>
@@ -252,6 +269,9 @@ export interface FleetSummary {
   readonly capacity_low?: number;
   /** FLEET-SUMMARY-TOTALS: the test VMs of both kinds together, the hub's figure; absent from an older hub. */
   readonly test_vms_total?: number;
+  /** FLEET-FREE-CAPACITY: the devices that take new work (online, or restricted by low capacity alone), the hub's
+   *  figure; absent from an older hub. */
+  readonly usable?: number;
 }
 
 /** The hardware of the listed devices as the hub sums it (`hardware_total`): the logical CPUs and the installed RAM,
@@ -279,6 +299,9 @@ export interface Fleet {
   readonly vms: readonly FleetVm[];
   readonly orgs: readonly FleetOrg[];
   readonly summary: FleetSummary;
+  /** The free capacity of the whole platform (`fleet-status.ts`, the hub's `free`); null while the hub has no current
+   *  figure, from an older hub or when malformed (shown as "no measurement", never as 0 %). */
+  readonly free: PlatformFree | null;
   /** The hub's `hardware_total`; null from an older hub or when malformed (shown as "not known"). */
   readonly hardware_total: HardwareTotal | null;
   /** The hub's `work_state`; null from an older hub or when malformed (shown as "not known"). */
@@ -317,6 +340,12 @@ const latestOf = (value: unknown): MetricSample | null | undefined =>
 
 const isShareOrNull = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value >= 0 && value <= 1);
+
+/** The hub's `free_shares` of a device; null from an older hub or when malformed (no share is shown). */
+function freeSharesOf(value: unknown): FreeShares | null {
+  if (!isRecord(value) || !RESOURCES.every((resource) => isShareOrNull(value[resource]))) return null;
+  return { cpu: value.cpu as number | null, memory: value.memory as number | null, disk: value.disk as number | null };
+}
 
 function groupCountsOf(value: unknown): Record<VmGroup, number> | null {
   if (!isRecord(value)) return null;
@@ -514,6 +543,7 @@ function device(item: unknown): FleetDevice | null {
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
     status: statusOf(item.status),
     load_use: loadUseOf(item.load_use),
+    free_shares: freeSharesOf(item.free_shares),
     feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
   };
 }
@@ -581,6 +611,7 @@ function summaryOf(value: unknown): FleetSummary | null {
     // FLEET-SUMMARY-TOTALS: only where the hub sends them; absent from an older hub or when malformed
     ...(countOrNull(value.capacity_low) !== null && { capacity_low: countOrNull(value.capacity_low)! }),
     ...(countOrNull(value.test_vms_total) !== null && { test_vms_total: countOrNull(value.test_vms_total)! }),
+    ...(countOrNull(value.usable) !== null && { usable: countOrNull(value.usable)! }),
   };
 }
 
@@ -629,6 +660,7 @@ export function parseFleet(body: unknown): Fleet {
     vms: items(body.vms, (item) => vm(item, shared)),
     orgs: items(body.orgs, org),
     summary,
+    free: platformFreeOf(body.free),
     hardware_total: hardwareTotalOf(body.hardware_total),
     work_state: workStateOf(body.work_state),
     ci_pulls: ciPullsOf(body.ci_pulls),

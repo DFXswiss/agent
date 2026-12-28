@@ -87,7 +87,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
@@ -181,6 +181,8 @@ class PutBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any]
     expected_version: Version
+    expected_sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] | None = None
+    """The signature of the stored record the caller opened: another one of the same version is a conflict too."""
     use: UseBody | None = None
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
@@ -956,6 +958,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
             given=given(body.address, body.addresses),
+            expected_sig=None if body.expected_sig is None else b64u_decode(body.expected_sig),
         )
         used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
         # a repeat of the stored bytes changes no address, but it may release the record to further organizations
@@ -988,10 +991,20 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
-async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+async def delete_subscription(
+    context: Context,
+    principal: CurrentPrincipal,
+    id: str,
+    *,
+    version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
+    sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
+) -> dict[str, Any]:
     """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
-    record itself is not readable (`multi_agent` off)."""
+    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
+    if (version is None) is not (sig is None):
+        raise HubError("request_invalid", detail={"pointers": ["/version" if version is None else "/sig"]})
+    opened = None if version is None or sig is None else (int(version), b64u_decode(sig))
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
@@ -999,7 +1012,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
-            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
+            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key, opened=opened
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
         addresses.clear(connection, record_id, now)

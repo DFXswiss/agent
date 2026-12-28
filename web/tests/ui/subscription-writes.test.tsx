@@ -973,7 +973,7 @@ describe('a record whose read started before a write ended says nothing of that 
       }
       fireEvent.click(found.getByTestId('subuse.save'));
       await found.findByTestId('subuse.saved');
-      expect(await w.opened(id)).not.toHaveProperty('use');
+      expect((await w.opened(id)).use).toEqual({ pool: false, orgs: [] });
     },
   );
 
@@ -1076,7 +1076,7 @@ describe('a record whose read started before a write ended says nothing of that 
         fireEvent.click(found.getByTestId('subuse.measure'));
         fireEvent.click(found.getByTestId('subuse.save'));
         await found.findByTestId('subuse.saved');
-        expect(await w.opened(id)).not.toHaveProperty('use');
+        expect((await w.opened(id)).use).toEqual({ pool: false, orgs: [] });
       },
     );
 

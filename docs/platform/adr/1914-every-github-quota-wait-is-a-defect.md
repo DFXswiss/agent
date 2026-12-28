@@ -41,6 +41,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   An hour row an older word created keeps its limit only until a word whose window touches the hour arrives (`limit_live`), which replaces it, so the hour shows the limit GitHub lowered within it and that word's remaining.
   Beside that one word an hour and a minute keep the lowest share left of any live word (`share_min`, and in the hour `hub_share_min` of the hub's own clients alone, migration `20261227150750_github_quota_shares`), for `GET /v1/platform/github-quota`.
   Its figures of all identities, the held requests and the identity with the least left, are kept outside the request as well (`hub.github_held_total`, `hub.github_quota_identity`, `hub.github_quota_scarcest`, same migration; the job `github_budgets.quota`).
+  Since 2026-12-28 the same job also keeps the free share of all identities together (migration `20261228161000_github_quota_free`): what is left of every live window by the sum of their limits, and how many identities are usable of how many with a live word.
+  Usable is an identity with something left and not below the floor under which an executor holds a read (ADR-1051 section 3); a wait of the background lane alone does not count.
 - The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the remaining of that one word, so a limit GitHub raised or lowered within the hour is never set against the remaining of another window.
@@ -144,6 +146,7 @@ No row of the new tables is deleted (E-66), except a folded report of `hub.githu
 
 - G1: `session_wait` names neither the operation nor the credential, so the audit row of a session's wait names the session and its task but no operation, identity or resource; carrying them needs a runner change and the runner version rule of E-89.
 - G2: Since 2026-12-27 the organization's page shows a platform admin the share of the `core` quota left over time (`GET /v1/platform/github-quota`, 06-web.md section 4.0).
+  Since 2026-12-28 it opens with the free share of all identities together as a large figure and one row per identity (the owner's order of that day).
   No page of the web client shows the capacity per hour yet; a calm page (E-70) with an overview per credential and the hours on a sub-page is a change of its own, and until then the agent tool and the route show it.
 - G5: closed by #2801 (corrected by #3056, before: no start of the hub registered a writer and its writes were not measured).
   The hub's start registers the writer of the pull request flow (`prflow.ready_writer.register`), and every request of it goes through the shared provider (`dfx_app.provider`), which gives GitHub's rate headers and each hold to the hub's meter.

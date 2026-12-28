@@ -2,10 +2,10 @@
 // `FleetChartsSection.tsx`, so the first read of the page never waits for a series, and the chart library itself loads
 // lazily (`Chart`):
 //
-// - on the landing page (`PlatformCharts`) two compact charts: the platform's load in percent as the total line, with
-//   the devices behind it (those that reported and those with a load figure) in its data table, and the work it
-//   carries in CPU core hours;
-// - on the page of one device (`DeviceCharts`) its load, CPU, memory and disk in percent over time.
+// - on the landing page (`PlatformCharts`) two compact charts: the platform's free capacity in percent as the total
+//   line, whose newest point is the head figure of the page (`FreeCapacity.tsx`), with the devices behind it (those that
+//   reported and those with a figure) in its data table, and the work it carries in CPU core hours;
+// - on the page of one device (`DeviceCharts`) what is free of it and of its CPU, memory and disk in percent over time.
 //
 // Both use the shared chart (`ui/charts/Chart`: legend - none on the overview's compact cards -, data table, below
 // the wide breakpoint the drawing across the card with its value and time range, "No data" for an answer without a
@@ -22,7 +22,7 @@ import {
   DEVICE_LINES,
   deviceChartData,
   devicesChartData,
-  loadChartData,
+  freeChartData,
   loadDeviceSeries,
   loadFleetSeries,
   workChartData,
@@ -76,7 +76,7 @@ export function PlatformRange() {
 
 /** The platform's load and the work it carries over the range of the address, one below the other, each in the full
  *  width at every width (ADR-3757: never two charts side by side). The devices
- *  behind the load (those that reported and those with a load figure) are columns of the load chart's data table, not
+ *  behind the line (those that reported and those with a figure) are columns of that chart's data table, not
  *  a chart of their own. The range switch stands on the heading's line (`PlatformRange`). */
 export function PlatformCharts() {
   const { t, locale } = useI18n();
@@ -88,7 +88,7 @@ export function PlatformCharts() {
     const series = read.answer;
     if (series === null) return null;
     const span: [number, number] = [series.window.from / 1000, series.window.to / 1000];
-    return { span, load: loadChartData(series), devices: devicesChartData(series), work: workChartData(series) };
+    return { span, free: freeChartData(series), devices: devicesChartData(series), work: workChartData(series) };
   }, [read.answer]);
   const count = (value: number) => formatNumber(value, locale);
   return (
@@ -99,7 +99,7 @@ export function PlatformCharts() {
           <Chart
             id="platform-fleet-load"
             title={t('platform-fleet.charts.load')}
-            data={charts.load}
+            data={charts.free}
             labels={[t('platform-fleet.charts.load.total')]}
             format={(value) => formatPercent(value / TOP, locale)}
             yMax={TOP}
@@ -135,7 +135,7 @@ export function PlatformCharts() {
   );
 }
 
-/** The load, CPU, memory and disk of one device over the range of the address. */
+/** What is free of one device and of its CPU, memory and disk over the range of the address. */
 export function DeviceCharts({ device }: { readonly device: string }) {
   const { t, locale } = useI18n();
   const times = useTimes();

@@ -556,6 +556,10 @@ NEVER_SEEDED = {
     "list:home.deploys": (
         "the volume data set holds no deploy target (a target needs a device's keys), so no deploy request waits"
     ),
+    "list:home.github-quota": (
+        "the volume data set holds no quota of a GitHub identity (executors report it), so the list of the identities"
+        " is empty"
+    ),
     "list:subscriptions.org-waiting": (
         "the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting"
         " ones of an organization is empty"

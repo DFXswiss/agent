@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
-from agent_hub.automerge import declared
+from agent_hub.automerge import declared, ignores
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
 from agent_hub.pulls import a38_reviews
@@ -2859,6 +2859,28 @@ def test_a_red_check_that_is_pending_for_a_while_gives_no_second_job(red: str, l
     ended = step(replace(pending, helping=False, operating=False), waits, machine.CHECKS_WAIT + timedelta(hours=1))
     order = cast(machine.Order, ended.order)
     assert (order.kind, ended.rounds) == ("fix_checks" if leads else "ask", 1)
+
+
+def test_the_job_names_the_refused_rows_and_a_later_one_gives_a_new_job_at_once() -> None:
+    """ADR-3374 point 6 (#3801): no check on GitHub names such a row. Red before: the job named none, and a row refused
+    after the job of the head gave no other one."""
+    own, late = ("hub/tasks", "ignore_own_task"), ("web", "ignore_task_closed")
+    found = facts(ci="failure", review1=clean(1), records=True, leads=True, refused=(own,))
+    given = delivered(step(found, State()))
+    order = cast(machine.Order, given.order)
+    assert (order.kind, order.refused, given.rounds) == ("fix_checks", (own,), 1)
+    assert machine.Order.of(json.loads(json.dumps(order.json()))) == order
+    assert ignores.told([own]).rstrip() in texts.text(order, "DFXswiss/agent", 7)
+    minute = timedelta(minutes=1)
+    assert step(found, given, minute).order == order
+    assert step(replace(found, refused=()), given, minute).order == order  # repaired: nothing new to do
+    again = delivered(step(replace(found, refused=(own, late)), given, minute))
+    renewed = cast(machine.Order, again.order)
+    assert (renewed.id != order.id, renewed.refused, again.rounds) == (True, (own, late), 2)
+    reason = (own[0], "ignore_unnamed")
+    third = step(replace(found, refused=(reason, late)), again, 2 * minute)
+    assert cast(machine.Order, third.order).refused == (reason, late)
+    assert "refused" not in replace(order, refused=()).json()
 
 
 def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -> None:

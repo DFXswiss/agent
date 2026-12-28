@@ -124,6 +124,7 @@ export function CredentialsSection() {
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
   const login = loginState(entries, 'claude_subscription', now);
+  const program = loginState(entries, 'openai_subscription', now);
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -176,8 +177,10 @@ export function CredentialsSection() {
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
           <ProgramSubscription
-            {...loginState(entries, 'openai_subscription', now)}
-            automatic={stored('mailbox')}
+            stored={program.stored}
+            ended={program.ended}
+            // it may run by itself also with the mailbox its own record holds
+            automatic={stored('mailbox') || program.mailbox}
             onSaved={load}
             asked={asked}
             onAsked={answered}
