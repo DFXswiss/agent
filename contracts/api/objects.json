@@ -6386,7 +6386,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-754: the owner's user ID when via.orgs names an organization (the caller and the owner are both active members of it; the client shows the owner's member name of that organization), null when only the operator's pool makes it usable; absent from an older hub"
+          "description": "ADR-754: the owner's user ID when via.orgs names an organization (the caller and the owner are both active members of it), null when only the operator's pool makes it usable; the client names the row by address, the e-mail address sealed for one of the caller's organizations, or the reason there is none, never by the owner's member name; absent from an older hub"
         },
         "reading": {
           "anyOf": [
@@ -13446,7 +13446,7 @@
                   ]
                 },
                 "carried": {
-                  "description": "of a review the hub carried over to a head that only takes the base branch in: the record of the review, the head that was reviewed and what proved it (ADR-2930); null for a review of the head itself, absent from a hub before it",
+                  "description": "of a review the hub carried over to a head that only takes the base branch in or changes only CSV files: the record of the review, the head that was reviewed and what proved it (ADR-2930, ADR-3588); null for a review of the head itself, absent from a hub before it",
                   "anyOf": [
                     {
                       "type": "object",
