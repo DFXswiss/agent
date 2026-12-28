@@ -773,7 +773,7 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
 def _ran(connection: Any, write: Write, repo_id: UUID, labels: Sequence[str]) -> tuple[str, ...]:
     """The files of the required workflows that have a run of the head by the kept facts of exactly it, whatever their
     age (`checks.LIFECYCLE_OPEN`): a marked start of the workflows still missing leaves them out, so none runs twice.
-    None while the facts name no missing workflow of the trusted lifecycle: then nothing says what ran, and the start
+    One GitHub only skipped did no work and is started with them. None while the facts name no missing workflow of the trusted lifecycle: then nothing says what ran, and the start
     sends every workflow."""
     row = connection.execute(LIFECYCLE, (repo_id, write.number, write.head_sha)).fetchone()
     lifecycle, still_open = (None, None) if row is None else row
@@ -786,7 +786,8 @@ def _ran(connection: Any, write: Write, repo_id: UUID, labels: Sequence[str]) ->
     missing = set(still_open.get("missing") or ())
     if missing.isdisjoint(required):
         return ()
-    return tuple(path.rsplit("/", 1)[-1] for path in required if path not in missing)
+    idle = missing | set(still_open.get("skipped") or ())
+    return tuple(path.rsplit("/", 1)[-1] for path in required if path not in idle)
 
 
 def _filled(

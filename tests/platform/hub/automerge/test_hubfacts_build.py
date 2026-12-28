@@ -594,11 +594,16 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
          {"missing": [".github/workflows/none.yml", "unit"], "running": [], "read": True}),
         (CONFIG["lifecycle"], True, {"missing": [], "running": [".github/workflows/check.yml"], "read": True}),
         (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
+        ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
+         {"missing": [".github/workflows/none.yml"], "running": [], "read": True,
+          "skipped": [".github/workflows/check.yml"]}),
+        (CONFIG["lifecycle"], "skipped", None),
     ],
-    ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread"],
+    ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
+         "a skipped workflow beside a missing one", "a skipped workflow alone"],
 )  # fmt: skip
 def test_what_the_lifecycle_waits_for_is_kept_by_name(
-    rules: Rules, lifecycle: dict[str, Any], running: bool | None, named: dict[str, Any] | None
+    rules: Rules, lifecycle: dict[str, Any], running: bool | str | None, named: dict[str, Any] | None
 ) -> None:
     """For the release page (ADR-1821 section 12): the words `pending` and `failure` name nothing a person could
     except. Red without the change: no such fact; auto-merge's own facts and key are the same with and without it."""
@@ -606,6 +611,8 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     read, path = world(), f"/repos/{REPO}/actions/runs"
     if running is None:
         read.answers[path] = GitHubAppError("unavailable", 502)
+    elif running == "skipped":
+        read.answers[path]["workflow_runs"][0].update(conclusion="skipped")
     elif running:
         read.answers[path]["workflow_runs"][0].update(status="in_progress", conclusion=None)
     built = build(read)

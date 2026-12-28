@@ -337,6 +337,39 @@ def test_an_ended_session_gives_way_without_the_hour_for_a_newly_refused_row(
     assert "start" not in _sweep(ops, at + LATER)  # the new session had the row with its start
 
 
+def test_a_row_whose_notice_was_never_handed_is_told_to_the_next_session(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3801, at a head the supervision woke a session for. Red before: the order alone counted as told,
+    so nobody ever learnt of the row."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    monkeypatch.setattr(store, "supervised", lambda *_args: True)
+    _refused(ops, repo, ("web", ignores.UNNAMED))
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now) == {"notice": 1}
+    _session(ops, session, "stopped", now)  # before its device fetched the notice
+    assert _sweep(ops, now + LATER) == {"start": 1}
+
+
+def test_the_guard_leads_a_supervised_head_it_ordered_for(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3801: the supervision takes no case for a head the guard ordered for (`Pull.guarded`). Red before:
+    the guard left it to the supervision too, so the task heard of the head once and never again."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    monkeypatch.setattr(store, "supervised", lambda *_args: True)
+    _session(ops, session, "idle", now - LATER)
+    assert _sweep(ops, now) == {"left": 1}  # the supervision's head
+    _refused(ops, repo, ("web", ignores.UNNAMED))
+    assert _sweep(ops, now) == {"notice": 1}
+    _delivered(ops, session, now)
+    _refused(ops, repo)  # repaired without a push: the head is still the guard's
+    assert _sweep(ops, now + LATER) == {"told": 1}
+    assert _sweep(ops, now + store.REPEAT_AFTER + LATER) == {"notice": 1}
+
+
 def _handed(ops: Ops) -> tuple[str, UUID, UUID, UUID]:
     """A task whose idle main session was handed the notice of its open pull request: the task, the order, the session
     and the device."""

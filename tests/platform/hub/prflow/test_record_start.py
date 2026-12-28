@@ -585,17 +585,18 @@ def test_starts_that_ended_stale_use_up_nothing(
     assert "ci_lost" not in _asked(owner, scene)
 
 
-@pytest.mark.parametrize("ran", [True, False])
+@pytest.mark.parametrize("ran", [True, False, "skipped"])
 def test_a_start_leaves_out_the_workflow_that_already_ran(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    ran: bool,
+    ran: bool | str,
 ) -> None:
     """Review 2 of #3780: one of two required workflows has its run, the other one none, and a row is refused. Red
-    before: the start sent both, so one ran twice."""
+    before: the start sent both, so one ran twice. A run GitHub only skipped is none (Review 1 of #3801): red before,
+    the start left that workflow out."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, WALLET)
     _facts(owner, scene)
@@ -609,12 +610,14 @@ def test_a_start_leaves_out_the_workflow_that_already_ran(
         inputs.KEY: {"config": {"lifecycle": both}},
         "check_details": {**details, "light": {"red": False, "checks": "pending"}},
     }
+    if ran == "skipped":
+        more[checks.LIFECYCLE_OPEN] = {"missing": LIGHT, "running": [], "read": True, "skipped": [other]}
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
     )
     dispatcher = Dispatching(listed=LISTED)
     assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=120)) == [scene.org]
-    assert [write.begun for write in dispatcher.writes] == [("other.yml",) if ran else ()]
+    assert [write.begun for write in dispatcher.writes] == [("other.yml",) if ran is True else ()]
 
 
 def test_a_head_that_moved_shortly_before_its_record_gets_its_own_start(
