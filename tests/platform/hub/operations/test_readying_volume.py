@@ -149,7 +149,7 @@ SCANNED = (
 `core_pull` apart from the tables they prefix)."""
 
 
-def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str, size: Size) -> None:
+def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str, *, size: Size) -> None:
     """The rows of the module docstring."""
     execute = ops.desk.execute
     execute(
@@ -391,7 +391,7 @@ def load(ops: Ops, migrated_db: HubDatabase, size: Size) -> tuple[str, str, UUID
         link(ops, task, session)
         repo = seed(ops, task, session)
         wg = ops.scene.sessions[session][1]
-        volume(ops, repo, wg, other, other_session, size)
+        volume(ops, repo, wg, other, other_session, size=size)
         fresh(ops, repo, size)
         devices(migrated_db)
         quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review", "hub.device")
