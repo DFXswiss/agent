@@ -949,6 +949,9 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
+What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+`tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
 Where the run of `platform-static` cannot be read, the figure of its job for that event counts; the merge queue, which is off and so unmeasured, takes the figure of a dispatch.
