@@ -12,6 +12,7 @@ change. Red on the old state: nothing continued a session that stopped early
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1276,6 +1277,21 @@ VOLUME = {
 hold clearly more undecided cases than one page (`store.SCAN_PAGE_LIMIT`), and the page must be cheaper by the index."""
 SMALL_HOLDS, SMALL_AUDITS, SMALL_STEPS = 5_100, 20_000, 1_000
 INDEXES = {**plans.INDEXES, "store._PROGRESS": ("operation_session",), "store._RUNNING": ("operation_session",)}
+KEYS = {
+    "audit_org_target_action_newest": ("(org_id = ", "(target_id = ", "(action = "),
+    "audit_session_action": ("(session_id = ", "(action = "),
+    "early_stop_event_decided": ("(case_id = ",),
+    "early_stop_event_delivered": ("(case_id = ",),
+    "early_stop_event_found": ("(ROW(at, id) > ",),
+    "early_stop_event_pkey": ("(id = ",),
+    "early_stop_event_session": ("(session_id = ", "(at >"),
+    "early_stop_event_turn": ("(session_id = ", "(turn_seq > "),
+    "operation_session": ("(session_id = ", "(created_at >"),
+    "session_transition_idle": ("(session_id = ", "(at >"),
+    "urgency_hold_open": ("(session_id = ",),
+}
+"""What the index condition of each index of `INDEXES` holds: by less of its key the index would still be named, but
+give the rows of other sessions or cases too."""
 
 
 def _filled(database: HubDatabase, now: datetime, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -1310,9 +1326,9 @@ def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once the server keeps a generic plan for a prepared statement of the check, that plan still reads none of the
-    large tables in a sequential scan and names the statement's index (`INDEXES`), the listing's custom plan as well;
-    both plans answer the same. The job's read of undecided cases stops at one page, bounded by its index condition
-    alone."""
+    large tables in a sequential scan and reads the statement's index (`INDEXES`) by its key (`KEYS`), the listing's
+    custom plan as well; both plans answer the same. The job's read of undecided cases stops at one page, bounded by
+    its index condition alone."""
     now = datetime.now().astimezone() - timedelta(seconds=1)
     ids = _filled(migrated_db, now, monkeypatch)
     statements = plans._statements(ids, now)
@@ -1334,6 +1350,11 @@ def test_every_read_of_the_check_names_its_index_in_its_generic_plan(
                 assert not plans._SCANNED.search(plan), f"{name}\n{plan}"
                 for index in INDEXES.get(name, ()):
                     assert index in plan, f"{name} does not name {index}\n{plan}"
+                    # the line below each scan of the index is its condition
+                    conditions = re.findall(rf" (?:using|on) {index}\b.*\n +Index Cond: (.*)", plan)
+                    assert len(conditions) == plan.count(index), f"{name} reads all of {index}\n{plan}"
+                    for condition in conditions:
+                        assert all(part in condition for part in KEYS[index]), f"{name}, {index}\n{plan}"
             answered[name] = len(default.execute(statement, params).fetchall())
             assert len(forced.execute(statement, params, prepare=True).fetchall()) == answered[name], name
         # the read of the reported turn end finds exactly the turn end the measured case names
