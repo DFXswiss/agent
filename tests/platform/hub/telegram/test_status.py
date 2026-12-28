@@ -397,6 +397,50 @@ def test_an_unchanged_report_is_declared_not_generic(bot: Bot) -> None:
     assert before == UNAUDITED
 
 
+def test_a_report_that_changes_nothing_waits_for_no_lock(bot: Bot) -> None:
+    """ADR-1191 section 4: a repeated report - also a repeated mismatch - is judged from one read without a lock, so it
+    is answered while another transaction holds the owner's row, and it writes nothing. A report that changes something
+    is none of `store.standing`'s: `store.report` decides it under its locks."""
+    bot.created()
+    assert bot.status("ok", 1, 0).status_code == 200
+    owner, device = uuid.UUID(bot.user.id), uuid.UUID(bot.device.id)
+    record = bot.stored()[0][0]
+    held = "SELECT 1 FROM hub.telegram_bot_use WHERE owner_id = %s FOR UPDATE"
+
+    def standing(refused_count: int, *, version: int = 1, bot_id: int = BOT_ID) -> store.Outcome | None:
+        sent = store.Report("ok", refused_count, 0, (uuid.UUID(record), version), bot_id)
+        with bot.hub.pool.connection() as connection:
+            return store.standing(connection, owner, device, sent, may_claim=True)
+
+    with bot.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(held, (owner,))
+        assert bot.status("ok", 1, 0).status_code == 200
+    assert standing(1) == store.Outcome(changed=False)
+    assert standing(2) is None  # other counters
+    assert standing(1, version=2) is None  # another version of the record
+    assert standing(1, bot_id=BOT_ID + 1) is None  # a mismatch the row does not hold yet
+    assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400
+    with bot.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(held, (owner,))
+        assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400
+    assert standing(1, bot_id=BOT_ID + 1) == store.Outcome(changed=False, mismatch=True)
+    assert results(bot) == ["ok", "rejected"]
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET removed_at = now() WHERE owner_id = %s", bot.user.id)
+    assert standing(1) is None  # no row
+
+
+def test_a_report_judged_again_under_the_lock_changes_nothing(bot: Bot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same report was stored between the read without a lock and the lock: the transaction finds nothing to
+    change, writes no second row and answers as the repeated report does, the mismatch refused as well."""
+    bot.created()
+    assert bot.status("ok", 1, 0).status_code == 200
+    monkeypatch.setattr(store, "standing", lambda *_args, **_options: None)
+    assert bot.status("ok", 1, 0).status_code == 200
+    assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400
+    assert bot.status("ok", 1, 0, bot_id=BOT_ID + 1).status_code == 400
+    assert results(bot) == ["ok", "rejected"]
+
+
 def test_an_owner_without_a_record_has_no_status(bot: Bot) -> None:
     refused(bot.status(), 404, "not_found")
     assert bot.me() == {"telegram": None}

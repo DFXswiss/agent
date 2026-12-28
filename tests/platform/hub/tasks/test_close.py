@@ -50,7 +50,7 @@ def test_close_stops_every_live_session(desk: Desk, published: MemoryPublisher) 
         [main, child]
     )
     assert all(item["action"] == "stop" for item in hints(published, kind="session.control"))
-    assert frames(published, "task")[-1]["state"] == "closed"
+    assert frames(published, "task")[-1] == closed  # one read of the row for the frame and the answer (ADR-1191)
     assert [row[3] for row in audit_rows(desk, "task.close")] == [{"by": "user"}]
     assert {row[0] for row in audit_rows(desk, "session.stopping")} == {"user"}
     # the runner reports the end; the task stays closed

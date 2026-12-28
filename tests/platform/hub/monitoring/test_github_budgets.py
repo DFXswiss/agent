@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CommitStatus
@@ -139,6 +140,59 @@ def test_an_older_higher_word_of_the_same_device_never_replaces_a_newer_lower_on
     assert word(watch) == [(6000, following, now)]  # the next window: GitHub's new word
     report(watch, device, {**item(watch, 100), "reset": reset, "seen": now})
     assert word(watch) == [(6000, following, now)]  # a word of the window before changes nothing
+
+
+class Statements:
+    """A connection that keeps the text of every statement it runs."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.seen = connection, list[str]()
+
+    def execute(self, query: str, values: Any = None) -> Any:
+        self.seen.append(query)
+        return self.connection.execute(query, values)
+
+
+def test_the_words_of_a_report_are_one_statement_and_a_budget_named_twice_one_more(watch: Watch) -> None:
+    """ADR-1191: a report's words were one round trip per budget. A budget named again is judged against the row its
+    first word left: an older word of the same window with less used changes nothing."""
+    now = watch.now()
+    seen, device = int(now.timestamp()), UUID(watch.shared.id)
+
+    def named(resource: str, remaining: int, at: int = 0) -> store.Item:
+        return store.Item("installation:31", resource, 6750, remaining, seen + 1800, seen + at)
+
+    items = [named("search", 30), named("core", 900), named("core", 1200, -60), named("graphql", 4000)]
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        counted = Statements(connection)
+        store.record(counted, device, items[:2], now)
+        assert counted.seen.count(store.WORD_UPSERT) == 1
+        counted.seen.clear()
+        store.record(counted, device, items, now)
+        assert counted.seen.count(store.WORD_UPSERT) == 2
+    rows = watch.desk.rows("SELECT resource, remaining FROM hub.github_budget_word ORDER BY resource")
+    assert rows == [("core", 900), ("graphql", 4000), ("search", 30)]
+
+
+def test_the_apps_and_owners_of_a_report_are_one_statement_each_and_none_without_one(watch: Watch) -> None:
+    """The last word on an App or owner named twice counts, an event named `null` stays a name, and a report without
+    Apps and owners, as most are, reads and writes nothing for them."""
+    now, device = watch.now(), UUID(watch.shared.id)
+    create(admin(watch), "DFX-Org", watch)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        counted = Statements(connection)
+        store.record_apps(counted, device, [], now)
+        store.record_owners(counted, device, [], now)
+        assert (store.apps(counted, now, []), store.owners(counted, now, [])) == ([], [])
+        assert counted.seen == []
+        store.record_apps(counted, device, [("one", ("push",)), ("two", ()), ("one", ("null", "status"))], now)
+        store.record_owners(counted, device, [("dfx-org", 3), ("no-hook", 5), ("dfx-org", 1)], now)
+        assert len(counted.seen) == 2
+    assert watch.desk.rows("SELECT slug, events FROM hub.github_app_word ORDER BY slug") == [
+        ("one", ["null", "status"]),
+        ("two", []),
+    ]
+    assert watch.desk.rows("SELECT owner, open_changes FROM hub.github_owner_word") == [("dfx-org", 1)]
 
 
 def test_a_limit_raised_within_a_window_keeps_its_own_remaining_in_the_store_and_the_view(watch: Watch) -> None:

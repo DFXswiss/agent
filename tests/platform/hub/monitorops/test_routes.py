@@ -7,8 +7,11 @@ import hashlib
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitor import store as monitors
+from tests.platform.hub.contexts.test_device_reads_statements import CALLS, work_of
 from tests.platform.hub.monitor.test_monitor import _digest, _hit, _now, _on, _put, _report, _run
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -134,6 +137,23 @@ def test_a_run_is_read_with_its_sealed_parts(ops: Ops) -> None:
     [listed] = _get(ops, "/v1/device/state").json()["monitor"]["runs"]
     assert (listed["run_id"], listed["last_ok_run_id"]) == (second, run)
     assert listed["last_ok_at"] is not None
+
+
+def test_a_sealed_run_is_two_statements(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: the device's view and the run with its right, no transaction around them (a check version:
+    `contexts/test_device_reads_statements.py`)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    operation = _operation(ops, session, "monitor.set_check")
+    assert _put_check(ops, task, _check_body(operation, first=True)).status_code == 200
+    assert _put(ops, task, {"interval_s": 60}).status_code == 200
+    run = _run(ops, task, now)
+
+    def call() -> None:
+        assert _get(ops, f"/v1/device/tasks/{task}/monitor/runs/{run}/sealed").json()["run_id"] == run
+
+    work = work_of("monitor/runs/{run}/sealed", call, monkeypatch)
+    assert 0 < len(work) <= 2 * CALLS, work
 
 
 def _mute(ops: Ops, task: str, digest: str, body: dict[str, Any], device: Any = None) -> Any:
