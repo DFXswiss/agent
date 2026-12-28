@@ -5,6 +5,7 @@ Status: Accepted (2026-12-08); amended by [ADR-818](818-the-hub-chooses-the-subs
 when a release ends; the runner's own check of the sealed use and "never keeps the token" stay
 Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §1 and §3 -
 a session of an admin's private organization is also served for the organizations its owner is an active admin of.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: both programs alike for a person"): the one rule reads the subscriptions of both programs in one statement; every caller names the kinds it asks for.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -39,6 +40,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    owner is an active member of, or puts it into the operator's pool while its owner holds the platform role `operator`
    and the verified platform log grants one of them the operator's subscriptions - and per record exactly those
    organizations.
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization owns counts for that organization when its use mirror names it; the owner's membership is asked of a person only.)
    Every consumer asks it and adds no condition of its own to what a session may use:
    - the list (`usable_by`) with the caller's organizations, leaving out the caller's own records (they are listed as
      own records);

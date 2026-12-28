@@ -305,6 +305,8 @@ export interface AttentionState {
   readonly across: AttentionAcross | null;
   /** The newest read of `across` failed, so it holds the counters of an earlier one (false again with the next answer). */
   readonly acrossFailed: boolean;
+  /** Why that read failed (its error code), null while the newest one answered. */
+  readonly acrossCode: string | null;
   /** Counts the applied batches of live frames (the counters follow it). */
   readonly changes: number;
 }
@@ -317,7 +319,16 @@ declare module '../store' {
 
 export const slice: Slice<'attention'> = {
   name: 'attention',
-  initial: () => ({ rows: {}, orgs: {}, groups: {}, summaries: {}, across: null, acrossFailed: false, changes: 0 }),
+  initial: () => ({
+    rows: {},
+    orgs: {},
+    groups: {},
+    summaries: {},
+    across: null,
+    acrossFailed: false,
+    acrossCode: null,
+    changes: 0,
+  }),
 };
 
 // --- validation (malformed rows are ignored, never half-applied) ---
@@ -605,13 +616,16 @@ export function putAcross(store: Store, across: AttentionAcross): void {
     ...state,
     across,
     acrossFailed: false,
+    acrossCode: null,
     summaries: { ...state.summaries, ...Object.fromEntries(across.orgs.map((entry) => [entry.org_id, entry.summary])) },
   }));
 }
 
 /** A read of the counters over every org failed: they stay as they were, marked as those of an earlier read. */
-export function failAcross(store: Store): void {
-  store.update('attention', (state) => (state.acrossFailed ? state : { ...state, acrossFailed: true }));
+export function failAcross(store: Store, code: string): void {
+  store.update('attention', (state) =>
+    state.acrossFailed && state.acrossCode === code ? state : { ...state, acrossFailed: true, acrossCode: code },
+  );
 }
 
 // --- live frames, batched ---

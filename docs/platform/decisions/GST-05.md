@@ -92,6 +92,8 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
    ID.
    Such a repetition is no transition; RUN-04 must treat an unchanged state with a new `claude_session_id` as an
    ID update only.
+   A session of the second agent program does the same with the ID of its thread (`sessions._codex_thread`), and also in
+   `agent_starting` when a person began the new conversation (ADR-544 "Both agent programs").
 
 ## Recorder (05 section 7, ADR-016)
 9. **FIFO and pipe.**

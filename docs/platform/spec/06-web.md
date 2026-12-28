@@ -342,7 +342,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
-  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first ten pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
 - Route: `/o/:org/repos/measuring`
   - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, the newest runs with their state, counts and pull request (§5.5b, ADR-2852)
@@ -370,7 +370,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
     - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
-    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, its first ten rows with their actions; the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with filters, orders and its first ten rows with their actions, and the link "Search pull requests" to its list page, however few there are
+    - an address with a search text (`#q=`, `#list&q=`) goes on to the list page of the linked pull requests; one that names another section stays
+    - then the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
     - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
     - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
@@ -984,7 +986,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
-  The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the task's tab "Sessions" (§5.3).
+  The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the list page of the task's sessions (`/o/:org/t/:task/sessions`, §5.3).
   The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
   The open deploy requests that wait for the reader (`DeployApprovalList`) stand on Home the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
   The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
@@ -1095,7 +1097,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
-  width and on one time axis (ADR-796 §8 point 6), below 861 px as a drawing over the full content width of each card with the names and values below it (ADR-1189 §11).
+  width and on one time axis (ADR-796 §8 point 6), below 861 px as the drawing of every chart across the content width of its card, with its value and time range and the names and values below it (§12.1, ADR-1189 §11, ADR-3670).
   The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende.
   Die müssen nach oben.
@@ -1165,7 +1167,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
   Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
   A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the list of the variant show again with its answer, the rows of the list closed and the data tables of the charts hidden.
-  A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); a phone draws a sparkline and never asks for it.
+  A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); below 861 px the drawing across the card needs no chart library and never asks for it (section 12.1).
   The
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
   open, so an older link with it shows the page as it is.
@@ -1269,6 +1271,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
      A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
      `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
+     A subscription that such a hub lists and the figures shown do not hold yet stands in the list the same way, in every order as one without a figure, until figures that hold it are there.
+     A shared one whose provider such a hub does not name reads "Provider not reported" and passes no provider filter, and a person without any subscription reads "No subscription yet" as soon as the list is there.
      Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
@@ -1291,7 +1295,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
      total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
      x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-     drawing over the full width of the card below 861 px (`fullSpark`, ADR-1189 §11) and the accessible data table (§9.1); it follows "Fable".
+     drawing across the content width of the card below 861 px with its value and time range (§12.1, ADR-1189 §11, ADR-3670) and the accessible data table (§9.1); it follows "Fable".
      Every point is the hub's
      (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
      the step that holds now, so its point is the total the categories show; a record used up until a release that has
@@ -1325,7 +1329,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
      the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
      end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
-     drawing of stacked bars over the full content width on a phone and a tablet (`fullSpark`, ADR-1189 §11) and the data table with the hours and the exact value of each line, newest
+     drawing of stacked bars across the content width of the card on a phone and a tablet, with its value and time range (§12.1, ADR-1189 §11, ADR-3670) and the data table with the hours and the exact value of each line, newest
      first (at most 360 rows, §9.1: for 30 and
      90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
      keyboard).
@@ -1377,8 +1381,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
-     provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-     in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
+     provider's check for humans is shown right there (`HumanCheck`), else link and code; a further one of the second
+     provider logs in there with its link and code, by its ID.
+     The login of the own sessions' subscription, of either provider, is in its credentials on the page "Model access"
+     (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
@@ -1796,10 +1802,13 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   another program - "the default model of the agent program".
   "Orchestrator session" runs the first and the second agent program
   (ADR-1012 §7): while it is chosen the field "Agent" offers only the rows of these two (`fullProgram`), and a workgroup default or a pick
-  of the third program sends no combination ("your current access"), so the hub gives the task the first program.
+  of the third program sends no combination ("your current access"), so the hub chooses
+  the first or the second one (ADR-1027 §5).
   Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
-  no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
-  `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
+  the workgroup default is "your current access" and the hub chooses the program (`agent_program` `auto`), or an
+  orchestrator task's workgroup default is the third program, the models of both programs, of which a chosen one decides
+  the program; when no family is known - an older hub, an agent setup not read yet, the feature `multi_agent` off - only
+  the first program's families `claude` and `openrouter`; the model picker of the task details
   filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
@@ -3721,6 +3730,7 @@ nor is the number of open ones in the facts, which leaves the ignored ones out.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
+The search stands on the list page: "Search a pull request" in the head leads there however few there are, and an address with a search text (`#q=`) goes on there with its filters.
 Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
@@ -4618,7 +4628,8 @@ all still shown, in these places:
   The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
   Its data table also names the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load; they are no chart of their own.
   The second shows the work the platform carried per step in CPU core hours (`core_hours`).
-  On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it; a phone shows the shared small sparklines.
+  On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it.
+  Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
   These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
@@ -4984,14 +4995,26 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order, and when the person searches, filters or scrolls: only such a row is rendered beside the window (`kept`, §12.4), so the rows in the document stay bounded by the window and the open forms.
 "Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
 A name that was written stays written when the note could not be saved; the form then compares with that name.
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
-The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+The saves of one subscription's name and note, use and mailbox run one after the other, so an older one never writes over a later one; while its save runs or waits, a form is locked but for its way out, so nothing typed there is lost with it.
+That order and what failed belong to the subscription and its owner, not to the row on the screen (`ui/subscriptions/writes.ts`): both hold when a search, a filter or another page took the row away meanwhile, until the browser is locked.
+Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left.
+Once the keys change nothing at all is left: the save that runs is aborted and the ones that wait end with it, at once.
+An opened subscription is never kept beside the list it stands in.
+A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, so the list is read again and the next save reads the record anew.
+A logout and a removal have the same time, and the list is read again after it as well.
+A save that still waits when the browser is locked or unlocked with other keys is not sent.
+After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
-A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
+A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before, each failed write in a line of its own.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
+Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
+"Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
+A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.
+A use that could not be saved is said in its form, and on the row when that form was closed before.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -5032,7 +5055,7 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
@@ -5193,9 +5216,9 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
-A subscription of the second provider logs in with its link and code and serves the own sessions; it offers neither "Mailbox" nor "Use" yet.
-Its automatic login with a mailbox of its own comes with #3379, its sharing with #3378.
-"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3378 and #3379 add it here too.
+A subscription of the second provider logs in with its link and code, a further one by its ID; a further one offers "Use" like one of the first provider.
+Its automatic login with a mailbox of its own comes with #3379, so it offers no "Mailbox" yet.
+"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3379 adds it here too.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
 not readable opens the same login dialog.
@@ -5219,11 +5242,12 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
-  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
+  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID, provider and reason after the login, until the admin closes the message.
+  A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
-  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of the first provider, and the own one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.
@@ -5599,6 +5623,7 @@ the client shows nothing of this section and sends no `handling`.
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
   the hub answered for the first, so both have the same buckets; the network chart shows the hub's rate metrics;
   legend and tooltips; values with units; accessible data table toggle.
+  Below 861 px every chart is drawn across the content width of its card, with its value range and its time range (§12.1, ADR-3670).
   The data table shows at most the bucket count of the
   longest range (360 rows, newest first) and says how many points it shows when a series has more.
 - Device capacity charts (`08-monitoring.md` §6.3, feature `device_capacity_charts`): only while `features` of `GET /v1/config` has the switch on, the page shows below its link to "Devices" two charts in the form of "My subscriptions", each closed until asked for (ADR-796 C6).
@@ -5735,7 +5760,7 @@ task by its number and, where the caller reads it, its title.
      with its unit, under it "{quantity} {unit} without a price" where `unpriced_quantity` is above 0; no share).
   3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours (the
      chart series tokens `chart-series-1` to `chart-series-6` of §12.3a, never a status colour), and below it one of the real costs (tokens, runtime), each with the (i) of its headline figure - the chart
-     conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
+     conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and below 861 px the drawing across the card of §12.1,
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.
   4. "By person": the first three of the hub's `by_person` (`OVERVIEW_ROWS`; the hub sends at most 10; three keep the
@@ -6121,6 +6146,27 @@ The long-task monitor
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
+- Every chart spans its card ([ADR-3670](../adr/3670-every-chart-spans-its-card.md), CONTRIBUTING.md "Every chart spans its card").
+  Every chart of a time series is drawn with the shared `Chart` (`web/src/ui/charts`) or the line chart `LineChart` (`web/src/ui/calm`), and at every viewport width it spans the content width of its card or container, at a height that makes its course readable.
+  A small drawing beside a label is never the only drawing of a chart that has a card of its own.
+  From 861 px the shared chart is the uPlot chart of §9.1; in a cell of a table it spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open.
+  Below 861 px it is an SVG drawing across the content width of its card, 128 px high, 64 px in a compact card (the only form of the drawing).
+  A row above the drawing names its value range from 0 to the top of its scale, written as the value axis of the wide chart writes it, with a unit both ends share written once at the end (`0–100 %`, `0.00–4.50 core hours`).
+  A row below the drawing names the start of its time axis at the left and its end at the right, written as the ticks of the wide chart's time axis; an axis longer than 12 hours names the date of both ends, so a day back from now never reads as `11:05 – 11:00`.
+  An axis shorter than 5 minutes (a short job) names the seconds, here and on the axis of the wide chart, so its ends never read alike (`SHORT_AXIS` of `units.tick`).
+  These are the real ends of the scale: the top is the fixed top of the chart or else its largest value (the highest stack of a bar chart), and the time axis is the one the chart shares with the chart above it, else the span of its preview, else up to the end of its last bar, else from its first to its last point.
+  Every point stands at its time on that axis, so charts that share an axis begin and end at the same x; an axis of one point puts it in the middle and names its one time once.
+  Hairlines mark the top and 0; there is no gutter at the left.
+  The names of the series with their newest values (with a preview their values at now and its caption) stand below the drawing, each beside its colour.
+  A compact card (the platform overview, §7.6) draws its chart 64 px high and names the newest value of its line at the right of the value range instead (the name of the line repeats the card's title; the drawing's name for a screen reader keeps it); where both do not fit one line, the value wraps below the range and is never cut off.
+  Its two rows stand directly against the drawing, and below 861 px the card keeps 8 px of room above and below instead of 12 px, so the platform overview stays within the height of C2 on a phone (measured in ADR-3670).
+  A screen reader hears the drawing's name once: the names with their values, the value range and the time range; the visible rows are hidden from it.
+  The line chart `LineChart` spans the content width of its card at 220 px, 180 px below `md`, with its largest value and 0 at the left and the first, middle and last time below it.
+  Below 861 px (`md`) a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own (`line` of `ResponsiveTable`).
+  From 861 px that cell is a column of the table, and the open timeline keeps a least width of 18 rem (288 px) there (`inCell` of `OpenJobMemory`), so its charts span a cell that is wide enough to read their course and the page does not scroll sideways (C12).
+  `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
+  Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
+  A relative path command alone in its template, bars of `<div>`s sized in a style and a path built by a helper of another name are not seen by it and are for the review; the two arrows of the timeline screen are accepted by their exact code, not by their file.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
 
@@ -7467,7 +7513,8 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
-While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
+A row a person works in stays in the document when the window leaves it or never held it (`kept`), at the window's edge and with its own position, so no read takes it away: the full lists of "Manage subscriptions" keep the rows with an open form.
+The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
@@ -7658,6 +7705,17 @@ of them (`14-community.md` §4.2).
   The
   agent tool shows and sets the same with `agent-platform wg auto-merge --wg <id> [--on|--off] [--identity <id> |
   --no-identity]`.
+
+### 12.8d The hub leads the pull requests of a workgroup (ADR-1417, addendum of 2026-12-28)
+
+- **Workgroup settings, section "Hub leads pull requests"** next to "Auto-merge" (readers of the workgroup; the switch
+  only for admins of the organization; `ui/screens/wg-settings/HubLeadsSection.tsx`, `core/wg-settings/hubLeads.ts`):
+  whether the hub leads the pull requests of the workgroup, and since when; a setting never set reads off without a
+  time.
+  `GET /v1/workgroups/{wg}/hub-leads` reads `{enabled, set_by, set_at}`; a change sends
+  `PUT /v1/workgroups/{wg}/hub-leads {enabled}` and shows the answer; a refusal is shown in words.
+  Readers see the state without a control.
+  The agent tool shows and sets the same with `agent-platform wg hub-leads --wg <wg_id> [--on|--off]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 

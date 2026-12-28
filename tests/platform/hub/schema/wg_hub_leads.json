@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["enabled", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id)",
+    "(wg_id) WHERE enabled"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "whether the hub leads the pull requests of a workgroup, set by an admin of the organization; off without a row (20261228084800_wg_hub_leads)"
+    ],
+    "indexes": [
+      "the workgroups of an organization, and those with the setting on, which the enrolment's gate reads (20261228084800_wg_hub_leads)"
+    ],
+    "writer": [
+      "switching off keeps the row (E-66, migration 20261228084800_wg_hub_leads)"
+    ]
+  }
+}

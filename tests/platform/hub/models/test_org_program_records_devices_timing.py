@@ -17,7 +17,7 @@ from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_org_program_records_timing import _report, alone, assigned_devices, free
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.models.test_review_child_timing import RUNTIME, TRIES, _other_device, _slowest, bound, estate
 from tests.platform.hub.quiet import quiet
@@ -37,7 +37,7 @@ def test_the_question_whether_a_device_opens_further_records_answers_within_100_
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)

@@ -14,7 +14,6 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.automerge import conditions
 from agent_hub.coordinator import finish, machine, texts
 from agent_hub.coordinator.machine import Facts, State
@@ -34,10 +33,7 @@ HOUR = machine.HUB_WAIT
 DONE = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 hands_over = rows.hands_over
@@ -266,6 +262,19 @@ def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
         again = step(unnamed, gone, 2 * MINUTE)
         assert (order_of(again).reason, order_of(again).delivered_at) == (machine.CHANGES_REQUESTED, None)
         assert order_of(again).id != order_of(given).id
+
+
+@pytest.mark.parametrize("unread", [{"hold_read": False, "requests": None}, {"requests": None}])
+def test_a_job_that_lost_its_request_during_the_turn_ends_without_another_read(unread: dict[str, Any]) -> None:
+    """Review 2 of #3677. Red before: the job was empty by then, but it stayed until the reviews could be read again."""
+    given = delivered(step(ended(machine.CHANGES_REQUESTED), DONE))
+    gone = State.of(step(ended(turn_ended=False), given, MINUTE).json(NOW))
+    assert (gone.step, order_of(gone).requests) == ("asked", ())
+    over = step(ended(**unread), gone, 2 * MINUTE)
+    assert (over.step, over.waiting, over.wait_reason, over.changes) == ("done", False, "ready_pending", ())
+    # one whose request nobody took back stays while the reviews cannot be read
+    kept = step(ended(**unread), given, 2 * MINUTE)
+    assert (kept.step, order_of(kept).id, order_of(kept).requests) == ("asked", order_of(given).id, (11,))
 
 
 def test_a_job_whose_own_request_was_taken_back_ends_beside_a_handled_one() -> None:

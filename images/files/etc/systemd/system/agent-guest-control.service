@@ -15,6 +15,10 @@ Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 -E -s -m agent_guest.control
 Restart=always
 RestartSec=1s
+# A stop signals the control process alone; what it leaves is killed after it. Signalled together, the client of a
+# session's unit (systemd-run --pipe, the second agent program) could end first, and the session would be reported
+# failed although the restarted process goes on with it (agent_guest/sessions.py, reattach).
+KillMode=mixed
 # When the whole VM runs out of memory the kernel kills a session's process, not the process every session's hooks
 # and tools depend on (a shortage of the whole VM must not end every session's control path at once).
 OOMScoreAdjust=-900

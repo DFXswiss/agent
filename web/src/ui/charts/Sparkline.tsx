@@ -1,53 +1,55 @@
-// A sparkline for small screens (06-web.md section 12.1, 08-monitoring.md section 6): every series as an SVG line in
-// its colour on one scale (no chart library, nothing loaded), labelled with the newest value of each; gaps break the
-// line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
-// to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
-// the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
-// of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
-// (`stacked`), on the time axis of the chart above when it shares one (`ChartAxis`). In its form over the full width
-// (`ChartProps.fullSpark`: the two charts of the subscriptions, ADR-1189 section 11) the drawing spans the content width
-// of its card, its lines stand on the shared time axis with and without a preview, and the names with their values stand
-// below it, each beside its colour.
+// The drawing of a chart below the wide breakpoint (06-web.md section 12.1, 08-monitoring.md section 6, ADR-3670): every
+// series as an SVG line in its colour on one scale (no chart library, nothing loaded), across the content width of its
+// card and 128 px high (lower in a compact card), never a small drawing beside a label. A row above the drawing names
+// its value range from 0 to the top of its scale, a row below it the start and the end of its time axis (`xRange`, the
+// axis of the wide chart), and hairlines mark the top and 0. Every point stands at its time on that axis, so a time has
+// the same x as in a chart that shares the axis (`ChartAxis`); gaps break the line, a point between two gaps is a dot
+// (`ChartProps.isolated`). With a preview (`ChartPreview`, ADR-091 section 3d) the measured part is solid up to the line
+// "now", the foreseen part dashed as steps on the preview's background, with a dot where a line reaches the top; each
+// line is named with its value at now (`nowValues`; none where it has no figure now), named as now, and the caption of
+// the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
+// (`stacked`), up to the end of the last bar. The names with their values stand below the drawing, each beside its
+// colour; a compact card names only the values, at the right of the value range. A screen reader hears the drawing's name once: the names,
+// the value range and the time range, while the visible rows are hidden from it.
 import '../../core/i18n/lazy/monitoring';
 import { Fragment } from 'react';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { axisPlace, sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
+import { timePlace, xRange } from './range';
 import { seriesColor, seriesDash, seriesMark, useChartColors } from './colors';
 import type { ChartPreview, ChartProps } from './types';
 
-/** The coordinates a sparkline is drawn in. */
+/** The coordinates a drawing is drawn in. */
 interface Box {
   readonly width: number;
   readonly height: number;
 }
 
-/** The small drawing beside its label: its coordinates are its pixels. */
-const SMALL: Box = { width: 120, height: 32 };
-/** The drawing over the full width: stretched to the content width and `h-32` (128 px, lower than the plot of the wide
- *  screens' chart), so its coordinates are finer than the pixels of any screen it is drawn on. */
-const FULL: Box = { width: 1200, height: 320 };
-/** Room above and below the full drawing (3 px of its height), so a line at 0 % or 100 % is not cut in half. */
+/** The drawing's coordinates: stretched to the content width of its card and to its height (`DRAWING_HEIGHT`), so they are
+ *  finer than the pixels of any screen it is drawn on. */
+export const BOX: Box = { width: 1200, height: 320 };
+/** Room above and below the drawing (3 px of its height), so a line at 0 or at the top is not cut in half. */
 const PAD = 8;
+
+/** The height of the drawing in CSS pixels: 128 px (`h-32`), in a compact card (the platform overview, two charts at
+ *  the top of a landing page that keeps the height of calm rule C2) 64 px (`h-16`), measured on the phone. */
+export const DRAWING_HEIGHT = { full: 'h-32', compact: 'h-16' } as const;
+
+/** The text of the axes: as the wide chart's, 11 px monospace in the tertiary text colour. */
+const AXIS = 'font-mono text-[11px] leading-4 text-theme-text-subtle';
 
 /** The top of the scale of `series`: the largest value (at least 1 when all are 0 or missing). */
 export const sparkMax = (series: readonly (readonly (number | null)[])[]): number =>
   Math.max(0, ...series.flatMap((values) => values.map((value) => value ?? 0))) || 1;
 
-/** The x of an index when `count` points stand evenly over `width`, the first at its start and the last at its end. */
-const evenly =
-  (count: number, width: number) =>
-  (index: number): number =>
-    count > 1 ? (index * width) / (count - 1) : 0;
-
-/** SVG path segments of `values` scaled into the sparkline box (top `max`, default their own largest value); a null
- *  value starts a new segment. `place`: the x of an index on a shared time axis (`axisPlace`); absent, the points
- *  stand evenly over the whole width. */
+/** SVG path segments of `values` scaled into `box` (top `max`); a null value starts a new segment. `place`: the x of
+ *  an index, the time of its point on the chart's axis (`timePlace`). */
 export function sparkPath(
   values: readonly (number | null)[],
-  max = sparkMax([values]),
-  box = SMALL,
-  place: (index: number) => number = evenly(values.length, box.width),
+  max: number,
+  box: Box,
+  place: (index: number) => number,
 ): string {
   let path = '';
   let open = false;
@@ -72,26 +74,25 @@ export function isolatedIndices(values: readonly (number | null | undefined)[]):
 }
 
 /**
- * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis – the preview's `span`,
- * else from the first to the last point: per series the measured part up to now (a null value starts a new segment)
- * and the foreseen part from now on as steps (a value holds until the next point), the x of now, and a dot where a
- * series first reaches the top (`topPoints`). A point before the span's start (the step that holds its left end) lies
- * left of the box: the SVG cuts its segment at the left edge.
+ * The paths of a drawing with a preview (`ChartPreview`, ADR-091 section 3d) on the time axis `span` (absent, the
+ * preview's `span`, else from the first to the last point): per series the measured part up to now (a null value starts
+ * a new segment) and the foreseen part from now on as steps (a value holds until the next point), the x of now, and a
+ * dot where a series first reaches the top (`topPoints`). A point before the span's start (the step that holds its left
+ * end) lies left of the box: the SVG cuts its segment at the left edge.
  */
 export function sparkAhead(
   data: ChartData,
   preview: ChartPreview,
   max: number,
-  box = SMALL,
+  box: Box = BOX,
+  span: readonly [number, number] = preview.span ?? [data.x[0]!, data.x.at(-1)!],
 ): {
   readonly now: number;
   readonly measured: string[];
   readonly foreseen: string[];
   readonly dots: { readonly x: number; readonly y: number; readonly position: number }[];
 } {
-  const [first, last] = preview.span ?? [data.x[0]!, data.x.at(-1)!];
-  const span = last - first;
-  const px = (seconds: number) => (((seconds - first) / span) * box.width).toFixed(1);
+  const px = (seconds: number) => timePlace(seconds, span, box.width).toFixed(1);
   const py = (value: number) => (box.height - (value / max) * box.height).toFixed(1);
   const part = (values: readonly (number | null)[], inPart: (seconds: number) => boolean, step: boolean) => {
     let path = '';
@@ -124,24 +125,55 @@ export function sparkAhead(
   };
 }
 
-/** A dot of the drawing: a circle, or over the full width, where a circle would be stretched, the round end of a line
- *  without a length. */
+/** What the rows of the scale name: the value range from 0 to `top` (`formatAxis`, else `format` where it names a value
+ *  with nothing) and the start and the end of the time axis `span` as the wide chart's axis writes them. */
+export function scaleTexts(
+  props: Pick<ChartProps, 'format' | 'formatAxis' | 'formatTick'>,
+  top: number,
+  [from, to]: readonly [number, number],
+): { readonly values: string; readonly start: string; readonly end: string } {
+  const value = (at: number) => props.formatAxis?.(at) || props.format(at);
+  // the ends of an axis longer than half a day lie on two dates as a rule (a day back from now): they are written as a
+  // tick of an axis beyond a day, which names the date, so "11:05 – 11:00" never reads as a time running backwards
+  const span = to - from > DATED ? Math.max(to - from, DAY + 1) : to - from;
+  return {
+    values: range(value(0), value(top)),
+    start: props.formatTick(from, span),
+    end: props.formatTick(to, span),
+  };
+}
+
+/** The value range from `low` to `high`, its unit written once at its end where both name the same one after their
+ *  number ("0–100 %", "0.00–4.50 core hours"), so the row stays short enough for the values beside it in a compact
+ *  card; else both as they are ("0 B–1.6 GB"). */
+export function range(low: string, high: string): string {
+  const [a, b] = [UNIT_AFTER.exec(low), UNIT_AFTER.exec(high)];
+  return a !== null && b !== null && a[2] !== '' && a[2] === b[2] ? `${a[1]}–${high}` : `${low}–${high}`;
+}
+
+/** A number and the unit after it (no digit in the unit). */
+const UNIT_AFTER = /^(.*\d)(\D*)$/;
+
+/** An axis longer than this names the date of its two ends (`scaleTexts`). */
+const DATED = 12 * 3600;
+/** A day in seconds: `formatTick` names the date of a tick of an axis longer than this. */
+const DAY = 86_400;
+
+/** A dot of the drawing: the round end of a line without a length, which keeps its size where a circle would be
+ *  stretched with the drawing. */
 function Dot({
-  full,
   x,
   y,
   r,
   fill,
   part,
 }: {
-  readonly full: boolean;
   readonly x: number | string;
   readonly y: number | string;
   readonly r: number;
   readonly fill: string;
   readonly part?: string;
 }) {
-  if (!full) return <circle cx={x} cy={y} r={r} fill={fill} data-part={part} />;
   return (
     <path
       d={`M${x} ${y} h0.01`}
@@ -154,14 +186,25 @@ function Dot({
   );
 }
 
-export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
-  const { series } = props.data;
+export function Sparkline(
+  props: ChartProps & {
+    readonly emptyLabel: string;
+    /** A compact card (`Chart`): the lower drawing, and the names with their values at the right of the value range. */
+    readonly compact?: boolean;
+  },
+) {
+  const { series, x } = props.data;
+  const compact = props.compact === true;
   // the colours of the page's theme (`colors.ts`)
   const colors = useChartColors(props.palette);
   const dash = (index: number) =>
     props.palette === undefined || props.bars !== undefined ? undefined : seriesDash(colors, index);
-  const max = props.yMax ?? sparkMax(series.map((item) => item.values));
-  // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
+  // the time axis of the wide chart: shared, the preview's, up to the end of the last bar, else the points'
+  const span = xRange(props.preview, x[0] ?? 0, x.at(-1) ?? 0, props.bars, props.axis);
+  // the top of the scale: the fixed one, else the largest value or the highest stack of bars
+  const tops = props.bars === undefined ? null : stacked(series.map((item) => item.values));
+  const max = props.yMax ?? sparkMax(tops ?? series.map((item) => item.values));
+  // named with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
   // named as now, and the preview by its caption, so the dashes are not its only sign
   const shown =
     props.preview === undefined ? series.map((item) => lastValue(item.values)) : nowValues(props.data, props.preview);
@@ -169,38 +212,62 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     (value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`,
   );
   const tail = props.preview === undefined ? '' : ` (${props.preview.now}) · ${props.preview.caption}`;
-  const label = `${values.join(' · ')}${tail}`;
-  const full = props.fullSpark === true;
-  const box = full ? FULL : SMALL;
+  const scale = scaleTexts(props, max, span);
+  const times = span[1] <= span[0] ? scale.start : `${scale.start} – ${scale.end}`;
+  // what a screen reader hears, once: the names with their values, the value range and the time range
+  const label = `${values.join(' · ')}${tail} · ${scale.values} · ${times}`;
+  const box = BOX;
   // the lines keep their width in pixels when the drawing is stretched
-  const stroke = full ? ({ vectorEffect: 'non-scaling-stroke' } as const) : {};
+  const stroke = { vectorEffect: 'non-scaling-stroke' } as const;
   // the background of the preview and the line "now", from the top of the drawing to its bottom
-  const [top, bottom] = full ? [-PAD, box.height + PAD] : [0, box.height];
+  const [top, bottom] = [-PAD, box.height + PAD];
+  // the hairlines stand on the preview's background, never below it
   const background = (now: number) => (
-    <rect x={now} y={top} width={box.width - now} height={bottom - top} fill={colors.previewFill} data-part="ahead" />
+    <>
+      <rect x={now} y={top} width={box.width - now} height={bottom - top} fill={colors.previewFill} data-part="ahead" />
+      {hairlines()}
+    </>
   );
+  const ahead = props.preview !== undefined || (tops !== null && props.axis?.ahead !== undefined);
   const nowLine = (now: number) => (
     <line x1={now} x2={now} y1={top} y2={bottom} stroke={colors.now} data-part="now" {...stroke} />
   );
+  // the hairlines of the top and of 0
+  const hairline = (y: number) => (
+    <line
+      x1={0}
+      x2={box.width}
+      y1={y}
+      y2={y}
+      stroke={colors.hairline}
+      strokeWidth="1"
+      data-part="hairline"
+      {...stroke}
+    />
+  );
+  const hairlines = () => (
+    <>
+      {hairline(0)}
+      {hairline(box.height)}
+    </>
+  );
   const drawing = () => {
-    if (props.bars !== undefined) {
+    if (tops !== null) {
       // a bar chart (`bars.ts`): the stacked bars of every series as one path in its colour, each over the ones before,
-      // on the scale of the highest stack
-      const tops = stacked(series.map((item) => item.values));
-      const highest = props.yMax ?? sparkMax(tops);
-      // on the time axis of the chart above, with its preview's background and its line "now" (`ChartAxis`)
-      const { axis, bars } = props;
-      const { x } = props.data;
-      const at = (seconds: number) => axisPlace(seconds, axis!.span, box.width);
-      const place = axis && ((index: number) => [at(x[index]!), at(x[index]! + bars)] as const);
-      const now = axis?.ahead === undefined ? null : at(axis.ahead.from);
+      // on the scale of the highest stack, every bar from its time to its end on the time axis
+      const bars = props.bars!;
+      const at = (seconds: number) => axisPlace(seconds, span, box.width);
+      const place = (index: number) => [at(x[index]!), at(x[index]! + bars)] as const;
+      // the preview of the chart above, with its background and its line "now" (`ChartAxis`)
+      const ahead = props.axis?.ahead;
+      const now = ahead === undefined ? null : at(ahead.from);
       return (
         <>
           {now !== null && background(now)}
           {series.map((item, index) => (
             <path
               key={item.metric}
-              d={sparkBars(tops[index]!, highest, box.width, box.height, place)}
+              d={sparkBars(tops[index]!, max, box.width, box.height, place)}
               fill={seriesColor(colors, index)}
               data-part="bars"
             />
@@ -210,13 +277,8 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
       );
     }
     if (props.preview === undefined) {
-      // over the full width the points stand on the shared time axis (`ChartAxis`), so a time has the same x as in the
-      // chart that shares it; the small drawing spreads them over its width, whatever its axis
-      const { axis } = props;
-      const place =
-        full && axis !== undefined
-          ? (index: number) => axisPlace(props.data.x[index]!, axis.span, box.width)
-          : evenly(props.data.x.length, box.width);
+      // every point at its time on the axis, so a time has the same x as in the chart that shares it
+      const place = (index: number) => timePlace(x[index]!, span, box.width);
       return series.flatMap((item, index) => [
         <path
           key={item.metric}
@@ -232,7 +294,6 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
           ? isolatedIndices(item.values).map((at) => (
               <Dot
                 key={`${item.metric}:${at}`}
-                full={full}
                 x={place(at).toFixed(1)}
                 y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
                 r={2}
@@ -243,7 +304,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
           : []),
       ]);
     }
-    const ahead = sparkAhead(props.data, props.preview, max, box);
+    const ahead = sparkAhead(props.data, props.preview, max, box, span);
     return (
       <>
         {background(ahead.now)}
@@ -269,59 +330,78 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
         ])}
         {nowLine(ahead.now)}
         {ahead.dots.map((dot) => (
-          <Dot
-            key={`dot:${dot.position}`}
-            full={full}
-            x={dot.x}
-            y={dot.y}
-            r={2.5}
-            fill={seriesColor(colors, dot.position)}
-          />
+          <Dot key={`dot:${dot.position}`} x={dot.x} y={dot.y} r={2.5} fill={seriesColor(colors, dot.position)} />
         ))}
       </>
     );
   };
-  if (full)
-    return (
-      <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.chart.sparkline">
-        <svg
-          viewBox={`0 ${top} ${box.width} ${bottom - top}`}
-          preserveAspectRatio="none"
-          className="block h-32 w-full"
-          role="img"
-          aria-label={label}
-        >
-          {drawing()}
-        </svg>
-        {/* the names with their values, each beside its colour in the drawing */}
-        <p className="text-sm tabular-nums">
-          {values.map((value, index) => (
-            <Fragment key={series[index]!.metric}>
-              {index > 0 && ' · '}
-              <span
-                aria-hidden="true"
-                className="mr-1 inline-block h-2.5 w-2.5"
-                style={{ background: seriesMark(seriesColor(colors, index), dash(index)) }}
-              />
-              {value}
-            </Fragment>
-          ))}
-          {tail}
-        </p>
-      </div>
-    );
+  // the names with their values, each beside its colour in the drawing; a compact card names only the values, since
+  // the name of its line repeats the card's title and the row beside the value range has no room for both
+  const named = compact ? shown.map((value) => (value === null ? props.emptyLabel : props.format(value))) : values;
+  const names = (
+    <>
+      {named.map((value, index) => (
+        <Fragment key={series[index]!.metric}>
+          {index > 0 && ' · '}
+          <span
+            className="mr-1 inline-block h-2.5 w-2.5"
+            style={{ background: seriesMark(seriesColor(colors, index), dash(index)) }}
+          />
+          {value}
+        </Fragment>
+      ))}
+      {tail}
+    </>
+  );
   return (
-    <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
+    <div
+      // a compact card sets its rows directly against the drawing, whose own room (`PAD`) keeps them apart
+      className={`flex min-w-0 flex-col ${compact ? 'gap-0' : 'gap-1'}`}
+      data-testid="monitoring.chart.sparkline"
+      data-compact={compact ? 'true' : undefined}
+    >
+      <div
+        // where the value range and the values do not fit one line, the values wrap below it: never cut off
+        className={`flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 ${AXIS}`}
+        aria-hidden="true"
+        data-testid="monitoring.chart.scale.values"
+      >
+        <span className="shrink-0" data-part="range">
+          {scale.values}
+        </span>
+        {compact && (
+          <span className="ml-auto min-w-0 text-right font-sans text-xs tabular-nums text-theme-text">{names}</span>
+        )}
+      </div>
       <svg
-        viewBox={`0 0 ${box.width} ${box.height}`}
-        width={box.width}
-        height={box.height}
+        viewBox={`0 ${top} ${box.width} ${bottom - top}`}
+        preserveAspectRatio="none"
+        className={`block w-full ${compact ? DRAWING_HEIGHT.compact : DRAWING_HEIGHT.full}`}
         role="img"
         aria-label={label}
       >
+        {!ahead && hairlines()}
         {drawing()}
       </svg>
-      <span className="text-sm tabular-nums">{label}</span>
+      <div
+        className={`flex min-w-0 justify-between gap-2 ${AXIS}`}
+        aria-hidden="true"
+        data-testid="monitoring.chart.scale.times"
+      >
+        {span[1] <= span[0] ? (
+          <span className="mx-auto">{scale.start}</span>
+        ) : (
+          <>
+            <span data-part="start">{scale.start}</span>
+            <span data-part="end">{scale.end}</span>
+          </>
+        )}
+      </div>
+      {!compact && (
+        <p className="text-sm tabular-nums" aria-hidden="true" data-testid="monitoring.chart.names">
+          {names}
+        </p>
+      )}
     </div>
   );
 }

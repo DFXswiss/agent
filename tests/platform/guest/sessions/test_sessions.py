@@ -901,11 +901,18 @@ def test_the_late_end_of_a_suspended_run_leaves_the_resumed_session_alone(
     assert manager.start(SESSION)
 
 
-def test_resume_keeps_the_known_claude_session(manager: sessions.SessionManager, context: ControlContext) -> None:
+@pytest.mark.parametrize(
+    "named",
+    [{}, {"resume_claude_session_id": "019b1e2a-7c00-7000-8000-0000000000aa"}],
+    ids=["the request names none", "the request names an older one"],
+)
+def test_resume_keeps_the_known_claude_session(
+    manager: sessions.SessionManager, context: ControlContext, named: dict[str, str]
+) -> None:
     manager.create(request(resume_claude_session_id=RESUME))
     manager.start(SESSION)
     manager.stop(SESSION, "suspended")
-    manager.create(request())
+    manager.create(request(**named))
     session = context.state.session(SESSION)
     assert session is not None
     assert session.claude_session_id == RESUME

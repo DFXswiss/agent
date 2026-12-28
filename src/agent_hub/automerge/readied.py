@@ -14,13 +14,15 @@ the hub included, ends in the whole build as before:
   (`digest`), so a change whose delivery is still on its way shows as well.
 - **The build of the draft is the one remembered** (`Drafted`): the same kept build, the same inputs of the hub's own
   tables and switches, the same proven tips of the base and of the default branch, whose files hold the trusted rules,
-  both settled when the build began (`standing.settled`), and the same standing answers about the repository and the
-  rules of the base, both of them (`standing.stood`, `whole`), not older than `hubfacts.REBUILD_S`, without a failed
-  read. Never a build that judged an ignored row (`ignores.judged`): the task the row names may close, and no delivery
-  says so.
-- **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged and no
-  approval was counted, whose author may lose the right to write without a delivery (`carriable`): the facts of the
-  others depend on more than the draft.
+  both settled when the oldest answer about their files the build used was asked (`standing.settled`, `hubfacts.Used`:
+  the builds of a pass share answers), and the same standing answers about the repository and the rules of the base,
+  both of them and the very ones the build used (`standing.stood`, `whole`, `hubfacts.Used.current`), looked at again
+  right before the facts are kept, not older than `hubfacts.REBUILD_S`, without a failed read. Never a build that
+  judged an ignored row (`ignores.judged`): the task the row names may close, and no delivery says so.
+- **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged
+  (`carriable`) and the build asked for nobody's right to write, that of an approver or, while the comments decide, of
+  the poster of a visual review: it may come or go without a delivery (`hubfacts.Used`). The facts of the others depend
+  on more than the draft.
 - **The merge commit has no word of its own**: GitHub may make another merge commit of the same head and base at the
   Ready. Neither the old nor the new one, also when they are the same, may have a check or a workflow run of its own:
   one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The
@@ -129,13 +131,14 @@ def _of(value: object, *names: str) -> list[Any]:
 
 def digest(pull: Mapping[str, Any]) -> str:
     """GitHub's answer of a pull request beside its draft, its merge state and its times, hashed: what a rule reads of
-    it, and the counts that show a comment whose delivery has not arrived yet."""
+    it, which branch is the default one, and the counts that show a comment whose delivery has not arrived yet."""
     labels = pull.get("labels")
     said = [
         _of(pull, "state", "merged", "title", "body", "comments", "review_comments"),
         _of(pull, "commits", "changed_files", "additions", "deletions"),
         sorted(str(_of(label, "name")[0]) for label in labels) if isinstance(labels, list) else None,
         *(_of(pull.get(side), "ref", "sha") for side in ("head", "base")),
+        _of(*_of(pull.get("base"), "repo"), "default_branch"),
     ]
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
 

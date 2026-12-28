@@ -32,6 +32,7 @@ from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.pulls.github_double import blob_id
+from tests.platform.hub.pulls.markdown_merges import MERGES
 from tests.platform.hub.records.test_decide import columns, decide, reviews
 from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Scene, make_scene, review
 
@@ -60,10 +61,12 @@ def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class App:
     """GitHub's REST answers by path (a file's content by `path@ref`); an address it does not know is `not_found`. The
+    comparison of a head with a commit is that with `base`, whose tip `MAIN` is, unless a test names its own. The
     entry of a file at a commit is `entries`, else a plain file with one content for all commits."""
 
     repo = NAME
     number = NUMBER
+    base = "develop"
 
     def __init__(self) -> None:
         self.answers: dict[str, Any] = {}
@@ -117,6 +120,8 @@ class App:
     async def rest(self, path: str, params: Mapping[str, str] | None = None, *, keep: bool = True) -> RestAnswer:
         key = path.removeprefix(f"/repos/{self.repo}/") + (f"@{params['ref']}" if params else "")
         self.asked.append(key)
+        if key not in self.answers:
+            key = re.sub(r"^compare/[0-9a-f]{40}\.", f"compare/{self.base}.", key)
         found = self.answers.get(key, GitHubAppError("not_found", 404))
         if isinstance(found, Exception):
             raise found
@@ -131,9 +136,10 @@ class App:
         self.answers[f"commits/{sha}"] = {"files": list(files)}
 
     def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
-        self.answers[f"compare/develop...{sha}"] = {
+        self.answers[f"compare/{self.base}...{sha}"] = {
             "status": status,
             "merge_base_commit": {"sha": merge_base},
+            "ahead_by": 1,
             "files": list(files),
         }
 
@@ -185,7 +191,9 @@ def test_a_head_that_only_takes_develop_in_keeps_the_review(app: App) -> None:
 
 def test_two_merges_of_develop_keep_it_and_an_own_commit_does_not(app: App) -> None:
     app.commit(HEAD, LATER, MAIN)
-    app.commit(LATER, OTHER, MAIN)
+    app.commit(LATER, OTHER, OLD_BASE)
+    app.compared(OLD_BASE, OLD_BASE, status="behind")
+    app.compared(LATER, OLD_BASE, file())
     assert judge(app).proof == "patch"
     app.commit(LATER, OTHER, files=(file(),))
     assert judge(app) == Judged(reason="own_commit")
@@ -211,17 +219,17 @@ def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_i
 def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app: App) -> None:
     """ADR-3099: two heads can have several merge bases and GitHub names one, so the kept commit is the tip of the
     base itself. A changed base keeps none, nor does an answer without the tip."""
-    compared = app.answers[f"compare/develop...{HEAD}"]
-    compared["base_commit"] = {"sha": LATER}
+    named = app.answers[f"compare/develop...{MAIN}"]
+    named["base_commit"] = {"sha": LATER}
     assert judge(app) == Judged("patch", None, OLD_BASE, MAIN, LATER)
-    compared["files"] = []
+    app.answers[f"compare/develop...{HEAD}"]["files"] = []
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN, LATER)
     app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
     assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
     app.retargets = []
     unusable: tuple[Any, ...] = (None, [], {}, {"sha": None}, {"sha": "develop"})
-    for named in unusable:
-        compared["base_commit"] = named
+    for tip in unusable:
+        named["base_commit"] = tip
         assert judge(app).kept_base is None
 
 
@@ -298,14 +306,17 @@ def test_a_commit_that_edits_removes_or_renames_a_csv_file_keeps_it_too(app: App
 def test_a_csv_commit_before_or_after_a_merge_of_develop_keeps_it(app: App) -> None:
     listed(app, "4")
     changed = file(LIST, "@@ -1 +1 @@\n-a\n+b")
+    whole = {sha: app.answers[f"compare/develop...{sha}"]["files"] for sha in (OTHER, HEAD)}
     app.commit(HEAD, LATER, files=(changed,))
     app.commit(LATER, OTHER, MAIN)
+    app.compared(LATER, MAIN, *whole[HEAD])
     assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
     app.commit(LATER, OTHER, files=(changed,))
     app.commit(HEAD, LATER, MAIN)
+    app.compared(LATER, OLD_BASE, *whole[OTHER])
     assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
     app.compared(HEAD, MAIN, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"), file("src/new.py", status="added"))
-    app.answers[f"compare/develop...{HEAD}"]["base_commit"] = {"sha": MAIN}
+    app.answers[f"compare/develop...{MAIN}"]["base_commit"] = {"sha": MAIN}
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)  # no reduced review: it reads merges alone
 
 
@@ -331,14 +342,30 @@ def test_a_commit_that_changes_anything_beside_a_csv_file_lapses(app: App, besid
 def test_a_csv_file_that_is_no_plain_file_lapses(app: App, mode: int) -> None:
     rows_pushed(app)
     app.blobs((ENTRY, HEAD, "8"), mode=mode)
-    assert judge(app) == Judged(None, "own_change", OLD_BASE, OLD_BASE)
+    assert judge(app) == Judged(reason="own_commit")
     rows_pushed(app, file(LIST, None))  # one that was there changed its mode
     app.blobs((LIST, HEAD, "9"), mode=mode)
-    assert judge(app).reason == "own_change"
+    assert judge(app).reason == "own_commit"
+    app.blobs((LIST, OTHER, "8"), mode=mode)  # and one that was no data file before changed its content
+    assert judge(app).reason == "own_commit"
+
+
+def test_a_mode_or_type_a_later_commit_takes_back_counts(app: App) -> None:
+    """Both ends hold the same plain file; the commit between them held a program or a link."""
+    for mode in (0o100755, 0o120000):
+        rows_pushed(app, file(LIST, None))
+        app.commit(HEAD, LATER, files=(file(LIST, None),))
+        app.commit(LATER, OTHER, files=(file(LIST, None),))
+        app.blobs((LIST, LATER, "9"))
+        assert judge(app).proof == "lists"
+        app.blobs((LIST, LATER, "9"), mode=mode)
+        assert judge(app) == Judged(reason="own_commit")
 
 
 def test_an_entry_github_did_not_answer_is_not_taken_for_an_absent_one(app: App) -> None:
-    rows_pushed(app)
+    app.compared(HEAD, MAIN, file(), file(ENTRY, None, "added"))
+    app.entries |= {(ENTRY, ref): None for ref in (OLD_BASE, OTHER, MAIN)}
+    assert judge(app).proof == "lists"
     app.missing = "INTERNAL"
     assert judge(app) == Judged(reason="unreadable")
 
@@ -452,8 +479,12 @@ def test_a_patch_cut_inside_its_last_line_proves_nothing(app: App) -> None:
 
 def test_a_list_only_the_new_head_changes_keeps_its_mode(app: App) -> None:
     app.compared(HEAD, MAIN, file(), file(LIST, None))
+    app.blobs((LIST, HEAD, "8"))
     assert judge(app).proof == "lists"
-    app.blobs((LIST, HEAD, "9"), mode=0o100755)
+    app.blobs((LIST, HEAD, "8"), mode=0o100755)
+    assert judge(app).reason == "own_change"
+    # a program both sides have, whose content the merge changed
+    app.blobs(*((LIST, ref, "9") for ref in (OLD_BASE, OTHER, MAIN)), (LIST, HEAD, "8"), mode=0o100755)
     assert judge(app).reason == "own_change"
     # a link in the place of the list, which GitHub answers with the text of the file it names
     app.blobs(*((LIST, ref, "9") for ref in (OLD_BASE, OTHER, MAIN)), (LIST, HEAD, "8"), mode=0o120000)
@@ -495,19 +526,123 @@ def test_a_markdown_file_in_conflict_keeps_the_review_and_an_edited_one_does_not
     assert judge(app).reason == "own_change"
 
 
+@pytest.mark.parametrize("name", MERGES)
+def test_a_markdown_file_with_repeated_lines_is_in_conflict_where_git_says_so(app: App, name: str) -> None:
+    old, own, new, conflict = MERGES[name]
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, old, own, new, "written by hand\n")
+    kept = Judged("lists", None, OLD_BASE, MAIN)
+    assert judge(app) == (kept if conflict else Judged(None, "own_change", OLD_BASE, MAIN))
+
+
+def test_a_merge_with_more_than_one_merge_base_proves_nothing(app: App) -> None:
+    """The reviewed head has a commit the merged one has too, but not the merge base GitHub names."""
+    whole = app.answers[f"compare/develop...{OTHER}"]
+    assert whole["ahead_by"] == 1
+    for ahead in (2, None):
+        app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole | {"ahead_by": ahead}
+        assert judge(app) == Judged(reason="unreadable")
+    app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole
+    assert judge(app).proof == "patch"
+    app.answers[f"compare/develop...{OTHER}"] = whole | {"ahead_by": None}
+    app.answers[f"compare/{OLD_BASE}...{OTHER}"] = whole | {"ahead_by": None}
+    assert judge(app) == Judged(reason="unreadable")
+
+
 def test_a_markdown_file_the_base_removed_was_in_conflict_unless_it_was_renamed(app: App) -> None:
     app.compared(OTHER, OLD_BASE, file(TEXT))
     app.compared(HEAD, MAIN, file(TEXT, status="added"))
     texts(app, CODE, OWN, None, OWN)
     between = f"compare/{OLD_BASE}...{MAIN}"
-    app.answers[between] = {"files": [file("docs/b.md", None, "renamed", previous_filename=TEXT)]}
+    whole = {"merge_base_commit": {"sha": OLD_BASE}}
+    app.answers[between] = whole | {"files": [file("docs/b.md", None, "renamed", previous_filename=TEXT)]}
     assert judge(app).reason == "own_change"
-    app.answers[between] = {"files": []}
+    app.answers[between] = whole | {"files": []}
     assert judge(app).reason == "own_change"
-    app.answers[between] = {"files": [file(TEXT, status="removed")]}
+    gone = whole | {"files": [file(TEXT, status="removed")]}
+    app.answers[between] = gone
     assert judge(app).proof == "lists"
+    # an answer GitHub may have cut could hide that it was renamed
+    app.answers[between] = RestAnswer(gone, link='<x>; rel="next"')
+    assert judge(app) == Judged(reason="too_large")
+    many = [file(f"src/{number}.py") for number in range(review_carry.MAX_FILES - 1)]
+    app.answers[between] = gone | {"files": [*gone["files"], *many]}
+    assert judge(app) == Judged(reason="too_large")
     app.answers[between] = {}
     assert judge(app).reason == "unreadable"
+
+
+def test_a_program_moved_over_a_markdown_file_in_conflict_is_a_removed_program(app: App) -> None:
+    """The base removed the file the pull request changed; the merge resolved that with `git mv important.py`."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    texts(app, CODE, OWN, None, "code\n")
+    gone = {"merge_base_commit": {"sha": OLD_BASE}, "files": [file(TEXT, status="removed")]}
+    app.answers[f"compare/{OLD_BASE}...{MAIN}"] = gone
+    app.compared(HEAD, MAIN, file(TEXT, None, "added"))
+    assert judge(app).proof == "lists"
+    for name in ("important.py", "docs/other.md"):
+        app.compared(HEAD, MAIN, file(TEXT, None, "renamed", previous_filename=name))
+        app.entries[name, HEAD] = None
+        for ref in (OLD_BASE, OTHER, MAIN):
+            app.content(name, ref, "code\n")
+        assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN), name
+
+
+def test_a_markdown_file_the_pull_request_renamed_was_in_no_conflict_under_its_earlier_name(app: App) -> None:
+    """Git merged the base's change into the new name, so the earlier name the merge brought back is an edit."""
+    app.compared(OTHER, OLD_BASE, file("docs/b.md", None, "renamed", previous_filename=TEXT))
+    app.compared(HEAD, MAIN, file(TEXT), file("docs/b.md", None, "added"))
+    app.entries |= {("docs/b.md", ref): None for ref in (OLD_BASE, MAIN)}
+    texts(app, CODE, None, OWN, MERGED)
+    assert judge(app).reason == "own_change"
+
+
+def test_a_conflict_of_one_merge_excuses_no_edit_in_another_one(app: App) -> None:
+    """The first merge conflicts in the file, the second one merges cleanly and edits it by hand, or the other way
+    round. Between the ends the file was in conflict in both cases."""
+    first = "3" * 40  # the commit of develop the first merge takes in
+    theirs = CODE.replace("two", "two base")
+    app.commit(LATER, OTHER, first)
+    app.commit(HEAD, LATER, MAIN)
+    app.compared(first, first, status="behind")
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(LATER, first, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+z"))
+
+    def chain(*found: str) -> None:
+        for at, (ref, text) in enumerate(zip((OLD_BASE, OTHER, first, LATER, MAIN, HEAD), found, strict=True)):
+            app.content(TEXT, ref, text)
+            app.blobs((TEXT, ref, str(at)))
+
+    chain(CODE, OWN, theirs, OWN, "top\n" + theirs, "top\n" + OWN)
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    chain(CODE, OWN, theirs, OWN, "top\n" + theirs, "top\n" + OWN + "by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    apart = CODE.replace("five", "five base")
+    # the first merge is clean and edited by hand, the second one conflicts
+    chain(CODE, OWN, apart, OWN.replace("five", "five base") + "by hand\n", apart.replace("two", "two base"), OWN)
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, first)
+
+
+def test_a_markdown_file_that_is_no_plain_data_file_is_judged_as_every_file(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("two", "two base"), "resolved\n")
+    assert judge(app).proof == "lists"
+    app.blobs(*((TEXT, ref, str(at)) for at, ref in enumerate((OLD_BASE, OTHER, MAIN, HEAD))), mode=0o100755)
+    assert judge(app).reason == "own_change"
+
+
+def test_the_rows_of_test_runs_on_both_sides_are_no_change_of_the_pull_request(app: App) -> None:
+    """A pull request that entered rows takes in a develop that entered others, one of them the same file."""
+    folder = "docs/platform/test-results"
+    own, shared = f"{folder}/20261227T080000Z-0011aabb.csv", f"{folder}/20261227T090000Z-0022aabb.csv"
+    row = "@@ -0,0 +1 @@\n+a"
+    app.compared(OTHER, OLD_BASE, file(), *(file(name, row, "added") for name in (own, shared)))
+    app.compared(HEAD, MAIN, file(), file(own, row, "added"))  # develop holds the other one now
+    app.entries |= {(own, ref): None for ref in (OLD_BASE, MAIN)} | {(shared, OLD_BASE): None}
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
 
 
 def test_a_markdown_file_the_pull_request_removed_or_both_added_is_in_conflict(app: App) -> None:
@@ -941,11 +1076,12 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     reviewed(writer, scene, run=2)
     hub, pace = Hub(writer), Pace()
     assert hub.judge(app, scene, pace) == {scene.org}
-    assert len(app.asked) == len(set(app.asked)) == 6  # one commit, the merged one, both changes, their files, the base
+    assert len(app.asked) == len(set(app.asked)) == 7
+    # one commit, the merged one, both changes, whether their merge base is the only one, their files, the base
     assert told == [(signals.RECORDED, NUMBER)] * 2
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
-    assert len(app.asked) == 6
+    assert len(app.asked) == 7
 
 
 def test_a_pass_carries_both_reviews_to_a_head_that_only_adds_rows(

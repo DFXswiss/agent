@@ -1,9 +1,12 @@
 """The hub leads every open pull request of a task (ADR-1417 addendum of 2026-12-24, ADR-098 addendum of 2026-12-24).
 
-While the switch `hub_leads_pulls` is on, each pass of `coordinator.sweep` first switches the working mode `coordinator`
-on for the tasks whose open pull requests nobody leads (`enrol`), so the machine of ADR-1417 drives them from the next
-decision on; there is no second machine. A pull request qualifies (`_WANTED`) when
+Each pass of `coordinator.sweep` first switches the working mode `coordinator` on for the tasks whose open pull requests
+nobody leads (`enrol`), so the machine of ADR-1417 drives them from the next decision on; there is no second machine. A
+pull request qualifies (`_WANTED`) when
 
+- the hub leads the pull requests of its responsible task's workgroup: that workgroup's setting is on
+  (`hubleads`, the owner's order of 2026-12-28; off without a row). While no workgroup has it on, the statement reads
+  nothing else (`hubleads.ANY_ON`, checked once before the rest);
 - it is open, in a listed, coordinated core repository, also while it waits for a person (`agent_hub.personwaits`),
   which holds only its Ready and its merge (ADR-3398);
 - its head is not known to add nothing to its base (`store.UNCHANGED`): a draft on its empty first commit has no job for
@@ -41,7 +44,7 @@ from agent_hub.modes.catalog import Mode
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, try_lock_task
 
-from . import store
+from . import hubleads, store
 
 LOG = logging.getLogger("agent_hub.coordinator")
 LIMIT = 20
@@ -50,7 +53,8 @@ _WANTED = (
     "SELECT DISTINCT t.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.task t ON t.id = p.responsible_task"
     " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number AND ct.task_id = t.id"
-    " WHERE p.state = 'open' AND t.state <> 'closed' AND " + store._TASK_LINK + "{task}"
+    f" WHERE {hubleads.ANY_ON} AND p.state = 'open' AND t.state <> 'closed' AND {hubleads.on('t.wg_id')}"
+    " AND " + store._TASK_LINK + "{task}"
     " AND NOT "
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"

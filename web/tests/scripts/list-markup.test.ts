@@ -390,7 +390,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
       'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
-      'the names of the series below the drawing over the full width (ADR-1189 section 11)',
+      'the names of the series with the drawing across the card (ADR-3670)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -717,10 +717,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'an earlier write (a handful, as a rule one), each a sentence below its card',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
-    count: 1,
+    count: 2,
     reason:
       'the notices of the organisations the user is an admin of (a handful); their subscriptions are the WindowedList ' +
-      'of the page (ADR-1892)',
+      'of the page (ADR-1892); in a row the mailbox writes that failed since the last one was started, as on its card ' +
+      '(`SubscriptionCard.tsx`: a handful, as a rule one)',
   },
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
