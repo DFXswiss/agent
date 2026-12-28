@@ -245,7 +245,7 @@ def test_a_person_reads_the_one_list_page_by_page(desk: Any) -> None:
     studio = _studio(desk)
     writer, path = studio.scene.writer, "/v1/me/subscriptions"
     second = _own(studio, writer)
-    first, settled, waiting = (uses._put(studio.desk, writer, pool=False, orgs=[]) for _ in range(3))
+    first, settled, waiting = (uses._put(studio.desk, writer, FIRST, pool=False, orgs=[]) for _ in range(3))
     _aged(studio, second, first, settled, waiting)
     _asks(studio, writer.id, settled, None)
     _asks(studio, writer.id, waiting, "manual")
