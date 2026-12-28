@@ -524,6 +524,13 @@ class _AppHttp:
         """An installation token of exactly `permissions` (and, with `repo`, of exactly that one repository) with the
         time it expires, None when GitHub gives none or anything else (`_minted`): nothing of such an answer is used or
         kept, as the shared provider's own exchange requires (`dfx_app.provider`, ADR-1759 section 3)."""
+        return self._exchanged(permissions, repo)[1]
+
+    def _exchanged(
+        self, permissions: Mapping[str, str], repo: str | None = None
+    ) -> tuple[int, tuple[str, float] | None]:
+        """`_mint` with the status of GitHub's answer to the exchange: `InstallationTokens.token` tells GitHub's `422`
+        (the installation does not grant a permission asked for) from every other answer."""
         body: dict[str, Any] = {"permissions": dict(permissions)}
         if repo is not None:
             body["repositories"] = [repo.split("/", 1)[1]]
@@ -537,7 +544,8 @@ class _AppHttp:
             extensions=github_calls.identified(self.app_meter_identity),
         )
         self._measure(answer, app=True)
-        return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
+        status = answer.status_code
+        return status, _minted(answer.json() if status == 201 else None, permissions, repo, self._clock())
 
     @property
     def app_meter_identity(self) -> str | None:
@@ -899,8 +907,10 @@ class InstallationTokens(_AppHttp):
     double), and an answer that is not exactly the asked token (`_minted`: a widened or missing permission, another or
     a further repository, a selection other than `selected`, no valid expiry or one within `TOKEN_EXPIRY_MARGIN`, no
     installation token), is
-    `scope_refused` and keeps nothing; no answer is `unreachable`. Used in the executor's job only, never in a
-    request."""
+    `scope_refused` and keeps nothing; no answer is `unreachable`. GitHub's `422` to the exchange alone (the
+    installation does not grant a permission asked for, as `dfx_app.provider` reads it) is `not_granted`, the one
+    lasting refusal the writer acts on (`github_writer.WORKFLOWS_TOKEN_REFUSALS`); a `5xx`, a rate limit or a malformed
+    answer stays `scope_refused` and is asked again. Used in the executor's job only, never in a request."""
 
     def __init__(
         self,
@@ -942,9 +952,11 @@ class InstallationTokens(_AppHttp):
             if kept is not None and kept[1] > now:
                 return kept[0]
         try:
-            minted = self._mint(permissions, repo)
+            status, minted = self._exchanged(permissions, repo)
         except (httpx.HTTPError, ValueError):
             raise TokenUnavailable("unreachable") from None
+        if status == 422:  # the installation does not grant a permission asked for: lasting (`dfx_app.provider`)
+            raise TokenUnavailable("not_granted")
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
         token, until = minted

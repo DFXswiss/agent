@@ -51,7 +51,7 @@ def test_a_round_polls_quotas_and_the_platform_spend(store_dsn: str, tmp_path: P
                 config.openrouter_key_file = key_path
                 config.model_upstream_openrouter = double.url + "/api"
                 env.context.quota_options = QuotaOptions()
-                refused = cache.refused(env.context)["r", "k"] = cache.Refusal(ALICE, "r", 1)
+                refused = cache.refused(env.context)["r", "claude_subscription"] = cache.Refusal(ALICE, "r", 1)
                 rounds: list[float] = []
 
                 def on_sleep(seconds: float) -> None:
