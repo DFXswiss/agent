@@ -241,7 +241,7 @@ describe('the bars of several series', () => {
     expect(bars[0]!.getAttribute('d')).toMatch(/^M0\.0 320 V0\.0 H400\.0 V320 Z/);
     // named with the newest value of each series, not with the tops, and with the scale of the highest stack
     expect(screen.getByRole('img')).toHaveAccessibleName(
-      'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens · 0 tokens–1250 tokens · 0 – 10800',
+      'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens · 0–1250 tokens · 0 – 10800',
     );
   });
 });
@@ -367,12 +367,12 @@ describe('the narrow drawing of a bar chart', () => {
     // the hour of 1250 tokens fills the box, the hour without use has no bar, 37 tokens a low one; each bar from its
     // time to its end on the axis up to the end of the last bar
     expect(bars[0]).toHaveAttribute('d', 'M0.0 320 V0.0 H400.0 V320 Z M800.0 320 V310.5 H1200.0 V320 Z');
-    expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens · 0 tokens–1250 tokens · 0 – 10800');
+    expect(screen.getByRole('img')).toHaveAccessibleName('Tokens: 37 tokens · 0–1250 tokens · 0 – 10800');
     // the one form of every chart: stretched to the width of its card, never a size in pixels
     expect(screen.getByRole('img')).toHaveClass('block', 'w-full', 'h-32');
     expect(screen.getByRole('img')).not.toHaveAttribute('width');
     expect(screen.getByRole('img')).toHaveAttribute('preserveAspectRatio', 'none');
-    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0 tokens–1250 tokens');
+    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0–1250 tokens');
     expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent('010800');
     expect(document.querySelector('[data-part="now"]')).toBeNull();
   });
@@ -430,7 +430,7 @@ describe('the narrow drawing of a bar chart', () => {
     expect(['x1', 'x2', 'y1', 'y2'].map((name) => now.getAttribute(name))).toEqual(['600', '600', '-8', '328']);
     expect(now).toHaveAttribute('vector-effect', 'non-scaling-stroke');
     const label = 'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens';
-    expect(svg).toHaveAccessibleName(`${label} · 0 tokens–1250 tokens · 0 – 21600`);
+    expect(svg).toHaveAccessibleName(`${label} · 0–1250 tokens · 0 – 21600`);
     const names = screen.getByTestId('monitoring.chart.names');
     expect(names).toHaveTextContent(label);
     // the visible rows are hidden from a screen reader, which hears the drawing's name once

@@ -80,18 +80,24 @@ function JobCharts({ timeline }: { readonly timeline: JobTimeline }) {
   );
 }
 
-function MemoryPanel({ id }: { readonly id: string }) {
+/** The least width of the open panel in a cell of a table from `md` (ADR-3670): the table gives an auto-width cell
+ *  only what its content asks for, and a chart narrower than this reads no course; a wider one made the German table
+ *  scroll sideways at 861 px. */
+const CELL_LEAST_WIDTH = 'md:min-w-[18rem]';
+
+function MemoryPanel({ id, inCell }: { readonly id: string; readonly inCell: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const entry = useStore((state) => jobEntry(state.monitoring, id), app.store);
   useEffect(() => {
     void loadJob(app.tasks, id);
   }, [app, id]);
-  // the panel spans the width of the card it opens in, so its charts do too (ADR-3670), although its button does not
+  // the panel spans the width of the card it opens in, so its charts do too (ADR-3670), although its button does not;
+  // in a cell of a table it keeps a readable least width from `md`, where the cell is a column of the table
   return (
     <div
       id={`job-memory-${id}`}
-      className="flex min-w-0 flex-col gap-2 self-stretch"
+      className={`flex min-w-0 flex-col gap-2 self-stretch${inCell ? ` ${CELL_LEAST_WIDTH}` : ''}`}
       data-testid="job.memory"
       data-status={entry.status}
     >
@@ -121,8 +127,9 @@ function MemoryPanel({ id }: { readonly id: string }) {
   );
 }
 
-/** A button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, and closes it again. */
-export default function OpenJobMemory({ id }: { readonly id: string }) {
+/** A button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, and closes it again;
+ *  `inCell` as `OpenJobMemory` of `JobMemory.tsx` takes it. */
+export default function OpenJobMemory({ id, inCell = false }: { readonly id: string; readonly inCell?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
@@ -130,7 +137,7 @@ export default function OpenJobMemory({ id }: { readonly id: string }) {
       <Toggle open={open} onToggle={() => setOpen(!open)} testId="job.memory.open" controls={`job-memory-${id}`}>
         {t('testrun.memory.open')}
       </Toggle>
-      {open && <MemoryPanel id={id} />}
+      {open && <MemoryPanel id={id} inCell={inCell} />}
     </div>
   );
 }

@@ -122,7 +122,7 @@ describe('the narrow drawing', () => {
     render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
     expect(document.querySelector('path')!.getAttribute('d')).toBe('M0.0 240.0 L1200.0 280.0');
     // the scale names the fixed top
-    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0 c–200 c');
+    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent('0–200 c');
   });
 
   it('cycles the series colors', () => {
@@ -220,7 +220,7 @@ describe('a chart with a preview', () => {
     expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
     expect(spark.querySelector('svg')).toHaveAttribute(
       'aria-label',
-      'A: 50 c · B: 20 c (now) · Preview · long · 0 c–100 c · k1 – k9',
+      'A: 50 c · B: 20 c (now) · Preview · long · 0–100 c · k1 – k9',
     );
     // one time axis from 1 to 9 s over 1200: now (2 s) at 150; measured solid up to now, foreseen dashed as steps, a
     // dot where A reaches the top (5 s)

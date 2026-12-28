@@ -9,7 +9,7 @@ import { createI18n } from '../../src/core/i18n';
 import type { ChartData } from '../../src/core/monitoring/series';
 import { ResponsiveTable } from '../../src/ui/calm/ResponsiveTable';
 import { Chart } from '../../src/ui/charts/Chart';
-import { DRAWING_HEIGHT, scaleTexts, Sparkline } from '../../src/ui/charts/Sparkline';
+import { DRAWING_HEIGHT, range, scaleTexts, Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
@@ -51,7 +51,7 @@ const KINDS: readonly {
   readonly values: string;
   readonly times: readonly [string, string];
 }[] = [
-  { kind: 'lines', props: {}, values: '0 open–8 open', times: ['0/10800', '10800/10800'] },
+  { kind: 'lines', props: {}, values: '0–8 open', times: ['0/10800', '10800/10800'] },
   // a bar chart: its axis reaches the end of the last bar, its top is the highest stack
   {
     kind: 'bars',
@@ -66,7 +66,7 @@ const KINDS: readonly {
       },
       labels: ['A', 'B'],
     },
-    values: '0 open–12 open',
+    values: '0–12 open',
     times: ['0/14400', '14400/14400'],
   },
   // a preview on its own axis, its top the fixed one
@@ -84,7 +84,7 @@ const KINDS: readonly {
         span: [-3600, 18_000],
       },
     },
-    values: '0 open–10 open',
+    values: '0–10 open',
     times: ['-3600/21600', '18000/21600'],
   },
   // a point between two gaps, on the axis shared with the chart above
@@ -95,7 +95,7 @@ const KINDS: readonly {
       axis: { span: [0, 14_400] },
       data: { x: DATA.x, series: [{ metric: 'open', values: [null, 5, null, 8] }] },
     },
-    values: '0 open–8 open',
+    values: '0–8 open',
     times: ['0/14400', '14400/14400'],
   },
 ];
@@ -131,6 +131,16 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     expect(svg.getAttribute('aria-label')).toContain(` · ${item.values} · ${item.times[0]} – ${item.times[1]}`);
   });
 
+  it('draws the hairlines on the background of a preview, never below it', () => {
+    render(wrap(<Chart id="open" {...base} {...KINDS[2]!.props} />));
+    const svg = screen.getByRole('img');
+    const background = svg.querySelector('[data-part="ahead"]')!;
+    const lines = [...svg.querySelectorAll('[data-part="hairline"]')];
+    expect(lines).toHaveLength(2);
+    for (const line of lines)
+      expect(background.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('draws a point between two gaps as a dot at its time', () => {
     render(wrap(<Chart id="open" {...base} {...KINDS[3]!.props} />));
     const dots = [...screen.getByRole('img').querySelectorAll('[data-part="isolated"]')];
@@ -138,7 +148,7 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M300.0 120.0 h0.01', 'M900.0 0.0 h0.01']);
   });
 
-  it('draws the compact card lower, its name and value beside the value range', () => {
+  it('draws the compact card lower, its value beside the value range', () => {
     render(wrap(<Chart id="load" {...base} compact legend={false} height={80} />));
     const drawing = screen.getByTestId('monitoring.chart.sparkline');
     expect(drawing).toHaveAttribute('data-compact', 'true');
@@ -147,8 +157,12 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     expect(screen.getByRole('img')).toHaveClass('block', 'w-full', DRAWING_HEIGHT.compact);
     expect(screen.queryByTestId('monitoring.chart.names')).toBeNull();
     const values = screen.getByTestId('monitoring.chart.scale.values');
-    expect(values).toHaveTextContent('0 open–8 open');
-    expect(values).toHaveTextContent('Open: 8 open');
+    // the value only: the name of the line repeats the card's title; the screen reader hears the name
+    expect(values).toHaveTextContent(/^0–8 open8 open$/);
+    expect(screen.getByRole('img')).toHaveAccessibleName('Open: 8 open · 0–8 open · 0/10800 – 10800/10800');
+    // where the range and the value do not fit one line the value wraps below it, never cut off
+    expect(values).toHaveClass('flex-wrap');
+    expect(values.innerHTML).not.toContain('truncate');
     expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent('0/1080010800/10800');
   });
 
@@ -158,9 +172,25 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     expect(scaleTexts(props, 2.5, [0, 60]).values).toBe('0–2.5 open');
   });
 
+  it('writes the unit of the value range once where both ends name the same one', () => {
+    expect(range('0 %', '100 %')).toBe('0–100 %');
+    expect(range('0.00 core hours', '4.50 core hours')).toBe('0.00–4.50 core hours');
+    expect(range('0', '698,346')).toBe('0–698,346');
+    expect(range('0 B', '1.6 GB')).toBe('0 B–1.6 GB');
+    expect(range('CHF 0', 'CHF 12')).toBe('CHF 0–CHF 12');
+  });
+
+  it('names the date of both ends of an axis longer than half a day, so a day back never reads backwards', () => {
+    // the tick of the wide chart's axis: the date beyond a day, else hours and minutes
+    const formatTick = (seconds: number, span: number) => `${span > 86_400 ? 'date ' : ''}${seconds}`;
+    const props = { ...base, formatTick };
+    expect(scaleTexts(props, 8, [0, 86_100])).toMatchObject({ start: 'date 0', end: 'date 86100' });
+    expect(scaleTexts(props, 8, [0, 43_200])).toMatchObject({ start: '0', end: '43200' });
+  });
+
   it('names the one end of an axis without a length once, also for a drawing without points', () => {
     render(wrap(<Sparkline {...base} data={{ x: [], series: [{ metric: 'open', values: [] }] }} emptyLabel="none" />));
-    expect(screen.getByRole('img')).toHaveAccessibleName('Open: none · 0 open–1 open · 0/0');
+    expect(screen.getByRole('img')).toHaveAccessibleName('Open: none · 0–1 open · 0/0');
   });
 
   it('gives a cell of the card table a line of its own on a phone, where a chart opens across the card', () => {

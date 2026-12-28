@@ -9,7 +9,7 @@
 // line is named with its value at now (`nowValues`; none where it has no figure now), named as now, and the caption of
 // the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
 // (`stacked`), up to the end of the last bar. The names with their values stand below the drawing, each beside its
-// colour; in a compact card at the right of the value range. A screen reader hears the drawing's name once: the names,
+// colour; a compact card names only the values, at the right of the value range. A screen reader hears the drawing's name once: the names,
 // the value range and the time range, while the visible rows are hidden from it.
 import '../../core/i18n/lazy/monitoring';
 import { Fragment } from 'react';
@@ -133,12 +133,31 @@ export function scaleTexts(
   [from, to]: readonly [number, number],
 ): { readonly values: string; readonly start: string; readonly end: string } {
   const value = (at: number) => props.formatAxis?.(at) || props.format(at);
+  // the ends of an axis longer than half a day lie on two dates as a rule (a day back from now): they are written as a
+  // tick of an axis beyond a day, which names the date, so "11:05 – 11:00" never reads as a time running backwards
+  const span = to - from > DATED ? Math.max(to - from, DAY + 1) : to - from;
   return {
-    values: `${value(0)}–${value(top)}`,
-    start: props.formatTick(from, to - from),
-    end: props.formatTick(to, to - from),
+    values: range(value(0), value(top)),
+    start: props.formatTick(from, span),
+    end: props.formatTick(to, span),
   };
 }
+
+/** The value range from `low` to `high`, its unit written once at its end where both name the same one after their
+ *  number ("0–100 %", "0.00–4.50 core hours"), so the row stays short enough for the values beside it in a compact
+ *  card; else both as they are ("0 B–1.6 GB"). */
+export function range(low: string, high: string): string {
+  const [a, b] = [UNIT_AFTER.exec(low), UNIT_AFTER.exec(high)];
+  return a !== null && b !== null && a[2] !== '' && a[2] === b[2] ? `${a[1]}–${high}` : `${low}–${high}`;
+}
+
+/** A number and the unit after it (no digit in the unit). */
+const UNIT_AFTER = /^(.*\d)(\D*)$/;
+
+/** An axis longer than this names the date of its two ends (`scaleTexts`). */
+const DATED = 12 * 3600;
+/** A day in seconds: `formatTick` names the date of a tick of an axis longer than this. */
+const DAY = 86_400;
 
 /** A dot of the drawing: the round end of a line without a length, which keeps its size where a circle would be
  *  stretched with the drawing. */
@@ -202,9 +221,14 @@ export function Sparkline(
   const stroke = { vectorEffect: 'non-scaling-stroke' } as const;
   // the background of the preview and the line "now", from the top of the drawing to its bottom
   const [top, bottom] = [-PAD, box.height + PAD];
+  // the hairlines stand on the preview's background, never below it
   const background = (now: number) => (
-    <rect x={now} y={top} width={box.width - now} height={bottom - top} fill={colors.previewFill} data-part="ahead" />
+    <>
+      <rect x={now} y={top} width={box.width - now} height={bottom - top} fill={colors.previewFill} data-part="ahead" />
+      {hairlines()}
+    </>
   );
+  const ahead = props.preview !== undefined || (tops !== null && props.axis?.ahead !== undefined);
   const nowLine = (now: number) => (
     <line x1={now} x2={now} y1={top} y2={bottom} stroke={colors.now} data-part="now" {...stroke} />
   );
@@ -220,6 +244,12 @@ export function Sparkline(
       data-part="hairline"
       {...stroke}
     />
+  );
+  const hairlines = () => (
+    <>
+      {hairline(0)}
+      {hairline(box.height)}
+    </>
   );
   const drawing = () => {
     if (tops !== null) {
@@ -305,10 +335,12 @@ export function Sparkline(
       </>
     );
   };
-  // the names with their values, each beside its colour in the drawing
+  // the names with their values, each beside its colour in the drawing; a compact card names only the values, since
+  // the name of its line repeats the card's title and the row beside the value range has no room for both
+  const named = compact ? shown.map((value) => (value === null ? props.emptyLabel : props.format(value))) : values;
   const names = (
     <>
-      {values.map((value, index) => (
+      {named.map((value, index) => (
         <Fragment key={series[index]!.metric}>
           {index > 0 && ' · '}
           <span
@@ -329,7 +361,8 @@ export function Sparkline(
       data-compact={compact ? 'true' : undefined}
     >
       <div
-        className={`flex min-w-0 items-baseline justify-between gap-2 ${AXIS}`}
+        // where the value range and the values do not fit one line, the values wrap below it: never cut off
+        className={`flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 ${AXIS}`}
         aria-hidden="true"
         data-testid="monitoring.chart.scale.values"
       >
@@ -337,7 +370,7 @@ export function Sparkline(
           {scale.values}
         </span>
         {compact && (
-          <span className="min-w-0 truncate text-right font-sans text-xs tabular-nums text-theme-text">{names}</span>
+          <span className="ml-auto min-w-0 text-right font-sans text-xs tabular-nums text-theme-text">{names}</span>
         )}
       </div>
       <svg
@@ -347,8 +380,7 @@ export function Sparkline(
         role="img"
         aria-label={label}
       >
-        {hairline(0)}
-        {hairline(box.height)}
+        {!ahead && hairlines()}
         {drawing()}
       </svg>
       <div

@@ -56,7 +56,7 @@ export function Chart({
   readonly quietTable?: boolean;
   /** A card with less room around and between its parts (a chart beside others at the top of a page, the platform
    *  overview); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower, it has
-   *  less room above and below, and it names its line with its value beside the value range (`Sparkline`); so the
+   *  less room above and below, and it names the value of its line beside the value range (`Sparkline`); so the
    *  platform overview keeps the height of C2 on a phone (ADR-3670). */
   readonly compact?: boolean;
   /** The sentence in place of the drawing when no series has a value (the capacity chart names why its total is
