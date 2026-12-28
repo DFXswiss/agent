@@ -245,8 +245,8 @@ interface Budget {
   steps: number;
 }
 
-/** One step of the reading, and one more for each hundred characters of a text about to be built, so that no text grows
- *  past the budget; past the last its chart is reported (`Unjudged`). */
+/** One step of the reading, and one more for each hundred characters of a text (or elements of a list) about to be
+ *  built, so that no text grows past the budget; past the last its chart is reported (`Unjudged`). */
 function spend(budget: Budget, characters = 0): void {
   budget.steps -= 1 + Math.floor(characters / 100);
   if (budget.steps < 0) throw new Unjudged();
@@ -302,18 +302,25 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
   const either = (...lists: Value[][]): Value[] => [...new Set(lists.flat())];
   if (ts.isConditionalExpression(plain)) return either(next(plain.whenTrue), next(plain.whenFalse));
   // a property of, or an index into, an object or array of the file (`W.sm`, `W[size]`, `W[1]`): the value of a literal
-  // key or index, else each; any other one is read like every other form below
+  // key or index, else each. These alone only where every value the receiver may give is such an object or array
+  // (`(open ? A : B).lg`); where one is anything else (a text, the empty text of what the guard cannot read, the result
+  // of a call, an array read by a name that names no element), the read is also read like every other form below
+  // (`cn('w-32', { flex: open }).trim()`, `(open ? 'w-32' : {}).trim()`)
+  let held: Value[] = [];
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) {
     const index = ts.isElementAccessExpression(plain);
     const key = index ? literalText(plain.argumentExpression) : plain.name.text;
+    const receiver = values(plain.expression, budget, false, depth + 1);
     // an array is indexed only by a number or what the guard cannot read (`W.length`, `W['join']` name no element)
-    const held = literals(plain.expression, budget, depth + 1).filter(
-      (one) => ts.isObjectLiteralExpression(one) || key === null || /^\d+$/.test(key),
+    const literal = receiver.filter(
+      (one): one is ts.ObjectLiteralExpression | ts.ArrayLiteralExpression =>
+        typeof one === 'object' && (ts.isObjectLiteralExpression(one) || key === null || /^\d+$/.test(key)),
     );
-    const found = held.flatMap((one) =>
+    const own = literal.flatMap((one) =>
       ts.isObjectLiteralExpression(one) ? properties(one, key, budget, depth + 1) : items(one, key, budget, depth + 1),
     );
-    if (held.length > 0) return either(...found.map(next), classes ? [MARK] : []);
+    if (literal.length > 0) held = either(...own.map(next), classes ? [MARK] : []);
+    if (literal.length === receiver.length) return held;
   }
   if (ts.isIdentifier(plain)) {
     const init = constantOf(plain);
@@ -356,7 +363,7 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
     array !== null && ts.isArrayLiteralExpression(array)
       ? rows(array, budget, depth + 1).flatMap((row) => joined(row.map(read), separator, budget).map(marked))
       : [];
-  return either(...found, joined(each, ' ', budget), glued, [classes ? MARK : '']);
+  return either(held, ...found, joined(each, ' ', budget), glued, [classes ? MARK : '']);
 }
 
 /** The object or array literal an expression is for certain, decided by its syntax alone: a literal, or a constant of
@@ -383,8 +390,10 @@ function texts(value: Value, budget: Budget, depth: number): string[] {
 }
 
 /** The lists of elements an array literal may have where all of them are taken (made a text, `.join`): the elements in
- *  their order, and for an array spread into it each array it may be in a list of its own (`[...(c ? A : B)]`; a spread
- *  of none adds nothing); each element is a step of the budget, and more lists than `ALTERNATIVES` are reported. */
+ *  their order, and for an array spread into it each array it may be in a list of its own (`[...(c ? A : B)]`), and the
+ *  list without the spread where it may be anything else (a text, an object, what the guard cannot read: `[...(c ? A :
+ *  '')]`); each element and each hundred elements of a list copied are a step of the budget, and more lists than
+ *  `ALTERNATIVES` are reported. */
 function rows(array: ts.ArrayLiteralExpression, budget: Budget, depth: number): ts.Expression[][] {
   let all: ts.Expression[][] = [[]];
   for (const item of array.elements) {
@@ -394,10 +403,18 @@ function rows(array: ts.ArrayLiteralExpression, budget: Budget, depth: number): 
       for (const row of all) row.push(item);
       continue;
     }
-    const inner = literals(item.expression, budget, depth + 1)
-      .filter(ts.isArrayLiteralExpression)
-      .flatMap((spread) => rows(spread, budget, depth + 1));
-    if (inner.length > 0) all = all.flatMap((row) => inner.map((choice) => [...row, ...choice]));
+    const spread = values(item.expression, budget, false, depth + 1);
+    const arrays = spread.filter(
+      (one): one is ts.ArrayLiteralExpression => typeof one === 'object' && ts.isArrayLiteralExpression(one),
+    );
+    const inner = arrays.flatMap((one) => rows(one, budget, depth + 1));
+    if (arrays.length < spread.length) inner.push([]);
+    all = all.flatMap((row) =>
+      inner.map((choice) => {
+        spend(budget, row.length + choice.length);
+        return [...row, ...choice];
+      }),
+    );
     if (all.length > ALTERNATIVES) throw new Unjudged();
   }
   return all;
@@ -889,6 +906,31 @@ describe('every chart spans its card (ADR-3670)', () => {
       ],
       ["<div style={{ width: ['120', 'px'].join('') }}><Chart id=\"t\" /></div>", 'a fixed width (width: 120px)'],
       ['<div style={{ width: [\'120px\'].find(Boolean) }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      // a read of a receiver that may be anything else than an object or array literal is also read like every other
+      // form: the objects a call passes through never hide what else it gives
+      ["<div className={cn('w-32', { 'p-2': open }).trim()}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      [
+        "<div className={clsx('w-0', { 'p-2': open }).replace('x', 'y')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      [
+        '<div className={cn(\'w-32\', props.extra, { flex: open }).trim()}><Chart id="t" /></div>',
+        'a fixed width (w-32)',
+      ],
+      ['<div className={String([\'w-0\', {}][i]).trim()}><Chart id="t" /></div>', 'a fixed width (w-0)'],
+      ['<div className={(c ? \'w-32\' : {}).trim()}><Chart id="t" /></div>', 'a fixed width (w-32)'],
+      [
+        '<div style={{ width: pick(\'120px\', { a: 1 }).trim() }}><Chart id="t" /></div>',
+        'a fixed width (width: 120px)',
+      ],
+      ['<Chart id="t" height={(c ? { h: 40 } : props.x).h} />', 'height of 40 px'],
+      // a spread that may be an array or anything else gives the list without it too
+      [
+        "<div style={{ width: `${[120, ...(c ? ['x'] : '')]}px` }}><Chart id=\"t\" /></div>",
+        'a fixed width (width: 120px)',
+      ],
+      ["<div style={{ width: ['120', ...(c ? ['x'] : y), 'px'].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
+      ['<div style={{ width: `${[120, ...(c ? [] : {})]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       // an array as a style value is a text to React, and each array a spread may be gives a list of its own
       ['<div style={{ width: [\'120px\'] as any }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       [
@@ -1001,7 +1043,12 @@ describe('every chart spans its card (ADR-3670)', () => {
       // each element of an array made a text, also a spread of an empty array
       [`<div className={cn('${'x'.repeat(135_000)}')}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
       [`<div className="${'x'.repeat(600_000)}"><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
-      [`const E = [];\n${inText(`[${'...E, '.repeat(4000)}]`)}`, 'with a width the guard cannot judge'],
+      [`const E = [];\n${inText(`[${'...E, '.repeat(3000)}]`)}`, 'with a width the guard cannot judge'],
+      // a list of a thousand holes copied for each of 400 spreads: each hundred elements copied are a step
+      [
+        `const E = [];\n${inText(`[${', '.repeat(1000)}${'...E, '.repeat(400)}]`)}`,
+        'with a width the guard cannot judge',
+      ],
       // object literals spread ten deep into each other are bounded by the steps alone, and read
       [`<Chart id="t" {...${'{ ...'.repeat(10)}{ height: 40 }${' }'.repeat(10)}} />`, 'height of 40 px'],
       // a condition between two objects spread into the chart or given as its style, and quoted keys
@@ -1080,6 +1127,9 @@ describe('every chart spans its card (ADR-3670)', () => {
       "<div className={['w', 32]['concat']('-')}><Chart id=\"t\" /></div>",
       '<div style={{ width: `${[1, 20]}px` }}><Chart id="t" /></div>',
       "<div style={{ width: ['120px', ''].join() }}><Chart id=\"t\" /></div>",
+      // a read of a receiver that is one of two constant objects reads their property alone
+      "const A = { x: 'w-full', y: 'w-32' };\nconst B = { x: 'max-w-3xl', y: 'w-32' };\n" +
+        '<div className={(c ? A : B).x}><Chart id="t" /></div>',
       // a wide maximum width in a style, and objects spread into each other seven deep
       '<div style={{ maxWidth: 320 }}><LineChart title="t" series={[]} xLabels={[]} /></div>',
       spreads(7, 1),
