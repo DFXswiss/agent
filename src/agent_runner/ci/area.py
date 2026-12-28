@@ -20,7 +20,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
 | `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
-| `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once; `automatic` |
+| `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the

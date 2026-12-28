@@ -382,8 +382,8 @@ def order(
 ) -> bool:
     """The hub's own start of the light checks of a head the controller owes them (`agent_hub.cistart.jobs`): stored
     `open` without an actor and audited `requested` by the hub, `checks` the names the hub knows them by. `statement`
-    (`insert_owed`, with the parameters `asked`) runs once the lock is held, so it sees every start stored before; False,
-    and nothing is written or audited, when it finds the head owed none any more."""
+    (`insert_owed`, with the parameters `asked`) runs once the lock is held, so it sees every start stored before;
+    False, and nothing is written or audited, when it finds the head owed none any more."""
     _lock(connection, org, repo, number)
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     values = {**asked, "ident": ident, "checks": sorted(checks), "at": now}
