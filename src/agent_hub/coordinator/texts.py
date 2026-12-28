@@ -28,6 +28,8 @@ END = (
     "Do only this job, then end your turn: the hub decides the next step. Never merge or close the pull request,"
     " never open another pull request for it, and fix everything on its branch."
 )
+END_BESIDE = END.replace("Do only this job, then end your turn:", "Do only this job for this pull request:")
+"""The end of a job in a prompt after which the turn goes on (`prompt`): with further jobs, or with the work before."""
 RUN_TITLE = {1: "Review 1", 2: "Review 2"}
 REMINDER = (
     "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
@@ -233,6 +235,8 @@ TEXT_MAX = 16_384
 SEVERAL_HEAD = (
     "Platform jobs of the working mode coordinator: this prompt holds {count} jobs, each for a pull request of its own."
 )
+SEVERAL_END = "End your turn once every job of this prompt is done or handed over."
+"""What a prompt of several jobs adds at rest (`prompt`); one that comes into work adds `MID_TURN` instead."""
 PARALLEL = (
     "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
     " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
@@ -254,9 +258,12 @@ MID_TURN = (
 def prompt(jobs: Sequence[str], *, parallel: bool, mid: bool) -> str:
     """The one prompt of the `jobs` (each a `text`) a session gets now: a single one as it is, several under a common
     head line; with `parallel` how the jobs of several pull requests are worked on at the same time, with `mid` that the
-    work the prompt interrupted goes on."""
+    work the prompt interrupted goes on. A job then tells the session not to end its turn (`END_BESIDE`)."""
+    if mid or len(jobs) > 1:
+        jobs = [job.replace(END, END_BESIDE) for job in jobs]
     head = (SEVERAL_HEAD.format(count=len(jobs)),) if len(jobs) > 1 else ()
-    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *((MID_TURN,) if mid else ())))
+    end = (MID_TURN,) if mid else (SEVERAL_END,) if len(jobs) > 1 else ()
+    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *end))
 
 
 HAND_BACK_REASON = {

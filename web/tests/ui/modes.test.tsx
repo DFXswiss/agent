@@ -11,7 +11,6 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { Store } from '../../src/core/store/store';
 import { EMPTY_DIRECTORY, type Directory } from '../../src/core/tasks/directory';
-import { COORDINATOR_DEFAULT } from '../../src/core/work/features';
 import { Composer, defaultModes, fieldModes } from '../../src/ui/composer/Composer';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { ModeChips } from '../../src/ui/modes/ModeChips';
@@ -166,12 +165,30 @@ describe('the working modes of a new task', () => {
   });
 });
 
-describe('the coordinator as the chosen default of a new task (ADR-1417, coordinator_default)', () => {
+describe("the coordinator as the chosen default of a new task (ADR-1417, the organization's default_modes)", () => {
   const WITH_COORDINATOR = { modes: [entry('coordinator', 'Coordinator', 'Koordinator'), ...CATALOGUE.modes] };
+  const ON = ['coordinator'];
+  const SETTINGS = {
+    orchestrator_model: 'claude-fable-5-2',
+    executor_model: 'claude-opus-5-6',
+    session_model: 'claude-opus-5-6',
+    default_handling: 'session',
+  };
 
-  async function composer(on: boolean, catalogue: unknown) {
+  /** The hub with task handling `on` and the organization's preselected modes: a list, `undefined` (a hub older than
+   *  the field) or `null` (the read fails). */
+  function setting(t: TaskWorld, modes: readonly string[] | undefined | null, on = true) {
+    setConfig(t.store, { ...BASIC, features: { task_handling: on } } as unknown as PlatformConfig);
+    t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => {
+      if (modes === null) throw new HubError('unavailable', 503);
+      const settings = { ...SETTINGS, ...(modes !== undefined && { default_modes: modes }) };
+      return { settings, defaults: { ...SETTINGS, default_modes: [] }, stored: true, set_at: '2026-12-27T10:00:00Z' };
+    });
+  }
+
+  async function composer(modes: readonly string[] | undefined | null, catalogue: unknown, on = true) {
     const t = await taskWorld();
-    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: on } } as PlatformConfig);
+    setting(t, modes, on);
     t.client.on('GET /v1/modes', () => catalogue);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
     t.client.on('POST /v1/tasks', (body) => ({
@@ -198,7 +215,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
   /** The paths of the composer (`Composer.fieldModes`): what is ticked at each send is what that send sends. */
   async function world(failures: readonly ('unavailable' | 'forbidden')[], catalogueLate = false) {
     const t = await taskWorld();
-    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: true } } as PlatformConfig);
+    setting(t, ON);
     let release: (value: unknown) => void = () => undefined;
     const read = new Promise((resolve) => {
       release = resolve;
@@ -243,7 +260,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
   };
 
   it('path 1, first send: coordinator ticked, which the person sees, is sent as the chosen mode', async () => {
-    const t = await composer(true, WITH_COORDINATOR);
+    const t = await composer(ON, WITH_COORDINATOR);
     await screen.findByTestId('composer.modes');
     expect(explained('composer.modes.info')).toContain('Was angehakt ist, geht mit der Aufgabe');
     await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
@@ -252,6 +269,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
 
   it('path 2, first send before the catalogue was read: no field, no mode', async () => {
     const w = await world([], true);
+    await waitFor(() => expect(screen.getByTestId('composer.handling')).toHaveAttribute('data-value', 'session'));
     await w.sendOnce();
     expect(w.sends[0]!.shown).toEqual([]);
     expect(w.sends[0]!.body).not.toHaveProperty('modes');
@@ -312,7 +330,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
   });
 
   it('path 7, mode unticked: sends no mode, and keeps the person own pick', async () => {
-    const t = await composer(true, WITH_COORDINATOR);
+    const t = await composer(ON, WITH_COORDINATOR);
     await screen.findByTestId('composer.modes');
     await waitFor(() => expect(ticked()).toHaveLength(1));
     fireEvent.click(within(ticked()[0]!).getByTestId('composer.mode.check'));
@@ -320,23 +338,45 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
     expect(await send(t)).not.toHaveProperty('modes');
   });
 
-  it('path 8, switch off or no coordinator offered: ticks nothing and sends no mode', async () => {
-    for (const [on, catalogue] of [
-      [true, CATALOGUE],
-      [false, WITH_COORDINATOR],
+  it('path 8, the setting names none or the hub offers no coordinator: ticks nothing and sends no mode', async () => {
+    for (const [modes, catalogue] of [
+      [ON, CATALOGUE],
+      [[], WITH_COORDINATOR],
+      [undefined, WITH_COORDINATOR],
     ] as const) {
-      const t = await composer(on, catalogue);
+      const t = await composer(modes, catalogue);
       await screen.findByTestId('composer.modes');
+      // the setting is read: its handling is preselected
+      await waitFor(() => expect(screen.getByTestId('composer.handling')).toHaveAttribute('data-value', 'session'));
       expect(ticked()).toHaveLength(0);
       expect(await send(t)).not.toHaveProperty('modes');
       cleanup();
     }
   });
 
-  it('is the default only for coordinator and only while on', () => {
-    expect(defaultModes(true, [{ name: 'a38' }, { name: 'coordinator' }])).toEqual(['coordinator']);
-    expect(defaultModes(true, [{ name: 'a38' }])).toEqual([]);
-    expect(defaultModes(false, [{ name: 'coordinator' }])).toEqual([]);
+  it('path 9, the setting cannot be read: the task is created without a mode and the form says so', async () => {
+    const t = await composer(null, WITH_COORDINATOR);
+    await screen.findByTestId('composer.modes');
+    expect(await screen.findByTestId('composer.handling.failed')).toHaveTextContent(
+      'keine Arbeitsweise ist vorausgewählt.',
+    );
+    expect(ticked()).toHaveLength(0);
+    expect(await send(t)).not.toHaveProperty('modes');
+  });
+
+  it('asks no setting and ticks nothing while the hub has task handling off', async () => {
+    const t = await composer(ON, WITH_COORDINATOR, false);
+    await screen.findByTestId('composer.modes');
+    expect(ticked()).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/task-handling`)).toHaveLength(0);
+    expect(await send(t)).not.toHaveProperty('modes');
+  });
+
+  it('is the default only for coordinator and only while the setting names it', () => {
+    expect(defaultModes(['coordinator'], [{ name: 'a38' }, { name: 'coordinator' }])).toEqual(['coordinator']);
+    expect(defaultModes(['coordinator'], [{ name: 'a38' }])).toEqual([]);
+    expect(defaultModes([], [{ name: 'coordinator' }])).toEqual([]);
+    expect(defaultModes(['a38'], [{ name: 'a38' }, { name: 'coordinator' }])).toEqual([]);
   });
 });
 

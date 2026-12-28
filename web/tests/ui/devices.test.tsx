@@ -30,7 +30,20 @@ import { deviceCard, deviceRow } from './device-detail';
 import { infoTexts } from './explained';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
-afterEach(() => vi.useRealTimers());
+// the labelling job the screen starts (its own tests: `tests/core/org/device-names.test.ts`): a double, so that the
+// requests below are the screen's alone
+const labelling = vi.hoisted(() => ({ orgs: [] as string[] }));
+vi.mock('../../src/core/org/device-names', () => ({
+  labelUnnamedDevicesOnce: async (_context: unknown, org: string) => {
+    labelling.orgs.push(org);
+    return null;
+  },
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  labelling.orgs.length = 0;
+});
 
 /** The screen as `mountWorld` mounts it, with the live monitoring view and an overview that lists no device (the
  *  measured values of a card and its VMs: `monitoring.test.tsx`). */
@@ -362,6 +375,8 @@ describe('device list', () => {
     // the device profiles are pulled once
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes('kinds=device.profile'))).toBe(true);
+    // and the job that labels the devices without a label is started here (an admin's client alone writes)
+    expect(labelling.orgs).toEqual([w.org]);
   });
 
   it('marks decertified platform devices and says when there are no devices', async () => {

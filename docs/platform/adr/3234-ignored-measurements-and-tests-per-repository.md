@@ -59,11 +59,17 @@ Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 1
     The measurements open the list of endpoints with `state=ignored`.
     The tests open the list of test runs with the new `state=skipped`: the ignored runs of `develop` with their date, and the markers with file, line and kind.
     A marker has no date, because the code holds none.
-12. The table is a closed list of the maintained repositories, so it shows every row.
+12. The table shows the first ten rows, then "Show all {n}" to a list page of its own, `/github/:owner/ignored/repositories` (amended on 2026-12-27, see below).
     The overview shows five ignored entries below it instead of eight, so that the page keeps its height (criterion C2 of 06-web.md section 12.3c); this changes ADR-2895 point 11.
 13. The table has no feature switch.
 14. The number of ignored measurements also stands on the repository's card further down, beside the other states of that list.
     The owner ordered the table with exactly this number, to compare the repositories in one look, so it is no second place by mistake (ADR-642).
+
+## Amendment of 2026-12-27: ten rows and a list page
+
+Point 12 said that the table is a closed list of the maintained repositories and shows every row.
+The number of maintained repositories has no bound, and the rule of ten entries (06-web.md section 12.4) holds for every list beside other content, so the table shows ten rows and one link with the hub's total.
+The hub's answer stays as it is: it already holds every row, and the list page reads the same answer.
 
 ## Consequences
 

@@ -43,7 +43,7 @@ function mount(
   items: readonly unknown[],
   element: ReactNode,
   path: string,
-  request: () => Promise<unknown> = () => Promise.resolve({ items, next_before: null }),
+  request: () => Promise<unknown> = () => Promise.resolve({ items, next_before: null, total: items.length }),
 ) {
   const client = { request };
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
@@ -76,7 +76,7 @@ describe('the sub-page of the open deploy requests', () => {
   it('says that a failed first read failed with its reason, never that none waits, and reads again on "Reload"', async () => {
     let fail = true;
     const request = () =>
-      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null, total: 1 });
     mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
     expect(await screen.findByTestId('home.deploys.failed')).toHaveTextContent(
       /^The deploy requests could not be read: \S/,
@@ -99,7 +99,7 @@ describe('the sub-page of the open deploy requests', () => {
     const store = createStore();
     let fail = false;
     const request = () =>
-      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null, total: 1 });
     mount(store, '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
     await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
     fail = true;
@@ -117,7 +117,7 @@ describe('the sub-page of the open deploy requests', () => {
     const client = {
       request: (_method: string, target: string) =>
         target.includes(A)
-          ? Promise.resolve({ items: [ITEM], next_before: null })
+          ? Promise.resolve({ items: [ITEM], next_before: null, total: 1 })
           : new Promise((resolve, reject) => (answerB = { resolve, reject })),
     };
     const store = createStore();
@@ -144,7 +144,7 @@ describe('the sub-page of the open deploy requests', () => {
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
-  it('tells a list it leads how many requests it read', async () => {
+  it('tells a list it leads how many requests it shows', async () => {
     const counted = vi.fn();
     mount(
       createStore(),
