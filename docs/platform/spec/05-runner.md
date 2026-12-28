@@ -3887,6 +3887,7 @@ Otherwise the runner provisions the direct form:
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
   The first answered request that came without a `Content-Type` since the API process started leaves a line of its own, also when its usage was read.
+  Requests that end together leave one, and one that could not be written comes with the next such request.
   Decided difference to the first program: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
   The first program's record keeps the input tokens, which its wire names in the first event.
   The missing tokens are never estimated.

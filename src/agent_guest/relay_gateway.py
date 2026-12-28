@@ -244,7 +244,11 @@ def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential | Non
 
 MEDIA_TYPE_RE = re.compile(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}")
 _UNTYPED = threading.Event()
-"""Set once this process wrote that an answer came without a ``Content-Type`` (``_note``)."""
+"""Set once this process wrote that an answer came without a ``Content-Type`` (``_note``); a line that could not be
+written leaves it unset, so the next such answer writes it."""
+_UNTYPED_LOCK = threading.Lock()
+"""Held while that line is checked and written. Never waited for: an answer that finds it taken leaves the line to the
+one that is writing it, so a slow error output holds no other answer back."""
 
 
 def _media_type(upstream: http.client.HTTPResponse) -> str:
@@ -264,9 +268,13 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
     (``responses_usage``) can be seen."""
     if meter.usage is None:
         sys.stderr.write(f"agent-guest-api: an answered model request named no usage content_type={kind}\n")
-    if kind == "absent" and not _UNTYPED.is_set():
-        _UNTYPED.set()
-        sys.stderr.write("agent-guest-api: an answered model request came without a Content-Type\n")
+    if kind == "absent" and _UNTYPED_LOCK.acquire(blocking=False):
+        try:
+            if not _UNTYPED.is_set():
+                sys.stderr.write("agent-guest-api: an answered model request came without a Content-Type\n")
+                _UNTYPED.set()
+        finally:
+            _UNTYPED_LOCK.release()
 
 
 def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
