@@ -382,13 +382,13 @@ def test_a_kept_result_is_the_end_of_a_placed_run_whose_row_does_not_know_it_yet
 ATTEMPT = "0193000a-0000-7000-8000-0000000000c1"
 
 
-def after(device: Device, *earlier: tuple[str | None, dict[str, Any] | None]) -> dict[str, Any]:
+def after(device: Device, *earlier: tuple[str | None, dict[str, Any] | None], apart: int = 1) -> dict[str, Any]:
     """The operation's answer on a device whose runs the hub places no more, after its `earlier` runs: the attempt the
-    hub had named and the result of the row."""
+    hub had named and the result of the row. The clock reads `apart` seconds more at each one."""
     operation(device)
     with psycopg.connect(device.world.dsn, autocommit=True) as conn:
         for index, (placement, result) in enumerate(earlier):
-            at = START + timedelta(seconds=index)
+            at = START + timedelta(seconds=index * apart)
             conn.execute(
                 "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command,"
                 " cwd, cpus, timeout_seconds, digest, state, started_at, ended_at, result, placement_id) VALUES (%s,"
@@ -415,17 +415,104 @@ def after(device: Device, *earlier: tuple[str | None, dict[str, Any] | None]) ->
     [
         [(ATTEMPT, {"reason": "start_failed", "unstarted": True})],
         [(None, {"reason": "restart"})],
-        [(ATTEMPT, {"reason": "restart"}), (OP, {"reason": "start_failed", "unstarted": True})],
+        [(ATTEMPT, {"reason": "restart", "unstarted": True}), (OP, {"reason": "start_failed", "unstarted": True})],
     ],
-    ids=["proven", "never placed", "placed again"],
+    ids=["proven", "never placed", "every one proven"],
 )
 def test_an_operation_whose_command_cannot_have_started_elsewhere_still_runs_on_the_device_of_its_session(
     scene: dict[str, Device], earlier: list[tuple[str | None, dict[str, Any] | None]]
 ) -> None:
-    """Its earlier run is proven never to have started, or ended with a restart before the hub named an attempt. The hub
-    places an operation again only while none of its attempts started, so only the newest one counts."""
+    """Each earlier run is proven never to have started, or ended with a restart before the hub named an attempt."""
     assert after(scene[DEVICE_A], *earlier)["state"] == "passed"
     assert len(scene[DEVICE_A].world.started) == 1
+
+
+PROVEN = (OP, {"reason": "start_failed", "unstarted": True})
+PASSED = {"state": "passed", "exit_code": 0, "reason": None}
+
+
+@pytest.mark.parametrize("apart", [1, 0, -1], ids=["clock set back", "equal times", "in order"])
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (PASSED, ("passed", 0, None, testrun.OUTPUT_LOST)),
+        ({"reason": "restart"}, ("error", None, "vm_lost", MAY_HAVE_RUN)),
+    ],
+    ids=["ended", "may have started"],
+)
+def test_no_time_of_a_run_hides_an_earlier_one_that_may_have_started(
+    scene: dict[str, Device], stored: dict[str, Any], expected: tuple[Any, ...], apart: int
+) -> None:
+    """One run may have started and one is proven unstarted. The clock may have been set back between them, so neither
+    the times nor the random run IDs say which was the later one. Red before for the first two orders: the proven one
+    counted alone, and the command ran a second time, on the session's own device."""
+    result = after(scene[DEVICE_A], (ATTEMPT, stored), PROVEN, apart=apart)
+    assert (result["state"], result["exit_code"], result["reason"], result["tail"]) == expected
+    assert result["run_id"] == "tr-000000000000"
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_several_results_of_an_operation_answer_nothing(scene: dict[str, Device]) -> None:
+    """The hub gives one start per operation, so two results contradict it: neither is told as the operation's."""
+    result = after(scene[DEVICE_A], (ATTEMPT, PASSED), (OP, PASSED))
+    assert (result["state"], result["exit_code"], result["reason"]) == ("error", None, "vm_lost")
+    assert result["tail"] == MAY_HAVE_RUN
+    assert scene[DEVICE_A].world.started == []
+
+
+@pytest.mark.parametrize("places", [False, True])
+def test_an_operation_tried_again_answers_with_the_kept_result_of_its_placed_run(
+    scene: dict[str, Device], places: bool
+) -> None:
+    """Its row says that it ended, its sealed result is there, and the attempt is no resumed one."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> tuple[dict[str, Any], dict[str, Any]]:
+        await new.reconcile()
+        await ends(scene)
+        first = await new.execute(again())
+        last = next_runner(scene, new)
+        last.served = lambda _context: places
+        assert await last.reconcile() == 0
+        return first, await last.execute(ctx())
+
+    first, second = restarted(scene, hub, at="running", then=then)
+    assert (second["state"], second["tail"]) == ("passed", PYTEST_PASS.decode())
+    assert second["run_id"] == first["run_id"]
+    assert (scene[DEVICE_A].world.started, len(scene[DEVICE_B].world.started)) == ([], 1)
+    assert (len(hub.attempts), len(hub.tickets)) == (1, 1)
+    assert rows(scene[DEVICE_A], "SELECT run_id, state FROM runner.test_run") == [(first["run_id"], "passed")]
+
+
+def test_an_operation_with_an_unproven_run_is_still_placed_again_by_the_hub(scene: dict[str, Device]) -> None:
+    """The usual case with the switch on: the first run lost its record before its command started, the hub places the
+    operation again, and the later run's result is the one answer."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> tuple[dict[str, Any], dict[str, Any]]:
+        assert new.keep is not None
+        new.keep.path(TASK, OP, runkeep.BEGUN).unlink()
+        await new.reconcile()
+        with pytest.raises(OperationFailed):
+            await new.execute(again())
+        hub.by_operation.clear()  # as the hub: an attempt that ended before its start stands in no new one's way
+        first = await new.execute(ctx())
+        last = next_runner(scene, new)
+        await last.reconcile()
+        assert last.keep is not None
+        last.keep.path(TASK, OP, runkeep.RESULT).unlink()
+        return first, await last.execute(ctx())
+
+    first, second = restarted(scene, hub, at="placed", then=then)
+    assert (first["state"], second["state"], second["run_id"]) == ("passed", "passed", first["run_id"])
+    assert second["tail"].endswith(testrun.OUTPUT_LOST)  # after the note about the run the restart ended
+    assert (len(hub.attempts), scene[DEVICE_A].world.started) == (2, [])
+    assert len(scene[DEVICE_B].world.started) == 1
+    assert sorted(rows(scene[DEVICE_A], "SELECT result->>'reason' FROM runner.test_run"), key=str) == [
+        ("restart",),
+        (None,),
+    ]
 
 
 @pytest.mark.parametrize(

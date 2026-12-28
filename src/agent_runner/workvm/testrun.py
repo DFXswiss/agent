@@ -89,10 +89,10 @@ the same ticket (`_go_on_placed`). A run whose record is gone ends `restart` and
 up is cancelled and its ticket closed (`_give_up_placed`). The operation's next attempt places it again, unless its
 command had started - that never runs twice (`source.STARTED`). When the hub places no more runs of this device, a run
 it had named an attempt for may have started: it ends `vm_lost`, also one that ended `restart` first, and nothing starts
-here (`_go_on_placed`). No attempt of an operation runs the command again after an earlier run of it that the hub had
-named an attempt for, unless that run is proven never to have started it (`UNSTARTED`): one that ended answers with its
-result, with every other one the hub decides or, where it places none, the operation ends `vm_lost` (`_earlier`). It
-goes on as well when the device it runs on restarts: `reconcile` finds that device's attempts whose VM still runs
+here (`_go_on_placed`). No attempt of an operation runs the command here after earlier runs of it that the hub had named
+an attempt for, unless every one of them is proven never to have started it (`UNSTARTED`): the one that ended answers
+with its result, else the hub decides or, where it places none, the operation ends `vm_lost` (`_earlier`). It goes on as
+well when the device it runs on restarts: `reconcile` finds that device's attempts whose VM still runs
 (`_placed_go_on`), and its target takes them up.
 
 The end of the output is kept as well while a run goes (`_checkpoint`), so a run whose VM did not outlive the restart
@@ -656,39 +656,46 @@ class TestRuns:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 
     async def _earlier(self, ctx: OperationContext, *, asks_hub: bool) -> dict[str, Any] | None:
-        """The answer of an operation whose earlier run the hub had named an attempt for, None when its command may run.
-        Only the newest such run counts: the hub names another attempt only while none of the operation started
-        (`agent_hub.runplace.store.of_operation`), so the runs before it never did.
+        """The answer of an operation with earlier runs the hub had named an attempt for, None when its command may run.
+        Every such run counts, whatever the times say: the clock of this device may have been set back between two.
 
-        - A run whose command is proven never to have started (`UNSTARTED`) holds nothing back.
-        - One that ended with a result answers with it: with the kept one, else with the one of its row, which has no
-          output (`OUTPUT_LOST`).
-        - Every other one may have started its command, whatever its reason. With `asks_hub` the hub decides: it knows
-          every start and gives none twice (`source.STARTED`). Else the operation ends `vm_lost`."""
+        - One whose command is proven never to have started (`UNSTARTED`) holds nothing back.
+        - When exactly one of the others ended with a result, that is the answer: the kept one, else the one of its row,
+          which has no output (`OUTPUT_LOST`).
+        - Else one of them may have started the command, whatever their reasons. With `asks_hub` the hub decides: it
+          knows every start and gives none twice (`source.STARTED`). Without it the operation ends `vm_lost`, also when
+          the hub had placed it again because that run never started: only the hub knows that."""
         from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
 
         operation_id = ctx.operation.id
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, result FROM runner.test_run WHERE operation_id = %s AND placement_id IS NOT NULL"
-                " ORDER BY started_at DESC, run_id DESC LIMIT 1",
+                " ORDER BY run_id",  # only so that the same run is named every time
                 (operation_id,),
             )
-            row = await cursor.fetchone()
-        if row is None or (row[1] or {}).get(UNSTARTED) is True:
+            found = [(str(row[0]), row[1] or {}) for row in await cursor.fetchall()]
+        unproven = [(run_id, stored) for run_id, stored in found if stored.get(UNSTARTED) is not True]
+        if not unproven:
             return None
-        run_id, stored = row[0], row[1] or {}
         kept = await self._kept(runkeep.RESULT, ctx.session.task_id, operation_id)
-        if kept is not None and kept.get("run_id") == run_id:
-            return kept
-        if stored and stored.get("reason") not in (RESTART, "start_failed"):
-            self.store.log(f"runner.testrun output_lost run_id={run_id} operation_id={operation_id}")
-            return {**stored, "tail": MAY_HAVE_RUN if stored.get("reason") == VM_LOST else OUTPUT_LOST}
+        answers: list[dict[str, Any]] = []
+        for run_id, stored in unproven:
+            if kept is not None and kept.get("run_id") == run_id:
+                answers.append(kept)
+            elif stored and stored.get("reason") not in (RESTART, "start_failed"):
+                answers.append({**stored, "tail": MAY_HAVE_RUN if stored.get("reason") == VM_LOST else OUTPUT_LOST})
+        if len(answers) == 1:
+            if answers[0] is not kept:
+                ended = answers[0].get("run_id")
+                self.store.log(f"runner.testrun output_lost run_id={ended} operation_id={operation_id}")
+            return answers[0]
         if asks_hub:
             return None
+        run_id = unproven[0][0]
         self.store.log(f"runner.testrun may_have_run run_id={run_id} operation_id={operation_id}")
         empty: dict[str, Any] = {"exit_code": None, "duration_ms": 0, "ready_ms": 0, "summary": None, "log": None}
-        return {"run_id": run_id, "state": "error", **empty, **stored, "reason": VM_LOST, "tail": MAY_HAVE_RUN}
+        return {"run_id": run_id, "state": "error", **empty, "reason": VM_LOST, "tail": MAY_HAVE_RUN}
 
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
