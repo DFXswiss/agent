@@ -322,7 +322,7 @@ export function Account({
   /** The row menu (`SubscriptionRows.tsx`). */
   readonly menu: ReactNode;
 }) {
-  const { t, locale, age, title, detail, netText, statusText, failureLine } = useTexts();
+  const { t, age, title, detail, netText, statusText, failureLine } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
