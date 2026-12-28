@@ -72,6 +72,10 @@ AGAIN = "the disk figures of this device are being measured again before the hub
 between), or an image build's promise lies beside figures that are not measured - and the next judgement reads both
 again; "does not hold the VM" would contradict the figures of the same sentence."""
 
+ELSEWHERE = " Another device had room, but this start is not placed there."
+"""The end of the sentence where another device had room for a start that may take only its caller's device: the wait is
+no lack of room in the fleet. The refusal after such a wait says the same (`starts.waited`)."""
+
 DISK, MEMORY, CORES = "disk", "memory", "cores"
 RESOURCES = (DISK, MEMORY, CORES)
 """The figures of `held_back`, in the order the sentence names them."""
@@ -120,6 +124,7 @@ def held_back(
     disk_mib: int,
     reserved: disk.Reserved = disk.NONE,
     anywhere: bool = False,
+    elsewhere: bool = False,
 ) -> dict[str, Any]:
     """The field `held_back` of a `waiting` answer (module docstring) for a start of `cpus` cores whose class gives it
     `memory_mib` of RAM and `disk_mib` of disk, on a caller with `capacity` and the disk `reserved` there since its
@@ -127,7 +132,8 @@ def held_back(
     is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`). A `disk` wait whose free figure
     holds the need says that the figures are being measured again (`AGAIN`), unless the caller can never hold the disk
     (`NEVER_HERE`). `anywhere`: a work VM placed on any device (`ANYWHERE`), whose `disk` wait says nothing of the
-    caller's measurement. `capacity` None: the judgement read no figures of the caller (a placed start that waits its
+    caller's measurement. `elsewhere`: the judgement found room for the start on another device (`starts`, "Room
+    elsewhere"), so the sentence ends with `ELSEWHERE`. `capacity` None: the judgement read no figures of the caller (a placed start that waits its
     `turn`, or a caller that is no candidate of its workgroup), so every figure of the caller is null."""
     figures: Mapping[str, int] = {} if capacity is None else capacity.optional
     clone = disk_mib if capacity is None else disk.clone_mib(capacity, disk_mib)
@@ -154,6 +160,8 @@ def held_back(
             f" memory free for {_gib(memory_mib)} needed, and {'an unreported number of' if cores is None else cores}"
             f" cores for {cpus} asked."
         )
+    if elsewhere:
+        message += ELSEWHERE
     return {
         "reason": reason,
         "short": short,

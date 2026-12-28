@@ -676,8 +676,9 @@ class Waiter:
     """What held it back at its last look (`_held_back`, or `turn`), or the reason the hub named last for its ticket
     (`_hub_held`, ML-16); None while nothing did."""
     hub_message: str | None = None
-    """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits;
-    None while the hub named none (a hub before ML-16), and again from its first answer that is no wait."""
+    """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits and
+    when the queue deadline ends the wait (`_timed_out`); None while the hub named none (a hub before ML-16), and again
+    from its first answer that is no wait."""
     grant: dict[str, Any] | None = None
     yield_pool: bool = False
     """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
@@ -785,6 +786,14 @@ def _request_ended() -> OperationFailed:
     return OperationFailed(
         "workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message="The central VM request ended."
     )
+
+
+def _timed_out(waiter: Waiter) -> OperationFailed:
+    """The end of a hub ticket by the queue deadline, with what the hub said last about its wait (`_hub_held`): the
+    reason, the figures and whether another device had room. Without a sentence of the hub it names the end alone."""
+    said = "" if waiter.hub_message is None else f" The hub said last: {waiter.hub_message}"
+    message = f"Central VM admission timed out.{said}"
+    return OperationFailed("timeout", retryable=True, retry_after=ASK_AGAIN_S, message=message)
 
 
 def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> float:
@@ -2669,10 +2678,7 @@ class WorkVms:
                     waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(poll_after(answer))
-            timed_out = OperationFailed(
-                "timeout", retryable=True, retry_after=ASK_AGAIN_S, message="Central VM admission timed out."
-            )
-            raise await self._without_vm(waiter, timed_out)
+            raise await self._without_vm(waiter, _timed_out(waiter))
         finally:
             await self._end_poll(waiter, request, send)
 
