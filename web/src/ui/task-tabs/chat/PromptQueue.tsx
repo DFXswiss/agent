@@ -237,7 +237,8 @@ export const PromptQueue = memo(function PromptQueue({
   const actions = useQueueActions(task, writer, texts);
   if (queue === null) return null;
   const { total, next, prompts: waiting } = queue;
-  if (total === 0 || (waiting.length === 0 && next === null)) return null;
+  // a number of the hub stands also without a row that can be read; only without one do the rows and the cursor decide
+  if (total === 0 || (total === null && waiting.length === 0 && next === null)) return null;
   const shown = waiting.slice(0, QUEUE_FIRST);
   // more wait than stand here: by the hub's number, or without one further ones behind its cursor (also after a
   // withdrawal whose new read failed) or the rest of a queue it answered whole

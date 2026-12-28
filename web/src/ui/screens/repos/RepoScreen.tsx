@@ -80,7 +80,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t, locale } = useI18n();
   const { values, query, filters, custom, set, reset } = useRepoFilters(repo);
   // only this repository's row of the summary
-  const { status: summary } = useSummary(org, { repo, limit: 1 });
+  const { status: summary, reload: reloadSummary } = useSummary(org, { repo, limit: 1 });
   const { status, reload } = usePulls(org, { ...query, limit: PULLS_SHOWN, total: true });
   const row =
     summary.kind === 'ready'
@@ -114,6 +114,8 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       }
       testId="repos.repo.screen"
     >
+      {/* the facts are missing because their read failed; while it reads, the list below says so */}
+      {summary.kind === 'error' && <Status status={summary} reload={reloadSummary} />}
       {row !== null && <Facts org={org} repo={repo} row={row} counted={query.countedAs !== undefined} />}
       <Switches query={query} set={set} />
       <FilterBar filters={filters} values={values} onChange={set} onReset={reset} custom={custom} />

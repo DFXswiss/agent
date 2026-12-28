@@ -1005,6 +1005,24 @@ describe('a repository', () => {
     expect(screen.queryByTestId('repos.repo.empty')).toBeNull();
   });
 
+  it('says why the facts are missing beside its pull requests, and reads them again on request', async () => {
+    const t = await taskWorld();
+    const state = serveSummary(t);
+    state.fail = true;
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const failed = await screen.findByTestId('repos.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(2);
+    expect(screen.queryByTestId('repos.repo.facts')).toBeNull();
+    state.fail = false;
+    fireEvent.click(within(failed).getByTestId('repos.reload'));
+    expect(await screen.findByTestId('repos.repo.facts')).toHaveTextContent('Issues 3');
+    expect(screen.queryByTestId('repos.failed')).toBeNull();
+    // only the facts were read again
+    expect([state.reads, queries.length]).toEqual([2, 1]);
+  });
+
   it('shows no facts for a repository the summary does not list', async () => {
     const t = await taskWorld();
     serveSummary(t, () => summary([]));

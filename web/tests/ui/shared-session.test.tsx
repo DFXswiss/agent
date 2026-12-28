@@ -244,6 +244,22 @@ describe('queue of the task', () => {
     expect(within(queue).getByTestId('chat.queue.show-all').textContent).toBe('Show all');
   });
 
+  it('keeps the number of the hub and the way to the list when no row of the queue can be read', async () => {
+    const { t } = await page('?tab=chat', () => ({
+      task_id: TASK,
+      prompts: [],
+      next_after: null,
+      total: 3,
+      withdrawals: [],
+    }));
+    const queue = await screen.findByTestId('chat.queue');
+    expect(within(queue).queryAllByTestId('chat.queue.item')).toHaveLength(0);
+    expect(within(queue).getByTestId('chat.queue.heading')).toHaveTextContent('3 instructions waiting');
+    const all = within(queue).getByTestId('chat.queue.show-all');
+    expect(all).toHaveTextContent('Show all 3');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
+  });
+
   it('offers no withdrawal to readers', async () => {
     const { t } = await page('?tab=chat', () => ({
       task_id: TASK,
