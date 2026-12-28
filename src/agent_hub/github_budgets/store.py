@@ -53,6 +53,9 @@ class Item:
     """`(kind, endpoint, outcome, count)` since the executor's last report (ADR-1914 addendum)."""
     session_calls: tuple[tuple[str, int], ...] = ()
     """`(session, counted requests)` since the executor's last report."""
+    lowest: float | None = None
+    """In a kept report the share left of the budget's own word, when it is lower than the share of the word kept in
+    its place (`_merged_word`)."""
 
 
 _WORD_MORE_USED = (
@@ -175,6 +178,17 @@ the hour, the word with the highest consumption can have requests left although 
 migration): the hub writes no minutes, so only this tells its hour from one an idle executor's word touches."""
 
 
+HELD_UPSERT = (
+    "INSERT INTO hub.github_held_total AS t (resource, seconds, start, held)"
+    " SELECT r, 60, m, h FROM unnest(%s::text[], %s::timestamptz[], %s::bigint[]) AS u(r, m, h)"
+    " ON CONFLICT (resource, seconds, start) DO UPDATE SET held = t.held + EXCLUDED.held"
+)
+"""The held requests of a pass's reports added to the minutes of their receipt, all identities together
+(`hub.github_held_total`, migration `20261227150750_github_quota_shares`), in the transaction that adds them to the
+hours, whose totals the trigger `github_budget_hour_kept` keeps. The fold writes them and not the report's request, so
+the requests of two devices never wait for one row."""
+
+
 LIMIT_CHANGE = (
     "INSERT INTO hub.github_limit_change (identity, resource, at, rate_limit)"
     " SELECT t.i, t.r, t.a, t.l FROM unnest(%s::text[], %s::text[], %s::timestamptz[], %s::integer[], %s::boolean[])"
@@ -225,13 +239,17 @@ MINUTE_UPSERT = (
     " longest_write = GREATEST(hub.github_budget_count.longest_write, EXCLUDED.longest_write),"
     " longest_read = GREATEST(hub.github_budget_count.longest_read, EXCLUDED.longest_read),"
     " longest_background = GREATEST(hub.github_budget_count.longest_background, EXCLUDED.longest_background),"
-    " limit_live = COALESCE(hub.github_budget_count.limit_live, false) OR EXCLUDED.limit_live,"
+    # a row from before the column stays one: its own words are in no `share_min`, so the read goes on deriving theirs
+    " limit_live = CASE WHEN hub.github_budget_count.limit_live IS NOT NULL"
+    " THEN hub.github_budget_count.limit_live OR EXCLUDED.limit_live END,"
     " share_min = LEAST(hub.github_budget_count.share_min, EXCLUDED.share_min)"
 )
 """The counts, holds and longest holds added to the minute (`hub.github_budget_count`), the limit and remaining of the
 word with the most used (`_MINUTE_MORE_USED`) staying together. `share_min` is the lowest share left of the words whose
 window had not ended when they came and `limit_live` whether there was one (migration
-`20261227150750_github_quota_shares`): an idle executor's word of an ended window names no share."""
+`20261227150750_github_quota_shares`): an idle executor's word of an ended window names no share. A minute from before
+that migration keeps `limit_live` NULL when a new word reaches it, so `quota.MINUTES` takes the lower of `share_min` and
+the share its limit and remaining name."""
 
 
 def _more_used(limit: int, remaining: int, than_limit: int, than_remaining: int) -> bool:
@@ -249,7 +267,8 @@ def _share_left(limit: int, remaining: int) -> float:
 @dataclass(frozen=True)
 class _Word:
     """One budget of a report or pass for `_add`: GitHub's word `(limit, remaining)` of the window ending at `reset`,
-    and the counted, held and longest figures per lane; `limit_word` whether it may name a change of the limit."""
+    and the counted, held and longest figures per lane; `limit_word` whether it may name a change of the limit; `lowest`
+    a lower share left that the budget's own word named beside this one (`Item.lowest`)."""
 
     identity: str
     resource: str
@@ -258,6 +277,7 @@ class _Word:
     reset: float | None
     figures: tuple[int, ...]
     limit_word: bool = True
+    lowest: float | None = None
 
 
 def _figures(lanes: tuple[Mapping[str, int], Mapping[str, int], Mapping[str, int]]) -> tuple[int, ...]:
@@ -323,6 +343,7 @@ class _Pass:
     def __init__(self) -> None:
         self.hours: dict[_Key, tuple[int, int, tuple[int, ...], bool, float | None]] = {}
         self.hub_shares: dict[_Key, float] = {}
+        self.held_minutes: dict[tuple[str, datetime], int] = {}
         self.limits: dict[_Key, int] = {}
         self.calls: dict[tuple[str, str, datetime, str, str, str], int] = {}
         self.sessions: list[tuple[str, str, datetime, str, int]] = []
@@ -343,6 +364,8 @@ class _Pass:
             key = (word.identity, word.resource, hour)
             live = touches(word.reset, now)
             share = _share_left(word.limit, word.remaining) if live else None
+            if share is not None and word.lowest is not None:
+                share = min(share, word.lowest)
             found = self.hours.get(key)
             if not live and not any(word.figures[:6]):
                 pass
@@ -369,6 +392,16 @@ class _Pass:
             ):
                 key, left = (word.identity, word.resource, hour), _share_left(word.limit, word.remaining)
                 self.hub_shares[key] = min(self.hub_shares.get(key, left), left)
+
+    def executor_words(self, words: Sequence[_Word], received: datetime) -> None:
+        """The words of one report: as `words`, and its held requests in the minute of its receipt (`HELD_UPSERT`)."""
+        self.words(words, received)
+        minute = received.replace(second=0, microsecond=0)
+        for word in words:
+            held = sum(word.figures[3:6])
+            if held:
+                key = (word.resource, minute)
+                self.held_minutes[key] = self.held_minutes.get(key, 0) + held
 
     def breakdown(self, items: Sequence[Item], hour: datetime) -> None:
         """The breakdown of one report into the hour of its receipt (ADR-1914 addendum)."""
@@ -408,6 +441,10 @@ class _Pass:
                     [self.hub_shares.get(key) for key in keys],
                 ),
             )
+        if self.held_minutes:
+            minutes = sorted(self.held_minutes)
+            columns = ([key[0] for key in minutes], [key[1] for key in minutes])
+            connection.execute(HELD_UPSERT, (*columns, [self.held_minutes[key] for key in minutes]))
         self._limits(connection)
         self._breakdown(connection)
         defects.write_holds(connection, self.held)
@@ -489,7 +526,8 @@ fold keeps up at one pass a second: ADR-1914 section 2b."""
 
 
 def _kept(item: Item) -> list[Any]:
-    """The form of one budget in `hub.github_budget_report.budgets` (`_item` reads it back)."""
+    """The form of one budget in `hub.github_budget_report.budgets` (`_item` reads it back). `lowest` follows the nine
+    figures only when there is one: hub code from before it reads the nine and passes over it."""
     return [
         item.identity,
         item.resource,
@@ -497,7 +535,8 @@ def _kept(item: Item) -> list[Any]:
         item.remaining,
         item.reset,
         item.seen,
-        [int(lanes.get(lane, 0)) for lanes in (item.counted, item.held, item.longest) for lane in LANES],
+        [int(lanes.get(lane, 0)) for lanes in (item.counted, item.held, item.longest) for lane in LANES]
+        + ([] if item.lowest is None else [item.lowest]),
         [list(call) for call in item.calls],
         [list(call) for call in item.session_calls],
     ]
@@ -518,6 +557,7 @@ def _item(kept: Sequence[Any]) -> Item:
         longest=lanes[2],
         calls=tuple((str(k), str(e), str(o), int(c)) for k, e, o, c in calls),
         session_calls=tuple((str(s), int(c)) for s, c in session_calls),
+        lowest=figures[9] if len(figures) > 9 else None,
     )
 
 
@@ -536,6 +576,10 @@ PRIOR_WORDS = (
 """The device's words on the budgets of a report before it (`hub.github_budget_word`, by its primary key)."""
 
 
+NEW_WORD_S = 60
+"""The age in seconds up to which a word of GitHub counts as new for `_needed`: an executor reports every 10 s."""
+
+
 def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
     word the hours do not have yet - the device's first word on the budget, a merged word (`_merged_word`, as
@@ -546,21 +590,36 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     word did not move is folded by nothing, so the kept reports grow with use, not with time - also while the device's
     other reporter keeps naming a word with less used. A kept budget carries that merged word, also when its own
     reporter names an older window or less used: a report that is not kept never names a word the fold does not
-    already have, whichever reporter of the device reports first in an hour (Review 2 of d833f1e)."""
+    already have, whichever reporter of the device reports first in an hour (Review 2 of d833f1e). A word that GitHub
+    gave after the device's word and that leaves a lower share is needed too, although it shows less used (GitHub
+    lowered the limit): the hour keeps the lowest share (`_merged_word`). So is one GitHub gave within `NEW_WORD_S`,
+    whichever of the device's reporters told first; an idle reporter that goes on repeating it keeps no more reports."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:
         return True
-    limit, remaining, reset_at, received_at, _seen_at = prior
+    limit, remaining, reset_at, received_at, seen_at = prior
     merged = _merged_word(item, prior, now)
     hour = now.replace(minute=0, second=0, microsecond=0)
     return bool(
         (merged.limit, merged.remaining, merged.reset) != (int(limit), int(remaining), int(reset_at.timestamp()))
         or received_at < hour
+        or (merged.lowest is not None and item.seen > min(seen_at.timestamp(), now.timestamp() - NEW_WORD_S))
     )
 
 
 def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> Item:
+    """`_most_used` of a budget and the device's word before it, with the item's own share left (`Item.lowest`) when its
+    window is live and that share is lower than the merged word's: the word with the most used is not always the one
+    that leaves the least, for example 900 of 6,000 left and then 0 of 5,000."""
+    merged = _most_used(item, prior, now)
+    own = _share_left(item.limit, item.remaining)
+    if item.reset > now.timestamp() and own < _share_left(merged.limit, merged.remaining):
+        return replace(merged, lowest=own)
+    return merged
+
+
+def _most_used(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> Item:
     """A kept budget with the device's merged word, as `WORD_UPSERT` keeps it, and the item's own counts, holds and
     breakdown: within the window of the device's word the limit and remaining of one word, the one that shows the most
     used, of equally used ones the one GitHub gave later (`view.limit_and_remaining`; the item's `seen` as
@@ -650,10 +709,11 @@ def fold(connection: Any) -> int:
                 item.remaining,
                 float(item.reset),
                 _figures((item.counted, item.held, item.longest)),
+                lowest=item.lowest,
             )
             for item in items
         ]
-        gathered.words(words, received)
+        gathered.executor_words(words, received)
         gathered.breakdown(items, received.replace(minute=0, second=0, microsecond=0))
         held = [
             found for item in items for found in defects.held_of(item.identity, item.resource, item.held, item.longest)
@@ -805,14 +865,24 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
     return found
 
 
+_WORD = "w.identity, w.resource, w.device_id, w.received_at, w.rate_limit, w.remaining, w.reset_at, w.seen_at"
+WORDS = (
+    f"SELECT {_WORD} FROM hub.github_budget_word w WHERE w.received_at >= %s"
+    " ORDER BY w.identity, w.resource, w.device_id"
+)
+WORDS_OF = (
+    f"SELECT {_WORD} FROM unnest(%s::text[], %s::text[]) AS n(identity, resource)"
+    " JOIN hub.github_budget_word w ON w.identity = n.identity AND w.resource = n.resource AND w.received_at >= %s"
+    " ORDER BY w.identity, w.resource, w.device_id"
+)
+"""The fresh words of the named budgets alone, by the primary key `(identity, resource, device_id)`."""
+
+
 def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: datetime) -> list[tuple[Any, ...]]:
-    rows = connection.execute(
-        "SELECT identity, resource, device_id, received_at, rate_limit, remaining, reset_at, seen_at"
-        " FROM hub.github_budget_word WHERE received_at >= %s ORDER BY identity, resource, device_id",
-        (since,),
-    ).fetchall()
-    wanted = None if names is None else set(names)
-    return [row for row in rows if wanted is None or (row[0], row[1]) in wanted]
+    if names is None:
+        return list(connection.execute(WORDS, (since,)).fetchall())
+    wanted = sorted(set(names))
+    return list(connection.execute(WORDS_OF, ([n[0] for n in wanted], [n[1] for n in wanted], since)).fetchall())
 
 
 VIEW_COUNTS = (

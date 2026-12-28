@@ -19,6 +19,10 @@
     ["hub_share_min", "double precision"]
   ],
   "primary_key": ["identity", "resource", "hour"],
+  "triggers": [
+    ["github_budget_hour_kept", "A", ["insert"], "github_quota_kept"],
+    ["github_budget_hour_kept_change", "A", ["update"], "github_quota_kept"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
@@ -27,6 +31,10 @@
     ],
     "primary_key": [
       "ADR-1914"
+    ],
+    "triggers": [
+      "the held requests per hour and each identity's newest hour after each statement that inserts or updates hours,",
+      "enabled always (ADR-1914, 20261227150750_github_quota_shares)"
     ],
     "writer": [
       "only added to (E-66, ADR-1914, 20261221151506_github_capacity)"

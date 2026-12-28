@@ -18,7 +18,8 @@ export interface QuotaLine {
   readonly app: string | null;
   /** The login of the GitHub account; null when the hub does not know it. */
   readonly account: string | null;
-  /** The live window: the share left in percent and its reset (Unix ms); null while no executor has one. */
+  /** The live window: the share left in percent and its reset (Unix ms); null while neither an executor nor
+   *  the hub's own clients have one. */
   readonly now: { readonly percent: number; readonly resetAt: number } | null;
   /** Percent; null in a step without a word of GitHub. */
   readonly values: readonly (number | null)[];

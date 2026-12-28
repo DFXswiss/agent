@@ -15,7 +15,8 @@ minute of a six-hour step reads as 0. Four rules keep it honest:
   request told the platform the quota in that time -, never 0 and never 100.
 - A minute has the share of the words whose window had not ended (`share_min`): an idle executor keeps reporting the
   word of a window that ended, so a quota at 0 before its reset is not at 0 after it. A minute from before that column
-  (`limit_live` null) never shows more used than its hour, which leaves such words out (`store.touches`).
+  (`limit_live` null) never shows more used than its hour, which leaves such words out (`store.touches`); a later word
+  that reaches such a minute only ever lowers it.
 - An hour in which no minute of an identity has a live word takes what the hub's own clients saw in it
   (`hub_share_min`), in every step of it, since `store.record_hub` counts per hour alone. An idle executor that repeats
   the word of an ended window neither hides that nor names a share: without a word of the hub such an hour stays null.
@@ -30,6 +31,13 @@ has a live word. `scarcest` names the identity with the smallest current share o
 **Held requests** (`held`) are the requests the platform kept back for the quota in the window, all lanes; over the
 hours the first and the last one count whole. The minutes know only the executors' holds; what an hour holds beyond its
 minutes are the hub's own, which count with that hour. `Quota.held` is the sum over all identities.
+
+**The figures of all identities are kept, never computed per request** (E-87, ADR-1191 section 4): their number has no
+bound. `held` adds the kept totals per hour and per minute (`hub.github_held_total`): the trigger
+`github_budget_hour_kept` adds each change of an hour's holds, and the fold those of a report in its minute, so a
+total follows a report as the hour does, within seconds. `scarcest` is what the job `github_budgets.quota` found
+within the last ten seconds (`hub.github_quota_scarcest`), and null once the reset of that window passed. A page lists
+its identities from `hub.github_quota_identity` and reads the hours, minutes, words and names of those alone.
 
 **In pages** of at most `PAGE` identities in their order: `next_after` names the last one while more follow, and the
 next page begins after it. So no identity is ever left out, however many there are and whatever the others have left.
@@ -80,18 +88,12 @@ _HELD = "{0}.held_write + {0}.held_read + {0}.held_background"
 _LEFT = "GREATEST(LEAST({0}, 1), 0)"
 
 IDENTITIES = (
-    "WITH RECURSIVE found(identity) AS ("
-    " (SELECT identity FROM hub.github_budget_hour ORDER BY identity LIMIT 1)"
-    " UNION ALL"
-    " SELECT (SELECT h.identity FROM hub.github_budget_hour h WHERE h.identity > found.identity"
-    " ORDER BY h.identity LIMIT 1) FROM found WHERE found.identity IS NOT NULL)"
-    " SELECT f.identity FROM found f WHERE f.identity IS NOT NULL AND EXISTS ("
-    "SELECT 1 FROM hub.github_budget_hour h"
-    " WHERE h.identity = f.identity AND h.resource = %s AND h.hour >= %s AND h.hour < %s"
-    " AND (h.limit_live OR " + _HELD.format("h") + " > 0))"
+    "SELECT identity FROM hub.github_quota_identity"
+    " WHERE resource = %s AND identity > %s AND last_hour >= %s ORDER BY identity LIMIT %s"
 )
-"""The identities with a live word or a held request of the resource in the window: one probe of the primary key
-per identity ever seen and one for such an hour of it, never a scan of the hours."""
+"""The identities of a page and the one after them: those whose newest hour with a live word or a held request
+(`last_hour`, kept by the trigger `github_budget_hour_kept`) reaches the window, by the primary key from `after` on."""
+ACTIVE = "SELECT identity FROM hub.github_quota_identity WHERE resource = %s AND last_hour >= %s"
 
 HOURS = (
     "SELECT n.position, floor(extract(epoch FROM h.hour - %s) / %s)::int AS step,"
@@ -108,10 +110,11 @@ clients saw, by the primary key."""
 
 MINUTES = (
     "SELECT n.position, floor(extract(epoch FROM c.minute - %s) / %s)::int AS step,"
-    # a row from before `share_min` shows no more used than the word its hour keeps (module docstring)
-    " min(CASE WHEN c.limit_live IS NOT NULL THEN c.share_min WHEN h.limit_live THEN "
+    # a row from before `share_min` shows no more used than the word its hour keeps (module docstring); LEAST passes
+    # over NULL: the words that reached such a row later have their share in `share_min`
+    " min(CASE WHEN c.limit_live IS NOT NULL THEN c.share_min ELSE LEAST(c.share_min, CASE WHEN h.limit_live THEN "
     + _LEFT.format("1 - LEAST(c.rate_limit - c.remaining_min, h.rate_limit - h.remaining_min)::float8 / c.rate_limit")
-    + " END),"
+    + " END) END),"
     " sum(" + _HELD.format("c") + ")::bigint, NULL"
     " FROM unnest(%s::text[]) WITH ORDINALITY AS n(identity, position)"
     " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = %s"
@@ -123,36 +126,32 @@ MINUTES = (
 """As `HOURS`, from the minutes, each beside its hour; the hub writes no minute."""
 
 HELD_BY_HOURS = (
-    "SELECT COALESCE(sum(" + _HELD.format("h") + "), 0)::bigint FROM unnest(%s::text[]) AS n(identity)"
-    " JOIN hub.github_budget_hour h ON h.identity = n.identity AND h.resource = %s AND h.hour >= %s AND h.hour < %s"
+    "SELECT COALESCE(sum(held), 0)::bigint FROM hub.github_held_total"
+    " WHERE resource = %(resource)s AND seconds = 3600 AND start >= %(start)s AND start < %(end)s"
 )
-"""The held requests of all identities over the hours of the window, by the primary key."""
-
-_HELD_MINUTES = (
-    "SELECT c.identity, date_trunc('hour', c.minute, 'UTC') AS hour, sum(" + _HELD.format("c") + ") AS known,"
-    " COALESCE(sum(" + _HELD.format("c") + ") FILTER (WHERE c.minute >= %(start)s AND c.minute < %(end)s), 0) AS inside"
-    " FROM unnest(%(identities)s::text[]) AS n(identity)"
-    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = %(resource)s"
-    " AND c.minute >= {since} AND c.minute < {until} GROUP BY 1, 2"
-)
+"""The held requests of all identities over the hours of the window: at most 2,160 kept totals for 90 days, whatever
+the number of identities."""
 HELD_BY_MINUTES = (
-    # two reads with plain bounds, each by the primary key: with them in a joined row the planner read every minute
-    "WITH m AS ("
-    + _HELD_MINUTES.format(since="%(begun)s", until="%(second)s")
-    + " UNION ALL "
-    + _HELD_MINUTES.format(since="%(recent)s", until="%(over)s")
-    + "),"
-    " h AS (SELECT h.identity, h.hour, "
-    + _HELD.format("h")
-    + " AS held FROM unnest(%(identities)s::text[]) AS n(identity)"
-    " JOIN hub.github_budget_hour h ON h.identity = n.identity AND h.resource = %(resource)s"
-    " AND h.hour >= %(begun)s AND h.hour < %(end)s)"
-    " SELECT COALESCE(sum(COALESCE(m.inside, 0) + GREATEST(COALESCE(h.held, 0) - COALESCE(m.known, 0), 0)), 0)::bigint"
-    " FROM h FULL JOIN m ON m.identity = h.identity AND m.hour = h.hour"
+    "WITH m AS (SELECT date_trunc('hour', start, 'UTC') AS hour, sum(held) AS known,"
+    " COALESCE(sum(held) FILTER (WHERE start >= %(start)s AND start < %(end)s), 0) AS inside"
+    " FROM hub.github_held_total WHERE resource = %(resource)s AND seconds = 60"
+    " AND start >= %(begun)s AND start < %(over)s GROUP BY 1)"
+    " SELECT COALESCE(sum(COALESCE(m.inside, 0) + h.held - COALESCE(m.known, 0)), 0)::bigint"
+    " FROM hub.github_held_total h LEFT JOIN m ON m.hour = h.start"
+    " WHERE h.resource = %(resource)s AND h.seconds = 3600 AND h.start >= %(begun)s AND h.start < %(end)s"
 )
-"""The held requests of all identities in a window read from the minutes, the sum of the lines' (`_by_minutes`): an hour
-has those of its minutes once their report is folded, so only the first hour, which the window may cut, and the newest
-two, whose reports may still wait, are read from their minutes as well."""
+"""The held requests of all identities in a window read from the minutes, as the lines count theirs (`_by_minutes`):
+those of the minutes inside it and, whole, what each of its hours holds beyond its minutes, the hub's own. An hour's
+total and its minutes' are written in one transaction, so an hour never has less than its minutes. At most 1,500 kept
+totals for a day, whatever the number of identities."""
+
+SCARCEST = "SELECT identity FROM hub.github_quota_scarcest WHERE resource = %s AND reset_at > %s"
+SCARCEST_UPSERT = (
+    "INSERT INTO hub.github_quota_scarcest AS s (resource, identity, reset_at, written_at) VALUES (%s, %s, %s, %s)"
+    " ON CONFLICT (resource) DO UPDATE SET identity = EXCLUDED.identity, reset_at = EXCLUDED.reset_at,"
+    " written_at = EXCLUDED.written_at"
+    " WHERE (s.identity, s.reset_at) IS DISTINCT FROM (EXCLUDED.identity, EXCLUDED.reset_at)"
+)
 
 APPS = (
     "SELECT a.slug, a.app_id, i.installation_id, i.account_id FROM hub.github_app a"
@@ -217,7 +216,8 @@ class Quota:
     held: int = 0
     """The held requests of all identities, those of the other pages included."""
     scarcest: str | None = None
-    """The identity with the smallest current share of all, the first of equal ones; null while none has a live word."""
+    """The identity with the smallest current share of all, the first of equal ones, as the job kept it; null while none
+    has a live word."""
     next_after: str | None = None
     """The last identity of the page while more follow it."""
 
@@ -379,39 +379,46 @@ def window(range_id: str, now: datetime, to: datetime | None = None) -> tuple[da
     return to - (end - start), to, step
 
 
-def _held(connection: Any, identities: Sequence[str], start: datetime, end: datetime, step: int) -> int:
+def _held(connection: Any, start: datetime, end: datetime, step: int) -> int:
+    values: dict[str, Any] = {"resource": RESOURCE, "start": start, "end": end}
     if step >= HOUR_S:
-        row = connection.execute(HELD_BY_HOURS, (list(identities), RESOURCE, start, end)).fetchone()
+        row = connection.execute(HELD_BY_HOURS, values).fetchone()
     else:
-        begun, hour = _hour(start), timedelta(hours=1)
-        over = _hour(end - timedelta(seconds=1)) + hour
-        recent = max(over - 2 * hour, begun + hour)
-        values = {"start": start, "end": end, "begun": begun, "second": begun + hour, "recent": recent, "over": over}
-        row = connection.execute(
-            HELD_BY_MINUTES, {**values, "identities": list(identities), "resource": RESOURCE}
-        ).fetchone()
+        over = _hour(end - timedelta(seconds=1)) + timedelta(hours=1)
+        row = connection.execute(HELD_BY_MINUTES, {**values, "begun": _hour(start), "over": over}).fetchone()
     return int(row[0])
+
+
+def keep_scarcest(connection: Any, now: datetime) -> str | None:
+    """One pass of the job `github_budgets.quota`: the identity with the smallest current share of all, before its
+    rounding and the first of equal ones, kept for the requests with the reset of its window
+    (`hub.github_quota_scarcest`); none while no identity has a live word."""
+    active = [str(row[0]) for row in connection.execute(ACTIVE, (RESOURCE, _hour(now - timedelta(hours=1)))).fetchall()]
+    current = _now(connection, now, active) if active else {}
+    found = min(current, key=lambda name: (current[name].remaining / current[name].limit, name), default=None)
+    connection.execute(SCARCEST_UPSERT, (RESOURCE, found, None if found is None else current[found].reset, now))
+    return found
 
 
 def read(connection: Any, found_window: tuple[datetime, datetime, int], now: datetime, after: str = "") -> Quota:
     """A page of the quota in the window: the identities after `after` with a word of GitHub or a held request in it,
-    and the figures of all of them (module docstring)."""
+    and the kept figures of all of them (module docstring)."""
     start, end, step = found_window
-    every = sorted(str(row[0]) for row in connection.execute(IDENTITIES, (RESOURCE, _hour(start), end)).fetchall())
-    if not every:
-        return Quota(start, end, step, [])
-    current = _now(connection, now, every)
-    scarcest = min(current, key=lambda name: (current[name].remaining / current[name].limit, name), default=None)
-    held = _held(connection, every, start, end, step)
-    following = [identity for identity in every if identity > after]
-    identities = following[:PAGE]
+    listed = connection.execute(IDENTITIES, (RESOURCE, after, _hour(start), PAGE + 1)).fetchall()
+    identities = [str(row[0]) for row in listed[:PAGE]]
+    next_after = identities[-1] if len(listed) > PAGE else None
+    held = _held(connection, start, end, step)
+    row = connection.execute(SCARCEST, (RESOURCE, now)).fetchone()
+    scarcest = None if row is None else str(row[0])
+    if not identities:
+        return Quota(start, end, step, [], held, scarcest)
     if step < HOUR_S:
         found = _by_minutes(connection, identities, start, end, step)
     else:
         found = _steps(connection, HOURS, identities, start=start, end=end, step=step)
     found = {identity: steps for identity, steps in found.items() if steps.shares or steps.held_sum}
     shown = [identity for identity in identities if identity in found]
-    next_after = identities[-1] if len(following) > PAGE else None
+    current = _now(connection, now, shown)
     named = names(connection, shown)
     count = int((end - start).total_seconds()) // step
     lines = []

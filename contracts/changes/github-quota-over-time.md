@@ -19,3 +19,4 @@ Action `read.platform.github_quota`.
 Migration `20261227093000_github_quota_names`: the index `gh_pull_author`, by which the hub finds the login of a GitHub account; no table and no column changes.
 
 Migration `20261227150750_github_quota_shares`: `share_min` and `hub_share_min` of `hub.github_budget_hour`, `share_min` and `limit_live` of `hub.github_budget_count` (all may be NULL), and the table `hub.github_hub_word`, the hub's own newest word per identity and resource.
+The same migration adds the kept figures of all identities: `hub.github_held_total` (the held requests per hour and minute), `hub.github_quota_identity` (each identity's newest hour), both by the trigger `github_budget_hour_kept`, and `hub.github_quota_scarcest` (the identity with the least left, by the job `github_budgets.quota`).
