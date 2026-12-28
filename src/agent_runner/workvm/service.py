@@ -1423,7 +1423,7 @@ async def room_mib(db: Any, config: Any, device_admission: admission.Admission, 
 
 
 def run_max_cpus(config: Any) -> int:
-    """The cores of the largest test VM of a `test.run` on this device (ADR-2054 as corrected on 2026-12-24): the
+    """The cores of the largest VM of a `test.run` or a CI check on this device (ADR-2054 as corrected since): the
     largest size of the table of its class whose cores the machine physically has and whose RAM fits beside the host's
     base need, at least the smallest size; less only where a person limited this one device
     (`Config.workvm_run_limit`), never for the hub's default. What is free now is the admission's (`WorkVms._fits`)."""
