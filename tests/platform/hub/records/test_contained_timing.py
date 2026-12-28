@@ -8,8 +8,9 @@ request's (ADR-1191 section 3). Seeded: `MERGED` merged pull requests of one rep
 `staging` and `main`, `OUTSTANDING` of them not yet in `main` (half of those not yet in `staging` either), each
 linked to one of `TASKS` tasks with open to-dos; `OPEN` open pull requests; two open release pull requests
 (`develop` into `staging`, `staging` into `main`); and `QUEUED` more repositories with a row of the queue, half of them
-open. Measured, every call and never an average: the three statements of the queue (a task, a repository, a device's
-link), the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
+open, each with two open releases of its own and the stage rows they contain (`_seed_others`).
+Measured, every call and never an average: the three statements of the queue (a task, a repository, a device's link),
+the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
 count, so it writes - and its mark, on a row a request opened again before each call, so each mark writes. The plans of
 the count and of the job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding`
 and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`,
@@ -52,6 +53,9 @@ OUTSTANDING = 600
 """The merged pull requests not yet in `main`: the first half not in `staging` either, the second half in `staging`."""
 TASKS = 2_000
 QUEUED = 1_000
+OTHERS_TASK = 1
+"""The task the pull requests of the other repositories are linked to: it has an open to-do, and no release of `REPO`
+contains it."""
 PLANNED = {"CALLS": 3, "MERGED": 5_000, "OPEN": 750, "OUTSTANDING": 150, "TASKS": 500, "QUEUED": 1_000}
 """The volume of the test of every run: enough rows that the planner takes the indexes it takes at the volume above."""
 Times = list[tuple[str, float]]
@@ -135,8 +139,48 @@ def _seed(owner: psycopg.Connection[Any], now: Any) -> None:
         " FROM hub.core_repo WHERE full_name LIKE 'invented-org/queued-%%'",
         (now, now),
     )
+    _seed_others(owner, now)
     owner.execute(
         "ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_stage, hub.core_pull_task, hub.task, hub.release_todos_due"
+    )
+
+
+def _seed_others(owner: psycopg.Connection[Any], now: Any) -> None:
+    """The releases of every other repository: the pull request 1, outstanding at `staging` and `main`, 2, in `staging`
+    and outstanding at `main`, and the two open releases 3 and 4 that contain them. Both are linked to the task
+    `OTHERS_TASK`, which no release of `REPO` contains: a count that left the repository would write more than the two
+    rows of `REPO` or count that task's open to-dos too."""
+    values = {"org": ORG, "now": now, "sha": SHA, "task": task_id(OTHERS_TASK)}
+    others = " FROM hub.core_repo r, {} WHERE r.full_name LIKE 'invented-org/queued-%%'"
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %(org)s, r.id, p.number, 'Invented change', 'dev-one', false, p.state, p.base,"
+        " p.head, %(sha)s, %(now)s, %(now)s, CASE WHEN p.state = 'merged' THEN %(now)s::timestamptz END,"
+        " CASE WHEN p.release THEN 'release' ELSE 'waiting' END, true, false, p.release, %(now)s, 'reconcile'"
+        + others.format(
+            "(VALUES (1, 'merged', 'develop', 'feature', false), (2, 'merged', 'develop', 'feature', false),"
+            " (3, 'open', 'staging', 'develop', true), (4, 'open', 'main', 'staging', true))"
+            " AS p (number, state, base, head, release)"
+        ),
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at, carrier_sha,"
+        " checked_at) SELECT gen_random_uuid(), %(org)s, r.id, s.number, s.branch, s.state,"
+        " CASE WHEN s.state = 'reached' THEN 'ancestor' END, CASE WHEN s.state = 'reached' THEN %(now)s::timestamptz"
+        " END, CASE WHEN s.state = 'reached' THEN %(sha)s END, %(now)s"
+        + others.format(
+            "(VALUES (1, 'staging', 'outstanding'), (1, 'main', 'outstanding'), (2, 'staging', 'reached'),"
+            " (2, 'main', 'outstanding')) AS s (number, branch, state)"
+        ),
+        values,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %(org)s, r.id, n, %(task)s, 'title', %(now)s"
+        + others.format("generate_series(1, 2) AS n"),
+        values,
     )
 
 
@@ -148,6 +192,8 @@ def _expected(owner: psycopg.Connection[Any]) -> tuple[int, int]:
     into_staging = {task_of(n) for n in range(first, middle)}
     into_main = {task_of(n) for n in range(middle, MERGED + 1)}
     counts = dict(owner.execute("SELECT id, open_todos FROM hub.task WHERE org_id = %s", (ORG,)).fetchall())
+    assert OTHERS_TASK not in into_staging | into_main  # so a count of the other repositories' rows is seen
+    assert int(counts[task_id(OTHERS_TASK)]) > 0
     return (
         sum(int(counts[task_id(n)]) for n in into_staging),
         sum(int(counts[task_id(n)]) for n in into_main),
