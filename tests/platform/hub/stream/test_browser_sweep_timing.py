@@ -16,6 +16,7 @@ over the same rows, below which the planner reads the tables whole, and judges n
 
 from __future__ import annotations
 
+import sys
 import time
 import uuid
 from datetime import timedelta
@@ -84,6 +85,20 @@ def _plans(pool: ConnectionPool[psycopg.Connection[Any]]) -> list[str]:
     return found
 
 
+def _by_their_keys(plans: list[str]) -> None:
+    """Each statement takes its page after its position, and every other scan of a primary key looks up a session: the
+    line below each scan is its `Index Cond`, so a walk of a whole key that only names it fails."""
+    pages = ("browser_watch_pkey", "(ROW(session_id, instance) > "), ("browser_live_pkey", "(session_id > ")
+    for plan, (index, position) in zip(plans, pages, strict=True):
+        lines = plan.splitlines()
+        scans = [(line, lines[number + 1].strip()) for number, line in enumerate(lines[:-1]) if "_pkey on " in line]
+        assert [index in line for line, key in scans if key.startswith(f"Index Cond: {position}")] == [True], plan
+        by_session = "Index Cond: (session_id = ", "Index Cond: ((session_id = "
+        assert all(key.startswith((f"Index Cond: {position}", *by_session)) for _line, key in scans), plan
+        assert "Seq Scan on browser_watch" not in plan, plan
+        assert "Seq Scan on browser_live" not in plan, plan
+
+
 def _counts(pool: ConnectionPool[psycopg.Connection[Any]]) -> tuple[int, int]:
     """The expired leases, and the frames without a valid lease."""
     with seeding(pool) as connection:
@@ -106,10 +121,7 @@ def _lap(
     quiet(migrated_db, "hub.browser_watch", "hub.browser_live")
     plans = _plans(hub_pool)
     print("\n\n".join(plans))
-    for plan, table in zip(plans, ("browser_watch", "browser_live"), strict=True):
-        assert f"{table}_pkey" in plan, plan
-        assert "Seq Scan on browser_watch" not in plan, plan
-        assert "Seq Scan on browser_live" not in plan, plan
+    _by_their_keys(plans)
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
     rounds: list[browser.Swept] = []
@@ -151,9 +163,18 @@ def _lap(
     return statements, lines
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_a_lap_of_the_sweep_reads_both_tables_by_their_keys_and_leaves_the_held_rows(
     hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _lap(hub_pool, migrated_db, monkeypatch)
 
 
