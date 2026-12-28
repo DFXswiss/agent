@@ -61,47 +61,6 @@ describe('late answers', () => {
     expect(screen.getAllByTestId('milestones.row').map((row) => row.dataset.milestone)).toEqual([M1]);
   });
 
-  it('reads every row the full list holds again after a reconnect, and drops a page asked for before that', async () => {
-    const t = await milestoneWorld();
-    const late = deferred<unknown>();
-    const shown = () => screen.getAllByTestId('milestones.row').map((row) => row.dataset.milestone);
-    const reconnect = () =>
-      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
-    const first = await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' });
-    const second = await listAnswer(t, [milestoneRow(t, { id: M2 })], { next_cursor: 'c2' });
-    const asked: string[] = [];
-    let short = false;
-    t.client.on(`GET ${listPath(t)}`, (_body, target) => {
-      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor') ?? 'first';
-      asked.push(cursor);
-      if (cursor === 'c2') return late.promise;
-      if (cursor === 'c1') return second;
-      return short ? { ...first, next_cursor: null } : first;
-    });
-    open(t, `/o/${t.org}/milestones/all`);
-    await waitFor(() => expect(shown()).toEqual([M1]));
-    readOn('milestones.all.rows');
-    await waitFor(() => expect(shown()).toEqual([M1, M2]));
-    // both pages again, not the first one alone
-    reconnect();
-    await waitFor(() => expect(asked).toEqual(['first', 'c1', 'first', 'c1']));
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 50));
-    });
-    expect(shown()).toEqual([M1, M2]);
-    // the page behind the old list arrives after the list was read again and ended earlier
-    readOn('milestones.all.rows');
-    await waitFor(() => expect(asked.at(-1)).toBe('c2'));
-    short = true;
-    reconnect();
-    await waitFor(() => expect(shown()).toEqual([M1]));
-    await act(async () => {
-      late.resolve(second);
-      await new Promise((done) => setTimeout(done, 50));
-    });
-    expect(shown()).toEqual([M1]);
-  });
-
   it('shows a milestone of a new address only once its own answer is there', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);

@@ -14,7 +14,7 @@
 //   over the opened titles and the order by target or by title.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import '../../../core/i18n/lazy/calm';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
@@ -410,9 +410,8 @@ const FILTER_WG = 'wg';
 /** The task whose milestones the list shows (`?task=`, the way from a task's tab "Details"); '' for every milestone. */
 const FILTER_TASK = 'task';
 
-/** Every page of the hub's list for the chosen state, workgroup and task (reading on adds the hub's next page). With
- *  the data as many rows as the list holds are read again and replace it at once, so the reader keeps the place; a
- *  further page asked for before that belongs to the old list and is dropped. */
+/** Every page of the hub's list for the chosen state, workgroup and task, read again with the data (reading on adds
+ *  the hub's next page). */
 function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: string) {
   const { app } = useAppEnv();
   const key = JSON.stringify([org, state, wg, task]);
@@ -429,23 +428,9 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
   const reload = useCallback(() => setRound((n) => n + 1), []);
   useLiveReload(app.store, reload);
   const query = useMemo(() => ({ state, ...(wg !== '' && { wg }), ...(task !== '' && { task }) }), [state, wg, task]);
-  // the rows the list holds, for the effect below, which runs after this one
-  const held = useRef(read);
-  useEffect(() => {
-    held.current = read;
-  });
   useEffect(() => {
     let live = true;
-    const rows = held.current.key === key ? held.current.items.length : 0;
-    const readHeld = async () => {
-      let page = await listMilestones(app.tasks, org, query);
-      while (page.nextCursor !== null && page.items.length < rows) {
-        const further = await listMilestones(app.tasks, org, { ...query, cursor: page.nextCursor });
-        page = { ...further, items: [...page.items, ...further.items] };
-      }
-      return page;
-    };
-    readHeld().then(
+    listMilestones(app.tasks, org, query).then(
       (page) =>
         live &&
         setRead({ key, items: page.items, next: page.nextCursor, loading: false, code: null, counts: page.counts }),
@@ -461,10 +446,9 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
     // offered only while the hub names a further page and no page is being read (`hasMore`, `loading`)
     const cursor = read.next!;
     setRead((before) => ({ ...before, loading: true }));
-    // a page that arrives after the filters changed, or after the list was read again, belongs to a list that is no
-    // longer shown
+    // a page that arrives after the filters changed belongs to a list that is no longer shown
     const apply = (change: (before: typeof read) => typeof read) =>
-      setRead((before) => (before.key === key && before.next === cursor ? change(before) : before));
+      setRead((before) => (before.key === key ? change(before) : before));
     listMilestones(app.tasks, org, { ...query, cursor }).then(
       (page) =>
         apply((before) => ({
