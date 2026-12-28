@@ -1,8 +1,9 @@
 """U-HUB-db (ADR-046, 04-crypto.md section 7): the map of what the hub sees covers the migrated schema.
 
 The map is `e2e/platform/checks/hub_columns.py`, whose own tests run in no workflow. This module lies beside the tests
-of the migrations because a new migration touches their heavy run (`hub/crypto and db`): a pull request that adds or
-drops a column owes that run and learns here of the entry it has to add or drop.
+of the migrations because a new migration touches their heavy run (`hub/crypto and db`, which
+`tests/platform/test_heavy_results_check.py` holds): a pull request that adds or drops a column owes that run and learns
+here of the entry it has to add or drop.
 """
 
 from __future__ import annotations
@@ -20,20 +21,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def _loaded(name: str, path: str) -> ModuleType:
-    """A module of the repository that is no package of this suite and imports only the standard library."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+@pytest.fixture(scope="module")
+def checks() -> ModuleType:
+    """The module of the map, which is no package of this suite and imports only the standard library."""
+    path = ROOT / "e2e" / "platform" / "checks" / "hub_columns.py"
+    spec = importlib.util.spec_from_file_location("hub_columns_of_e2e", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def checks() -> ModuleType:
-    return _loaded("hub_columns_of_e2e", "e2e/platform/checks/hub_columns.py")
 
 
 def test_every_column_is_mapped_onto_what_the_hub_sees(owner: psycopg.Connection[Any], checks: ModuleType) -> None:
@@ -45,13 +43,6 @@ def test_every_column_is_mapped_onto_what_the_hub_sees(owner: psycopg.Connection
     query = checks.values_sql(checks.checked(columns))
     assert query is not None
     assert {bad for _table, _column, bad in owner.execute(query).fetchall()} <= {0}
-
-
-def test_a_new_migration_owes_the_run_of_this_module() -> None:
-    heavy = _loaded("heavy_tests_of_column_map", "scripts/heavy_tests.py")
-    definition = heavy.load(ROOT)
-    touched = heavy.touched(definition, ["src/agent_hub/db/migrations/20991231235959_a_new_column.sql"])
-    assert definition.run_of(Path(__file__).relative_to(ROOT).as_posix()) in touched.runs
 
 
 @pytest.mark.parametrize(
