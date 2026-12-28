@@ -31,6 +31,8 @@ export const REFUSALS = [
   ADDRESS_REQUIRED,
   /** This browser does not hold the current key of an organization whose members must read the address. */
   ADDRESS_KEY_MISSING,
+  /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
+  'removal_hub_outdated',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 

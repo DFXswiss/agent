@@ -127,7 +127,7 @@ def test_every_record_is_listed_with_its_name_and_a_second_login_of_an_account_i
     further = routes.hold(_body("second@example.com", name="Seat 2", note="reviews"))
     twin = routes.hold(_body("First@example.com"))
     colleague = routes.hold(_body("third@example.com"))  # the same team account, another person: a quota of its own
-    first = routes.hold(_body("first@example.com"), primary=True)
+    first = routes.hold(_body("first@example.com"), primary=True, ts=LATER)  # the newest change is listed first
     unnamed = [routes.hold(_body(None)), routes.hold(_body(None))]  # no address: compared with none
     answer = _run(routes.account, "org", "--org", routes.account.org)
     listed = {row["id"]: row for row in answer["subscriptions"]}
@@ -303,7 +303,7 @@ def test_the_list_names_the_reason_when_a_stored_address_decided_the_comparison(
     logged_out: Json = {"relogin": "logged_out", "email": "seat@example.com"}
     bodies = {"earlier": (stored, read), "later": (read, stored), "both": (stored, stored), "none": (read, read)}
     first, second = bodies.get(side, (logged_out, read))
-    earlier = routes.hold(first, primary=True)  # the primary one is listed first
+    earlier = routes.hold(first, primary=True, ts=LATER)  # the newest change is listed first
     later = routes.hold(second)
     other = routes.hold(_body("other@example.com"))
     found = routes.account
@@ -476,6 +476,7 @@ def test_a_refused_login_says_why(
 
 
 EARLIER = "2026-01-01T00:00:00.000Z"
+LATER = "2026-12-22T12:00:00.000Z"
 
 
 @pytest.fixture

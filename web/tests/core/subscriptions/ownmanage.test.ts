@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
+import { loadSubscriptions } from '../../../src/core/subscriptions/subscriptions';
 import { loadOwnManaged, type OwnManaged, unreadCode } from '../../../src/core/subscriptions/ownmanage';
+import { manageWorld, MINE, programBody, SEAT } from '../credentials/manage-hub';
 import { A, B, body, ORG, reading, world } from '../credentials/sub-hub';
 import { actor, TS } from '../log/world';
 import { ownedEntry } from '../../ui/addresses-world';
@@ -34,6 +36,45 @@ function parts(shown: OwnManaged | null = null) {
   return { seen, reading: { shown, onPart: (part: OwnManaged) => void seen.push(part) } };
 }
 const states = (found: OwnManaged) => found.items.map((item) => [item.id, item.status]);
+
+describe('what an own login needs, at a hub before the one list too', () => {
+  const NEED = { cause: 'provider_refused', blocker: 'manual', since: TS };
+  /** A hub with one own login of a provider, and what both pages say of it: its status and the code beside it. */
+  async function shown(id: string, older: boolean, ready: (w: Awaited<ReturnType<typeof manageWorld>>) => void) {
+    const w = await manageWorld({ older });
+    const program = id === MINE;
+    await w.put(id, program ? programBody() : body(), { own: true, program, primary: program });
+    ready(w);
+    const [managed] = (await loadOwnManaged(w.t.context)).items;
+    const [row] = await loadSubscriptions(w.t.context);
+    return { w, managed: [managed!.status, managed!.code], row: [row!.status, row!.code], link: row!.byKind !== true };
+  }
+
+  it.each([
+    [SEAT, false],
+    [SEAT, true],
+    [MINE, false],
+    [MINE, true],
+  ])('asks for the login the hub names of %s (older hub: %s)', async (id, older) => {
+    const refused = await shown(id, older, (w) => void w.needs.set(id, NEED));
+    expect(refused).toMatchObject({ managed: ['login_needed', null], row: ['login_needed', null] });
+    const fine = await shown(id, older, () => undefined);
+    expect(fine).toMatchObject({ managed: ['logged_in', null], row: ['logged_in', null] });
+    // the limits of the second provider's own login have no route at an older hub
+    expect(fine.link).toBe(id === SEAT || !older);
+    // the figures are read for that one case alone
+    expect(fine.w.t.client.of(SUMMARY).length > 0).toBe(id === MINE && older);
+  });
+
+  it('gives no verdict while an older hub does not say it, except on a login that holds no token', async () => {
+    const silent = await shown(MINE, true, (w) => void w.t.client.on(SUMMARY, unavailable));
+    expect(silent).toMatchObject({ managed: ['unchecked', 'unavailable'], row: ['measured', 'unavailable'] });
+    const { w } = silent;
+    await w.put(MINE, { relogin: 'logged_out' }, { own: true, program: true, primary: true });
+    expect(states(await loadOwnManaged(w.t.context))).toEqual([[MINE, 'not_logged_in']]);
+    expect((await loadSubscriptions(w.t.context)).map((row) => row.status)).toEqual(['not_logged_in']);
+  });
+});
 
 describe('the own subscriptions of both providers in one list', () => {
   it('lists both with one shape, each with its provider, the ones with the most room first', async () => {

@@ -246,6 +246,7 @@ fleet_platform_step: metrics | step:number ts:time devices:number measured:numbe
   use_core_milli:number core_seconds:number
 fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
   received_through:time redo_before:time
+fleet_work_mark: metrics | ts:time marks:number done:number
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
   last_at:time
 runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number

@@ -528,6 +528,57 @@ describe('the one state of a device', () => {
     }
   });
 
+  it('says exactly one failing start and several starts that are not failing, in English and German', async () => {
+    // Review 2 of #3523, point 5: the two texts the test above leaves out (`useStartsText`): the hub takes the first
+    // device out of the placement for its one start (threshold 1), and counted five on the second below its threshold
+    const one = { count: 1, failing: true, threshold: 1, window_seconds: 1800 };
+    const several = { count: 5, failing: false, threshold: 6, window_seconds: 1800 };
+    const second = '01930014-0000-7000-8000-000000000777';
+    const devices = [
+      { device_id: DEVICE, status: statusJson('online'), start_failures: one },
+      { device_id: second, status: statusJson('online'), start_failures: several },
+    ];
+    for (const [locale, oneText, severalText] of [
+      [
+        'en',
+        '1 start did not come up in the last 30 minutes – new sessions go to another device while one can take them',
+        '5 starts did not come up in the last 30 minutes – it keeps getting new sessions below 6',
+      ],
+      [
+        'de',
+        '1 Start kam in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann',
+        '5 Starts kamen in den letzten 30 Minuten nicht zustande – unter 6 bekommt es weiter neue Sessions',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() => fleetBody(devices, { offline: 0, paused: 0, restricted: 0, online: 2 }));
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(2));
+      const rows = screen.getAllByTestId('platform-fleet.device');
+      for (const [row, text, failed] of [
+        [rows[0]!, oneText, 'true'],
+        [rows[1]!, severalText, 'false'],
+      ] as const) {
+        expect(within(row).getByTestId('platform-fleet.device.starts')).toHaveAttribute('data-failing', failed);
+        fireEvent.click(within(row).getByTestId('platform-fleet.device.starts.info'));
+        expect(screen.getByTestId('platform-fleet.device.starts.info.text')).toHaveTextContent(text);
+        fireEvent.click(screen.getByTestId('platform-fleet.device.starts.info.close'));
+      }
+      // the page of each device says the same as a value of its own
+      for (const [device, text] of [
+        [DEVICE, oneText],
+        [second, severalText],
+      ] as const) {
+        await act(async () => {
+          await router.navigate(`/platform/fleet/${device}`);
+        });
+        const values = await screen.findByTestId('platform-fleet.device.values');
+        if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
+        expect(await screen.findByTestId('platform-fleet.device.starts.detail')).toHaveTextContent(text);
+      }
+    }
+  });
+
   it('counts the tiles from the hub and filters to exactly one of its four states', async () => {
     const w = await adminWorld(() =>
       fleetBody(

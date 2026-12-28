@@ -4,7 +4,8 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
+// what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -19,6 +20,7 @@ import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
+import { account, SUMMARY, unchecked, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses } from './address-rule';
 import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
@@ -206,6 +208,18 @@ export async function manageWorld(options: ManageOptions = {}) {
     refuseOneList(target);
     return { subscriptions: listed(of(me, false)).map(([id, row]) => meta(id, row)), own_addresses };
   });
+  if (older)
+    t.client.on(SUMMARY, (_body, target) => {
+      refuseOneList(target);
+      const rows = [
+        ...listed(of(me, false)).map(([id]) => account(id)),
+        ...listed(of(me, true)).map(([id]) =>
+          account(id, { source: 'program', provider: 'openai', program: { need: needs.get(id) ?? null } }),
+        ),
+      ];
+      // an older hub's form, which `answer` does not check
+      return unchecked(t.clock.now, variant(t.clock.now, rows));
+    });
   // the own login of the second provider by its kind, which serves an older client and an older hub
   const primaryOwn = () => {
     const found = of(me, true).find(([, row]) => row.primary);
