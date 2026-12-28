@@ -2586,7 +2586,7 @@ class SessionManager:
         run = self._meta(session.id).get("run")
         run = run if isinstance(run, dict) else {}
         kept, since = run.get("start"), run.get("since")
-        if self.agent_kind(session.id) != "codex" or not isinstance(kept, dict) or set(kept) != set(KEPT_START):
+        if not isinstance(kept, dict) or set(kept) != set(KEPT_START):  # `_remember_piped` alone records one
             return None
         if not isinstance(since, int | float):
             return None
@@ -2599,7 +2599,7 @@ class SessionManager:
             prompt = None
         start = _Start(
             token=new_token(),
-            agent="codex",
+            agent=self.agent_kind(session.id),
             model_env={},
             resume=session.claude_session_id if self._codex_resumes(session) else None,
             prompt=prompt,
