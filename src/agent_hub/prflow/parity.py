@@ -1009,7 +1009,7 @@ def _assessed(history: History, head: str, since: datetime, until: datetime) -> 
 
 
 def _reddening(history: History, intent: Intent, at: datetime) -> bool:
-    """A light run of the head of `intent` that ended red (`RED`, also cancelled by the close) was going at `at`, after a
+    """A light run of the head of `intent` that ended red (`RED`, also cancelled by a close) was going at `at`, after a
     clean Review 1: a red job shows the check red before GitHub ends its run, and no row keeps when. Where no light run
     of the head is kept, no row says that none was red."""
     clean = _clean_since(
