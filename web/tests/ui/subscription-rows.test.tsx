@@ -2,7 +2,7 @@
 // (`ListRow`) - one of another owner, whose ID stands only behind "Copy ID" of its menu. The figures come from the hub's
 // answer (`answer.ts`); the list with its orders and states is `subscriptions.test.tsx`. And the list of an older hub before
 // its figures for a person without an own subscription: with shared ones only, and with none.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -87,7 +87,7 @@ async function olderHub(answer: () => unknown, shared: (org: string) => readonly
   setPhase(t.store, 'unlocked');
   const show = (search = '') =>
     mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], `/subscriptions/all${search}`);
-  return { show };
+  return { t, show };
 }
 
 it.each(STATES)('lists shared ones alone while the figures of an older hub are $state', async ({ answer }) => {
@@ -109,6 +109,8 @@ it.each(STATES)('lists shared ones alone while the figures of an older hub are $
   const rows = () => screen.queryAllByTestId('subscriptions.unfigured');
   // those of the organization before those of the pool, each by name
   await waitFor(() => expect(rows().map((found) => found.dataset.key)).toEqual([id(2), id(3), id(1)]));
+  // an unnamed provider is no choice, and one alone needs none
+  expect(screen.queryByLabelText('Provider')).toBeNull();
   const [named, unnamed] = rows();
   expect(named).toHaveTextContent('ChatGPT');
   // this hub names no provider for the others: none is claimed
@@ -139,4 +141,29 @@ it.each(STATES)('says at once that there is none while the figures of an older h
   if (hub.state === 'failing')
     expect(await screen.findByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
   expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
+});
+
+it.each(STATES)('leaves open whether one waits once a later read of the list fails ($state figures)', async (hub) => {
+  const { t, show } = await olderHub(hub.answer, () => []);
+  show('?waiting=1');
+  expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+  t.client.on('GET /v1/me/subscriptions', () => {
+    throw new HubError('unavailable', 503);
+  });
+  // a notification reads the list again
+  act(() =>
+    t.store.update('notifications', (notifications) => ({
+      ...notifications,
+      rows: {
+        ...notifications.rows,
+        signal: {
+          notification_id: 'signal',
+          kind: 'subscription.attention',
+          created_at: '2099-01-01T00:00:00.000Z',
+        } as never,
+      },
+    })),
+  );
+  expect(await screen.findByTestId('subscriptions.all.none')).toHaveTextContent('It is not known right now');
+  expect(screen.queryByTestId('subscriptions.empty')).toBeNull();
 });

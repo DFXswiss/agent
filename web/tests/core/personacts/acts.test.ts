@@ -34,6 +34,7 @@ import {
   actsPage,
   actsRoute,
   HEAD,
+  NODE,
   PULL,
   right,
   run,
@@ -52,6 +53,7 @@ const NONE = {
   run_id: null,
   workflow: null,
   branch: null,
+  node_id: null,
   approval: null,
 };
 const APPROVAL = { text: 'dfx-agent-release-v1\n', signature: 'sig', key: 'A'.repeat(87) };
@@ -76,7 +78,8 @@ describe('the bodies of github.person_act', () => {
   it('take exactly the fields of each act', () => {
     expect(takes(merge)).toBe(true);
     expect(takes({ ...merge, approval: APPROVAL })).toBe(true);
-    for (const act of ['ready', 'approve', 'close', 'reopen']) expect(takes({ ...pull, act })).toBe(true);
+    for (const act of ['approve', 'close', 'reopen']) expect(takes({ ...pull, act })).toBe(true);
+    for (const body of [merge, { ...pull, act: 'ready' }]) expect(takes({ ...body, node_id: NODE })).toBe(true);
     const repo = 'dfxswiss/agent';
     expect(takes({ ...NONE, act: 'rerun', repo, run_id: 7 })).toBe(true);
     expect(takes({ ...NONE, act: 'dispatch', repo, workflow: 'ci.yml', branch: 'develop' })).toBe(true);
@@ -93,7 +96,10 @@ describe('the bodies of github.person_act', () => {
       { ...merge, approval: { ...APPROVAL, key: 'x' } },
       { ...merge, approval: { text: 'a' } },
       { ...merge, approval: 'yes' },
-      { ...pull, act: 'ready', approval: APPROVAL },
+      { ...pull, act: 'ready', node_id: NODE, approval: APPROVAL },
+      { ...pull, act: 'ready' },
+      { ...pull, act: 'close', node_id: NODE },
+      { ...merge, node_id: 'PR node' },
       { ...NONE, act: 'dispatch', repo, workflow: 'ci', branch: 'develop' },
     ])
       expect(takes(bad)).toBe(false);
@@ -114,7 +120,7 @@ describe('an order', () => {
     const t = await taskWorld();
     const { device } = await withExecutor(t);
     t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { passed_over: ['checks_red'] }) }));
-    const made = await orderAct(t.context, t.org, MERGE, ['checks_red']);
+    const made = await orderAct(t.context, t.org, MERGE, ['checks_red'], NODE);
     expect(made).toMatchObject({ act: 'merge', state: 'waiting', passed_over: ['checks_red'] });
     expect(t.client.calls.map(({ method, target }) => `${method} ${target}`)).toEqual([
       `GET /v1/me/devices?purpose=person_act&org=${t.org}`,
@@ -124,7 +130,17 @@ describe('an order', () => {
     expect(body).toEqual({ ...MERGE, passed_over: ['checks_red'] });
     expect(request.header).toMatchObject({ kind: PERSON_ACT, device: device.id });
     const plain = await openRequest(device.identity.kem, request, t.me.identity.sigPublic());
-    expect(JSON.parse(fromUtf8(plain))).toEqual({ ...NONE, ...MERGE, repo: 'dfxswiss/agent' });
+    // the hub gets the act without its node ID, which only the sealed body names
+    expect(JSON.parse(fromUtf8(plain))).toEqual({ ...NONE, ...MERGE, repo: 'dfxswiss/agent', node_id: NODE });
+  });
+
+  it('names no node beside an act that marks nothing ready', async () => {
+    const t = await taskWorld();
+    const { device } = await withExecutor(t);
+    const order: Order = { act: 'close', ...PULL, base: 'develop', head_sha: HEAD };
+    const envelope = await sealAct(t.context, { org: t.org }, order, { node: NODE });
+    const plain = await openRequest(device.identity.kem, envelope!, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(plain))).toMatchObject({ act: 'close', node_id: null });
   });
 
   it('goes to nobody without an online central executor whose keys the log confirms', async () => {
@@ -198,6 +214,7 @@ describe('the page of a pull request', () => {
     ['no base', { base: '' }],
     ['no head branch', { head: undefined }],
     ['no head commit', { head_sha: 'x' }],
+    ['a node ID out of form', { node_id: 'PR node' }],
     ['an unknown role', { right: right({ role: 'owner' }) }],
     ['an account of no number', { right: right({ account_id: 'x' }) }],
     ['an unknown reason of the right', { right: right({ reason: 'odd' }) }],
@@ -278,7 +295,7 @@ describe('the merge of a release', () => {
       proposal: { request: { text: APPROVAL.text, pull: PULL.number, head: HEAD } },
       key: { point: POINT },
       signature: APPROVAL.signature,
-      ...(act !== null && { own: { act, conditions: [] } }),
+      ...(act !== null && { own: { act, conditions: [], node_id: NODE } }),
     }) as unknown as Signed;
 
   it('carries the approval, pins the head of the text and is a merge commit into main', async () => {
@@ -294,6 +311,7 @@ describe('the merge of a release', () => {
       base: 'main',
       head_sha: HEAD,
       method: 'merge',
+      node_id: NODE,
       approval: { ...APPROVAL, key: b64uEncode(POINT) },
     });
     expect(t.client.calls[0]!.target).toBe(`/v1/me/devices?purpose=person_act&wg=${t.wg}`);

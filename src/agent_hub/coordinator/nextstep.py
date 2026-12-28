@@ -335,6 +335,11 @@ class Kept:
         return _at(self.value.get("wait_until"))
 
     @property
+    def endless(self) -> bool:
+        """The machine says that no time ends its wait (`machine.State.endless`): `derive` shows none for any reason."""
+        return self.value.get("endless") is True
+
+    @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
 
@@ -519,7 +524,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.reviews and began is not None:
+        if kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
@@ -606,7 +611,8 @@ def derive(
     current = kept is not None and kept.value.get("head") == pull.head
     merging = _merging(pull)
     if merging is None and live is not None:
-        return _working(live, kept if current else None)
+        works = _working(live, kept if current else None)
+        return replace(works, until=None) if current and kept is not None and kept.endless else works
     found = merging or _unled(pull)
     if found is not None:
         return found
@@ -616,7 +622,11 @@ def derive(
             found = Next(IDLE, machine.PERSON_WAIT, since=kept.since)
     if kept is None:
         return found or Next(IDLE, NOT_SEEN)
-    return found or _undecided(kept, current) or _wait(kept, main, around)
+    found = found or _undecided(kept, current)
+    if found is not None:
+        return found
+    waits = _wait(kept, main, around)
+    return replace(waits, until=None) if kept.endless else waits
 
 
 # ---------------------------------------------------------------------------------------------------- the statements

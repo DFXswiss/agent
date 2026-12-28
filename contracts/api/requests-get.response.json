@@ -15,7 +15,7 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "org_id": {
-      "description": "the organization the request names: a company identity of github.connect (ADR-078), or the organization's subscription of claude.login, mailbox.check and vnc.open (ADR-1892), whose device holds the organization's credential key; null for a request about the user's own. An older hub sends none: treated as null.",
+      "description": "the organization the request names: a company identity of github.connect (ADR-078), or the organization's subscription of claude.login, program.login, mailbox.check and vnc.open (ADR-1892), whose device holds the organization's credential key; null for a request about the user's own. An older hub sends none: treated as null.",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/uuid"
@@ -60,7 +60,7 @@
       "maxItems": 100
     },
     "picture": {
-      "description": "the relayed picture of a check for humans of an active claude.login or program.login (ADR-100 amendment of 2026-12-12; POST /v1/device/requests/{id}/picture): the newest relayed picture of an active request, from its arrival until the response after its own verify, the request's end or its expiry; else null; the hub keeps it in an unlogged table only. A client checks its envelope like a response whose seq is frame and opens requests/claude.login.picture.json. An older hub sends no picture: treated as null.",
+      "description": "the relayed picture of a check for humans of an active claude.login or program.login (ADR-100 amendment of 2026-12-12; POST /v1/device/requests/{id}/picture): the newest relayed picture of an active request, from its arrival until the response after its own verify, the request's end or its expiry; else null; the hub keeps it in an unlogged table only. A client checks its envelope like a response whose seq is frame and opens requests/claude.login.picture.json or requests/program.login.picture.json. An older hub sends no picture: treated as null.",
       "anyOf": [
         {
           "type": "object",

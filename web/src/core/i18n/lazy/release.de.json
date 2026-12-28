@@ -170,6 +170,7 @@
   "own.about.merge": "Dein eigenes GitHub-Konto mergt diesen Pull Request, und GitHub entscheidet, ob es darf. Das Ziel rollt danach genau diesen Merge aus.",
   "own.about.rollout": "Dieses Release wurde auf GitHub gemergt. Deine Freigabe lässt das Ziel genau diesen Merge ausrollen; auf GitHub wird nichts geschrieben.",
   "own.logged": "Dein Entscheid wird mit diesen Bedingungen, deinem Namen und der Zeit protokolliert.",
+  "own.draft": "Der Entwurf wird zuerst als bereit markiert. Er bleibt bereit, wenn GitHub den Merge danach ablehnt.",
   "own.give": "Mit deinem GitHub-Konto freigeben",
   "own.despite": "Trotz offener Bedingungen freigeben ({count})",
   "own.rollout": "Gemergtes Release ausrollen",

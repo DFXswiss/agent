@@ -50,6 +50,7 @@
       "role": null,
       "read_at": null,
       "reason": "account_unknown"
-    }
+    },
+    "node_id": null
   }
 }

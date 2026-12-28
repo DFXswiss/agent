@@ -46,6 +46,8 @@
   "open": 0,
   "texts": {
     "acts.failed": "error",
+    "acts.limit.draft": "warning",
+    "acts.limit.head": "warning",
     "acts.logged": "consent",
     "acts.named": "state",
     "acts.reason.account_unconfirmed": "state",
@@ -640,6 +642,7 @@
     "release.overview.missing": "error",
     "release.own.about.merge": "consent",
     "release.own.about.rollout": "consent",
+    "release.own.draft": "warning",
     "release.own.logged": "consent",
     "release.own.state.merged": "state",
     "release.own.state.ordered": "state",

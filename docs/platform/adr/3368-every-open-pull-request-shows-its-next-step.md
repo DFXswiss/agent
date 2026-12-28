@@ -32,6 +32,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    While the machine waits for the re-run of a red check, running work is shown with the end of that wait (amended on that day after Review 2 of DFXswiss/agent#3769 and #3788).
    Where the end of a wait depends on facts the kept state does not hold, the machine names the end itself and the field shows it: `wait_until` in the JSON of `hub.task_mode.driver_state`, a time in UTC, written only for such a wait and cleared with it; no table and no column changes (amended on that day, DFXswiss/agent#3799).
    It decides nothing.
+   Where no time ends the wait although the step's job alone would tell one, the same JSON holds `endless`, a boolean, and the field shows no end (amended on that day, DFXswiss/agent#3836).
    Before, the field worked every end out from the reason and the step, and reviews kept finding waits for which that was wrong.
    A state stored before that change has no `wait_until` until the coordinator's next pass; until then the field works the end out as before.
 3. The first that holds is shown:

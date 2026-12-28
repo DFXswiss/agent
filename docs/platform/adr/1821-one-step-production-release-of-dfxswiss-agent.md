@@ -685,9 +685,9 @@ The person needs the right to write in the workgroup that releases, as for every
 - A person whose GitHub account may merge into `main` needs no release grant.
 - Only what makes the text wrong refuses: the pull request is not open, its facts are missing or older than 180 seconds, or GitHub computed no merge or a conflict.
 - Everything else of section 12 is a condition the person names: the freeze, an overview not read yet, checks that failed, are missing, run, are unclear or unread, a missing review, the criteria of the workgroup and GitHub's own word on the merge.
-- A check or a review GitHub requires, another rule that blocks and a head behind `main` need the role `admin` of the account in the repository.
+- A check or a review GitHub requires, another rule that blocks and a head behind `main` are conditions as well: GitHub judges at the write whether the account may pass them.
 - The hub judges the conditions again when it takes the approval and refuses a list that leaves a present one out (`conditions_changed`).
-  An open check in the list covers every check in every state, and a check that moves after the approval no longer holds the merge.
+  An open check in the list covers every check in every state, but `checks_unread` has to be named itself, and a check that moves after the approval no longer holds the merge.
 - The central executor verifies the approval over the text itself, asks the hub once whether it may write, and merges with a merge commit and the text's head pinned.
   Before it lets the write happen, the hub judges the release once more: the text has not expired, the facts name the text's head, base and tree, and no new condition came up.
 - Whether GitHub merged, only the hub's own facts say (rule [E-93](../KONZEPT.md#e-93)): the job `personacts.settle` ends the merge request `merged` once they show the merge at exactly the head.
@@ -708,8 +708,7 @@ The person needs the right to write in the workgroup that releases, as for every
 
 - A release text is valid for at most 24 hours (section 3).
   After that the target has to propose the merged release again, which is a change of its gate outside this repository.
-- An account on a ruleset's bypass list that is no administrator is not visible to the hub.
-  The page does not offer it the merge while a rule of GitHub holds the release.
+- The hub does not see who may pass GitHub's own rules, so the page offers the merge past them to every account that may write, and GitHub refuses the one that may not.
 - Only the person in the browser gives such an approval; no session, no agent and no command line does.
 
 Every act is audited as `pr.person_act`, beside the row `pr.release_approval` of the approval.

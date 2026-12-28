@@ -458,6 +458,9 @@ The start of the light checks was refused before any request, counted as carried
   An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
   Amended on 2026-12-28 (#3643): once that limit is used up, the question `ci_lost` follows; before, nothing did.
+  Amended on 2026-12-28 (#3801): a `stale` start of the light checks after Review 1 uses up none of those attempts, since the hub dropped it itself.
+  The first one is followed at once and each further one after the waits of `plan.unsent_wait`, for as long as the head wants its start.
+- Amended on 2026-12-28 (#3801): right before its claim a start leaves out each required light workflow that already has a run on the head, queued, running or ended (`live.LIFECYCLE`), so it never starts one twice.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
   The claim is recorded at that time, so the planner's wait for a run begins with it.

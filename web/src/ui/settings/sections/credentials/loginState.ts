@@ -22,9 +22,14 @@ export const loginExpired = ({ expiresAt }: LoginSummary, now: number): boolean 
 export const loginEnded = (summary: LoginSummary, now: number): boolean =>
   summary.relogin !== null || loginExpired(summary, now);
 
-/** The state of the own login of `kind` at `now` (Unix ms). */
-export function loginState(entries: readonly CredentialEntry[], kind: SubscriptionKind, now: number): LoginState {
+/** The state of the own login of `kind` at `now` (Unix ms); `mailbox`: its opened record holds a mailbox of its own. */
+export function loginState(
+  entries: readonly CredentialEntry[],
+  kind: SubscriptionKind,
+  now: number,
+): LoginState & { readonly mailbox: boolean } {
   return {
+    mailbox: entries.some(({ summary }) => summary?.kind === kind && 'mailbox' in summary && summary.mailbox === true),
     stored: entries.some((entry) => entry.kind === kind && entry.status === 'verified'),
     ended: entries.some(
       ({ summary }) => summary !== null && 'origin' in summary && summary.kind === kind && loginEnded(summary, now),

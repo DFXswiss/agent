@@ -27,11 +27,11 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.orgs import logs, rights
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 AUDIT = "workgroup.hub_leads"
@@ -49,13 +49,11 @@ ANY_ON = "EXISTS (SELECT 1 FROM hub.wg_hub_leads WHERE enabled)"
 statement (`enrol._WANTED`), through the partial index `wg_hub_leads_on`."""
 _ROW = "SELECT enabled, set_by, set_at FROM hub.wg_hub_leads WHERE wg_id = %s"
 _WRITE = (
-    "INSERT INTO hub.wg_hub_leads AS hl (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at"
-    " WHERE hl.enabled IS DISTINCT FROM EXCLUDED.enabled RETURNING hl.wg_id"
 )
-"""The new value, written only where the stored one differs: a row that another change wrote with the same value since
-the read is left as it is, and the statement returns no row (`put`). The conflicting row is locked either way, so a
-change that waited for it reads the value that won."""
+"""The new value. `put` writes it only under the audit lock, after it read the stored value again there, so of two
+changes at once the second reads the first one's value and writes nothing."""
 
 
 def _answer(row: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -71,35 +69,50 @@ def answer(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     return _answer(connection.execute(_ROW, (wg,)).fetchone())
 
 
-def put(
-    connection: Connection, user: UUID, wg: UUID, *, enabled: bool, now: datetime, session: bool = False
-) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring). The organization's row is
-    held `FOR SHARE` before the admin right and the archived state are read (`orgs.logs.org_row`, the lock of a writer
-    of data that depends on the organization's log): a demotion or an archiving is an append to that log, so one that
-    commits while this change runs waits for it, and one that committed before is seen by the checks. The lock comes
-    before the audit lock that `append_audit` takes, the order of every append to the log. The write is conditional
-    (`_WRITE`): of two changes at once only one writes and is audited, and the other finds the value it wanted already
-    stored, writes nothing and answers the stored row (`unchanged`). `session`: the caller is an agent that acts as a
-    session (`modes.choice.session_agent`), refused once the right is checked, as `PUT /v1/orgs/{org}/merge-rules`
-    does."""
-    org = rights.wg_org(connection, wg)
-    if org is None:
-        raise HubError("not_found")
-    logs.org_row(connection, org, share=True)
+def _checked(connection: Connection, user: UUID, wg: UUID, org: UUID, *, session: bool) -> tuple[Any, ...] | None:
+    """The checks of a change - the admin right, no session, the workgroup not archived - and then the stored row
+    (`_ROW`); each a plain read of the newest committed state."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if session:
         raise HubError("mode_needs_instruction")  # a session reads the setting and never changes it
     if rights.wg_archived(connection, wg):
         raise HubError("forbidden")
-    current = connection.execute(_ROW, (wg,)).fetchone()
+    return connection.execute(_ROW, (wg,)).fetchone()
+
+
+def put(
+    connection: Connection, user: UUID, wg: UUID, *, enabled: bool, now: datetime, session: bool = False
+) -> dict[str, Any]:
+    """`PUT /v1/workgroups/{wg}/hub-leads` in the caller's transaction (module docstring), which runs in READ COMMITTED
+    as every append to the audit chain does. It locks nothing until it changes something: the checks and the stored
+    value are plain reads, and a refusal or the same value again (`unchanged`) answers from them alone, so it never
+    waits for an append to the organization's log, which holds the organization's row from its first check to its
+    commit.
+
+    A change takes the global audit lock (`agent_hub.audit.chain.wait_audit_lock`, the lock `append_audit` takes in this
+    transaction anyway, so it is taken once) and reads the admin right, the archived state and the stored value again
+    under it (`_checked`). An append to the log writes its projection - a demotion, a removal, an archiving
+    (`agent_hub.orgs.projection.project_entry`) - and appends its audit rows in the same transaction
+    (`agent_hub.orgs.append.persist_range`), so it holds the audit lock at its commit: one that committed before is seen
+    by the second read, and one still running commits after this change and stands after it in the audit chain. Of two
+    changes at once the second reads the first one's value under the lock, writes nothing and answers it. No row is
+    locked before the audit lock, so the lock order of the audit chain holds. `session`: the caller is an agent that
+    acts as a session (`modes.choice.session_agent`), refused once the right is checked, as
+    `PUT /v1/orgs/{org}/merge-rules` does."""
+    org = rights.wg_org(connection, wg)
+    if org is None:
+        raise HubError("not_found")
+    current = _checked(connection, user, wg, org, session=session)
     if (current is not None and bool(current[0])) == enabled:  # without a row: off
         unchanged()
         return _answer(current)
-    if connection.execute(_WRITE, (wg, org, enabled, user, now)).fetchone() is None:
-        # another change of the same value committed since the read: it is the one written and audited
+    wait_audit_lock(connection)
+    current = _checked(connection, user, wg, org, session=session)
+    if (current is not None and bool(current[0])) == enabled:
+        # another change to the same value committed before this one got the lock: it is the one written and audited
         unchanged()
-        return _answer(connection.execute(_ROW, (wg,)).fetchone())
+        return _answer(current)
+    connection.execute(_WRITE, (wg, org, enabled, user, now))
     append_audit(
         connection,
         AuditRow(

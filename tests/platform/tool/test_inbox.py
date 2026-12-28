@@ -8,6 +8,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_platform import inbox
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.ids import uuid7
@@ -541,6 +543,73 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     assert tool.run("audit", "--org", org, "--verify")[1]["reason"] == "response_invalid"
     hub.hooks[("GET", "/v1/me/audit")] = lambda body, request: (200, {"rows": [{"seq": 1}], "next_before": "n"})
     assert tool.run("audit")[1] == {"ok": True, "org_id": None, "rows": [], "next_before": "n"}
+
+
+def test_audit_asks_for_no_more_rows_than_the_limit_and_pages_on_without_a_gap(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--limit N` is the hub's page (1 to `AUDIT_PAGE`), so `next_before` goes on behind the last row shown, nothing is
+    cut (`limited`) and only the main agents of the rows shown are named."""
+    _other, _bob, org, wg = reader(tool, hub, tmp_path)
+    path = f"/v1/orgs/{org}/audit"
+    mains = [uuid7() for _ in range(5)]
+    for number, main in enumerate(mains, 1):
+        views(hub).audit.append(audit_row(org, main, actor_kind="main_agent", action=f"a.{'x' * number}", wg_id=wg))
+        views(hub).agent_actors[main] = {
+            "task_id": uuid7(),
+            "number": number,
+            "agent_path": None,
+            "parent_session_id": None,
+        }
+    named: list[object] = []
+    monkeypatch.setattr(inbox, "_main_text", lambda _account, _org, _wg, agent: named.append(agent["number"]))
+
+    def sent() -> list[str]:
+        return [request.query["limit"] for request in hub.requests if request.path == path]
+
+    shown: list[str] = []
+    before: tuple[str, ...] = ()
+    pages = 0
+    while pages < 5:
+        code, page = tool.run("audit", "--org", org, "--limit", "2", *before)
+        assert code == 0, page
+        assert "limited" not in page
+        shown += [row["actor_id"] for row in page["rows"]]
+        pages += 1
+        assert len(named) == len(shown)  # one read of names per main agent shown, none for the rows behind the page
+        if page["next_before"] is None:
+            break
+        before = ("--before", page["next_before"])
+    assert (pages, shown) == (3, mains[::-1])
+    assert sent() == ["2", "2", "2"]
+    # without the option, and above the bound, the page is `AUDIT_PAGE`; the account audit takes the option as well
+    assert len(tool.run("audit", "--org", org)[1]["rows"]) == 5
+    assert len(tool.run("audit", "--org", org, "--limit", "500")[1]["rows"]) == 5
+    assert sent()[3:] == [str(inbox.AUDIT_PAGE)] * 2
+    views(hub).audit += [audit_row(None, account.id, action="auth.login") for _ in range(2)]
+    mine = tool.run("audit", "--limit", "1")[1]
+    assert (len(mine["rows"]), mine["next_before"]) == (1, "1")
+    # refused before the hub is asked
+    asked = len(hub.requests)
+    for argv in (("--limit", "0"), ("--limit=-1",), ("--org", org, "--verify", "--limit", "0")):
+        assert tool.run("audit", *argv)[1]["error"] == "invalid_argument", argv
+    assert not [request for request in hub.requests[asked:] if "/audit" in request.path]
+
+
+def test_audit_keeps_the_cursor_of_a_page_with_fewer_rows_than_asked_for(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The hub may end a page early, even without a row, while more follow: its cursor is shown. A hub that sent more
+    rows than asked for is cut as every list, without a cursor that would skip the rows left out."""
+    row = audit_row(None, account.id, action="auth.login")
+    pages: list[list[dict[str, Any]]] = [[], [row], [row, row, row]]
+    hub.hooks[("GET", "/v1/me/audit")] = lambda body, request: (200, {"rows": pages.pop(0), "next_before": "n"})
+    empty = tool.run("audit", "--limit", "2")[1]
+    assert (empty["rows"], empty["next_before"], "limited" in empty) == ([], "n", False)
+    short = tool.run("audit", "--limit", "2")[1]
+    assert (len(short["rows"]), short["next_before"], "limited" in short) == (1, "n", False)
+    long = tool.run("audit", "--limit", "2")[1]
+    assert (len(long["rows"]), long["next_before"], long["limited"]) == (2, None, {"rows": 3})
 
 
 def test_audit_time_window(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

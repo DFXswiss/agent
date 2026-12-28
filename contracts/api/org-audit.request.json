@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-audit.request.json",
   "title": "GET /v1/orgs/{org}/audit request",
-  "description": "query parameters",
+  "description": "query parameters; a request reads a bounded part of the audit, so with filters or a time window a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is the end)",
   "type": "object",
   "properties": {
     "before": {

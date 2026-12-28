@@ -287,7 +287,7 @@ describe('the reviews of a release', () => {
     const none = { grants: [], cut: false, can_manage: false };
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
-    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right() };
+    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) =>
       limited(
         releaseOverview({ pull: EXAMPLE.number, own }),

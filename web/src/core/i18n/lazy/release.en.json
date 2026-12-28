@@ -170,6 +170,7 @@
   "own.about.merge": "Your own GitHub account merges this pull request, and GitHub decides whether it may. The target then deploys exactly this merge.",
   "own.about.rollout": "This release was merged on GitHub. Your approval has the target deploy exactly that merge; nothing is written on GitHub.",
   "own.logged": "Your decision is logged with these conditions, your name and the time.",
+  "own.draft": "The draft is marked as ready first. It stays ready if GitHub then refuses the merge.",
   "own.give": "Release with your GitHub account",
   "own.despite": "Release despite open conditions ({count})",
   "own.rollout": "Roll out the merged release",

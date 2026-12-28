@@ -15,7 +15,7 @@ import { openCredential } from '../../../src/core/crypto/credential';
 import type { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
+import { AUTH_CLAIM, PROFILE_CLAIM, PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
@@ -41,6 +41,13 @@ export const programBody = (extra: Record<string, unknown> = {}) => ({
   kind: 'oauth_login',
   ...extra,
 });
+
+/** An access token of the second program that names its address and its account in its claims, as one pasted by hand;
+ *  its signature is not read. */
+export const pastedToken = (email: string, account: unknown): string => {
+  const claims = { [PROFILE_CLAIM]: { email }, [AUTH_CLAIM]: { chatgpt_account_id: account } };
+  return `x.${btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.x`;
+};
 
 interface Job {
   readonly id: string;
@@ -70,6 +77,7 @@ export async function manageWorld(options: ManageOptions = {}) {
     features: { org_subscriptions: options.on ?? true, multi_agent: options.multiAgent ?? true },
   } as unknown as PlatformConfig);
   hub.rows.clear();
+  hub.older = older;
   const me = t.me.id;
   const needs = new Map<string, unknown>();
   /** The failures of the newest measurements by record ID, without a reading or beside one (none: an older hub). */
@@ -128,7 +136,13 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byId: typeof hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
-    if (method === 'PUT' && known !== undefined && hub.failPut.length === 0 && known.version !== sent.expected_version)
+    if (method === 'PUT' && 'expected_sig' in sent) {
+      // a field an older hub does not know: it points at the body
+      if (older) throw new HubError('request_invalid', 400, { pointers: [''] });
+      if (known !== undefined && (known.record as Sealed).sig !== sent.expected_sig)
+        throw new HubError('version_conflict', 409);
+    }
+    if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
     const found = handle(method, id, sent);
     if (method === 'PUT' && known !== undefined)

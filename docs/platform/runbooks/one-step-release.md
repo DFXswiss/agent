@@ -63,7 +63,7 @@ A person whose GitHub account may merge into `main` releases with any open condi
 
 - No release needs this: the page offers it only to a person who connected a GitHub account of their own, and only where sections 3 and 4 are closed to them.
 - It needs the right to write in the workgroup of the target, a GitHub account connected in the settings, a role on `DFXswiss/agent` that may write, and a passkey on the device's allowlist.
-  What GitHub's own rules hold needs the role `admin` there.
+  What GitHub's own rules hold is an open condition too; GitHub refuses the merge of an account that may not pass them.
 - The page names every open condition, for example a failed check, a missing review or the merge freeze.
   The person reads them, confirms them and approves with the passkey as in section 4.
 - The central executor merges with the person's account, and the rollout follows by itself.

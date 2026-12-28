@@ -328,11 +328,15 @@ def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
     `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
     reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
-    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15). `free_pct`
+    is what the pages show: 100 less `pct`, so the free figure in whole percent, rounded down
+    (contracts/changes/FLEET-FREE-CAPACITY.md)."""
     if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
         return None
+    used = use_pct(found.free.milli)
     return {
-        "pct": use_pct(found.free.milli),
+        "pct": used,
+        "free_pct": 100 - used,
         "binding": found.free.binding,
         "measured_at": format_time(found.measured_at),
         "fresh": found.fresh(now),
@@ -741,10 +745,8 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    # the operator's pool releases subscriptions of the first program alone; the verdict of a hosted orchestrator's asks
-    # the state for both
-    pooled = walk.program is None or walk.hosted
-    platform = platform_state(connection, known.root_key) if known is not None and pooled else None
+    # the operator's pool releases subscriptions of both programs, and the verdict of a hosted orchestrator's asks it
+    platform = None if known is None else platform_state(connection, known.root_key)
     return reach.subscriptions(
         connection,
         org,

@@ -77,8 +77,9 @@ measure only). The token is created on the device and never printed here.
   `login.program_options` for the options). The device answers `authorize` with the address and the code its user
   enters **there**; the login then ends by itself, so nothing is sent back (`--code` is `login_code`). Its record is
   written only once the login is done: the request itself names the name, note, address, mailbox and registration, and
-  the use (`--org`) is set after it, as for the first program (below). The first one of an
-  organization without any option is its primary record, in the form every device takes.
+  the use (`--org`) is set after it, as for the first program (below). The login always names the new ID, also the
+  first one of an organization. A login by hand names its account itself, so an address without the automatic login is
+  refused (`email`).
 - Once a login of an organization's subscription of either provider is done, its account is compared with the
   organization's other ones of that provider (`creds.ended`, `same_account_login`).
 - `login`, `rename`, `note`, `mailbox`, `logout` and `remove` do the same with the ID of a subscription of the second
@@ -1064,7 +1065,14 @@ def entry_of(raw: object) -> dict[str, Any]:
     entry["kind"] = PROGRAM_KIND if raw.get("program") is True else KIND
     entry["mode"] = "automatic" if automatic else "manual"
     entry["extended"] = "mailbox" in entry or "account" in entry
+    _check_email(entry)
     return entry
+
+
+def _check_email(entry: dict[str, Any]) -> None:
+    """The manual login of the second program names its account itself and takes no address (`program.login`)."""
+    if entry["kind"] == PROGRAM_KIND and entry["mode"] == "manual" and "email" in entry:
+        raise PlatformError("invalid_argument", reason="email")
 
 
 def org_use(org: str) -> dict[str, Any]:
@@ -1310,10 +1318,8 @@ def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
 
 def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`subscriptions add` (module docstring): an own subscription, or with `--for-org` one the organization owns, of
-    the first or with `--program` of the second agent program, with the same options. The first one of an organization
-    of the second program without any option is its primary record, in the form every device takes."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
-
+    the first or with `--program` of the second agent program, with the same options. The login always names the new
+    subscription's ID, so it never writes over one that came meanwhile."""
     owner = None if args.for_org is None else uuid_argument(args.for_org)
     raw: dict[str, Any] = {"name": args.name, "note": args.note, "email": args.email, "automatic": args.automatic}
     if not _optional_label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
@@ -1332,10 +1338,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     entry = entry_of(raw)
     if owner is not None:
         _ensure_key(account, owner)
-    record_id: str | None = uuid7()
-    if owner is not None and entry["kind"] == PROGRAM_KIND and _plain(entry, args):
-        record_id = record_id if orgsubs.has_primary_program(account, owner) else None
-    return _run_login(account, args, context, record_id, entry, org=owner)
+    return _run_login(account, args, context, uuid7(), entry, org=owner)
 
 
 def _plain(entry: dict[str, Any], args: Any) -> bool:
@@ -1369,6 +1372,7 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if answer is None:
         raise PlatformError("not_found")
     entry["kind"] = sublist.kind_of(answer)
+    _check_email(entry)
     org, held = _held(account, record_id, answer)
     if not managed(answer):
         if org is not None:
@@ -1680,6 +1684,7 @@ def change(
     owner: object = PINNED_ANY,
     program_edit: Any = None,
     released: bool = False,
+    only: sublist.Seen | None = None,
 ) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1688,7 +1693,8 @@ def change(
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     the first provider is not changed here (`primary`); one of the second is managed by its ID like a further one
     (`managed`). `released`: the edit names whom the record serves, which a person's primary record of either provider
-    never does (`primary`)."""
+    never does (`primary`). `only` (never for the user's own primary login, whose route compares no signature): the
+    change is made to the record in this state alone, in every attempt; any other is `version_conflict`."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1700,6 +1706,8 @@ def change(
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
             raise PlatformError("hub_refused", reason="owner_changed")
+        if only is not None and sublist.seen(answer.get("record")) != only:
+            break
         org, keys = owner_keys(account, answer)
         try:
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
@@ -1715,6 +1723,8 @@ def change(
             named = _released(account, header, body, before, org)
             if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)
+            if only is not None:
+                named = {**named, "expected_sig": only[1]}
             stored = _seal_put(
                 account,
                 record_id,
@@ -1839,11 +1849,6 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
     if failure is not None:
         raise failure
     return done
-
-
-def discard(account: Account, record_id: str) -> object:
-    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure)."""
-    return sublist.discard(account, record_id)
 
 
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:

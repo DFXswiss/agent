@@ -4,7 +4,8 @@
 // - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
 //   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once.
+//   to the hub from the person's sealed record once each time it is opened (`nameAccount`), so another account the
+//   person connected since takes the place of the old one, whose right is then offered no more.
 // - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
 //   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
 //   installed for the person. A release needs none of this (ADR-1821 section 7).
@@ -105,14 +106,18 @@ function useActs(org: string, pull: PullRef) {
     return () => clearInterval(timer);
   }, [waiting, reload]);
   const account = useOwnAccount(answer !== null);
-  // the hub does not know the account, or knows another one: the page names it once, and the hub reads its right in the
-  // background
+  // the page names the account once, and the hub reads its right in the background
+  const named = useRef(false);
   const id = account?.id ?? null;
-  const unnamed = answer !== null && id !== null && answer.right.account_id !== id;
+  const known = answer?.right.account_id;
   useEffect(() => {
-    if (!unnamed) return;
-    nameAccount(app.tasks, id!).then(reload, () => undefined);
-  }, [app, unnamed, id, reload]);
+    if (known === undefined || id === null || named.current) return;
+    named.current = true;
+    nameAccount(app.tasks, id).then(
+      () => id !== known && reload(),
+      () => undefined,
+    );
+  }, [app, known, id, reload]);
   return { read, reload, connected: account?.connected ?? null };
 }
 
@@ -358,7 +363,7 @@ function OrgActs({
         </div>
       </section>
     );
-  const { repo, number, base, head_sha: head, newest } = answer;
+  const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
   // an act is written with the person's own account alone
   const acts = connected === true ? answer.acts : [];
   const usable = acts.filter((item) => item.refusal === null);
@@ -387,7 +392,7 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target })}
+              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node })}
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
