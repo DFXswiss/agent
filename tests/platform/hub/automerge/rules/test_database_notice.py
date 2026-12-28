@@ -177,7 +177,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
                 "src/example.entity.ts",
                 REPOSITORY,
                 "src/example.repository.ts",
-                "docs/database/README.md",
+                "docs/schema/OVERVIEW.md",
                 "docs/database/tables/example.md",
                 "migration/seed/001-example.js",
                 "migration/seed/example/rows.js",
@@ -626,7 +626,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
         "file text does not require the notice",
         ("", [plain_content(SERVICE, "import { Repository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content(SERVICE, "import { getRepository } from 'typeorm';\nexport class S {}")], None, QUIET),
-        ("", [plain_content("src/config/config.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
+        ("", [plain_content("src/settings/app-settings.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
         ("", [with_content(SAMPLE, SAMPLE_PATCH, SAMPLE_CONTENT)], None, QUIET),
         (
             "",
