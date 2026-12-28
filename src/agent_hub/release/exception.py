@@ -66,7 +66,7 @@ from agent_hub.errors import HubError
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.mergepolicy.assess import assess
-from agent_hub.mergepolicy.inputs import GATE_STATUS, KEY
+from agent_hub.mergepolicy.inputs import GATE_ASKED, GATE_STATUS, KEY
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
 from agent_hub.pulls.derive import FAILURE
@@ -316,11 +316,14 @@ def completed(
 ) -> tuple[Check, ...]:
     """`items` with the checks no row shows: the ones the trusted lifecycle requires and that have no run or whose
     workflow still runs (`rules.LIFECYCLE_OPEN`), the release gate unless the facts say that it passed or that no gate
-    is asked for (`none`: an admin took the setting back), and the contexts GitHub requires (`required`) - the last two
-    on the head itself, where GitHub looks for them."""
+    is asked for (`none`, or `GATE_ASKED` false: an admin took the setting back, and what `gate` says is then the state
+    of the checks a ruleset requires), and the contexts GitHub requires (`required`) - the last two on the head itself,
+    where GitHub looks for them."""
     ran = [row for row in rows if row[1] in ("check_run", "status")]
     at_head = {str(row[3]) for row in ran if row[0] == head}
-    gates = () if gate in ("success", "none") else (GATE_STATUS,)
+    policy = facts.get(KEY)
+    asked = not isinstance(policy, dict) or policy.get(GATE_ASKED) is not False  # facts kept before the key: asked
+    gates = (GATE_STATUS,) if asked and gate not in ("success", "none") else ()
     kept = _lifecycle(facts)
     missing = [name for name in (*gates, *required) if name not in at_head]
     missing += [

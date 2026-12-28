@@ -4,12 +4,12 @@
 // - named by its owner from the organization's member list, by the organization when it holds the record itself, as the
 // operator's pool or as a record without an owner in the organization, the ID on request only (no part of it is shown;
 // its tier and creation tell two of one owner apart) - its provider, its stored tier, when its record was created, its
-// active days and cost, and why it is counted. The tier of each comes from the stored settings
-// (`GET /v1/orgs/{org}/costs/value/settings`); the
-// admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
-// stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
-// only: every other member is told so, asks for neither and finds the sums per tier on the assumptions page. The
-// client cannot read a subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// active days and cost, and why it is counted: it belongs to the organization, is assigned to it or served its
+// sessions. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin
+// chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored
+// settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only:
+// every other member is told so, asks for neither and finds the sums per tier on the assumptions page. The client
+// cannot read a subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -36,8 +36,10 @@ import { QUIET, tierName, useDays, useSubscriptionLabel, ValueInfo } from './par
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueView, valuePath, viewSearch } from './useValue';
 
-/** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
+/** What a row needs beside its subscription: the organization that counts it, its name, the stored tiers (null while not
+ *  read), and the save. */
 interface Editing {
+  readonly org: string;
   readonly label: (row: ValueSubscription) => string;
   readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
@@ -50,6 +52,13 @@ const EditingContext = createContext<Editing | null>(null);
 
 /** The value of the select for "no tier". */
 const NONE = '';
+
+/** The text why the organization `org` counts a subscription. One it owns counts by the ownership and has no use
+ *  assignment, so it never reads "assigned" (ADR-1164 section 5). */
+function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): string {
+  if (ownerId !== org) return `value.counted.${countedBy}`;
+  return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
+}
 
 /** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read), the record's
  *  creation, the active days, the cost and why it is counted. */
@@ -94,7 +103,7 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
         <span data-testid="value.subscription.days">{days(item.activeDays)}</span>
         <span data-testid="value.subscription.cost">{money(item.costMicroUsd)}</span>
         <span className={QUIET} data-testid="value.subscription.counted">
-          {t(`value.counted.${item.countedBy}`)}
+          {t(countedKey(item, editing.org))}
         </span>
       </span>
     </div>
@@ -152,7 +161,7 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
   const back = `${valuePath(org)}/assumptions${viewSearch(period.search, view)}`;
   const tiers = stored.answer?.tiers ?? null;
   return (
-    <EditingContext.Provider value={{ label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
+    <EditingContext.Provider value={{ org, label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
       <FullListPage<ValueSubscription>
         title={t('value.subscriptions.title')}
         // what the tier of a subscription decides, behind the (i) of the list

@@ -2,7 +2,7 @@
 
 Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` section 12.2d.
 
-All changes are additive; this part is the hub's, and no runner sends or receives any of it yet.
+All changes are additive; this part is the hub's, the runner's is [ML-18-STOPPED-PLACEMENTS-RUNNER.md](ML-18-STOPPED-PLACEMENTS-RUNNER.md).
 
 - `POST /v1/device/work-placements/cancel` takes a third body, `{placement_id, action}` with `stop` or `resume`, from the placement's source.
   The answer is `{state, kept_until, reason, resumed_at}`.

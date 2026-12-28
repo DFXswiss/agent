@@ -784,6 +784,28 @@ def test_sessions_that_keep_ending_are_started_at_the_waits_of_the_task(ops: Ops
         assert len(_main_sessions(ops, task)) == 3 + index
 
 
+@pytest.mark.parametrize("closed", [NUMBER, NUMBER + 1], ids=["the older one", "the newest one"])
+def test_a_shared_start_counts_for_the_job_that_stays(ops: Ops, closed: int) -> None:
+    """The session was started for the jobs of both pull requests and failed, then one of the two is closed: the other
+    job waits its 30 minutes, whichever of them the start was made for."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    started = _main_sessions(ops, task)[-1][0]
+    own = _driver(ops, task)
+    assert [state["order"]["woken"] for state in (own, *own[store.OTHERS].values())] == [started] * 2
+    reasons = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")]
+    assert reasons.count("session_ended") == 1  # one start, one row
+    _ended(ops, started, "failed", at)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", closed)
+    for minutes, sessions in ((12, 2), (29, 2), (31, 3)):
+        _sweep(ops, at + timedelta(minutes=minutes))
+        assert len(_main_sessions(ops, task)) == sessions
+
+
 def test_a_job_ordered_after_the_last_end_waits_for_no_failed_start_of_another(ops: Ops) -> None:
     """The session that ended never got the new job, so only `GUARD_AFTER` holds its start, as before ADR-3486."""
     now = _now(ops)
