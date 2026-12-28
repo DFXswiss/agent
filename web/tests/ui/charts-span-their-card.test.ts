@@ -286,10 +286,10 @@ const under = <T extends Value>(list: readonly Alt<T>[], when: When): Alt<T>[] =
     return [{ value, when: both }];
   });
 
-/** The alternatives where `test` holds, and nothing (`''`) where it does not (the right of `&&`, a class as a key). */
-const optional = (list: readonly Alt[], test: ts.Expression): Alt[] => [
-  ...under(list, condition(test, true)),
-  { value: '', when: condition(test, false) },
+/** The alternatives where `check` holds, and nothing (`''`) where it does not (the right of `&&`, a class as a key). */
+const optional = (list: readonly Alt[], check: ts.Expression): Alt[] => [
+  ...under(list, condition(check, true)),
+  { value: '', when: condition(check, false) },
 ];
 
 /** The texts of alternatives under their conditions (an object gives an empty one), or one empty text where there is
@@ -341,8 +341,8 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
       plain.properties.map((property) => {
         if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return texts([]);
         const key = keyOf(property.name);
-        const test = ts.isPropertyAssignment(property) ? property.initializer : property.name;
-        return key === null ? texts([]) : texts(optional([sure(key)], test));
+        const check = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+        return key === null ? texts([]) : texts(optional([sure(key)], check));
       }),
       ' ',
     );
@@ -367,9 +367,9 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
     const index = ts.isElementAccessExpression(plain);
     const key = index ? literalText(unwrap(plain.argumentExpression)) : plain.name.text;
     const all = literals(plain.expression, budget, depth + 1);
-    const held = all.filter((it) => index || ts.isObjectLiteralExpression(it));
-    const found = held.map((it) =>
-      ts.isObjectLiteralExpression(it) ? properties(it, key, budget, depth + 1) : items(it, key, budget, depth + 1),
+    const held = all.filter((one) => index || ts.isObjectLiteralExpression(one));
+    const found = held.map((one) =>
+      ts.isObjectLiteralExpression(one) ? properties(one, key, budget, depth + 1) : items(one, key, budget, depth + 1),
     );
     const absent = classes && !present(plain.expression, key, budget, depth + 1) ? [[sure('')]] : [];
     if (held.length > 0 || !classes) return either(...found.flat().map(away), ...absent);
@@ -433,8 +433,8 @@ function returns(fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression[] 
 }
 
 /** The object or array literal an expression is for certain, decided by its syntax alone: a literal, or a constant of
- *  its scope whose initializer is one, through `as const`, `satisfies` and parentheses; null for anything else (a
- *  condition, `??`, `||`, `&&`, a call, a prop, a `let`, `null`). */
+ *  its scope whose initializer is one, through any `as T` (also `as const`), `satisfies`, `!` and parentheses; null for
+ *  anything else (a condition, `??`, `||`, `&&`, a call, a prop, a `let`, `null`). */
 function certainly(node: ts.Expression, depth = 0): ts.ObjectLiteralExpression | ts.ArrayLiteralExpression | null {
   const plain = unwrap(node);
   if (ts.isObjectLiteralExpression(plain) || ts.isArrayLiteralExpression(plain)) return plain;
