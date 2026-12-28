@@ -1,0 +1,78 @@
+# Runbook: the one-step release on the pull request `staging` -> `main`
+
+Scope: what a person does to release DFXswiss/agent to production with one approval on the page of the release pull request ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md)), and what has to be true before that approval is offered.
+The set-up of the keys an approval counts for is in [release-gate-trust.md](release-gate-trust.md); the path without this approval is in [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step).
+
+## 1. What nobody has to do
+
+The release automation opens the pull request after a push to `staging`, and the platform does the rest by itself.
+
+- No task, no link and no session: the page of the pull request, `https://agent.dfx.swiss/github/DFXswiss/agent/pull/<number>`, shows the release approval for every workgroup where the person holds a live release grant.
+- No "Ready for review": the automation opens the pull request ready, not as a draft.
+- No approval of a held workflow run: GitHub holds the first `pull_request` run of the gate, but the automation starts the gate itself on `staging`.
+  Approving the held run later changes nothing: it is the older run and ends as superseded.
+- No reading by hand: the hub reads the head's checks by itself.
+  "The hub has not read the checks of this commit yet" is a state of seconds after a new commit.
+
+## 2. Before the approval, the regular way
+
+Each point holds for exactly the newest commit of `staging`; a further merge into `staging` starts them again.
+
+1. The light checks of the commit end green: `static` and `check`.
+   The push to `staging` started them.
+2. The rows of the heavy tests and of the response times on that commit are renewed within 72 hours and passed, or are ignored until a time ahead ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   The job summary of the run `release gate` names every row that holds.
+3. A person with a release grant starts the release review and the security review with the two buttons of "Reviews of this release" on the page, and both end as passed.
+   A finding that holds is fixed through `develop` and `staging`, which makes a new commit.
+4. A listed recorder posts the result of each review as a comment on the pull request at GitHub, because the gate of this repository reads only these comments.
+   The recorders are the accounts in the repository variable `A38_RELEASE_RECORDERS`; the comment is written by the person, never by an app, and is never edited.
+   One comment per review, with the full commit:
+
+   ```text
+   <!-- A38-RELEASE-RECORD:v1 {"kind":"release-review","head":"<40 characters>","result":"pass"} -->
+   ```
+
+   ```text
+   <!-- A38-RELEASE-RECORD:v1 {"kind":"cloudflare-security-review","head":"<40 characters>","result":"pass"} -->
+   ```
+
+5. A person re-runs the newest run of the gate, once points 1 to 4 hold: GitHub, "Actions", "release gate", the newest run, "Re-run all jobs".
+   No comment and no other run starts it again ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13).
+   The 72 hours are judged at that moment, so a release long after it needs one more re-run.
+6. The status `release gate` of the commit is green, and the page offers "Approve" within a minute.
+
+## 3. Before the approval, the administrator's exception
+
+An administrator of the organization on the platform may release although checks did not pass, in place of points 1 to 5 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+
+- The page names every check that failed, is missing or still runs, `release gate` among them, and shows one box "Release anyway".
+  The administrator reads the names, ticks the box and approves; the names and the decision are logged.
+- It needs no further step: neither the reviews nor their comments nor a re-run of the gate.
+  The exception then covers that the reviews are missing, so it is a decision, not a shortcut for every release.
+- It covers checks only.
+  A draft, a conflict with `main`, a requested change, a failing migration check or a rule of the workgroup still holds.
+- It is not possible for a check GitHub itself requires on `main`, nor for one the hub cannot name; the page says so.
+- A person who is no administrator sees no box: "only an admin of this organization on the platform may release anyway".
+
+## 4. The one approval
+
+1. Open the page of the pull request and read "This release": the commit, its pull requests, its migrations and its switches.
+2. Press "Approve" and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
+3. The approval also gives your review at GitHub, the hub merges, and the target deploys exactly that merge.
+   The page shows each step until production runs the commit.
+
+## 5. When the page does not offer the approval
+
+The page names one reason at a time; this is who removes it.
+
+- No section "Approve this release": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
+  A merge manager gives the grant in the workgroup's settings.
+- "This workgroup has no deploy target": the grant is in another workgroup than the target `agent-core/agent-hub`.
+  A merge manager gives the grant in the workgroup of the target.
+- "The target has not proposed a release": the device proposes by itself within minutes; when it does not, an operator looks at the device.
+- "The hub has not read the checks" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
+- "A check this commit needs has not run", with `release gate` missing: the start of the gate failed.
+  The run of `auto-release-pr` names it; start it by hand: "Actions", "release gate", "Run workflow" on `staging` with the number of the pull request.
+- "Checks of this commit are still running", with `release gate` running: points 1 to 5 of section 2 are open; the job summary of its newest run lists which.
+- "The pull request is still a draft": a person made it one; press "Ready for review" at GitHub.
+- "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit ([CONTRIBUTING.md](../../../CONTRIBUTING.md)).

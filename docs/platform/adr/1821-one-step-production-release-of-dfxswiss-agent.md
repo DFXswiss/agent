@@ -4,6 +4,7 @@ Status: Proposed (2026-12-19), on the owner's order of 2026-12-19 for DFXswiss/a
 Amended on 2026-12-24: one approval orders the release instead of two, as the correction of 2026-12-21 of ADR-758 decided for production.
 Amended on 2026-12-25 by two decisions of the owner: the platform's runner devices install the approved release by themselves (section 14), and the canary task stays on its device (section 13).
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
+Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
@@ -578,6 +579,37 @@ There is no feature switch.
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
 - Not chosen for the service's Python: the one of the Command Line Tools (3.9, below the 3.11 this package needs); a copy of the runner's (the runner account wrote it); one an operator installs on each device (a step by hand, and devices that differ).
 - Not chosen: an SSH key of the hub's host to the devices (one key that opens every device); a dispatcher of the runner account (the account that runs sessions could then install software as root); a signature of the hub as the proof (a hub that was taken over could then install anything).
+
+### 15. Amendment of 2026-12-28: a release pull request no task touched
+
+The owner's order: a person with a release grant opens the page of the open release pull request `staging` -> `main` and can approve there, with no task, no link, no session and no command by hand before it.
+Production had the one-step release on since 2026-12-27, and the release pull request of the automation could not be approved, for four reasons.
+
+- **The section shows by the grant.**
+  The page showed the approval only for workgroups with a task that links the pull request, and none links the one the automation opened.
+  It now shows it for every workgroup the hub names for the person's live release grant (`start_in` of `GET /v1/orgs/{org}/release-reviews`), beside the linked ones, each once.
+  No route and no field is added, and every check of sections 4 and 10 stays: the page still reads the grant, the target and the pull request before it shows anything.
+- **The hub builds the facts by itself.**
+  The facts of a head were due only when a task, a merge request or a review record named the pull request, so the lock stayed `checks_unread` for good.
+  The open release pull request `staging` -> `main` of DFXswiss/agent is now due like one a live merge request names (`hubfacts._RELEASE`): built first, renewed while it is open, and also while the budget of GitHub's API is scarce.
+  `checks_unread` then lasts the seconds until the next build.
+- **The release gate starts without a person.**
+  GitHub holds the `pull_request` run of a pull request the workflow token opened (`action_required`), so the status `release gate` was missing.
+  The automation dispatches the gate once on `staging` with the number of the pull request it opened, as it does for the release source check ([ADR-943](943-release-pull-request-within-seconds.md)).
+  The dispatched run judges the same items by the same rules and posts the same status.
+  It runs on `staging` only and ends red without a status unless its commit is the head of the named pull request from `staging` of this repository.
+  This order is newer than the one of 2026-12-26 that no dispatch starts the gate ([ADR-1065](1065-a38-test-and-review-protocol.md) section 13) and amends it for this one start.
+- **The automation opens it ready.**
+  A draft locks the approval, and section 7 has the approval as the final action on a ready pull request, so a step "Ready" on the page would be a second one.
+  Drafts are for the work of a task that waits for its reviews; the commits of `staging` had theirs.
+  `develop` -> `staging` stays a draft, as before.
+  A person who makes the release a draft holds it, as section 12 says.
+
+Nothing is weaker: the two release reviews, the gate, the allowlist, GitHub's rules and the administrator's exception hold as sections 4, 7, 10 and 12 say.
+What a person still does before the approval stands in [one-step-release.md](../runbooks/one-step-release.md).
+
+Rejected: a pull request opened with another token, whose runs GitHub does not hold, because `release source branch` accepts only the workflow's own and a new secret would open releases;
+an approval of the held run by the platform, because it would approve a run in a person's place; and a link of the release to a task made by the hub, because the approval belongs to a grant and not to a task.
 
 ## Settled points
 

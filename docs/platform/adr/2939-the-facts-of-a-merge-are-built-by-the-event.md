@@ -57,6 +57,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the job first built nothing and left these pull requests to the reader.
   Amended on 2026-12-27 (#3336): below the reserve, and below 1,000 points, it builds only a pull request with a live merge request, or one with the clean reviews its base needs, no failed check and no conflict (`hubfacts._AWAITED`).
+  Amended on 2026-12-28: and the open release pull request `staging` -> `main` of DFXswiss/agent ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
   A pull request whose checks still run is among them: the hub's row does not say whether a check that runs is one the merge needs, and leaving it out would hold back a merge that needs only the others.
   Only the pause below 200 points stops it.
   The reader builds one at a time, the changes first, and renews nothing below 1,000 points.

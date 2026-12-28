@@ -52,6 +52,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
   Since 2026-12-27 a release gate, declared or named by the setting, needs its commit status: a check run of the same name alone leaves it `missing`.
 - The release stages of the assessment have the rule `release_gate`: `success` passes, `none` does not apply, a state that did not read is `unknown`, every other fails.
 - The reader also builds the facts of every pull request a live merge request names (`hubfacts._REQUESTED`), so a release pull request no task link names gets its facts.
+  Since 2026-12-28 those of the release pull request `staging` -> `main` of DFXswiss/agent are built without a request too (`hubfacts._RELEASE`, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15), because the approval that orders the merge needs them.
 
 ### 4. What stays
 

@@ -30,6 +30,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)
 - Runbook: [production-release-without-ssh.md](production-release-without-ssh.md)
   - Covers: The production release of the hub without SSH (ADR-849): from the merged release pull request through the device's proposal, the approval page and one allowlisted key to the running commit; what an approver needs in order, reading what the device did, known limits, the device side
+- Runbook: [one-step-release.md](one-step-release.md)
+  - Covers: The one approval on the release pull request `staging` -> `main` of DFXswiss/agent (ADR-1821): what nobody has to do, the regular way before it (light checks, fresh results, the two reviews with their record comments, the re-run of the gate), the administrator's exception, and who removes each reason the page names
 - Runbook: [release-gate-trust.md](release-gate-trust.md)
   - Covers: The trusted configuration of the release gate of DFXswiss/agent (ADR-1821): the setting, the files of the device's allowlist, device key and target, their owner and mode, what counts and how an operator changes it
 - Runbook: [hub-operation.md](hub-operation.md)
