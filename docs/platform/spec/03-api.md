@@ -854,6 +854,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `request` null is the rollout of a release that was merged on GitHub: the text's head must be the one GitHub merged (`not_merged`, `stale_head`, `facts_missing`, `stale_tree`), nothing is written there, and the merge request is stored as `merged`.
     A person without a release grant needs for it an account the central executor confirmed (`403 forbidden` reason `account_unconfirmed`).
     The passkey, the proposal, the mailbox entry and the allowlisted key stay necessary in both cases; audit `pr.person_act` beside `pr.release_approval`.
+    A request whose merge request is such an act answers `own_act` true: no GitHub approval is waited for.
     A merge request of the caller's own act ends `merged` once the hub's own facts show the merge, else `refused` with the outcome of the act, `act_unanswered` or `act_unconfirmed`; after each of these refusals the same text may be approved again.
     `github_approval` `{state, reason, at}` is the state of that GitHub approval: `waiting`, `given`, or `refused` with the central executor's outcome or `review_unanswered`; null when the approval that ordered the present merge request released none.
     The merge request waits for that approval, or one given at GitHub by hand, `queued` with the reason `github_approval_pending` for at most 30 minutes (2 more once it is given, also while the hub's facts of the head are built anew); a conflict, a check that did not pass and is not excepted, or another protection refuses it at once.

@@ -4,6 +4,7 @@
   "state": "open",
   "draft": false,
   "base": "main",
+  "head": "staging",
   "head_sha": "2222222222222222222222222222222222222222",
   "right": {
     "account_id": 101,

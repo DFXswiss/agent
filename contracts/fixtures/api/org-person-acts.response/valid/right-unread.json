@@ -4,6 +4,7 @@
   "state": "open",
   "draft": true,
   "base": "develop",
+  "head": "feature/example",
   "head_sha": "2222222222222222222222222222222222222222",
   "right": {
     "account_id": 101,
