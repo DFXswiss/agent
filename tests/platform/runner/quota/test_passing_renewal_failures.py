@@ -146,10 +146,16 @@ class Scene:
     def primary(self) -> bool:
         return is_primary(self.kind, self.owner)
 
-    def store_login(self, body: dict[str, object], version: int) -> None:
+    def store_login(self, body: dict[str, object], version: int, epoch: int = 1) -> None:
         """The hub stores another login under the ID of the record."""
         self.hub.add(
-            body, owner=self.owner, kind=self.record_kind, primary=self.primary, version=version, record_id=self.id
+            body,
+            owner=self.owner,
+            kind=self.record_kind,
+            primary=self.primary,
+            version=version,
+            epoch=epoch,
+            record_id=self.id,
         )
 
     async def notice(self) -> None:
@@ -371,16 +377,15 @@ def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_ds
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused = set()
-        primary = kind == PROGRAM_KIND and owner == ALICE
         ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
         del ends["refresh_token"]
-        scene.hub.add(ends, owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id)
+        scene.store_login(ends, 2)
+        await scene.notice()
         await scene.tick(NOW)
         assert await scene.causes() == ["token_expiring"]
         before = await scene.items()
-        scene.hub.add(
-            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=3, epoch=2, record_id=scene.id
-        )
+        scene.store_login(login_of(kind, "new"), 3, epoch=2)
+        await scene.notice()
         for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
             await scene.tick(float(at))
         assert await scene.items() == before

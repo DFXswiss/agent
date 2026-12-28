@@ -268,9 +268,7 @@ class SubscriptionPoller:
 
     async def _moved(self, item: Subscription) -> bool:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
-        async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, item.owner, KIND)
-        return current is None or (current[1]["header"]["id"], current[0]) != (item.id, item.version)
+        return await self._login(item.owner) != (item.id, item.version)
 
     async def _token(self, owner: str) -> str | None:
         try:
