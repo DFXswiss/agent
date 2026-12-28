@@ -1,15 +1,15 @@
 """Column check of the hub database against the exhaustive list of what the hub sees (04-crypto.md section 7, E2E-09).
 
-Every column of schema `hub` has one entry below: the row of 04-crypto.md section 7 it belongs to (`CATEGORIES`) and
-its content type (`CONTENT`). The check compares the live schema with this map - a column without an entry, an entry
-without a column, or a column whose SQL type does not fit its content type is a deviation - and checks the values of
-the content types `PATTERNS` names: identifiers, states, kinds, codes, hashes and signed JSON documents (strings and
-object keys) consist of tokens only (`TOKEN`: no white space, nothing outside ASCII); a model ID, a route or a target
-may hold any printable ASCII character but a space (`WORD`), a detail of the audit a space as well (`PRINTABLE`). That
-rules out free text with spaces or non-ASCII letters in a column the map calls metadata; a single ASCII word would pass,
-which is why the canary scan (`plaintext_scan.py`, whose canaries include a single-word ASCII one per field) is the
-check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`, `entry`) hold
-words by a recorded decision, and their values are not checked.
+Every column of schema `hub` has one entry below: its category (`CATEGORIES`: mostly a row of 04-crypto.md section 7,
+see ADR-046) and its content type (`CONTENT`). The check compares the live schema with this map - a column without an
+entry, an entry without a column, or a column whose SQL type does not fit its content type is a deviation - and checks
+the values of the content types `PATTERNS` names: identifiers, states, kinds, codes, hashes and signed JSON documents
+(strings and object keys) consist of tokens only (`TOKEN`: no white space, nothing outside ASCII); a model ID, a route
+or a target may hold any printable ASCII character but a space (`WORD`), a detail of the audit a space as well
+(`PRINTABLE`). That rules out free text with spaces or non-ASCII letters in a column the map calls metadata; a single
+ASCII word would pass, which is why the canary scan (`plaintext_scan.py`, whose canaries include a single-word ASCII one
+per field) is the check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`,
+`entry`) hold words by a recorded decision, and their values are not checked.
 Confidential content is only allowed as ciphertext (`ciphertext` category: sealed under keys the hub never holds,
 04-crypto.md section 4). This map alone holds every column; ADR-046 gives the reasons for the category of many
 columns that section 7 does not name literally.
@@ -23,7 +23,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-# The rows of 04-crypto.md section 7 ("What the hub sees in plaintext (exhaustive)") plus encrypted content.
+# The rows of 04-crypto.md section 7 ("What the hub sees in plaintext (exhaustive)"), the categories it has no row for
+# yet (ADR-046), encrypted content and the hub's own bookkeeping.
 CATEGORIES: dict[str, str] = {
     "ids": "IDs of orgs, workgroups, tasks, sessions, operations, devices, users, events, whiteboard entries",
     "logs": "Membership and platform logs (roles, accesses, public keys, invite IDs, device assignments, epochs)",
