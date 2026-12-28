@@ -202,8 +202,9 @@ export async function readById(context: RequestsContext, id: string, second: boo
   }
 }
 
-/** Whether a hub refused a field of the body it does not know: it points at the body, never at the field's name. */
-const unknownField = (error: unknown): boolean =>
+/** Whether a hub refused a field of the body it does not know: it points at the body, never at the field's name, which is
+ *  the refusal of a hub that knows the field and not this value. */
+export const unknownField = (error: unknown): boolean =>
   error instanceof HubError &&
   error.code === 'request_invalid' &&
   isRecord(error.detail) &&

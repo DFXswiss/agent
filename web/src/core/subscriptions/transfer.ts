@@ -40,7 +40,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
-import { orgList } from './onelist';
+import { orgList, unknownField } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
 
@@ -178,13 +178,6 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
-/** Whether the hub does not know a field of the request: it names the object that holds the field, here the whole body
- *  (`''`), and nothing else. `/use` is the refusal of a hub that knows the field and not this use. */
-function unknownField(error: HubError): boolean {
-  const { pointers } = detailOf(error);
-  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '';
-}
-
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
@@ -228,7 +221,7 @@ async function store(
   let stored: 'stored' | 'stored-without-use' = 'stored';
   try {
     const answer = await put({ ...item, ...use }).catch((error: unknown) => {
-      if (use.use === undefined || !(error instanceof HubError) || !unknownField(error)) throw error;
+      if (use.use === undefined || !unknownField(error)) throw error;
       stored = 'stored-without-use'; // a hub from before 2026-12-27 knows no `use` here
       return put(item);
     });

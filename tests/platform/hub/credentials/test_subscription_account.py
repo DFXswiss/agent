@@ -15,6 +15,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import accounts
 from tests.platform.hub.credentials.support import Desk
@@ -335,7 +336,23 @@ def test_a_renewal_by_a_device_carries_the_account_on(desk: Desk, subscription_k
     assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 200
 
 
-def test_a_renewal_of_the_organizations_primary_login_carries_its_account_on(desk: Desk) -> None:
+@each_kind()
+def test_a_renewal_of_the_organizations_primary_login_carries_its_account_on(
+    desk: Desk, subscription_kind: str
+) -> None:
+    """An organization holds a primary record of `ORG_PRIMARY_KINDS` alone: for any other kind the hub refuses the write
+    by the kind, and the account of the organization's further record stays named."""
+    if subscription_kind not in records.ORG_PRIMARY_KINDS:
+        stage = _measured_record(desk, subscription_kind)
+        scene, org = stage.studio.scene, stage.studio.org
+        _online(stage.studio, scene.device)
+        body = {"record": stage.ours(scene.device, 2), "expected_version": 1, "renewal": True}
+        refused = desk.client(scene.device).put(f"/v1/device/credentials/{org}/{subscription_kind}", json=body)
+        assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+        assert desk.world.rows("SELECT version FROM hub.credential WHERE id = %s", stage.record) == [(1,)]
+        assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 409
+        return
+    assert subscription_kind == PROGRAM  # the kind `_primary` and `_sealed` write
     studio = _studio(desk)
     record, device = _primary(studio), studio.scene.device
     _measured(desk, studio.org, record, PROGRAM)

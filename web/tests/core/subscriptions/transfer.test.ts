@@ -79,41 +79,77 @@ describe('a move to an organization', () => {
     expect(uses().slice(4)).toEqual([own, nobody]);
   });
 
-  it('writes the item once more without the use for a hub that does not know it', async () => {
-    const w = await filled();
-    await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
-    // its answer to a field it does not know: the pointer of the object that holds it, here the body
-    // (`agent_hub.http.handlers.pointers`)
-    w.fail.item = [new HubError('request_invalid', 400, { pointers: [''] })];
-    // and says that the hub did not take whom it serves
-    expect(await moveBack(w.t.context, w.t.org, 'claude', SEAT)).toEqual({ notCompared: [], useNotTaken: true });
-    expect(w.owner(SEAT)).toBe('me');
-    // no job is left behind
-    expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
-    expect(
-      writes(w)
-        .slice(1)
-        .map((call) => 'use' in (call.body as object)),
-    ).toEqual([true, false]);
-    // any other refusal stands, and a write that named no use is not repeated
-    for (const [pointers, use] of [
-      [['/record'], { pool: true, orgs: [] }],
-      [['/use'], { pool: true, orgs: [] }],
-      [['', '/record'], { pool: true, orgs: [] }],
-      ['', { pool: true, orgs: [] }],
-      [[''], undefined],
-    ] as const) {
-      const count = writes(w).length;
-      const second = use === undefined; // only the second provider's names none on the way to an organization
-      const login = second ? programBody({ email: 'further@example.com' }) : body({ use });
-      await w.put(FURTHER, login, { program: second, own: true });
-      w.jobs.clear();
-      w.fail.item = [new HubError('request_invalid', 400, { pointers })];
-      const move = moveToOrg(w.t.context, w.t.org, { provider: second ? 'openai' : 'claude', id: FURTHER });
+  it.each([
+    ['further', 'claude', SEAT, body],
+    ['further', 'openai', FURTHER, programBody],
+    ['primary', 'openai', MINE, programBody],
+  ] as const)(
+    'writes the item of a %s one of %s once more without the use for a hub that does not know it',
+    async (place, provider, id, login) => {
+      const w = await filled();
+      const use = { pool: false, orgs: [ELSEWHERE] };
+      const primary = place === 'primary';
+      await w.put(id, login({ email: 'retry@example.com', use }), {
+        program: provider === 'openai',
+        own: true,
+        primary,
+      });
+      // its answer to a field it does not know: the pointer of the object that holds it, here the body
+      // (`agent_hub.http.handlers.pointers`)
+      const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
+      w.fail.item = [unknown()];
+      // and says that the hub did not take whom it serves, both ways
+      expect(await moveToOrg(w.t.context, w.t.org, { provider, id })).toEqual({ notCompared: [], useNotTaken: true });
+      expect(w.owner(id)).toBe('org');
+      w.fail.item = [unknown()];
+      expect(await moveBack(w.t.context, w.t.org, provider, id)).toEqual({ notCompared: [], useNotTaken: true });
+      expect([w.owner(id), w.hub.rows.get(id)!.primary, (await w.opened(id)).use]).toEqual(['me', primary, use]);
+      // no job is left behind
+      expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
+      expect(writes(w).map((call) => 'use' in (call.body as object))).toEqual([true, false, true, false]);
+    },
+  );
+
+  it('moves no primary one of the first provider, which a hub of any age refuses before a write', async () => {
+    for (const older of [false, true]) {
+      const w = await filled({ older });
+      await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
+      const move = moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
       await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
-      expect(writes(w)).toHaveLength(count + 1);
+      expect([w.owner(SEAT), w.jobs.size, writes(w)]).toEqual(['me', 0, []]);
     }
   });
+
+  it.each([
+    ['claude', body],
+    ['openai', programBody],
+  ] as const)(
+    'repeats the write of one of %s after no other refusal, nor one without a use',
+    async (provider, login) => {
+      const w = await filled();
+      const pool = { use: { pool: true, orgs: [] } };
+      const cases: [unknown, object][] = [
+        [['/record'], pool],
+        [['/use'], pool],
+        [['', '/record'], pool],
+        ['', pool],
+      ];
+      // only the second provider's names no use on the way to an organization
+      if (provider === 'openai') cases.push([[''], {}]);
+      for (const [pointers, named] of cases) {
+        const count = writes(w).length;
+        await w.put(FURTHER, login({ email: 'further@example.com', ...named }), {
+          program: provider === 'openai',
+          own: true,
+        });
+        w.jobs.clear();
+        w.fail.item = [new HubError('request_invalid', 400, { pointers })];
+        const move = moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
+        await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
+        expect(writes(w)).toHaveLength(count + 1);
+      }
+    },
+  );
 
   it.each([false, true])('moves the own login of the second provider, from an older hub too (%s)', async (older) => {
     const w = await filled({ older });
