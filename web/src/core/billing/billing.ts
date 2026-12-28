@@ -9,11 +9,15 @@
 // unattributed consumption. The charges stay booked to the organization; an older hub sends no `people` (null here,
 // nothing shown). The people of a task come with its newest page.
 //
+// The page "Billing" asks for the figures with the first rows of every list (`limit`); the hub then names the rows of
+// each whole list (`totals`) and the amounts of every day of the last 30 (`series`), the course of the chart. A list
+// page reads one list alone, page by page (`part`, `loadBillingPage`).
+//
 // The charges of a task are read page by page (ADR-086 section 2, `core/org/pages.ts`): newest session first, the
 // next page as the reader reaches the end; a hub without paging answers the whole list (cut at its cap with
 // `truncated`).
 import { HubError } from '../net/signedFetch';
-import { LIMIT, type ListPage, readHubPage } from '../org/pages';
+import { LIMIT, type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 
@@ -45,6 +49,33 @@ export interface PersonConsumption extends Consumption {
   readonly userId: string | null;
 }
 
+/** The consumption of one day (UTC, YYYY-MM-DD). */
+export interface DayConsumption extends Consumption {
+  readonly day: string;
+}
+
+export interface GroupConsumption extends Consumption {
+  readonly wgId: string;
+}
+
+/** The lists of an organization's billing the hub pages, by their name in the request (`part`), with their rows. */
+export interface BillingParts {
+  readonly credits: CreditEntry;
+  readonly days: DayConsumption;
+  readonly workgroups: GroupConsumption;
+  readonly people: PersonConsumption;
+  readonly token_prices: PriceRow;
+}
+export type BillingPart = keyof BillingParts;
+const PARTS: readonly BillingPart[] = ['credits', 'days', 'workgroups', 'people', 'token_prices'];
+
+/** The two costs of one day of the chart. */
+export interface DayCosts {
+  readonly day: string;
+  readonly tokensMicroUsd: number;
+  readonly runtimeMicroUsd: number;
+}
+
 export interface OrgBilling {
   readonly balanceMicroUsd: number;
   readonly exhausted: boolean;
@@ -61,12 +92,14 @@ export interface OrgBilling {
   /** The other hourly prices the hub names: an older list's per-size prices (history). */
   readonly hourly: readonly { readonly size: string; readonly usd: number }[];
   readonly credits: readonly CreditEntry[];
-  readonly days: readonly (Consumption & { readonly day: string })[];
-  readonly workgroups: readonly (Consumption & { readonly wgId: string })[];
+  readonly days: readonly DayConsumption[];
+  readonly workgroups: readonly GroupConsumption[];
   /** Absent from an older hub. */
   readonly people: readonly PersonConsumption[] | null;
-  /** Older credit entries exist than the newest ones in `credits`. */
-  readonly creditsTruncated: boolean;
+  /** The rows of each whole list as the hub counted them; none for a count past its bound (`pageTotal`). */
+  readonly totals: Readonly<Partial<Record<BillingPart, number>>>;
+  /** Every day of the last 30 with consumption, oldest first. */
+  readonly series: readonly DayCosts[];
 }
 
 export interface SessionCharges extends Consumption {
@@ -102,14 +135,43 @@ function rows<T>(value: unknown, make: (row: Record<string, unknown>) => T | nul
   });
 }
 
-/** The `people` list of an answer (rows with a malformed person or amount are left out), null when absent. */
-export function people(value: unknown): PersonConsumption[] | null {
-  if (!Array.isArray(value)) return null;
-  return rows(value, (row) => {
+/** One row of each list, or null when it is malformed. */
+const ROW: { readonly [P in BillingPart]: (row: Record<string, unknown>) => BillingParts[P] | null } = {
+  credits: (row) =>
+    typeof row.at === 'string' && typeof row.kind === 'string'
+      ? {
+          at: row.at,
+          kind: row.kind,
+          amountMicroUsd: num(row.amount_micro_usd),
+          balanceMicroUsd: num(row.balance_micro_usd),
+          reason: typeof row.reason === 'string' ? row.reason : null,
+        }
+      : null,
+  days: (row) => {
+    const found = consumption(row);
+    return found !== null && typeof row.day === 'string' ? { ...found, day: row.day } : null;
+  },
+  workgroups: (row) => {
+    const found = consumption(row);
+    return found !== null && typeof row.wg_id === 'string' ? { ...found, wgId: row.wg_id } : null;
+  },
+  people: (row) => {
     const found = consumption(row);
     const user = row.user_id;
     return found !== null && (user === null || typeof user === 'string') ? { ...found, userId: user } : null;
-  });
+  },
+  token_prices: (row) => {
+    const input = num(row.input_usd_per_million);
+    const output = num(row.output_usd_per_million);
+    return typeof row.model === 'string' && Number.isFinite(input) && Number.isFinite(output)
+      ? { label: row.model, input, output }
+      : null;
+  },
+};
+
+/** The `people` list of an answer (rows with a malformed person or amount are left out), null when absent. */
+export function people(value: unknown): PersonConsumption[] | null {
+  return Array.isArray(value) ? rows(value, ROW.people) : null;
 }
 
 /** The customer prices the hub computed for the price list in force (`price_list.customer`): per million tokens, per
@@ -120,13 +182,7 @@ export function customerPrices(
   customer: unknown,
 ): Pick<OrgBilling, 'tokenPrices' | 'packageUsdPerHour' | 'macUsdPerHour' | 'macPackages' | 'hourly'> {
   const found = isRecord(customer) ? customer : {};
-  const tokenPrices = rows(found.tokens, (row) => {
-    const input = num(row.input_usd_per_million);
-    const output = num(row.output_usd_per_million);
-    return typeof row.model === 'string' && Number.isFinite(input) && Number.isFinite(output)
-      ? { label: row.model, input, output }
-      : null;
-  });
+  const tokenPrices = rows(found.tokens, ROW.token_prices);
   const hourly = rows(found.hourly, (row) =>
     typeof row.size === 'string' && Number.isFinite(num(row.usd_per_hour))
       ? { size: row.size, usd: num(row.usd_per_hour) }
@@ -143,6 +199,33 @@ export function customerPrices(
   };
 }
 
+/** The rows of each whole list the hub names (`totals`). */
+function totalsOf(value: unknown): OrgBilling['totals'] {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    PARTS.flatMap((part) => {
+      const { total } = pageTotal({ total: value[part] });
+      return total === undefined ? [] : [[part, total] as const];
+    }),
+  );
+}
+
+/** The course of the days (`series`): three arrays of one length; none when they do not fit. */
+function seriesOf(value: unknown): readonly DayCosts[] {
+  if (!isRecord(value)) return [];
+  const { days, tokens_micro_usd: tokens, runtime_micro_usd: runtime } = value;
+  if (!Array.isArray(days) || !Array.isArray(tokens) || !Array.isArray(runtime)) return [];
+  const course = days.map((day, at) => ({
+    day: day as string,
+    tokensMicroUsd: num(tokens[at]),
+    runtimeMicroUsd: num(runtime[at]),
+  }));
+  const fits = course.every(
+    (row) => typeof row.day === 'string' && Number.isFinite(row.tokensMicroUsd) && Number.isFinite(row.runtimeMicroUsd),
+  );
+  return fits ? course : [];
+}
+
 /** The answer of `GET /v1/orgs/{org}/billing`, or null when it is malformed. */
 export function orgBilling(body: unknown): OrgBilling | null {
   if (!isRecord(body) || !Number.isFinite(num(body.balance_micro_usd))) return null;
@@ -154,27 +237,12 @@ export function orgBilling(body: unknown): OrgBilling | null {
     active: body.billing_active,
     version: list === null ? null : num(list.version),
     ...customerPrices(list === null ? null : list.customer),
-    credits: rows(body.credits, (row) =>
-      typeof row.at === 'string' && typeof row.kind === 'string'
-        ? {
-            at: row.at,
-            kind: row.kind,
-            amountMicroUsd: num(row.amount_micro_usd),
-            balanceMicroUsd: num(row.balance_micro_usd),
-            reason: typeof row.reason === 'string' ? row.reason : null,
-          }
-        : null,
-    ),
-    days: rows(body.days, (row) => {
-      const found = consumption(row);
-      return found !== null && typeof row.day === 'string' ? { ...found, day: row.day } : null;
-    }),
-    workgroups: rows(body.workgroups, (row) => {
-      const found = consumption(row);
-      return found !== null && typeof row.wg_id === 'string' ? { ...found, wgId: row.wg_id } : null;
-    }),
+    credits: rows(body.credits, ROW.credits),
+    days: rows(body.days, ROW.days),
+    workgroups: rows(body.workgroups, ROW.workgroups),
     people: people(body.people),
-    creditsTruncated: body.credits_truncated === true,
+    totals: totalsOf(body.totals),
+    series: seriesOf(body.series),
   };
 }
 
@@ -184,10 +252,35 @@ export function sessionCharges(row: Record<string, unknown>): SessionCharges | n
   return found !== null && typeof row.session_id === 'string' ? { ...found, sessionId: row.session_id } : null;
 }
 
-export async function loadOrgBilling(context: RequestsContext, org: string): Promise<OrgBilling> {
-  const found = orgBilling(await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/billing`));
+const billingTarget = (org: string, query: URLSearchParams): string =>
+  `/v1/orgs/${encodeURIComponent(org)}/billing?${query.toString()}`;
+
+/** The figures of the organization with at most `limit` rows of every list. */
+export async function loadOrgBilling(context: RequestsContext, org: string, limit: number): Promise<OrgBilling> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  const found = orgBilling(await context.client.request('GET', billingTarget(org, query)));
   if (found === null) throw new HubError('unavailable', 200);
   return found;
+}
+
+/** One page of the list `part` below `before` (null: its first page), at most `limit` rows, with the hub's total. */
+export async function loadBillingPage<P extends BillingPart>(
+  context: RequestsContext,
+  org: string,
+  part: P,
+  before: string | null,
+  limit: number,
+): Promise<ListPage<BillingParts[P]>> {
+  const query = new URLSearchParams({ part, limit: String(limit) });
+  if (before !== null) query.set('before', before);
+  const body = await context.client.request('GET', billingTarget(org, query));
+  if (!isRecord(body) || !Array.isArray(body[part])) throw new HubError('unavailable', 200);
+  return {
+    rows: rows(body[part], ROW[part]),
+    nextBefore: typeof body.next_before === 'string' ? body.next_before : null,
+    truncated: false,
+    ...pageTotal(body),
+  };
 }
 
 /** The page of the task's charges below `before` (null: the newest), or the whole list on a hub without paging. */

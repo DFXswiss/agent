@@ -71,6 +71,7 @@
   "batch.intro": "All subscriptions are logged in at the same time, each in its own sandbox. A subscription with its own mailbox logs itself in; for the others you open the link and paste the code.",
   "batch.row": "Subscription {number}",
   "batch.add-row": "Another subscription",
+  "batch.most": "{max} subscriptions can be added at a time.",
   "batch.remove-row": "Remove this subscription",
   "batch.start": "Log them all in",
   "batch.no-device": "No platform device can log in several subscriptions at once right now. Please try again later.",

@@ -3,7 +3,8 @@
 // - `fetchPushKey`: `GET /v1/push/key` – the hub's VAPID public key, an uncompressed P-256 point (65 bytes).
 // - `postSubscription`: `POST /v1/me/push-subscriptions {endpoint, keys, lang}` – upsert by endpoint; posted again on
 //   every resync, so the language of the notifications follows the interface language.
-// - `listSubscriptions`: `GET /v1/me/push-subscriptions` – every push device of the account.
+// - `listSubscriptions`: `GET /v1/me/push-subscriptions` – every push device of the account; `listDevices` its first
+//   `limit` in the hub's order (the oldest first) with the hub's total.
 // - `deleteSubscription`: `DELETE /v1/me/push-subscriptions/{id}`; an ID the hub no longer knows (`not_found`) is gone
 //   already.
 // - `deleteByEndpoint`: the row of an endpoint, found by the SHA-256 of the endpoint the hub lists, deleted.
@@ -93,6 +94,23 @@ export async function listSubscriptions(client: PushClient): Promise<PushDevice[
   const body = await client.request('GET', '/v1/me/push-subscriptions');
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) malformed();
   return body.subscriptions.map(parseDevice).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** The most push devices of one account: the hub drops the one renewed longest ago beyond it, so its answer has no
+ *  cursor and a page of this size is the whole list. */
+export const DEVICES_MAX = 20;
+
+/** The first push devices of the account and how many there are, as the hub counts them. */
+export interface DeviceList {
+  readonly items: readonly PushDevice[];
+  readonly total: number;
+}
+
+/** `GET /v1/me/push-subscriptions` with `limit` (at most `DEVICES_MAX`): the first ones, oldest first. */
+export async function listDevices(client: PushClient, limit: number): Promise<DeviceList> {
+  const body = await client.request('GET', `/v1/me/push-subscriptions?limit=${limit}`);
+  if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Number.isSafeInteger(body.total)) malformed();
+  return { items: body.subscriptions.map(parseDevice), total: body.total as number };
 }
 
 /** `DELETE /v1/me/push-subscriptions/{id}`; `not_found` counts as deleted. */

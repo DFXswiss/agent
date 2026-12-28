@@ -1,0 +1,104 @@
+// The detail of one device (06-web.md section 7.3): its card (`DeviceCard.tsx`) with the rows of the VMs of the user's
+// workgroups below it. In the dialog the device table opens, each opened level - the VMs, the sessions of a VM, the work
+// VMs of a session - shows its first ten entries and one link to the page of the device, which lists every one
+// (`DeviceScreen.tsx`); that page shows the card alone above its list (`DeviceHead`). A poll re-renders only a row whose
+// content changed.
+import { memo } from 'react';
+import type { MonitoredDevice } from '../../../core/monitoring/overview';
+import type { DeviceRow } from '../../../core/org/devices';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { useI18n } from '../../i18n';
+import type { RowAttributes } from '../../lists/WindowedList';
+import { sameValue } from '../members/lists';
+import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
+import {
+  chartsKey,
+  type Cut,
+  deviceChildren,
+  sameRow,
+  staleAt,
+  treeBuilder,
+  type TreeInput,
+  type TreeRow,
+  vmsKey,
+} from '../monitoring/tree';
+import { cardAttributes, type CardContext, type CardRow, DeviceCard } from './DeviceCard';
+import { devicePath } from './paths';
+
+/** A row of the detail: the device's card, or a row of the VMs below it while it is open. */
+export type DetailRow = CardRow | TreeRow;
+
+/** The card of a device with what the overview measured of it (`input` null while the overview is not loaded). */
+export function cardOf(row: DeviceRow, context: CardContext, input: TreeInput | null): CardRow {
+  const node = input?.tree.devices.find((found) => found.device.device_id === row.id);
+  const monitored = node?.device ?? null;
+  return {
+    kind: 'card',
+    key: `d ${row.id}`,
+    level: 0,
+    row,
+    context,
+    monitored,
+    count: input === null ? null : (node?.vms.length ?? 0),
+    open: input !== null && input.opened.has(vmsKey(row.id)),
+    charts: input !== null && input.opened.has(chartsKey('device', row.id)),
+    stale: monitored !== null && input !== null && staleAt(monitored, input.now),
+  };
+}
+
+/** The rows of the detail: the card and, while it is open, the VMs of the user's workgroups on the device, at most ten
+ *  entries per opened level (`Cut`) - "No VMs" for a device the overview does not list. */
+export function detailRows(
+  org: string,
+  row: DeviceRow,
+  context: CardContext,
+  input: TreeInput | null,
+  sessionsCut = false,
+): DetailRow[] {
+  const card = cardOf(row, { ...context, detail: true }, input);
+  if (input === null || !card.open) return [card];
+  const node = input.tree.devices.find((found) => found.device.device_id === row.id);
+  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm) => devicePath(org, row.id, vm), sessionsCut };
+  const build = treeBuilder(input, cut);
+  deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
+  return [card, ...build.rows];
+}
+
+/** Whether two builds of a row render the same: a card by the content of its device (a presence poll reads every hub
+ *  row anew, so only a card whose content changed re-renders, `sameValue`), a VM row by its fields (`sameRow`). */
+export const sameDetailRow = (a: DetailRow, b: DetailRow): boolean =>
+  a.kind === 'card' || b.kind === 'card' ? sameValue(a, b) : sameRow(a, b);
+
+const attributesOf = (item: DetailRow): RowAttributes =>
+  item.kind === 'card' ? cardAttributes(item) : treeRowAttributes(item);
+
+const DetailLine = memo(
+  ({ item }: { readonly item: DetailRow }) => (
+    <li {...attributesOf(item)}>{item.kind === 'card' ? <DeviceCard card={item} /> : <TreeRowView item={item} />}</li>
+  ),
+  (before, after) => sameDetailRow(before.item, after.item),
+);
+DetailLine.displayName = 'DetailLine';
+
+/** The detail in the dialog of the device table. */
+export function DeviceDetail(props: { readonly items: readonly DetailRow[]; readonly actions: TreeActions }) {
+  const { t } = useI18n();
+  return (
+    <TreeContext.Provider value={props.actions}>
+      <ul aria-label={t('devices.title')} className="flex min-w-0 flex-col" data-testid="devices.list">
+        {props.items.map((item) => (
+          <DetailLine key={item.key} item={item} />
+        ))}
+      </ul>
+    </TreeContext.Provider>
+  );
+}
+
+/** The card alone, above the list of the device's VMs on its page (inside a `TreeContext`). */
+export function DeviceHead({ card }: { readonly card: CardRow }) {
+  return (
+    <div {...cardAttributes(card)}>
+      <DeviceCard card={card} />
+    </div>
+  );
+}

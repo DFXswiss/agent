@@ -130,7 +130,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
-  AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  AccessDialog: 'src/ui/screens/members/member-org.tsx',
   // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
   UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
@@ -171,8 +171,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
-  DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
-  DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // both forms of the detail of one device: the dialog of the page "Devices" and the page of the device
+  DeviceCard: 'src/ui/screens/devices/DeviceDetail.tsx',
   // ADR-1006: the removals the admins of an organization owe for retired org devices, above the device list only
   RetiredNotices: 'src/ui/screens/devices/DevicesScreen.tsx',
   // ADR-1006 C9: the one place of the retirement is the page of one device of the platform overview, at its end, with
@@ -186,7 +186,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   // `/platform/fleet/work-starts` (its rows), and the block of the page of one device (its detail)
   WorkStartsSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   DeviceWorkStarts: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
-  TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
   VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
@@ -295,10 +294,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'offers the situation ' +
       'filter and, in board mode, the ' +
       "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
-  },
-  AuditView: {
-    modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
-    reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
   Board: {
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
@@ -709,6 +704,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/devices': [
     // the accounts and access of the members count the workspace's devices apart and lead to their details (ADR-1811)
     'src/ui/screens/members/AccessParts.tsx',
+    // the addresses of its own list pages and their way back
+    'src/ui/screens/devices/paths.ts',
     'src/ui/screens/home/Actions.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
@@ -742,6 +739,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/monitoring/UnassignedScreen.tsx',
   ],
   '/o/:org/billing': [
+    // the addresses of its own list pages and their way back
+    'src/ui/settings/sections/billing/paths.ts',
     'src/ui/shell/header/billing.tsx',
     'src/ui/subscriptions/UsageOverview.tsx',
     // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
@@ -751,7 +750,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
-  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
+  // and the newest rows of a task lead to every one of them
+  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
@@ -777,7 +777,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
   // `conversationPath` they use
   '/o/:org/messages/:member': [
-    'src/ui/screens/members/MembersScreen.tsx',
+    'src/ui/screens/members/member-org.tsx',
     'src/ui/screens/notifications/useOpen.ts',
     'src/ui/screens/messages/MessagesScreen.tsx',
     'src/ui/screens/messages/ConversationScreen.tsx',
@@ -813,6 +813,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
 /** The start page of an organization with one tile open (`/o/:org?show=…`), a place of `LINKS` of its own: the start
  *  page without a tile is linked from everywhere. */
 const SHOWN = '/o/:org?show=';
+
+/** The pages of a menu entry, or named pages outside the main navigation, that are nothing but one list: the list page
+ *  itself, in the shared shell without a way back (06-web.md section 12.3c). */
+const LIST_ROUTES: Readonly<Record<string, string>> = {
+  '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
+  '/notifications': 'src/ui/screens/notifications/NotificationsScreen.tsx',
+  '/o/:org/starts': 'src/ui/screens/starts/StartsScreen.tsx',
+  '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  '/o/:org/github': 'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
+};
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
@@ -865,15 +875,94 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
+  },
+  // every row of the lists of an organization's billing, from the cards of its page
+  '/o/:org/billing/credits': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/days': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/workgroups': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/people': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/market-prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  // every agent ever connected to the account and every row of its audit, from the two cards of the page "Account"
+  '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
+  '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },
+  // every mailbox of the user and the workgroups one is released to, from the card "Mailboxes"; every push device of
+  // the account, from the card "Push notifications"
+  '/settings/connections/mailboxes': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
+  },
+  '/settings/connections/mailboxes/workgroups': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/mailboxes/MailboxWorkgroupsScreen.tsx',
+  },
+  '/settings/preferences/push': {
+    landing: '/settings/preferences',
+    module: 'src/ui/settings/sections/push/PushDevicesScreen.tsx',
+  },
+  // the outdated VMs of one workgroup, from its row and the confirmation of "Switch now"
+  '/o/:org/workgroups/:wg/vms': {
+    landing: '/o/:org/workgroups',
+    module: 'src/ui/screens/workgroups/OutdatedVmsScreen.tsx',
+  },
+  // the log queries and the rights profiles of a workgroup, from the sections of its settings
+  '/o/:org/w/:wg/settings/logs': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/screens/wg-settings/ProductionLogsScreen.tsx',
+  },
+  '/o/:org/w/:wg/settings/profiles': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/screens/wg-settings/ProfilesScreen.tsx',
+  },
+  // the list pages of the members of an organization (06-web.md section 7.1) and of the platform invitations (7.4)
+  '/o/:org/members/all': {
+    landing: '/o/:org/members',
+    module: 'src/ui/screens/members/AllMembersScreen.tsx',
+  },
+  '/o/:org/members/invites': {
+    landing: '/o/:org/members',
+    module: 'src/ui/screens/members/MemberInvitesScreen.tsx',
+  },
+  '/platform/invites/all': {
+    landing: '/platform/invites',
+    module: 'src/ui/screens/platform-invites/PlatformInvitesAllScreen.tsx',
+  },
+  // the list pages of the devices of an organization (06-web.md section 7.3)
+  '/o/:org/devices/all': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/AllDevicesScreen.tsx',
+  },
+  '/o/:org/devices/invites': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/DeviceInvitesScreen.tsx',
+  },
+  // one device with every VM of the reader's workgroups on it
+  '/o/:org/devices/:device': {
+    landing: '/o/:org/devices',
+    module: 'src/ui/screens/devices/DeviceScreen.tsx',
+  },
+  // the entries of the monitoring assigned to no listed device or VM (06-web.md section 9.1)
+  '/o/:org/monitoring/unassigned': {
+    landing: '/o/:org/monitoring',
+    module: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
   '/o/:org/monitoring/runner-usage': {
     landing: '/o/:org/monitoring',
     module: 'src/ui/screens/monitoring/RunnerUsageScreen.tsx',
   },
-  // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
+  // the cost monitoring (ADR-1010): every person, the tasks and models of one person, every task and model
+  // of the period
   '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },
-  '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
+  '/o/:org/costs/people/:user/tasks': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonTasksScreen.tsx',
+  },
   '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
   '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
   '/o/:org/costs/people/:user/models': {
@@ -1251,14 +1340,18 @@ describe('the navigation tree', () => {
       expect(module, page.module).toBeDefined();
       if (page.own === undefined) expect(shell.test(module!.text), page.module).toBe(true);
     }
-    // the shell is rendered by the modules of sub-pages only: a full list never stands on a landing page
+    for (const [path, module] of Object.entries(LIST_ROUTES)) {
+      expect(routes, path).toContain(path);
+      expect(FILES.find((file) => file.path === module)?.text, module).toMatch(shell);
+    }
+    // the shell is rendered by the modules of these pages only: a full list never stands on a page with anything else
     const shells = FILES.filter((file) => shell.test(file.text) && !file.path.startsWith('src/ui/calm/')).map(
       (file) => file.path,
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
       .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
-    expect(shells.sort()).toEqual([...new Set(modules)].sort());
+    expect(shells.sort()).toEqual([...new Set([...modules, ...Object.values(LIST_ROUTES)])].sort());
   });
 
   it('names known categories only, and every category of the menu has pages', () => {

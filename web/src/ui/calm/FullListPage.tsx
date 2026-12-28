@@ -1,4 +1,5 @@
-// The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
+// The shell of a list page (ADR-796): the whole list a landing page shows only the first rows of, or a list that is
+// the page of a menu entry itself (the audit log, the notifications), which has no way back. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
@@ -58,8 +59,10 @@ interface ShellProps {
   readonly title: string;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
   readonly info?: ReactNode;
-  /** The landing page this list belongs to. */
-  readonly back: { readonly to: string; readonly label: string };
+  /** The controls at the right of the heading that act on the list as a whole ("Mark all read"). */
+  readonly tools?: ReactNode;
+  /** The landing page this list belongs to; none for a list that is the page of a menu entry itself. */
+  readonly back?: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
   readonly searchLabel?: string;
   /** What the empty search field says it searches (default "Search"). */
@@ -144,9 +147,17 @@ export interface FullListPageProps<T> extends ShellProps {
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
+  /** The rows are the lines of a tree whose branches bring their own cards ("Who started whom"): no frame and no
+   *  padding around them, and no number of entries, since a line is no entry of its own. */
+  readonly tree?: boolean;
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
+
+/** The look of a row in the list's own frame; one whose menu or dialog is open paints beyond its box (`Listed`). */
+const ROW_CLASS =
+  'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] ' +
+  '[&:has([role=menu])]:[content-visibility:visible]';
 
 /** The order the address names among the ones to choose from: the first one by default. */
 function chosen<S extends SortChoice>(sorts: readonly S[] | undefined, value: string): S | undefined {
@@ -249,9 +260,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           }
           info={props.info}
         />
-        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
-          {back.label}
-        </Link>
+        {props.tools}
+        {back !== undefined && (
+          <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+            {back.label}
+          </Link>
+        )}
       </header>
       {props.intro !== undefined && (
         <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
@@ -278,7 +292,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   );
 }
 
-export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
+export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey' | 'tools'> {
   /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
   readonly id: string;
   /** Controls at the right of the section's heading. */
@@ -370,22 +384,32 @@ function Listed<T>(
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  const tree = props.tree === true;
   return (
     <>
-      <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
-      >
-        {!partial && (
-          <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {props.filtered && props.filteredByHub !== true
-              ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-              : items.length === 1
-                ? t('calm.list.count.one')
-                : t('calm.list.count', { count: count(items.length) })}
-          </p>
-        )}
-        <SortSelect sorts={sorts} testId={testId} />
-      </div>
+      {!tree && (
+        <div
+          className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${
+            partial ? 'justify-end' : 'justify-between'
+          }`}
+        >
+          {!partial && (
+            <p
+              className="text-sm text-gray-600"
+              role="status"
+              data-testid={`${testId}.count`}
+              data-count={shown.length}
+            >
+              {props.filtered && props.filteredByHub !== true
+                ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
+                : items.length === 1
+                  ? t('calm.list.count.one')
+                  : t('calm.list.count', { count: count(items.length) })}
+            </p>
+          )}
+          <SortSelect sorts={sorts} testId={testId} />
+        </div>
+      )}
       <TableFrame head={props.tableHead}>
         <WindowedList<T>
           listId={props.listId}
@@ -399,13 +423,16 @@ function Listed<T>(
           maxRows={props.maxRows ?? 200}
           testId={`${testId}.rows`}
           className={
-            props.tableHead === undefined
-              ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
-              : 'flex flex-col divide-y divide-gray-200'
+            tree
+              ? 'flex flex-col'
+              : props.tableHead === undefined
+                ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
+                : 'flex flex-col divide-y divide-gray-200'
           }
           // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
           // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-          rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+          rowClassName={tree ? '' : ROW_CLASS}
+          {...(tree && { rowHeight: 'sm' as const })}
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}

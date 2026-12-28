@@ -1,46 +1,215 @@
-// The window of the device list (ADR-086 section 1, "Weight, not only rows"): its rows are heavy cards, so it renders at
-// most `DEVICE_MAX_ROWS`, fewer than the 200 of a table, however often the window moves (KOR-35, page budget 6 000).
-import { render, screen } from '@testing-library/react';
+// The list pages of the devices of an organization (06-web.md section 7.3): every device (`/o/:org/devices/all`) with
+// the pages the hub reads on scroll, the retired devices of an admin, the open device invitations, and one device with
+// every VM on it (`/o/:org/devices/:device`); and the detail of a device beside the page "Devices", at most ten
+// entries of each opened level with one link to that page.
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { createI18n } from '../../src/core/i18n';
-import { I18nProvider } from '../../src/ui/i18n';
-import { DEVICE_MAX_ROWS, DeviceList, type DeviceListRow } from '../../src/ui/screens/devices/DevicesScreen';
-import { PAGE } from '../../src/ui/screens/members/lists';
-import { readOn } from './reach';
+import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
+import { pageTotal } from '../../src/core/org/pages';
+import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
+import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen';
+import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
+import { DeviceInvitesScreen } from '../../src/ui/screens/devices/DeviceInvitesScreen';
+import { DeviceScreen, vmRows } from '../../src/ui/screens/devices/DeviceScreen';
+import { sessionsKey, type TreeInput, vmsKey } from '../../src/ui/screens/monitoring/tree';
+import { orgWorld, type OrgWorld } from '../core/org/world';
+import { mount as mountWorld } from './org-world';
+import { reach } from './reach';
 
-/** `count` light rows of the list ("No VMs" below a device), enough to move the window past its largest size. */
-const rows = (count: number): DeviceListRow[] =>
-  Array.from({ length: count }, (_, index) => ({
-    kind: 'none',
-    key: `nv d${index}`,
-    level: 1,
-    of: 'device',
-    id: `d${index}`,
+const routes = [
+  { path: '/o/:org/devices/all', element: <AllDevicesScreen /> },
+  { path: '/o/:org/devices/invites', element: <DeviceInvitesScreen /> },
+  { path: '/o/:org/devices/:device', element: <DeviceScreen /> },
+];
+
+const hubDevice = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
+  device_id: id,
+  kind: 'org',
+  state: 'active',
+  online: true,
+  last_seen_at: '2026-11-21T12:00:00.000Z',
+  agent_version: '0.1.0',
+  capacity: null,
+  capacity_low: false,
+  capacity_reasons: [],
+  memory_use: null,
+  load: null,
+  assigned_wgs: [],
+  ...extra,
+});
+
+/** ada (admin) and bob (member) with the org devices dev1 and dev2, and an overview that lists no device. */
+async function world(as: 'ada' | 'bob' = 'ada') {
+  const w = await orgWorld({
+    as,
+    setup: async (log, a) => {
+      await log.admitUser(a.ada, a.bob, 'member', {});
+      await log.admitDevice(a.ada, a.dev1, [log.defaultWg]);
+      await log.admitDevice(a.ada, a.dev2, [log.defaultWg]);
+    },
+  });
+  w.client.on('GET /v1/monitoring/overview', () => ({
+    devices: [],
+    vms: [],
+    sessions: [],
+    summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 },
   }));
+  w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  return { w, dev1: w.others.dev1.id, dev2: w.others.dev2.id };
+}
 
-describe('the device list', () => {
-  it('renders at most DEVICE_MAX_ROWS rows, below the window of a table', () => {
-    // one page of cards: 100 of them already measured over the page budget (KOR-35)
-    expect(DEVICE_MAX_ROWS).toBeLessThan(100);
-    expect(DEVICE_MAX_ROWS).toBe(PAGE);
-    render(
-      <I18nProvider value={createI18n('en')}>
-        <DeviceList items={rows(3 * DEVICE_MAX_ROWS)} actions={{ org: 'o1', flip: () => undefined }} />
-      </I18nProvider>,
+const mount = (w: OrgWorld, below: string) =>
+  mountWorld(w, routes, `/o/${w.org}/devices/${below}`, { watchMonitoring: () => () => undefined });
+
+const targets = (w: OrgWorld, list: 'devices' | 'invites') =>
+  w.client.of(`GET /v1/orgs/${w.org}/${list}`).map((call) => call.target);
+
+const listed = () => screen.getAllByTestId('devices.item').map((node) => node.dataset.device);
+
+/** The end of the list `testId` comes into view: its next page is read. */
+const scroll = (testId: string) => reach(screen.getByTestId(`${testId}.older`));
+
+describe('every device', () => {
+  it('lists the devices of the loaded pages and reads the next page on scroll, without a control for more', async () => {
+    const { w, dev1, dev2 } = await world('bob');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('before=')
+        ? { devices: [hubDevice(dev1)], next_before: null }
+        : { devices: [hubDevice(dev2)], next_before: 'c1' },
     );
-    const list = screen.getByTestId('devices.list');
-    expect(list).toHaveAttribute('data-total', String(3 * DEVICE_MAX_ROWS));
-    // the window moves page by page, as the volume gate moves it, and never holds more than its largest size; at the
-    // end of the list only the way back up is left
-    let moves = 0;
-    while (screen.queryByTestId('devices.list.older') !== null && moves < 10) {
-      readOn('devices.list');
-      moves += 1;
-      expect(Number(list.getAttribute('data-shown'))).toBeLessThanOrEqual(DEVICE_MAX_ROWS);
-    }
-    expect(moves).toBe(2);
-    expect(list).toHaveAttribute('data-shown', String(DEVICE_MAX_ROWS));
-    expect(screen.getAllByTestId('monitoring.device.no-vms')).toHaveLength(DEVICE_MAX_ROWS);
-    expect(screen.getByTestId('devices.list.newer')).toBeInTheDocument();
+    mount(w, 'all');
+    await waitFor(() => expect(listed()).toEqual([dev2]));
+    expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?limit=200`]);
+    scroll('devices.all.rows');
+    await waitFor(() => expect(listed()).toEqual([dev2, dev1]));
+    expect(targets(w, 'devices')).toEqual([
+      `/v1/orgs/${w.org}/devices?limit=200`,
+      `/v1/orgs/${w.org}/devices?before=c1&limit=200`,
+    ]);
+    // each name leads to the page of its device; a member who is no admin has no filter and no row menu
+    expect(within(screen.getAllByTestId('devices.item')[0]!).getByTestId('devices.item.name')).toHaveAttribute(
+      'href',
+      `/o/${w.org}/devices/${dev2}`,
+    );
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByTestId('devices.item.menu.more')).toBeNull();
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
+  it('shows an admin the retired devices still to remove, filtered by the hub', async () => {
+    const { w, dev1 } = await world();
+    const retired = { at: '2026-12-01T10:00:00.000Z', reason: 'broken' };
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [hubDevice(dev1, { retired })],
+      next_before: null,
+    }));
+    mount(w, 'all?state=retired');
+    const row = await screen.findByTestId('devices.retired.item');
+    expect(row).toHaveAttribute('data-device', dev1);
+    expect(within(row).getByTestId('devices.retired.reason')).toHaveTextContent('broken');
+    expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?retired=only&limit=200`]);
+  });
+
+  it('keeps the retired devices from a member who is no admin', async () => {
+    const { w, dev1, dev2 } = await world('bob');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [hubDevice(dev2), hubDevice(dev1)],
+      next_before: null,
+    }));
+    mount(w, 'all?state=retired');
+    await waitFor(() => expect(listed()).toEqual([dev2, dev1]));
+    expect(screen.queryByTestId('devices.retired.item')).toBeNull();
+  });
+});
+
+describe('the open device invitations', () => {
+  it('asks the hub for the open ones of devices and says when there is none', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => ({ invites: [], next_before: null }));
+    mount(w, 'invites');
+    expect(await screen.findByTestId('devices.invites.empty')).toBeInTheDocument();
+    expect(targets(w, 'invites')).toEqual([`/v1/orgs/${w.org}/invites?kind=device&state=open&limit=100`]);
+  });
+
+  it('is closed to a member who is no admin, and asks for nothing', async () => {
+    const { w } = await world('bob');
+    mount(w, 'invites');
+    expect(await screen.findByTestId('devices.not-found')).toBeInTheDocument();
+    expect(targets(w, 'invites')).toEqual([]);
+  });
+});
+
+describe('one device', () => {
+  it('reads the list of the hub on until it names the device', async () => {
+    const { w, dev1, dev2 } = await world('bob');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('before=')
+        ? { devices: [hubDevice(dev1)], next_before: null }
+        : { devices: [hubDevice(dev2)], next_before: 'c1' },
+    );
+    mount(w, dev1);
+    await waitFor(() => expect(targets(w, 'devices')).toHaveLength(2));
+    expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
+    expect(await screen.findByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev1);
+  });
+
+  it('says that a device the organization does not have was not found', async () => {
+    const { w } = await world('bob');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: null }));
+    mount(w, 'unknown');
+    expect(await screen.findByTestId('devices.device.not-found')).toBeInTheDocument();
+  });
+});
+
+describe('the detail beside the page', () => {
+  const session = (id: string) => ({ session_id: id, task_id: 't', latest: null }) as unknown as MonitoredSession;
+  const vm = (id: string, sessions = 0) =>
+    ({
+      vm: { vm_id: id, wg_id: null, latest: null },
+      sessions: Array.from({ length: sessions }, (_, index) => session(`${id}-s${index}`)),
+    }) as unknown as VmNode;
+  const node = (vms: VmNode[]) =>
+    ({ device: { device_id: 'd1', latest: null }, vms }) as unknown as DeviceNode;
+  const input = (device: DeviceNode, opened: string[]): TreeInput => ({
+    tree: { devices: [device], vms: [], sessions: [] } as unknown as TreeInput['tree'],
+    workvms: [],
+    opened: new Set(opened),
+    workgroups: new Map(),
+    titles: new Map(),
+    now: 0,
+  });
+  const row = { id: 'd1', hub: null } as unknown as DeviceRow;
+  const context = { admin: false, toOrg: false, names: new Map<string, string>(), onOpen: () => undefined };
+  const twelve = node(Array.from({ length: 12 }, (_, index) => vm(`v${index}`, index === 0 ? 11 : 0)));
+
+  it('shows ten VMs and ten sessions of an opened VM, each level with one link to the page of the device', () => {
+    const rows = detailRows('o1', row, context, input(twelve, [vmsKey('d1'), sessionsKey('v0')]));
+    const kinds = (kind: string) => rows.filter((found) => found.kind === kind);
+    expect(kinds('vm')).toHaveLength(10);
+    expect(kinds('session')).toHaveLength(10);
+    expect(kinds('all')).toMatchObject([
+      { total: 11, to: '/o/o1/devices/d1?vm=v0' },
+      { total: 12, to: '/o/o1/devices/d1' },
+    ]);
+    // the hub cut the sessions of the overview: nobody knows how many the VM has
+    const cut = detailRows('o1', row, context, input(twelve, [vmsKey('d1'), sessionsKey('v0')]), true);
+    expect(cut.filter((found) => found.kind === 'all')).toMatchObject([{ total: null }, { total: 12 }]);
+  });
+
+  it('shows every VM on the page of the device, or one with its sessions open', () => {
+    expect(vmRows(input(twelve, []), twelve, '').map((found) => found.kind)).toEqual(Array(12).fill('vm'));
+    const one = vmRows(input(twelve, []), twelve, 'v0').map((found) => found.kind);
+    expect(one).toEqual(['vm', ...Array(11).fill('session')]);
+    expect(vmRows(input(twelve, []), twelve, 'gone')).toEqual([]);
+  });
+});
+
+describe('the total of a page', () => {
+  it('is the number of the hub, and none past the bound of its count or in another form', () => {
+    const total = (value: unknown) =>
+      pageTotal({ total: value });
+    expect(total(0)).toEqual({ total: 0 });
+    expect(total(10_000)).toEqual({ total: 10_000 });
+    for (const other of [undefined, null, 10_001, -1, 1.5, '12']) expect(total(other)).toEqual({});
   });
 });

@@ -5,9 +5,9 @@
 // (ADR-074: the package asks for the code). The result follows the verified log: once the device's `accept` arrives (the
 // live channel's `log` frame refreshes the log) it says the device has enrolled, and the device appears in the list.
 // In the DFX Work design it is the one dialog the page head's primary action opens (form, then the result with "Done").
-// Open device invitations (checked against the verified log, `OpenInvites`, windowed) can be revoked.
+// Open device invitations (checked against the verified log, `OpenInvites`) can be revoked.
 import '../../../core/i18n/lazy/devices';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { actionErrorCode, keyRing } from '../../../core/org/batch';
 import { enrollCommand } from '../../../core/org/devices';
@@ -29,8 +29,9 @@ import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
-import { OpenInvites } from '../members/OpenInvites';
+import { type InviteLabel, OpenInvites } from '../members/OpenInvites';
 import { ExpirySelect } from './parts';
+import { deviceInvitesPath } from './paths';
 
 function AddForm(props: {
   readonly org: string;
@@ -233,20 +234,30 @@ export function AddDeviceDialog(props: {
   );
 }
 
-/** The open device invitations of the device page, each named by the workgroups it gives the device. */
+/** How an open device invitation is named: by the workgroups it gives the device. */
+export function useInviteLabel(state: OrgState | null, directory: Directory): InviteLabel {
+  const { t } = useI18n();
+  const names = directory.workgroups;
+  return useCallback(
+    (row: InviteRow) => {
+      const wgs = Object.keys(state?.invites.get(row.invite_id)?.wgs ?? {});
+      return wgs.length === 0
+        ? t('devices.no-workgroups')
+        : wgs.map((wg) => names.get(wg) ?? t('devices.wg.unnamed')).join(', ');
+    },
+    [t, state, names],
+  );
+}
+
+/** The newest open device invitations of the device page. */
 export function DeviceInvites(props: {
   readonly org: string;
   readonly state: OrgState;
   readonly directory: Directory;
 }) {
-  const { t } = useI18n();
-  const { state, directory } = props;
-  const label = (row: InviteRow) => {
-    const wgs = Object.keys(state.invites.get(row.invite_id)?.wgs ?? {});
-    return wgs.length === 0
-      ? t('devices.no-workgroups')
-      : wgs.map((wg) => directory.workgroups.get(wg) ?? t('devices.wg.unnamed')).join(', ');
-  };
+  const label = useInviteLabel(props.state, props.directory);
   // the list follows the log: a new, revoked or accepted invitation changes its head
-  return <OpenInvites org={props.org} version={state.head} label={label} />;
+  return (
+    <OpenInvites org={props.org} version={props.state.head} label={label} allTo={deviceInvitesPath(props.org)} />
+  );
 }

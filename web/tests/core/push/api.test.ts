@@ -8,6 +8,7 @@ import {
   deleteSubscription,
   endpointSha256,
   fetchPushKey,
+  listDevices,
   listSubscriptions,
   postSubscription,
   type PushClient,
@@ -94,6 +95,27 @@ describe('listSubscriptions', () => {
     ['a bad last use', { subscriptions: [{ ...ROW, last_used_at: 5 }] }],
   ])('refuses %s', async (_name, body) => {
     await refused(listSubscriptions(answering(body)));
+  });
+});
+
+describe('listDevices', () => {
+  it('reads the first ones in the order of the hub, with its total', async () => {
+    const targets: string[] = [];
+    const client: PushClient = {
+      request: async (_method, target) => {
+        targets.push(target);
+        const older = { ...ROW, subscription_id: 's0', created_at: '2026-11-01T10:00:00.000Z' };
+        return { subscriptions: [older, ROW], total: 12 };
+      },
+    };
+    const found = await listDevices(client, 10);
+    expect(targets).toEqual(['/v1/me/push-subscriptions?limit=10']);
+    expect(found.items.map((item) => item.id)).toEqual(['s0', 's1']);
+    expect(found.total).toBe(12);
+  });
+
+  it('refuses an answer without a total', async () => {
+    await refused(listDevices(answering({ subscriptions: [ROW] }), 10));
   });
 });
 

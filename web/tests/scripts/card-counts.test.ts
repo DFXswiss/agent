@@ -2,7 +2,7 @@
 // narrows by a state or a search, names no number beside its title - the length of the loaded rows is no figure of the
 // database. This source test finds the opening tag of each such card (`<Card` or `<ResponsiveTable`) by a marker of it
 // and fails when the tag passes `count` again; the cards of complete lists (the members and workgroups of the verified
-// log, a task's labels, the market prices) and the hub's own figures keep theirs.
+// log, a task's labels) and the hub's own figures keep theirs.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -10,9 +10,9 @@ import { WEB_DIR } from '../helpers';
 
 /** The cards without a number: the file, a marker inside the card's opening tag, and why the list is not complete. */
 const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])[] = [
-  ['src/ui/screens/audit/AuditView.tsx', 'testId="audit.log"', 'the audit log is read in pages'],
+  ['src/ui/task-tabs/audit/AuditTab.tsx', 'testId="audit.log"', 'the newest audit rows only'],
   ['src/ui/screens/members/InviteSection.tsx', 'testId="members.invites"', 'the invitations are read in pages'],
-  ['src/ui/screens/members/OpenInvites.tsx', 'testId={prefix}', 'the invitations are read in pages'],
+  ['src/ui/screens/members/OpenInvites.tsx', 'testId={PREFIX}', 'the invitations are read in pages'],
   ['src/ui/screens/platform-invites/PlatformInvitesScreen.tsx', 'testId="platform-invites.list"', 'read in pages'],
   ['src/ui/settings/sections/billing/index.tsx', 'testId="billing.history"', 'the newest credits only'],
   ['src/ui/task-tabs/history/HistoryTab.tsx', "title={t('ticketing.history.heading')}", 'the hub may cut it'],

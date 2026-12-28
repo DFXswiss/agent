@@ -30,6 +30,10 @@ export interface PickerProps<T> {
   /** What a chosen item is called in the line of the chosen ones; null for an item that is not chosen. Rows that hold
    *  no choice of their own (the buttons and links of a menu, forms) say so with `noneChosen`. */
   readonly chosen: (item: T) => string | null;
+  /** The list the items come from has more than these: the note names no number then, and `onQuery` tells its reader
+   *  what is searched, so that it reads on while too few match. */
+  readonly partial?: boolean;
+  readonly onQuery?: (query: string) => void;
   /** Accessible name of the rows as a list, where a row is no form control (the links of a menu). */
   readonly list?: string;
 }
@@ -83,6 +87,8 @@ export function Picker<T>({
   label,
   limit = PICKER_LIMIT,
   chosen,
+  partial = false,
+  onQuery,
   list,
 }: PickerProps<T>) {
   const { t } = useI18n();
@@ -90,9 +96,10 @@ export function Picker<T>({
   const matches = useMatches(items, text, query);
   const chosenText = useChosenText();
   const shown = matches.slice(0, limit);
-  const note = useMatchNote()(shown.length, matches.length);
+  const complete = useMatchNote()(shown.length, matches.length);
+  const note = partial ? { id: 'partial', text: t('lists.picker.partial') } : complete;
   // a list that got shorter while it is searched keeps the field, so no text filters unseen
-  const searched = items.length > limit || query !== '';
+  const searched = items.length > limit || partial || query !== '';
   const names = searched ? items.map(chosen).filter((name) => name !== null) : [];
   const noteLine = (
     <p className="text-sm text-gray-700" data-testid={`${testId}.${note.id}`}>
@@ -108,7 +115,10 @@ export function Picker<T>({
           aria-label={label}
           placeholder={t('lists.picker.search')}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            onQuery?.(event.target.value);
+          }}
           // Enter in the search never sends the form the choices stand in
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.preventDefault();

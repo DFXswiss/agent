@@ -15,7 +15,7 @@ import type { HubDevice } from '../../src/core/org/devices';
 import { DevicesScreen } from '../../src/ui/screens/devices/DevicesScreen';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { UnassignedScreen } from '../../src/ui/screens/monitoring/UnassignedScreen';
-import { POLL_MS, selectTitles, TREE_MAX_ROWS, TREE_SIZE } from '../../src/ui/screens/monitoring/view';
+import { POLL_MS, selectTitles } from '../../src/ui/screens/monitoring/view';
 import { SECOND_MS } from '../../src/ui/screens/monitoring/clock';
 import {
   deviceChildren,
@@ -44,7 +44,7 @@ import { cardValuesOpen, mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
 import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 
 /** The org devices dev1 and dev2 of the world (their IDs come with the world, `setup`). */
 let DEV = '';
@@ -159,6 +159,33 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   ...extra,
 });
 
+type Listed = Pick<Overview, 'vms' | 'sessions'> & Partial<Overview>;
+
+/** The hub's answer to `GET /v1/monitoring/overview`: `body`, or with `part=unassigned` one page of its entries
+ *  assigned to no listed device or VM (the cursor is the place in their order). */
+function answerOf(body: Listed, target: string): unknown {
+  const query = new URL(target, 'https://hub.example').searchParams;
+  if (query.get('part') !== 'unassigned') return body;
+  const devices = new Set((body.devices ?? []).map((item) => item.device_id));
+  const listed = new Set(body.vms.map((item) => item.vm_id));
+  const vms = body.vms.filter((item) => !devices.has(item.device_id));
+  const loose = body.sessions.filter((item) => item.vm_id === null || !listed.has(item.vm_id));
+  const from = Number(query.get('before') ?? 0);
+  const to = from + Number(query.get('limit'));
+  const page = [...vms, ...loose].slice(from, to);
+  const ids = new Set(page.map((item) => ('session_id' in item ? item.session_id : item.vm_id)));
+  const sessions = body.sessions.filter((item) => ids.has(item.session_id) || ids.has(item.vm_id ?? ''));
+  return {
+    devices: [],
+    vms: vms.filter((item) => ids.has(item.vm_id)),
+    sessions,
+    workvms: (body.workvms ?? []).filter((item) => sessions.some((found) => found.session_id === item.session_id)),
+    truncated: body.truncated === true,
+    total: vms.length + loose.length,
+    next_before: to < vms.length + loose.length ? String(to) : null,
+  };
+}
+
 async function setup(
   options: {
     body?: (w: OrgWorld) => unknown;
@@ -178,7 +205,9 @@ async function setup(
   const now = Date.now();
   w.hub.now = now;
   names(w, {}, { [w.world.defaultWg]: 'Default' });
-  w.client.on('GET /v1/monitoring/overview', () => (options.body ?? ((world) => overview(world, now)))(w));
+  w.client.on('GET /v1/monitoring/overview', async (_body, target) =>
+    answerOf((await (options.body ?? ((world) => overview(world, now)))(w)) as Listed, target),
+  );
   const rows = options.hub?.(w) ?? [hubRow(DEV), hubRow(DEV2, { online: false })];
   w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [...rows] }));
   w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -372,7 +401,7 @@ describe('monitoring screen', () => {
     expect(session(S3)).toBeUndefined();
     // the table's two devices and the open detail of the first: its card, its two VMs, "no sessions" under vm-2
     expect(screen.getAllByTestId('devices.item').filter((node) => node.dataset.detail === undefined)).toHaveLength(2);
-    expect(screen.getByTestId('devices.list')).toHaveAttribute('data-total', '4');
+    expect(screen.getByTestId('devices.list').querySelectorAll(':scope > li')).toHaveLength(4);
     // the monitoring page has one quiet link with the hub's number of them, and no device
     await act(async () => {
       t.router.navigate(`/o/${t.w.org}/monitoring`);
@@ -447,7 +476,7 @@ describe('monitoring screen', () => {
     const link = await screen.findByTestId('monitoring.unassigned.link');
     expect(link).toHaveTextContent('Not assigned (2)');
     fireEvent.click(link);
-    await screen.findByTestId('monitoring.unassigned.screen');
+    await screen.findByTestId('monitoring.unassigned');
     expect(t.router.state.location.pathname).toBe(unassignedPath(t.w));
     await screen.findAllByTestId('monitoring.session');
     expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-0a000079']);
@@ -460,7 +489,7 @@ describe('monitoring screen', () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const t = await setup();
     fireEvent.click(await screen.findByTestId('monitoring.unassigned.link'));
-    expect(await screen.findByTestId('monitoring.unassigned.screen')).toBeInTheDocument();
+    expect(await screen.findByTestId('monitoring.unassigned')).toBeInTheDocument();
     expect(t.router.state.location.pathname).toBe(unassignedPath(t.w));
     expect(screen.getByTestId('monitoring.unassigned.title')).toHaveTextContent(
       'Sessions and VMs without a running VM or without a listed device',
@@ -471,7 +500,11 @@ describe('monitoring screen', () => {
     expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
     expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-00000003']);
     expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]);
-    expect(screen.getByTestId('monitoring.unassigned.list')).toHaveAttribute('data-total', '3');
+    expect(screen.getByTestId('monitoring.unassigned.rows')).toHaveAttribute('data-total', '3');
+    // the page asks for these entries alone, never for the whole overview again
+    const asked = t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
+    expect(asked.at(-1)).toBe(`/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`);
+    expect(asked).toHaveLength(2);
     expect(t.watchMonitoring).toHaveBeenLastCalledWith(t.w.org);
     expect(within(vm('vm-00000003')).getByTestId('monitoring.vm.wg')).toHaveTextContent('Workgroup');
     expect(within(vm('vm-00000003')).getByTestId('monitoring.vm.state')).toHaveTextContent('Stopped');
@@ -685,6 +718,14 @@ describe('monitoring screen', () => {
     });
     expect(await screen.findByTestId('monitoring.error')).toHaveTextContent('could not be loaded (not_found)');
     expect(screen.getByTestId('monitoring.unassigned.title')).toBeInTheDocument();
+  });
+
+  it('says when the hub cut the sessions of the listed VMs', async () => {
+    const body = (w: OrgWorld) => ({ ...overview(w, Date.now()), truncated: true });
+    await setup({ body, path: unassignedPath });
+    expect(await screen.findByTestId('monitoring.unassigned.truncated')).toHaveTextContent(
+      'Not every session of these VMs is shown.',
+    );
   });
 
   it('lists a session without a VM even when every VM has its device', async () => {
@@ -1227,10 +1268,8 @@ describe('monitoring tree volume', () => {
     })),
     summary: { capacity_low: 0, memory_alarms: 0, unassigned },
   });
-  // More entries than the window holds after its two moves (it slides past TREE_MAX_ROWS), and no more: the
-  // unassigned list builds a row for every session before it windows them, under coverage about 3 ms each, and 600
-  // took the windowed test past its 5 s limit on CI.
-  const LARGE = TREE_MAX_ROWS + TREE_SIZE;
+  /** More entries than one page of the hub (100). */
+  const LARGE = 130;
 
   it('shows the hub’s number of unassigned entries on the monitoring page without rendering them', async () => {
     // the hub counts them before its session cap: more than the overview lists
@@ -1240,28 +1279,26 @@ describe('monitoring tree volume', () => {
     expect(screen.queryByTestId('monitoring.session')).toBeNull();
   });
 
-  it('renders only the window of a large tree', async () => {
-    await setup({ body: () => many(LARGE), path: unassignedPath });
-    const list = await screen.findByTestId('monitoring.unassigned.list');
-    const first = () => screen.queryAllByTestId('monitoring.session')[0]?.dataset.session;
-    expect(list).toHaveAttribute('data-total', String(LARGE));
-    expect(list.children).toHaveLength(TREE_SIZE);
-    expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    for (let move = 0; move < 2; move += 1) readOn('monitoring.unassigned.list');
-    expect(list.children).toHaveLength(TREE_MAX_ROWS);
-    expect(first()).toBe('01930000-0000-7000-8000-000000000050');
-    expect(screen.getByTestId('monitoring.unassigned.list.newer')).toBeInTheDocument();
-    const scroll = vi.fn();
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scroll;
-    try {
-      fireEvent.click(screen.getByTestId('monitoring.tree.top'));
-    } finally {
-      Element.prototype.scrollIntoView = original;
-    }
-    expect(scroll).toHaveBeenCalled();
-    expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent(`Showing entries 1–100 of ${LARGE}`);
+  it('reads the unassigned entries page by page while the list is scrolled', async () => {
+    const t = await setup({ body: () => many(LARGE), path: unassignedPath });
+    const ROWS = 'monitoring.unassigned.rows';
+    const list = await screen.findByTestId(ROWS);
+    expect(list.children).toHaveLength(50);
+    // more entries follow: the page states no number of the ones it has read
+    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
+    toEnd(ROWS);
+    readOn(ROWS);
+    await waitFor(() =>
+      expect(screen.getByTestId('monitoring.unassigned.count')).toHaveAttribute('data-count', String(LARGE)),
+    );
+    toEnd(ROWS);
+    expect(screen.getAllByTestId('monitoring.session').at(-1)!.dataset.session).toBe(
+      `01930000-0000-7000-8000-${String(LARGE - 1).padStart(12, '0')}`,
+    );
+    expect(t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target)).toEqual([
+      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`,
+      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&before=100&limit=100`,
+    ]);
   });
 
   it('says when the hub cut the sessions', async () => {

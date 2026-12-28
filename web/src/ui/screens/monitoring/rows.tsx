@@ -3,6 +3,7 @@
 // alike (a device itself is the card, `devices/DeviceCard.tsx`, ADR-760). A row renders only what its `TreeRow` carries
 // (memoized by `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages
 // count in their own cells (`Age`).
+import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/vm-memory';
 import { createContext, type ReactNode, useContext, useId } from 'react';
@@ -17,6 +18,7 @@ import { CpuStateBadge, CpuValues } from './cpu';
 import { MemoryBadge, MemoryInside } from './memory';
 import { Age, Metric, orNone, Toggle } from './parts';
 import {
+  type AllRow,
   chartsKey,
   type NoneRow,
   type SessionRow,
@@ -266,6 +268,24 @@ function NoneView({ row }: { readonly row: NoneRow }) {
   return <>{t(row.of === 'device' ? 'monitoring.vms.none' : 'monitoring.sessions.none')}</>;
 }
 
+/** The link below the first entries of an opened level to the list page of all of them (`tree.ts`, `Cut`). */
+function AllView({ row }: { readonly row: AllRow }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
+      to={row.to}
+      data-testid="monitoring.all.link"
+      {...(row.total !== null && { 'data-total': row.total })}
+    >
+      {row.total === null
+        ? t('calm.overview.show-all.more')
+        : t('calm.overview.show-all', { count: units.number(row.total) })}
+    </Link>
+  );
+}
+
 /** One row of the tree (the `Row` of `WindowedList`). */
 export function TreeRowView({ item: row }: RowProps<TreeRow>) {
   switch (row.kind) {
@@ -277,6 +297,8 @@ export function TreeRowView({ item: row }: RowProps<TreeRow>) {
       return <WorkvmView row={row} />;
     case 'none':
       return <NoneView row={row} />;
+    case 'all':
+      return <AllView row={row} />;
   }
 }
 
@@ -323,5 +345,7 @@ export function treeRowAttributes(row: TreeRow): RowAttributes {
             'data-testid': 'monitoring.vm.no-sessions',
             'data-vm': row.id,
           };
+    case 'all':
+      return { className: indent, 'data-testid': 'monitoring.all' };
   }
 }

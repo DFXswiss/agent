@@ -3,8 +3,7 @@
 // field its pointer names (`400 request_invalid`, `/from`, `/to`, `/bucket`, `/period`) - the field marked invalid and
 // described by the message, no generic failure line; the tokens by model show the first five and "Show all {n}" (n: the
 // hub's `models_count`) leads to the full list `/o/:org/costs/models`, on a person's page to the person's full list
-// `/o/:org/costs/people/:user/models` (the hub's order, a search by name, the period kept); a full list the hub cut says
-// so neutrally with the hub's cap (`limits`).
+// `/o/:org/costs/people/:user/models` (the hub's order, a search by name, the period kept).
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -118,7 +117,7 @@ describe('a period the hub refuses', () => {
   });
 
   it('is said at the field on the sub-pages too', async () => {
-    for (const page of ['people', 'tasks', 'models', `people/${ADA}`, `people/${ADA}/models`]) {
+    for (const page of ['people', 'tasks', 'models', `people/${ADA}`, `people/${ADA}/tasks`, `people/${ADA}/models`]) {
       open(`${COSTS}/${page}?period=range&from=2026-12-01T00:00&to=2026-12-02T00:00`, () => {
         throw refusal('/to');
       });
@@ -130,12 +129,11 @@ describe('a period the hub refuses', () => {
 
 describe('the tokens by model', () => {
   it('shows the first three on the overview and "Show all {n}" (the hub\'s models_count) to the full list', async () => {
-    // the hub counts the models before its cut: n is its count, not the rows it sent
+    // n is the hub's count of the whole list, not the rows it sent
     open(`${COSTS}?period=7d&types=1&models=1`, () => ({
       ...overview(),
       models: MODELS,
       models_count: 1234,
-      models_truncated: true,
     }));
     const table = await screen.findByTestId('costs.models.table');
     expect(within(table).getAllByTestId('costs.models.table.row')).toHaveLength(OVERVIEW_ROWS);
@@ -143,8 +141,6 @@ describe('the tokens by model', () => {
     const all = screen.getByTestId('costs.models.overview.show-all');
     expect(all).toHaveTextContent('Show all 1,234');
     expect(all).toHaveAttribute('href', `${COSTS}/models?period=7d`);
-    // the overview's first rows need no hint of the cut: the full list says it
-    expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
   });
 
   it('shows the first five on the page of one person and "Show all {n}" to the person\'s full list', async () => {
@@ -158,7 +154,6 @@ describe('the tokens by model', () => {
     const all = screen.getByTestId('costs.models.overview.show-all');
     expect(all).toHaveTextContent('Show all 9');
     expect(all).toHaveAttribute('href', `${COSTS}/people/${ADA}/models?period=7d`);
-    expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
   });
 
   it('offers no "Show all" while the hub counts no more models than the first five', async () => {
@@ -188,7 +183,6 @@ describe('the tokens by model', () => {
     );
     const names = screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
     expect(names).toEqual([...MODELS.slice(0, 8).map((item) => item.model_id), 'Model not known']);
-    expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
     // the head of the tokens orders by them: the most first, then the fewest
     const tokens = () => screen.getAllByTestId('costs.list.sort').find((button) => button.dataset.column === 'tokens')!;
     fireEvent.click(tokens());
@@ -200,33 +194,6 @@ describe('the tokens by model', () => {
     expect(address()).toContain('sort=tokens_asc');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by model' }), { target: { value: 'model-3' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(1));
-  });
-
-  it('says on the full lists when the hub cut them, with the cap the hub names and in its order', async () => {
-    open(`${COSTS}/people/${ADA}/models`, () => ({
-      ...personAnswer(ADA, []),
-      models: MODELS,
-      models_count: 1500,
-      models_truncated: true,
-    }));
-    expect(await screen.findByTestId('costs.models.truncated')).toHaveTextContent(
-      'The list shows the first 1,000 in this order.',
-    );
-    cleanup();
-    open(
-      `${COSTS}/models`,
-      () => ({ ...overview(), models: MODELS, models_truncated: true, limits: { people: 1, tasks: 2, models: 4000 } }),
-      'de',
-    );
-    expect(await screen.findByTestId('costs.models.truncated')).toHaveTextContent(
-      'Die Liste zeigt die ersten 4.000 in dieser Reihenfolge.',
-    );
-    cleanup();
-    // a cut without a cap the hub names: the line names no number
-    open(`${COSTS}/models`, () => ({ ...overview(), models: MODELS, models_truncated: true, limits: null }));
-    expect(await screen.findByTestId('costs.models.truncated')).toHaveTextContent(
-      'The list shows only the first entries in this order.',
-    );
   });
 
   it('lists every model in the hub order on its page, searchable by name, with the period kept', async () => {

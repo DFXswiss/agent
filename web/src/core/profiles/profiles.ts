@@ -8,6 +8,7 @@
 //   workgroup; `saveProfile` / `deleteProfile` (`PUT`/`DELETE …/agent-profiles/{name}` of a workgroup or an
 //   organization); `setTaskProfile` (`PUT /v1/tasks/{task}/agent-profile`; the task row in the store follows).
 import type { RequestsContext } from '../requests/client';
+import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import { putTasks } from '../store/slices/tasks';
 
@@ -47,6 +48,8 @@ export interface ListedProfile extends AgentProfile {
 export interface ProfileList {
   readonly profiles: readonly ListedProfile[];
   readonly classes: Readonly<Record<string, string>>;
+  /** Only with a `limit`: every profile usable in the workgroup as the hub counted them. */
+  readonly total?: number;
 }
 
 const isReach = (value: unknown): value is Reach => REACHES.includes(value as Reach);
@@ -75,9 +78,11 @@ function listed(value: unknown): ListedProfile | null {
   return { ...profile, scope, updated_at: typeof updated === 'string' ? updated : null };
 }
 
-/** `GET /v1/workgroups/{wg}/agent-profiles` (entries that do not fit the contract are left out). */
-export async function listProfiles(context: RequestsContext, wg: string): Promise<ProfileList> {
-  const answer = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/agent-profiles`);
+/** `GET /v1/workgroups/{wg}/agent-profiles` (entries that do not fit the contract are left out); `limit`: only the
+ *  first ones by name, with the number of them all. */
+export async function listProfiles(context: RequestsContext, wg: string, limit?: number): Promise<ProfileList> {
+  const query = limit === undefined ? '' : `?limit=${limit}`;
+  const answer = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/agent-profiles${query}`);
   const profiles = isRecord(answer) && Array.isArray(answer.profiles) ? answer.profiles : [];
   const classes = isRecord(answer) && isRecord(answer.classes) ? answer.classes : {};
   return {
@@ -85,6 +90,7 @@ export async function listProfiles(context: RequestsContext, wg: string): Promis
     classes: Object.fromEntries(
       Object.entries(classes).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
     ),
+    ...(isRecord(answer) && pageTotal(answer)),
   };
 }
 

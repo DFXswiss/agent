@@ -53,7 +53,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
+    reason: 'the rows and the progress of one batch of subscriptions (at most ten, `MAX_BATCH`)',
   },
   'src/ui/subscriptions/fields.tsx': {
     count: 1,
@@ -77,11 +77,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
       '(a closed set of eleven); the approval keys go through the shared list',
   },
-  'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
+  'src/ui/screens/workgroups/vmholds.tsx': {
     count: 3,
     reason:
-      'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
-      ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
+      'the first ten outdated VMs of one workgroup, the first ten holds of each and the first ten sessions a switch ' +
+      'continues without the state of the old VM, each with the link to the list page of all of them',
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
@@ -151,17 +151,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
-  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
-    count: 1,
-    reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
     count: 2,
     reason:
-      'the workgroups of one policy in words (at most 50, MAX_POLICY_WGS of the hub) and the nine tools (closed list, ' +
-      'TOOLS)',
+      'the first ten workgroups of one policy, with a link to the page of all of them, and the nine tools (closed ' +
+      'list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -174,7 +170,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
-    reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
+    reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
   'src/ui/settings/sections/github/Accounts.tsx': {
     count: 2,
@@ -301,6 +297,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
       'VMs: at most three)',
+  },
+  'src/ui/screens/devices/DeviceDetail.tsx': {
+    count: 1,
+    reason: 'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,
@@ -743,8 +743,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
     reason:
-      'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
-      'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
+      'the first ten subscriptions of one organization and of the second program that do not open in this browser, ' +
+      'with their number, in the note after a login or a move until it is closed (ADR-1882)',
   },
   'src/ui/subscriptions/AddressOutcomes.tsx': {
     count: 1,
@@ -791,6 +791,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
       'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
   },
+  'src/ui/calm/ColumnRow.tsx': { count: 3, reason: 'the cells of one row, by the columns of its table (a handful)' },
   'src/ui/calm/ResponsiveTable.tsx': {
     count: 4,
     reason:
@@ -851,7 +852,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the two roles and the seven expiries at most (EXPIRY_HOURS)',
   },
-  'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
+  'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',

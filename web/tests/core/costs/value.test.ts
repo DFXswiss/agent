@@ -16,9 +16,15 @@ import {
   readStoredSettings,
   priceText,
   readValue,
+  readValueModels,
+  readValuePeople,
+  readValueSubscriptions,
+  readValueTasks,
   saveValueSettings,
+  subscriptionsTarget,
   TIERS,
   VALUE_VIEWS,
+  valuePartTarget,
   valueSorts,
   valueTarget,
 } from '../../../src/core/costs/value';
@@ -58,8 +64,23 @@ const unavailable = (body: unknown) => {
   }
 };
 
+const VALID = fixtures('org-costs-value.response/valid');
+const READERS = {
+  tasks: readValueTasks,
+  people: readValuePeople,
+  models: readValueModels,
+  subscriptions: readValueSubscriptions,
+};
+
 describe('the shared fixtures of the contract', () => {
-  it.each(fixtures('org-costs-value.response/valid'))('reads the answer %s with every row', (_name, body) => {
+  it.each(VALID.filter(([, body]) => body.part !== undefined))('reads the page %s with every row', async (_n, body) => {
+    const part = body.part as keyof typeof READERS;
+    const found = await READERS[part]({ client: { request: async () => body } } as never, 'target');
+    expect(found.rows).toHaveLength((body[part] as unknown[]).length);
+    expect(found).toMatchObject({ next: body.next_before, timeZone: body.time_zone });
+  });
+
+  it.each(VALID.filter(([, body]) => body.part === undefined))('reads the answer %s with every row', (_name, body) => {
     const found = parseValue(body);
     for (const key of ['tasks', 'people', 'models', 'tiers'] as const)
       expect(found[key]).toHaveLength((body[key] as unknown[]).length);
@@ -234,7 +255,7 @@ describe('the requests of the client', () => {
   const params = (target: string) => Object.fromEntries(new URL(target, 'https://hub.example').searchParams);
 
   it('ask the overview in the view order of every list, the API view in the hub default', () => {
-    expect(params(valueTarget(ORG, query, 'subscription'))).toEqual({
+    expect(params(valueTarget(ORG, query, 'subscription', 5))).toEqual({
       period: 'range',
       from: query.from,
       to: query.to,
@@ -243,8 +264,9 @@ describe('the requests of the client', () => {
       tasks_sort: 'subscription_desc',
       people_sort: 'subscription_desc',
       models_sort: 'subscription_desc',
+      limit: '5',
     });
-    const api = valueTarget(ORG, query, 'api');
+    const api = valueTarget(ORG, query, 'api', 5);
     expect(api.startsWith(`/v1/orgs/${ORG}/costs/value?`)).toBe(true);
     expect(params(api)).toEqual({
       period: 'range',
@@ -252,21 +274,26 @@ describe('the requests of the client', () => {
       to: query.to,
       bucket: 'hour',
       tz: 'Europe/Zurich',
+      limit: '5',
     });
   });
 
-  it('ask a full list for every row in its order', () => {
-    expect(params(valueTarget(ORG, query, 'api', 'tasks', 'number_asc'))).toMatchObject({
-      tasks: 'all',
+  it('ask one page of a full list in its order, from a cursor on', () => {
+    expect(params(valuePartTarget(ORG, query, 'tasks', 'number_asc', 'c2'))).toMatchObject({
+      part: 'tasks',
       tasks_sort: 'number_asc',
+      before: 'c2',
     });
-    expect(params(valueTarget(ORG, query, 'subscription', 'people'))).toMatchObject({
-      people: 'all',
+    expect(params(valuePartTarget(ORG, query, 'people', 'subscription_desc'))).toMatchObject({
+      part: 'people',
       people_sort: 'subscription_desc',
     });
-    const models = params(valueTarget(ORG, query, 'api', 'models', 'tokens_asc'));
-    expect(models).toMatchObject({ models_sort: 'tokens_asc' });
-    expect(models.tasks_sort).toBeUndefined();
+    // the hub's default order is not sent, and no other list is asked for
+    const models = params(valuePartTarget(ORG, query, 'models', 'api_desc'));
+    expect(models.part).toBe('models');
+    expect([models.models_sort, models.tasks_sort, models.before]).toEqual([undefined, undefined, undefined]);
+    const subscriptions = params(subscriptionsTarget(ORG, query, 'c3'));
+    expect(subscriptions).toMatchObject({ part: 'subscriptions', before: 'c3' });
   });
 
   it('offer the orders of each list and view, the default first', () => {
@@ -290,10 +317,11 @@ describe('the requests of the client', () => {
   it('are requests the contract allows, in every view, list and order', () => {
     const check = schema('api/org-costs-value.request.json');
     const targets = VALUE_VIEWS.flatMap((view) => [
-      valueTarget(ORG, query, view),
-      valueTarget(ORG, { ...query, period: 'today', from: null, to: null, bucket: null }, view),
-      ...(['tasks', 'people', 'models'] as const).flatMap((scope) =>
-        valueSorts(view, scope).map((sort) => valueTarget(ORG, query, view, scope, sort)),
+      valueTarget(ORG, query, view, 1),
+      valueTarget(ORG, { ...query, period: 'today', from: null, to: null, bucket: null }, view, 5),
+      subscriptionsTarget(ORG, query),
+      ...(['tasks', 'people', 'models'] as const).flatMap((part) =>
+        valueSorts(view, part).map((sort) => valuePartTarget(ORG, query, part, sort)),
       ),
     ]);
     for (const target of targets) expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);

@@ -1,16 +1,18 @@
 // Settings section "Credit and usage" (12-billing.md section 9, ADR-062 section 7): the active organization's balance,
 // a clear notice when the credit is used up, the prices in force, the credit history and the consumption per day, per
 // workgroup and, when the hub sends it, per person (ADR-083) (`GET /v1/orgs/{org}/billing`). There is no payment and
-// no top-up: the operator adds credit. The lists are small by construction (ADR-086 section 1): the price list in
-// force, the newest 100 credit entries (a note says when older ones exist), 30 days, one row per workgroup of the
-// organization and one per person. An admin also sees the market price list of the USD equivalent with the source of
-// every price (ADR-477 section 7, `GET /v1/orgs/{org}/market-prices`; the operator's list, small by construction).
+// no top-up: the operator adds credit. Of every list the page asks for the first ten rows (`limit=10`) and names the
+// hub's total in the link to its list page (`paths.ts`, `screens/billing/BillingLists.tsx`): the newest credit entries
+// and days, the workgroups and people with the largest amounts, the first model prices. An admin also sees the newest
+// ten market prices of the USD equivalent with the source of each (ADR-477 section 7,
+// `GET /v1/orgs/{org}/market-prices`).
 //
 // The look is the prototype's page "Billing" of the DFX Work design (06-web.md section 12.3a): summary first - the
 // balance as a figure, the notice of a used-up credit as a ring with its word -, then the card "Usage by" with one
 // segmented control (day, workgroup, person; `?by=`): the days as the design's line chart of the two costs with their
 // exact figures behind a closed line, the workgroups and the people as card tables; then the cards of the credit
-// history, the prices and the market prices, each a card table with sortable heads. Every figure is the hub's, shown
+// history, the prices and the market prices, each a card table; its heads order the rows while every row of the list is
+// shown (an order of ten of many would be none). Every figure is the hub's, shown
 // as it is (rule E-58): the rows are ordered, never summed.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -19,13 +21,13 @@ import {
   loadOrgBilling,
   type Consumption,
   type CreditEntry,
+  type DayConsumption,
+  type GroupConsumption,
   type OrgBilling,
   type PersonConsumption,
 } from '../../../../core/billing/billing';
 import { loadMarketPrices, type MarketPrice, type MarketPrices } from '../../../../core/consumption/prices';
 import { parseTime } from '../../../../core/encoding/time';
-import { exactTime } from '../../../../core/calm/time';
-import { localTimeZone } from '../../../../core/i18n';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -41,7 +43,7 @@ import { usePeople } from '../../../task-tabs/people';
 import { useReason } from '../github/reason';
 import { Disclosure } from '../../../calm/Disclosure';
 import { LineChart } from '../../../calm/LineChart';
-import { Overview } from '../../../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../../calm/ResponsiveTable';
 import { Segmented } from '../../../calm/Segmented';
 import { StateLabel } from '../../../calm/StateLabel';
@@ -52,6 +54,8 @@ import { Info } from '../../../calm/Info';
 import { ShortId } from '../../../calm/ShortId';
 import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';
+import { MarketAmount, MarketSource, useMarketName } from './market';
+import { type BillingList, billingListPath } from './paths';
 
 /** A line of the card's own text (a note, a failure), with the card's inset. */
 const PAD = 'px-4 pb-4 text-sm text-gray-600';
@@ -90,10 +94,21 @@ function useCostColumns<T extends Consumption>(): Column<T>[] {
   );
 }
 
-type Day = OrgBilling['days'][number];
-type Group = OrgBilling['workgroups'][number];
+/** Whether the page shows every row of a list of `total` rows (undefined: past the bound of the hub's count). */
+const isWhole = (total: number | undefined): boolean => total !== undefined && total <= OVERVIEW_LIMIT;
 
-/** A sortable card table of usage rows, all of them (the hub's lists are small by construction, ADR-086). */
+/** The way from the first rows of a list to its list page, below the table of a card; nothing for a whole list. */
+function ShowAll(props: { readonly org: string; readonly list: BillingList; readonly total: number | undefined }) {
+  const { org, list, total } = props;
+  if (isWhole(total)) return null;
+  return (
+    <div className="px-4 pb-2">
+      <Overview total={total ?? null} more allTo={billingListPath(org, list)} testId={`billing.all.${list}`} />
+    </div>
+  );
+}
+
+/** A card table of the first usage rows, with the way to all of them. */
 function BillingTable<T extends Consumption>(props: {
   readonly label: string;
   readonly first: Column<T>;
@@ -102,6 +117,9 @@ function BillingTable<T extends Consumption>(props: {
   readonly getKey: (row: T) => string;
   /** Further `data-*` attributes of a row (the person of a row of the people). */
   readonly rowAttributes?: (row: T) => RowAttributes;
+  readonly org: string;
+  readonly list: BillingList;
+  readonly total: number | undefined;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -119,25 +137,27 @@ function BillingTable<T extends Consumption>(props: {
       </p>
     );
   return (
-    <ResponsiveTable
-      label={props.label}
-      columns={columns}
-      rows={sorted.rows}
-      getKey={props.getKey}
-      {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
-      limit={props.rows.length}
-      sort={sorted.sort}
-      onSort={sorted.onSort}
-      testId={props.testId}
-    />
+    <>
+      <ResponsiveTable
+        label={props.label}
+        columns={columns}
+        rows={sorted.rows}
+        getKey={props.getKey}
+        {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
+        limit={OVERVIEW_LIMIT}
+        {...(isWhole(props.total) && { sort: sorted.sort, onSort: sorted.onSort })}
+        testId={props.testId}
+      />
+      <ShowAll org={props.org} list={props.list} total={props.total} />
+    </>
   );
 }
 
-function BillingDays({ days }: { readonly days: readonly Day[] }) {
+function BillingDays({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
   const { t, locale } = useI18n();
-  // the chart runs from the oldest day to the newest; the hub's figures as they are
-  const course = useMemo(() => [...days].sort((a, b) => a.day.localeCompare(b.day)), [days]);
-  const first = useMemo<Column<Day>>(
+  // the chart runs over every day with consumption, from the oldest to the newest; the hub's figures as they are
+  const { days, series: course } = billing;
+  const first = useMemo<Column<DayConsumption>>(
     () => ({
       id: 'day',
       header: t('billing.usage.day'),
@@ -173,6 +193,9 @@ function BillingDays({ days }: { readonly days: readonly Day[] }) {
             first={first}
             rows={days}
             getKey={(row) => row.day}
+            org={org}
+            list="days"
+            total={billing.totals.days}
             testId="billing.days"
           />
         </Disclosure>
@@ -181,12 +204,12 @@ function BillingDays({ days }: { readonly days: readonly Day[] }) {
   );
 }
 
-function BillingWorkgroups({ org, rows }: { readonly org: string; readonly rows: readonly Group[] }) {
+function BillingWorkgroups({ org, billing }: { readonly org: string; readonly billing: OrgBilling }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   // the names the client already holds for the organization's workgroups; the ID (short) where it holds none
   const names = useStore(selectDirectory(org), app.store).workgroups;
-  const first = useMemo<Column<Group>>(
+  const first = useMemo<Column<GroupConsumption>>(
     () => ({
       id: 'workgroup',
       header: t('billing.usage.workgroup'),
@@ -200,7 +223,7 @@ function BillingWorkgroups({ org, rows }: { readonly org: string; readonly rows:
     }),
     [t, names],
   );
-  const extra = useMemo<Column<Group>>(
+  const extra = useMemo<Column<GroupConsumption>>(
     () => ({
       id: 'time',
       header: t('billing.usage.time'),
@@ -216,14 +239,22 @@ function BillingWorkgroups({ org, rows }: { readonly org: string; readonly rows:
       label={t('billing.workgroups')}
       first={first}
       extra={extra}
-      rows={rows}
+      rows={billing.workgroups}
       getKey={(row) => row.wgId}
+      org={org}
+      list="workgroups"
+      total={billing.totals.workgroups}
       testId="billing.workgroups"
     />
   );
 }
 
-function BillingPeople({ org, rows }: { readonly org: string; readonly rows: readonly PersonConsumption[] }) {
+function BillingPeople(props: {
+  readonly org: string;
+  readonly rows: readonly PersonConsumption[];
+  readonly total: number | undefined;
+}) {
+  const { org, rows, total } = props;
   const { t } = useI18n();
   const { me, name } = usePeople(org);
   const label = useCallback(
@@ -251,6 +282,9 @@ function BillingPeople({ org, rows }: { readonly org: string; readonly rows: rea
       rows={rows}
       getKey={(row) => row.userId ?? ''}
       rowAttributes={(row) => ({ 'data-user': row.userId ?? '' })}
+      org={org}
+      list="people"
+      total={total}
       testId="billing.people"
     />
   );
@@ -281,9 +315,11 @@ function Usage({ billing, org }: { readonly billing: OrgBilling; readonly org: s
       }
       testId="billing.usage"
     >
-      {by === 'day' && <BillingDays days={billing.days} />}
-      {by === 'workgroup' && <BillingWorkgroups org={org} rows={billing.workgroups} />}
-      {by === 'person' && billing.people !== null && <BillingPeople org={org} rows={billing.people} />}
+      {by === 'day' && <BillingDays billing={billing} org={org} />}
+      {by === 'workgroup' && <BillingWorkgroups org={org} billing={billing} />}
+      {by === 'person' && billing.people !== null && (
+        <BillingPeople org={org} rows={billing.people} total={billing.totals.people} />
+      )}
     </Card>
   );
 }
@@ -294,16 +330,55 @@ interface PriceLine {
   readonly price: string;
 }
 
-/** The price list in force, `version` (an organization without one has no such card). */
-function Prices({ billing, version }: { readonly billing: OrgBilling; readonly version: number }) {
+/** One table of the card of the prices: `head` names its items; its heads order the rows only when it is `whole`. */
+function PriceTable(props: {
+  readonly head: string;
+  readonly lines: readonly PriceLine[];
+  readonly whole: boolean;
+  readonly testId: string;
+}) {
+  const { t, locale } = useI18n();
+  const { head, lines, whole } = props;
+  const columns = useMemo<Column<PriceLine>[]>(
+    () => [
+      {
+        id: 'item',
+        header: head,
+        kind: 'title',
+        sortable: true,
+        cell: (row) => row.item,
+        sortValue: (row) => row.item,
+      },
+      { id: 'price', header: t('billing.prices.price'), kind: 'num', cell: (row) => row.price },
+    ],
+    [t, head],
+  );
+  const sorted = useTableSort(columns, lines, { locale });
+  return (
+    <ResponsiveTable
+      label={head}
+      columns={columns}
+      rows={sorted.rows}
+      getKey={(row) => row.id}
+      limit={OVERVIEW_LIMIT}
+      {...(whole && { sort: sorted.sort, onSort: sorted.onSort })}
+      rowAttributes={(row) => ({ 'data-price': row.id })}
+      testId={props.testId}
+    />
+  );
+}
+
+function Prices(props: { readonly billing: OrgBilling; readonly org: string; readonly version: number }) {
+  const { billing, org, version } = props;
   const { t, locale } = useI18n();
   const usd = (value: number) => formatUsd(value * 1_000_000, locale);
-  const lines: PriceLine[] = [
-    ...billing.tokenPrices.map((price) => ({
-      id: `tokens-${price.label}`,
-      item: price.label,
-      price: t('billing.prices.tokens.price', { input: usd(price.input), output: usd(price.output) }),
-    })),
+  const models: PriceLine[] = billing.tokenPrices.map((price) => ({
+    id: `tokens-${price.label}`,
+    item: price.label,
+    price: t('billing.prices.tokens.price', { input: usd(price.input), output: usd(price.output) }),
+  }));
+  // at most seven: the package, the Mac and the five sizes of an older price list
+  const computers: PriceLine[] = [
     ...(billing.packageUsdPerHour === null
       ? []
       : [
@@ -334,21 +409,6 @@ function Prices({ billing, version }: { readonly billing: OrgBilling; readonly v
       price: t('billing.prices.hour.price', { amount: usd(price.usd) }),
     })),
   ];
-  const columns = useMemo<Column<PriceLine>[]>(
-    () => [
-      {
-        id: 'item',
-        header: t('billing.prices.item'),
-        kind: 'title',
-        sortable: true,
-        cell: (row) => row.item,
-        sortValue: (row) => row.item,
-      },
-      { id: 'price', header: t('billing.prices.price'), kind: 'num', cell: (row) => row.price },
-    ],
-    [t],
-  );
-  const sorted = useTableSort(columns, lines, { locale });
   return (
     <Card
       title={t('billing.prices')}
@@ -361,22 +421,23 @@ function Prices({ billing, version }: { readonly billing: OrgBilling; readonly v
       }
       testId="billing.prices"
     >
-      <ResponsiveTable
-        label={t('billing.prices')}
-        columns={columns}
-        rows={sorted.rows}
-        getKey={(row) => row.id}
-        limit={lines.length}
-        sort={sorted.sort}
-        onSort={sorted.onSort}
-        rowAttributes={(row) => ({ 'data-price': row.id })}
-        testId="billing.prices.table"
-      />
+      {models.length > 0 && (
+        <PriceTable
+          head={t('billing.usage.tokens')}
+          lines={models}
+          whole={isWhole(billing.totals.token_prices)}
+          testId="billing.prices.models"
+        />
+      )}
+      {models.length > 0 && <ShowAll org={org} list="prices" total={billing.totals.token_prices} />}
+      {computers.length > 0 && (
+        <PriceTable head={t('billing.usage.runtime')} lines={computers} whole testId="billing.prices.computers" />
+      )}
     </Card>
   );
 }
 
-function Credits({ billing }: { readonly billing: OrgBilling }) {
+function Credits({ billing, org }: { readonly billing: OrgBilling; readonly org: string }) {
   const { t, locale } = useI18n();
   // one clock for every row's relative time (`TimeLabel`, the exact time on hover and on request)
   const now = useNow(false);
@@ -441,17 +502,12 @@ function Credits({ billing }: { readonly billing: OrgBilling }) {
           columns={columns}
           rows={sorted.rows}
           getKey={(row) => `${row.at}-${row.kind}-${row.balanceMicroUsd}`}
-          limit={billing.credits.length}
-          sort={sorted.sort}
-          onSort={sorted.onSort}
+          limit={OVERVIEW_LIMIT}
+          {...(isWhole(billing.totals.credits) && { sort: sorted.sort, onSort: sorted.onSort })}
           testId="billing.credits"
         />
       )}
-      {billing.creditsTruncated && (
-        <p className={`${PAD} pt-4`} role="note" data-testid="billing.credits.truncated">
-          {t('billing.credits.truncated')}
-        </p>
-      )}
+      {billing.credits.length > 0 && <ShowAll org={org} list="credits" total={billing.totals.credits} />}
     </Card>
   );
 }
@@ -502,23 +558,10 @@ function Summary({ billing }: { readonly billing: OrgBilling }) {
   );
 }
 
-function BillingMarket({ prices, inForce }: MarketPrices) {
+function BillingMarket({ prices, inForce, total }: MarketPrices) {
   const { t, locale } = useI18n();
   const now = useNow(false);
-  // the exact local time of a source's name, the relative time (`TimeLabel`) in the column
-  const since = useCallback(
-    (time: string) => exactTime(parseTime(time), { locale, timeZone: localTimeZone() }),
-    [locale],
-  );
-  const resource = useCallback((price: MarketPrice) => t(`billing.market.resource.${price.resource}`), [t]);
-  // the name of the row: a price not in force names itself as the previous rate (the prototype's words)
-  const named = useCallback(
-    (price: MarketPrice) =>
-      inForce[price.resource] === price.priceId
-        ? resource(price)
-        : t('billing.market.previous', { resource: resource(price) }),
-    [t, inForce, resource],
-  );
+  const named = useMarketName(inForce);
   const columns = useMemo<Column<MarketPrice>[]>(
     () => [
       {
@@ -536,39 +579,14 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
         header: t('billing.market.price'),
         kind: 'num',
         sortable: true,
-        cell: (price) =>
-          t('billing.market.price.value', { price: price.priceUsd, unit: t(`billing.market.unit.${price.unit}`) }),
+        cell: (price) => <MarketAmount price={price} />,
         sortValue: (price) => Number(price.priceUsd),
       },
       {
         id: 'source',
         header: t('billing.market.source.title'),
         kind: 'extra',
-        cell: (price) => (
-          <span className="text-sm">
-            {t('billing.market.source.value', {
-              provider: price.provider,
-              product: price.product,
-              region: price.region,
-              readOn: price.readOn,
-            })}{' '}
-            <a
-              // underlined: inside the sentence of the source a link must not differ by its colour alone (WCAG 1.4.1,
-              // axe `link-in-text-block`, which the dark theme's blue fails against the text)
-              className="text-blue-800 underline"
-              href={price.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              aria-label={t('billing.market.source.label', {
-                resource: resource(price),
-                provider: price.provider,
-                validFrom: since(price.validFrom),
-              })}
-            >
-              {t('billing.market.source')}
-            </a>
-          </span>
-        ),
+        cell: (price) => <MarketSource price={price} />,
       },
       {
         id: 'from',
@@ -579,7 +597,7 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
         sortValue: (price) => price.validFrom,
       },
     ],
-    [t, inForce, resource, named, since, now],
+    [t, inForce, named, now],
   );
   const sorted = useTableSort(columns, prices, { locale });
   return (
@@ -588,9 +606,8 @@ function BillingMarket({ prices, inForce }: MarketPrices) {
       columns={columns}
       rows={sorted.rows}
       getKey={(price) => String(price.priceId)}
-      limit={prices.length}
-      sort={sorted.sort}
-      onSort={sorted.onSort}
+      limit={OVERVIEW_LIMIT}
+      {...(isWhole(total) && { sort: sorted.sort, onSort: sorted.onSort })}
       rowAttributes={(price) => ({ 'data-price': String(price.priceId) })}
       testId="billing.market.prices"
     />
@@ -613,7 +630,7 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
   } | null>(null);
   useEffect(() => {
     let live = true;
-    loadMarketPrices(app.tasks, org).then(
+    loadMarketPrices(app.tasks, org, null, OVERVIEW_LIMIT).then(
       (value) => live && setRead({ org, value, error: null }),
       // a failed read shows its failure, never an earlier read as if it were current (owner rule 2026-12-10)
       (error: unknown) => live && setRead({ org, value: null, error: requestErrorCode(error) }),
@@ -629,7 +646,7 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
         {t('billing.market.load-failed', { reason: reason(read.error!) })}
       </p>
     );
-  const { prices, inForce } = read.value;
+  const { prices, inForce, total } = read.value;
   const missing = Object.entries(inForce)
     .filter(([, id]) => id === null)
     .map(([resource]) => t(`billing.market.missing.${resource}`));
@@ -643,7 +660,8 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
             {t('billing.market.about')}
           </Info>
         }
-        count={prices.length}
+        // the hub's number of the whole list
+        count={total ?? null}
         testId="billing.market.card"
       >
         <p className={PAD}>{t('billing.market.intro')}</p>
@@ -652,8 +670,9 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
             {t('billing.market.empty')}
           </p>
         ) : (
-          <BillingMarket prices={prices} inForce={inForce} />
+          <BillingMarket {...read.value} />
         )}
+        {prices.length > 0 && <ShowAll org={org} list="market-prices" total={total} />}
         {missing.length > 0 && (
           <p className={`${PAD} pt-4`} data-testid="billing.market.missing">
             {t('billing.market.missing', { resources: missing.join(', ') })}
@@ -669,8 +688,8 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
     <>
       <Summary billing={billing} />
       <Usage billing={billing} org={org} />
-      <Credits billing={billing} />
-      {billing.version !== null && <Prices billing={billing} version={billing.version} />}
+      <Credits billing={billing} org={org} />
+      {billing.version !== null && <Prices billing={billing} org={org} version={billing.version} />}
     </>
   );
 }
@@ -686,7 +705,7 @@ export function BillingSection() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const load = useCallback(() => {
     if (org === null) return;
-    loadOrgBilling(app.tasks, org).then(
+    loadOrgBilling(app.tasks, org, OVERVIEW_LIMIT).then(
       (value) => {
         setBilling({ org, value });
         setLoadError(null);

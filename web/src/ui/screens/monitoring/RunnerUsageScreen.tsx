@@ -1,16 +1,26 @@
 // The full list of "Who used how much" of the monitoring page (08-monitoring.md section 6.3, 06-web.md section 9.1;
 // route `/o/:org/monitoring/runner-usage`, feature `device_capacity_charts`, ADR-796 C4): every person of the hub's
-// runner usage for the range in the address (`runners_range`, the one the overview was opened with), with the range
-// switch, search by name and the order "used most" (the hub's) or by name. The way back leads to the opened overview
-// with the same range. Every figure is the hub's; the page only formats it. A failed re-read keeps the rows of the last
-// answer and says the failure with its reason and "Reload" above them (`StaleFailure` of `ui/calm/ReadState.tsx`).
+// runner usage for the range in the address (`runners_range`, the one the overview was opened with), read page by page
+// in the hub's order "used most", with the range switch and search by name. The order by name is offered once every
+// person is loaded: a part of the list has no order of its own. The way back leads to the opened overview with the same
+// range. Every figure is the hub's; the page only formats it. A failed re-read keeps the rows of the last answer and
+// says the failure with its reason and "Reload" above them (`StaleFailure` of `ui/calm/ReadState.tsx`).
 import '../../../core/i18n/lazy/monitoring';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DEFAULT_CAPACITY_RANGE, loadRunnerUsage } from '../../../core/monitoring/capacity';
+import {
+  DEFAULT_CAPACITY_RANGE,
+  loadRunnerUsage,
+  type RunnerPerson,
+  type RunnerUsage,
+} from '../../../core/monitoring/capacity';
+import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
+import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
+import { usePagedList } from '../members/usePagedList';
 import { RangeRow, RunnerPending, RunnersInfo } from './CapacityCharts';
 import {
   RUNNERS_RANGE_KEY,
@@ -20,21 +30,50 @@ import {
   runnerKey,
   RunnerRow,
   runnerText,
-  useHubRead,
   useRangeParam,
   useRunnerItems,
 } from './capacity-parts';
+import { POLL_MS } from './view';
 
 /** The hub's order: who used most first. */
 const byOrder = (a: RunnerItem, b: RunnerItem): number => a.order - b.order;
+
+const personKey = (person: RunnerPerson): string => person.userId;
+
+/** The people of `org` over `range` page by page, read again every `POLL_MS`, with the newest answer (its window and
+ *  what is still being computed). */
+function useRunnerPages(org: string, range: string) {
+  const { app } = useAppEnv();
+  const [turn, setTurn] = useState(0);
+  const [newest, setNewest] = useState<RunnerUsage | null>(null);
+  const reload = useCallback(() => setTurn((value) => value + 1), []);
+  useFreshReload(app.store, reload, POLL_MS);
+  const read = useCallback(
+    async (before: string | null): Promise<ListPage<RunnerPerson>> => {
+      const usage = await loadRunnerUsage(app.tasks, org, range, before, LIMIT);
+      setNewest(usage);
+      return {
+        rows: [...usage.people],
+        nextBefore: usage.nextBefore,
+        truncated: false,
+        total: usage.total.people,
+      };
+    },
+    [app, org, range],
+  );
+  const pages = usePagedList(read, personKey, turn);
+  // the newest answer belongs to the rows only while there are some: a new range starts without rows
+  return { pages, usage: pages.rows === null ? null : newest, reload };
+}
 
 export function RunnerUsageScreen() {
   const { org } = useParams() as { org: string };
   const { t, locale } = useI18n();
   const [range] = useRangeParam(RUNNERS_RANGE_KEY);
-  const read = useHubRead(loadRunnerUsage, org, range.id);
-  const usage = read.answer;
-  const items = useRunnerItems(org, usage?.people ?? null);
+  const { pages, usage, reload } = useRunnerPages(org, range.id);
+  const read = { answer: usage, error: pages.code, reload };
+  const { hasMore, loading, failed, loadMore } = pages.paging;
+  const items = useRunnerItems(org, pages.rows);
   const sorts = useMemo<readonly SortDef<RunnerItem>[]>(
     () => [
       { id: 'consumed', label: t('monitoring.runners.sort.consumed'), compare: byOrder },
@@ -61,7 +100,7 @@ export function RunnerUsageScreen() {
       rowAttributes={runnerAttributes}
       text={runnerText}
       searchLabel={t('monitoring.runners.page.search')}
-      sorts={sorts}
+      {...(!hasMore && { sorts })}
       ready={usage !== null}
       intro={
         <>
@@ -79,6 +118,10 @@ export function RunnerUsageScreen() {
           </p>
         )
       }
+      hasMore={hasMore}
+      loading={loading}
+      failed={failed}
+      onLoadMore={loadMore}
       testId="monitoring.runners.page"
     />
   );

@@ -3,7 +3,8 @@
 // the failures, German and English), its lazy entry, the start of push on a signed-in page with the push worker (and
 // nothing without it), and switching push off before a sign-out.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { type ReactNode, StrictMode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n, type Locale } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -11,6 +12,7 @@ import type { PushEnv } from '../../src/core/push/device';
 import { I18nProvider } from '../../src/ui/i18n';
 import { appBadge, pushRegistration, pushSignOut, signOutHere, usePushStart } from '../../src/ui/push/start';
 import { LazyPushSection, section } from '../../src/ui/settings/sections/push';
+import { PushDevicesScreen } from '../../src/ui/settings/sections/push/PushDevicesScreen';
 import { PushView } from '../../src/ui/settings/sections/push/PushView';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type FakeHub, sha256, world } from '../core/push/fakes';
@@ -31,12 +33,17 @@ afterEach(() => {
   mocks.startPage.mockClear();
 });
 
-function mount(env: PushEnv | undefined, client: FakeHub, locale: Locale = 'en') {
+function mount(
+  env: PushEnv | undefined,
+  client: FakeHub,
+  locale: Locale = 'en',
+  view: ReactNode = <PushView env={env} />,
+) {
   const app = appStandIn({ client });
   return render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://agent.example' }}>
       <I18nProvider value={createI18n(locale)}>
-        <PushView env={env} />
+        <MemoryRouter>{view}</MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -219,6 +226,25 @@ describe('settings section "Push notifications"', () => {
     fireEvent.click(removeIn(mozilla));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent(/^The device could not be removed: /);
     expect(screen.getByTestId('push.notice')).toHaveAttribute('role', 'alert');
+  });
+
+  it('shows the first ten of more and leads to the page of all of them, which removes one too', async () => {
+    const t = world();
+    for (let n = 0; n < 12; n += 1)
+      t.hub.rows.push({ ...ROW, subscription_id: `s${n}`, endpoint: `https://web.push.apple.com/${n}` });
+    const section = mount(t.env, t.hub);
+    expect(await screen.findAllByTestId('push.devices.item')).toHaveLength(10);
+    const all = screen.getByTestId('push.oldest.show-all');
+    expect(all).toHaveAttribute('href', '/settings/preferences/push');
+    expect(all).toHaveTextContent('12');
+    section.unmount();
+    mount(t.env, t.hub, 'en', <PushDevicesScreen env={t.env} />);
+    const items = await screen.findAllByTestId('push.devices.item');
+    expect(items.map((item) => item.getAttribute('data-id'))).toEqual(t.hub.rows.map((row) => row.subscription_id));
+    expect(screen.getByTestId('push.all.back')).toHaveAttribute('href', '/settings/preferences');
+    fireEvent.click(removeIn(items[11]!));
+    expect(await screen.findByTestId('push.notice')).toHaveTextContent('The device was removed.');
+    await waitFor(() => expect(screen.getAllByTestId('push.devices.item')).toHaveLength(11));
   });
 
   it('removing this device switches it off here', async () => {

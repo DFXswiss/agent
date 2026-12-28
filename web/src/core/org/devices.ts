@@ -68,7 +68,7 @@ import {
 } from './capacity';
 import { workgroupOrder } from './members';
 import { withHostName, withNameHint } from './name-hint';
-import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
+import { LIMIT, LIMIT_MAX, type ListPage, pageTotal, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from './start-failures';
@@ -215,19 +215,37 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   (value.serves === undefined || isDeviceServes(value.serves)) &&
   (value.retired === undefined || value.retired === null || isDeviceRetirement(value.retired));
 
+/** Which devices of the hub's list a read asks for, and how many. */
+export interface DeviceQuery {
+  /** `none`: only the devices nobody retired; `only`: only the retired ones; absent: both (ADR-1006). */
+  readonly retired?: 'none' | 'only';
+  readonly limit?: number;
+}
+
 /**
  * One page of `GET /v1/orgs/{org}/devices` below `before` (null: the newest enrolments; `pages.ts`), pages of
- * `LIMIT_MAX` (`unavailable` for a malformed answer).
+ * `LIMIT_MAX` unless `query` asks for fewer (`unavailable` for a malformed answer). A row the query did not ask for,
+ * from a hub that does not know its parameter, is left out.
  */
 export async function loadOrgDevices(
   context: Pick<TasksContext, 'client'>,
   org: string,
   before: string | null = null,
+  query: DeviceQuery = {},
 ): Promise<ListPage<HubDevice>> {
   const path = `/v1/orgs/${encodeURIComponent(org)}/devices`;
-  const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
+  const { retired, limit = LIMIT_MAX } = query;
+  const filters: Readonly<Record<string, string>> = retired === undefined ? {} : { retired };
+  const page = await readHubPage(context.client, path, 'devices', before, limit, filters);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
-  return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
+  const asked = (row: HubDevice) =>
+    retired === undefined || ((row.retired ?? null) !== null) === (retired === 'only');
+  return {
+    rows: page.items.map(hubDevice).filter(asked),
+    nextBefore: page.nextBefore,
+    truncated: page.truncated,
+    ...pageTotal(page.body),
+  };
 }
 
 /** Pages of the hub's device list `retiredDeviceIds` reads at most: the hub's cap of the list (10 000) in pages of

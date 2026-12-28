@@ -70,6 +70,38 @@ describe('workgroup profiles and merge rules', () => {
     expect(t.client.of(`DELETE /v1/workgroups/${t.wg}/agent-profiles/triage`)).toHaveLength(1);
   });
 
+  it('shows the first ten profiles and leads to the list page of all of them', async () => {
+    const t = await taskWorld();
+    serve(t);
+    const profiles = Array.from({ length: 12 }, (_, i) => ({
+      name: `own-${String(i).padStart(2, '0')}`,
+      operations: ['github.get_issue'],
+      reads: 'task',
+      scope: i === 11 ? 'org' : 'wg',
+      updated_at: null,
+    }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, (_body, target) =>
+      target.includes('limit=10')
+        ? { ...PROFILES, profiles: profiles.slice(0, 10), total: 12 }
+        : { ...PROFILES, profiles },
+    );
+    t.client.on(`DELETE /v1/orgs/${t.org}/agent-profiles/own-11`, () => ({}));
+    mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(10));
+    const all = screen.getByTestId('wg-settings.profiles.first.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/profiles`);
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(12));
+    // where a profile is defined is a filter of the page; one of the organization is deleted there
+    cleanup();
+    mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings/profiles?scope=org`);
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('wg-settings.profile.menu.more'));
+    fireEvent.click(screen.getByTestId('wg-settings.profile.delete'));
+    await waitFor(() => expect(t.client.of(`DELETE /v1/orgs/${t.org}/agent-profiles/own-11`)).toHaveLength(1));
+  });
+
   it('searches more than ten operation types, names the chosen ones and saves them', async () => {
     const names = Array.from({ length: 12 }, (_, index) => `area.type_${String(index).padStart(2, '0')}`);
     for (const [locale, search, chosen, more] of [

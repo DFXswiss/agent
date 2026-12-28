@@ -1,21 +1,22 @@
-// U-WEB-ui-costs, the order of the answers (ADR-1010, 06-web.md section 9.3): the overview and one person's page show
-// only the newest current state, whatever order the hub's answers arrive in. Every pair of overlapping requests - the
+// U-WEB-ui-costs, the order of the answers (ADR-1010, 06-web.md section 9.3): the overview and the list of one person's
+// tasks show only the newest current state, whatever order the hub's answers arrive in. Every pair of overlapping requests - the
 // first read, an automatic re-read (`useFreshReload`), "Reload", a change of the period and "Load more" - is played in
 // both orders of arrival, each answer a success or a failure, and checked against the rules the page keeps (`expected`
-// below). On one person's page every such pair is followed by "Load more" in every order where they overlap, so a
+// below). On the list of one person's tasks every such pair is followed by "Load more" in every order where they overlap, so a
 // further page that answers after a failed further page or a failed first-page read is played too. Then the cases a
 // review reproduced, step by step on the pages.
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CostOverview, PersonView } from '../../../src/core/costs/costs';
+import { type CostOverview, partTarget, type PersonTask, readPersonTasks } from '../../../src/core/costs/costs';
+import type { CostPage } from '../../../src/core/costs/pages';
 import type { CostQuery } from '../../../src/core/costs/period';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
-import { type PersonRead, useCostOverview, useCostPerson } from '../../../src/ui/screens/costs/useCosts';
+import { type ListRead, useCostList, useCostOverview } from '../../../src/ui/screens/costs/useCosts';
 import { REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
-import { BOB, ORG, overview, personAnswer, personTask } from '../../core/costs/fixtures';
+import { answered, BOB, ORG, overview, personAnswer, personTask } from '../../core/costs/fixtures';
 import { open, paramsOf, reconnect, showPage } from './world';
 import { appStandIn } from '../app-stand-in';
 import { readOn } from '../reach';
@@ -60,7 +61,7 @@ interface Shown {
 function answerOf(page: Page, call: Call, k: number): unknown {
   if (page === 'overview') return overview({ real: k * 1_000_000 });
   const further = paramsOf(call.target).before !== undefined;
-  return personAnswer(BOB, [personTask(task(k), k, true)], further ? null : `c${k}`);
+  return answered(call.target, personAnswer(BOB, [personTask(task(k), k, true)], further ? null : `c${k}`));
 }
 
 const failureOf = (k: number) => new HubError(`failed-${k}`, 503);
@@ -142,16 +143,23 @@ class Expected {
   }
 }
 
-/** A read of either page as one person's page reads (the overview has no tasks and no further page). */
-type Read = Omit<PersonRead, 'answer'> & { readonly answer: PersonView | CostOverview | null };
+/** A read of either page as the list of one person's tasks reads (the overview has no rows and no further page). */
+type Read = Omit<ListRead<PersonTask>, 'answer'> & { readonly answer: CostPage<PersonTask> | CostOverview | null };
+const taskOf = (row: PersonTask): string => row.taskId;
 const useOverviewRead = (query: CostQuery): Read => ({
-  ...useCostOverview(ORG, query, 'top'),
-  tasks: [],
+  ...useCostOverview(ORG, query, 3),
+  rows: [],
   hasMore: false,
   loadingMore: false,
   loadMore: () => undefined,
 });
-const usePersonRead = (query: CostQuery): Read => useCostPerson(ORG, BOB, query);
+const usePersonRead = (query: CostQuery): Read =>
+  useCostList(
+    query,
+    (asked, before) => partTarget(ORG, BOB, asked, 'tasks', 'computed_desc', before),
+    readPersonTasks,
+    taskOf,
+  );
 
 /** Opens the hook of `page` over a fake hub that answers only when told; Today is chosen. */
 function mount(page: Page) {
@@ -177,8 +185,8 @@ function mount(page: Page) {
     const read = view.result.current;
     const answer = read.answer;
     return {
-      answer: answer === null ? null : 'tasks' in answer ? answer.tasks[0]!.number : answer.totals.realMicroUsd / 1e6,
-      tasks: read.tasks.map((item) => item.number),
+      answer: answer === null ? null : 'rows' in answer ? answer.rows[0]!.number : answer.totals.realMicroUsd / 1e6,
+      tasks: read.rows.map((item) => item.number),
       error: read.error,
       loadingMore: read.loadingMore,
       hasMore: read.hasMore,
@@ -238,7 +246,7 @@ function pairs(page: Page): Row[] {
   );
 }
 
-/** One person's page: a pair `a`, `b` as above, then "Load more" (`c`), asked after the pair's first answer arrived -
+/** One person's tasks: a pair `a`, `b` as above, then "Load more" (`c`), asked after the pair's first answer arrived -
  *  the other one still on its way, arriving before or after `c` - or after both: a further page that answers after a
  *  failure of a former further page or of a first-page read, in every order of arrival where they overlap. */
 function triples(): Row[] {
@@ -319,7 +327,7 @@ describe('the cases of the review', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const more: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
     let firsts = 0;
-    const { targets } = open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+    const { targets } = open(`/o/${ORG}/costs/people/${BOB}/tasks`, (target) => {
       if (paramsOf(target).before === 'c2') return new Promise((resolve, reject) => more.push({ resolve, reject }));
       firsts += 1;
       // every first page names the same cursor
@@ -327,16 +335,16 @@ describe('the cases of the review', () => {
     });
     await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
     // a further page fails ("Reload" appears), the next one is asked and is still on its way when "Reload" is chosen
-    readOn('costs.person.page.rows');
+    readOn('costs.person.tasks.page.rows');
     await act(async () => more[0]!.reject(new HubError('unavailable', 503)));
     await screen.findByTestId('costs.failed');
-    readOn('costs.person.page.rows');
+    readOn('costs.person.tasks.page.rows');
     fireEvent.click(screen.getByTestId('costs.reload'));
     await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #2'));
     // the page asked before "Reload" arrives: not appended to the reloaded first page
     await act(async () => more[1]!.resolve(personAnswer(BOB, [personTask(task(9), 9, true)], null)));
     expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
-    expect(screen.getByTestId('costs.person.page.rows.older')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('costs.person.tasks.page.rows.older')).toBeEmptyDOMElement();
     // and the page goes on reading by itself
     const before = targets().length;
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
@@ -348,7 +356,7 @@ describe('the cases of the review', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const firsts: ((value: unknown) => void)[] = [];
     let releaseMore: (value: unknown) => void = () => undefined;
-    open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+    open(`/o/${ORG}/costs/people/${BOB}/tasks`, (target) => {
       if (paramsOf(target).before === 'c1') return new Promise((resolve) => (releaseMore = resolve));
       return new Promise((resolve) => firsts.push(resolve));
     });
@@ -358,28 +366,28 @@ describe('the cases of the review', () => {
     // the automatic re-read is on its way when "Load more" is clicked
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(firsts).toHaveLength(2));
-    readOn('costs.person.page.rows');
+    readOn('costs.person.tasks.page.rows');
     await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
     // the re-read lands later: the list the viewer loaded stays
     await act(async () => firsts[1]!(personAnswer(BOB, [personTask(task(5), 5, true)], 'c5')));
     expect(screen.getAllByTestId('costs.task.link').map((link) => link.textContent)).toEqual(['Task #1', 'Task #2']);
-    expect(screen.queryByTestId('costs.person.page.rows.older')).toBeNull();
+    expect(screen.queryByTestId('costs.person.tasks.page.rows.older')).toBeNull();
   });
 
   describe('4: a further page that arrives clears the failure line above the list', () => {
     it("after a failed 'Load more' and a successful retry the failure line does not stay above the loaded list", async () => {
       const more: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
-      open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+      open(`/o/${ORG}/costs/people/${BOB}/tasks`, (target) => {
         if (paramsOf(target).before === 'c1') return new Promise((resolve, reject) => more.push({ resolve, reject }));
         return personAnswer(BOB, [personTask(task(1), 1, true)], 'c1');
       });
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
-      readOn('costs.person.page.rows');
+      readOn('costs.person.tasks.page.rows');
       await act(async () => more[0]!.reject(new HubError('unavailable', 503)));
       await screen.findByTestId('costs.failed');
       // the retry answers
-      readOn('costs.person.page.rows');
+      readOn('costs.person.tasks.page.rows');
       await act(async () => more[1]!.resolve(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
       await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
       expect(screen.queryByTestId('costs.failed')).toBeNull();
@@ -389,7 +397,7 @@ describe('the cases of the review', () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       let firsts = 0;
       let releaseMore: (value: unknown) => void = () => undefined;
-      open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+      open(`/o/${ORG}/costs/people/${BOB}/tasks`, (target) => {
         if (paramsOf(target).before === 'c1') return new Promise((resolve) => (releaseMore = resolve));
         firsts += 1;
         // the first read answers, the automatic re-read fails
@@ -400,7 +408,7 @@ describe('the cases of the review', () => {
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
       act(() => void vi.advanceTimersByTime(REFRESH_MS));
       await screen.findByTestId('costs.failed');
-      readOn('costs.person.page.rows');
+      readOn('costs.person.tasks.page.rows');
       await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
       await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
       expect(screen.queryByTestId('costs.failed')).toBeNull();
@@ -445,7 +453,7 @@ describe('the cases of the review', () => {
     async function personReads() {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       const pending: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
-      open(`/o/${ORG}/costs/people/${BOB}`, () => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+      open(`/o/${ORG}/costs/people/${BOB}/tasks`, () => new Promise((resolve, reject) => pending.push({ resolve, reject })));
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending[0]!.resolve(personAnswer(BOB, [personTask(task(1), 1, true)])));
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));

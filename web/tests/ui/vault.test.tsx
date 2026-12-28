@@ -4,7 +4,7 @@
 // of decision 13, the VM release with the confirmation per session, items that do not open, the calm overview and the
 // full list on its sub-page, a chosen collection that leaves the user's collections, load failures - and that no value
 // reaches the DOM unless revealed.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -14,6 +14,7 @@ import { section, LazyVaultSection } from '../../src/ui/settings/sections/vault'
 import { WorkgroupLabel } from '../../src/ui/settings/ReleaseChoice';
 import { policyChoices } from '../../src/ui/settings/sections/vault/VaultPolicy';
 import { VaultAllPage, VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
+import { VaultWorkgroupsScreen } from '../../src/ui/settings/sections/vault/VaultWorkgroupsScreen';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import type { CredWorld } from '../core/credentials/world';
 import { actor } from '../core/log/world';
@@ -486,6 +487,37 @@ describe('VaultSection', () => {
     noSecret();
   });
 
+  it('names ten workgroups of a policy and leads to the page of all of them', async () => {
+    const wgs = Array.from({ length: 12 }, (_, n) => `0190aaaa-0000-7000-8000-0000000001${10 + n}`);
+    const { t } = await page({
+      seed: async (h, w) => {
+        const teams = wgs.map((wg, n): readonly [string, string] => [wg, `Team ${n}`]);
+        names(w, teams);
+        await h.add(ITEM, { scope: 'org', scopeId: w.org, row: { policy: { wgs, tasks: null, tools: null } } });
+      },
+    });
+    fireEvent.change(screen.getByTestId('vault.collection'), { target: { value: `org:${t.org}` } });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    openDetails();
+    const summary = screen.getByTestId('vault.policy.summary');
+    expect(within(summary).getAllByRole('listitem')).toHaveLength(10);
+    expect(within(summary).getByTestId('vault.policy.show-all')).toHaveAttribute(
+      'href',
+      `/settings/connections/vault/workgroups?item=${ITEM}`,
+    );
+    cleanup();
+    mount(t, [{ path: '/w', element: <VaultWorkgroupsScreen /> }], `/w?item=${ITEM}`);
+    const rows = await screen.findByTestId('vault.workgroups.rows');
+    expect(within(rows).getAllByRole('listitem')).toHaveLength(12);
+    expect(rows).toHaveTextContent('Team 11 (Acme)');
+    expect(screen.getByTestId('vault.workgroups.intro')).toHaveTextContent(LOGIN.name);
+    noSecret();
+    cleanup();
+    mount(t, [{ path: '/w', element: <VaultWorkgroupsScreen /> }], `/w?item=${ITEM2}`);
+    expect(await screen.findByTestId('vault.failed')).toHaveAttribute('data-code', 'not_found');
+    expect(screen.getByTestId('vault.retry')).toBeVisible();
+  });
+
   it("names a policy's workgroups from the directory of the item's organization, in words otherwise, and offers only the workgroups its collection allows", async () => {
     // two workgroups of the organization the user has no explicit access to: one named in the directory, one not
     const OPS = '0190aaaa-0000-7000-8000-0000000000a1';
@@ -665,8 +697,15 @@ describe('VaultSection', () => {
   });
 
   it('lists the first ten items and the rest on request', async () => {
+    // what the page asks the hub for: ten items in one request, never the whole collection
+    const asked: (string | null)[] = [];
     const { t, router } = await page({
       seed: async (h, w) => {
+        const list = h.list.bind(h);
+        h.list = (target) => {
+          asked.push(new URLSearchParams(target.split('?')[1]).get('limit'));
+          return list(target);
+        };
         await seedTwelve(h);
         h.rows.get(TWELVE[0]!)!.revokedAt = '2026-11-21T12:00:00.000Z';
         h.rows.get(TWELVE[1]!)!.vm = {
@@ -682,6 +721,7 @@ describe('VaultSection', () => {
     // hub, never by the browser) and the first three items, "Show all 12" to the sub-page
     const list = await screen.findByTestId('vault.items');
     expect(list.children).toHaveLength(10);
+    expect(asked).toEqual(['10']);
     expect(screen.getByTestId('vault.count')).toHaveTextContent('12');
     expect(screen.getByTestId('vault.revoked-count')).toHaveTextContent('1 revoked');
     // no figure the browser computes from its clock: a VM release stays in the item's details

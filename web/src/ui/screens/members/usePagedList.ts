@@ -19,6 +19,8 @@ export interface PagedList<T> {
   readonly more: boolean;
   /** The hub cut its (unpaged) answer at its cap. */
   readonly truncated: boolean;
+  /** How many entries the whole list has, as the hub counted them; null where its answer names no number. */
+  readonly total: number | null;
   readonly paging: ListPaging;
 }
 
@@ -28,6 +30,7 @@ interface Loaded<T> {
   readonly rows: T[] | null;
   readonly next: string | null;
   readonly truncated: boolean;
+  readonly total: number | null;
   readonly code: string | null;
   /** The last read was one of the next page and failed; a failed re-read of the rows shown is none. */
   readonly stopped: boolean;
@@ -54,6 +57,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
           rows: found.rows,
           next: found.nextBefore,
           truncated: found.truncated,
+          total: found.total ?? null,
           code: null,
           stopped: false,
         });
@@ -65,7 +69,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
         setLoaded((before) =>
           before?.read === read
             ? { ...before, code, stopped: false }
-            : { read, rows: null, next: null, truncated: false, code, stopped: false },
+            : { read, rows: null, next: null, truncated: false, total: null, code, stopped: false },
         );
       },
     );
@@ -102,6 +106,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     code: current?.code ?? null,
     more: next !== null,
     truncated: current?.truncated ?? false,
+    total: current?.total ?? null,
     paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
   };
 }

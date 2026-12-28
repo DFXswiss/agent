@@ -1,13 +1,13 @@
 // The device dialogs (06-web.md section 7.3): assign a platform device (a workgroup or the whole organization, then the
-// candidates the verified platform log certifies – for the organization those of the default workgroup –, page by page
-// with "Load more", in a searchable picker that renders a bounded number of them; others are shown as not certified
-// and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
+// candidates the verified platform log certifies – for the organization those of the default workgroup –, in a
+// searchable picker that renders a bounded number of them and reads the hub's further pages while its search finds
+// fewer; others are shown as not certified and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
 // deliver what the admin does not hold) or the whole organization, assign a listed device to the whole organization
 // (ADR-075 section 5, with the plain statement of what the device receives), and rename. Each runs through the
 // confirmation dialog with the batch progress of the member screen.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/lists';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { keyRing } from '../../../core/org/batch';
 import {
@@ -23,11 +23,12 @@ import {
 } from '../../../core/org/devices';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
-import { Picker } from '../../lists/Picker';
+import type { ListPaging } from '../../../core/lists/window';
+import { Picker, PICKER_LIMIT, useMatches } from '../../lists/Picker';
 import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { ActionDialog, BUTTON } from '../members/ActionDialog';
+import { ActionDialog } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
 import { wholeGib } from './Capacity';
 import { useCapacityText } from './CapacityBadge';
@@ -133,12 +134,25 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   );
 }
 
+/** Reads the next page of a list a picker searches while the search finds no more rows than the picker shows; a page
+ *  that failed is asked for again only with another search. */
+function useReadOn(paging: ListPaging, found: number, query: string): void {
+  const { hasMore, loading, failed, loadMore } = paging;
+  const tried = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasMore || loading || found > PICKER_LIMIT || (failed && tried.current === query)) return;
+    tried.current = query;
+    loadMore();
+  }, [hasMore, loading, failed, loadMore, found, query]);
+}
+
 /**
- * The loaded candidates (pages of 100, "Load more" below them) as a radio group in a searchable picker: however many
- * pages are loaded, a bounded number of rows is rendered; the search matches the device ID.
+ * The candidates as a radio group in a searchable picker: a bounded number of rows is rendered, the search matches the
+ * device ID, and the hub's further pages are read while it finds too few (`useReadOn`).
  */
 function Candidates(props: {
   readonly rows: readonly CandidateRow[];
+  readonly paging: ListPaging;
   readonly chosen: string;
   readonly onChoose: (device: string) => void;
 }) {
@@ -149,6 +163,8 @@ function Candidates(props: {
     chosen: props.chosen === row.device_id,
     onChoose: props.onChoose,
   }));
+  const [query, setQuery] = useState('');
+  useReadOn(props.paging, useMatches(items, choiceText, query).length, query);
   return (
     <fieldset className="flex flex-col gap-2">
       <legend>{t('devices.assign.candidates')}</legend>
@@ -160,7 +176,14 @@ function Candidates(props: {
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
         chosen={choiceChosen}
+        partial={props.paging.hasMore}
+        onQuery={setQuery}
       />
+      {props.paging.loading && (
+        <p role="status" className="text-sm text-gray-700" data-testid="devices.assign.reading">
+          {t('lists.loading')}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -227,24 +250,16 @@ export function AssignPlatformDialog(props: {
           </p>
         )}
         {rows === null && code === null && <p data-testid="devices.assign.loading">{t('devices.assign.loading')}</p>}
-        {rows !== null && rows.length === 0 && <p data-testid="devices.assign.none">{t('devices.assign.none')}</p>}
-        {rows !== null && rows.length > 0 && <Candidates rows={rows} chosen={chosen} onChoose={setChosen} />}
+        {rows !== null && rows.length === 0 && !list.more && (
+          <p data-testid="devices.assign.none">{t('devices.assign.none')}</p>
+        )}
+        {rows !== null && (rows.length > 0 || list.more) && (
+          <Candidates key={source} rows={rows} paging={list.paging} chosen={chosen} onChoose={setChosen} />
+        )}
         {list.truncated && (
           <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid="devices.assign.truncated">
             {t('devices.assign.truncated')}
           </p>
-        )}
-        {list.more && (
-          <button
-            type="button"
-            className={`${BUTTON} self-start`}
-            disabled={list.paging.loading}
-            aria-busy={list.paging.loading}
-            onClick={list.paging.loadMore}
-            data-testid="devices.assign.load-more"
-          >
-            {t(list.paging.loading ? 'lists.loading' : 'lists.load-more')}
-          </button>
         )}
       </div>
     </ActionDialog>

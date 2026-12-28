@@ -43,6 +43,8 @@
   "logs.unconfigured": "The platform has no login at the log store yet; queries are refused until an operator sets it up.",
   "logs.on": "Release production logs",
   "logs.off": "Withdraw the release",
+  "logs.queries": "Log queries",
+  "logs.loading": "Loading the log queries…",
   "logs.none": "No log queries yet.",
   "logs.running": "running",
   "logs.row": "{started} · {outcome} · {entries} entries · task {task}",

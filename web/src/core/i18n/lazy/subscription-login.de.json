@@ -71,6 +71,7 @@
   "batch.intro": "Alle Abos werden gleichzeitig angemeldet, jedes in einer eigenen Sandbox. Ein Abo mit eigenem Postfach meldet sich selbst an; bei den anderen öffnest du den Link und fügst den Code ein.",
   "batch.row": "Abo {number}",
   "batch.add-row": "Weiteres Abo",
+  "batch.most": "Es können {max} Abos auf einmal hinzugefügt werden.",
   "batch.remove-row": "Dieses Abo entfernen",
   "batch.start": "Alle anmelden",
   "batch.no-device": "Kein Plattformgerät kann gerade mehrere Abos gleichzeitig anmelden. Bitte später erneut versuchen.",

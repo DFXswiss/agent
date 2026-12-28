@@ -201,6 +201,9 @@ export interface Overview {
   readonly devices_truncated?: boolean;
 }
 
+/** The measured entities of an answer: of the whole overview, or of one page of the unassigned entries. */
+export type Entities = Pick<Overview, 'devices' | 'vms' | 'sessions' | 'workvms'>;
+
 export type EntityKind = 'device' | 'vm' | 'session' | 'workvm';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -335,6 +338,14 @@ function summaryOf(value: unknown): OverviewSummary | null {
   return { capacity_low: value.capacity_low, memory_alarms: value.memory_alarms, unassigned: value.unassigned };
 }
 
+/** The entities of an answer; malformed items are left out, a missing list is `unavailable`. */
+export const entitiesOf = (body: Readonly<Record<string, unknown>>): Entities => ({
+  devices: items(body.devices, device),
+  vms: items(body.vms, vm),
+  sessions: items(body.sessions, session),
+  workvms: body.workvms === undefined ? [] : items(body.workvms, workvm),
+});
+
 /** The body of `GET /v1/monitoring/overview`; malformed items are left out, a malformed body (also its `summary`) is
  *  `unavailable`. */
 export function parseOverview(body: unknown): Overview {
@@ -343,10 +354,7 @@ export function parseOverview(body: unknown): Overview {
   const summary = summaryOf(body.summary);
   if (summary === null) throw new HubError('unavailable', 200);
   return {
-    devices: items(body.devices, device),
-    vms: items(body.vms, vm),
-    sessions: items(body.sessions, session),
-    workvms: body.workvms === undefined ? [] : items(body.workvms, workvm),
+    ...entitiesOf(body),
     summary,
     ...(typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 && { sessions_total: total }),
     ...(body.truncated === true && { truncated: true }),
@@ -397,7 +405,7 @@ const idOf = (kind: EntityKind, item: Monitored): string =>
         ? (item as MonitoredSession).session_id
         : (item as MonitoredWorkvm).workvm_id;
 
-const listOf = (overview: Overview, kind: EntityKind): readonly Monitored[] =>
+const listOf = (overview: Entities, kind: EntityKind): readonly Monitored[] =>
   kind === 'device'
     ? overview.devices
     : kind === 'vm'
@@ -436,10 +444,10 @@ export function lists(overview: Overview, key: string): boolean {
  * The overview with the live samples applied (only newer ones), and the keys of the entities a sample named that the
  * overview does not list (a new VM or session: the overview is read again).
  */
-export function applySamples(
-  overview: Overview,
+export function applySamples<T extends Entities>(
+  overview: T,
   samples: readonly LiveSample[],
-): { overview: Overview; unknown: string[] } {
+): { overview: T; unknown: string[] } {
   const all = {
     device: [...overview.devices],
     vm: [...overview.vms],
@@ -486,10 +494,9 @@ function carry<T extends Sampled>(old: T | undefined, item: T): T {
   return item;
 }
 
-/** A newly read overview with the samples of the previous one carried over: a live sample newer than the read one is
+/** Newly read entities with the samples of the previous ones carried over: a live sample newer than the read one is
  *  kept, with the CPU state a frame brought for it. */
-export function carryOver(previous: Overview | null, next: Overview): Overview {
-  if (previous === null) return next;
+export function carrySamples(previous: Entities, next: Entities): Entities {
   const devices = new Map(previous.devices.map((item) => [item.device_id, item]));
   const vms = new Map(previous.vms.map((item) => [item.vm_id, item]));
   const sessions = new Map(previous.sessions.map((item) => [item.session_id, item]));
@@ -499,9 +506,12 @@ export function carryOver(previous: Overview | null, next: Overview): Overview {
     vms: next.vms.map((item) => carry(vms.get(item.vm_id), item)),
     sessions: next.sessions.map((item) => carry(sessions.get(item.session_id), item)),
     workvms: next.workvms.map((item) => carry(workvms.get(item.workvm_id), item)),
-    summary: next.summary,
   };
 }
+
+/** A newly read overview with the samples of the previous one carried over (`carrySamples`). */
+export const carryOver = (previous: Overview | null, next: Overview): Overview =>
+  previous === null ? next : { ...carrySamples(previous, next), summary: next.summary };
 
 /** The overview with the VM of `session` as its row names it now (a live `session` frame); the same overview when
  *  the session is not listed or its VM did not change. */
@@ -564,7 +574,7 @@ export interface Tree {
 }
 
 /** Device → VM → session (module comment): a session below the listed VM its row names. */
-export function buildTree(overview: Overview): Tree {
+export function buildTree(overview: Entities): Tree {
   const vmIds = new Set(overview.vms.map((item) => item.vm_id));
   const placed = new Map<string, MonitoredSession[]>();
   const loose: MonitoredSession[] = [];

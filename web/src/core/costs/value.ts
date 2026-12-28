@@ -2,8 +2,8 @@
 // period valued twice, as the API value (list prices) and as the subscription value (the subscription cost of the
 // period spread over its tokens). Nothing is charged: both are comparison values. Three routes of the hub:
 //
-// - `GET /v1/orgs/{org}/costs/value` (both views at once; `?tasks=all` every task, `?people=all` every person, the
-//   hub's orders `tasks_sort`, `people_sort`, `models_sort`);
+// - `GET /v1/orgs/{org}/costs/value` (both views at once; `?limit=` the first rows of each list, `?part=` one page of
+//   one full list, the hub's orders `tasks_sort`, `people_sort`, `models_sort`);
 // - `GET /v1/orgs/{org}/costs/value/settings` (an organization admin: the stored prices and tiers);
 // - `PUT /v1/orgs/{org}/costs/value/settings` (an organization admin: the monthly price per tier and the tier of each
 //   subscription).
@@ -16,6 +16,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { pageReader, partParams } from './pages';
 import { type CostQuery, queryParams } from './period';
 
 /** The two views of the page, the default first. */
@@ -406,8 +407,8 @@ export function parseValue(body: unknown): ValueAnswer {
 
 // --- the requests ---
 
-/** What the answer is read for: the first rows of each list (default), every task, every person, or the models. */
-export type ValueScope = 'top' | 'tasks' | 'people' | 'models';
+/** The full lists with an order of the hub; the counted subscriptions have one order only. */
+export type ValuePart = 'tasks' | 'people' | 'models';
 
 /** The hub's orders a full list offers in `view` (its default first): the view's value, in the API view also the
  *  tokens (in the subscription view the tokens give the same order, ADR-1164 section 5), then `extra`. */
@@ -416,10 +417,10 @@ function sortsOf(view: ValueView, extra: readonly string[]): readonly string[] {
   return view === 'api' ? [...own, 'tokens_desc', 'tokens_asc', ...extra] : [...own, ...extra];
 }
 
-/** The orders of the full list of `scope` in `view`, the default first. */
-export function valueSorts(view: ValueView, scope: Exclude<ValueScope, 'top'>): readonly string[] {
+/** The orders of the full list `part` in `view`, the default first. */
+export function valueSorts(view: ValueView, part: ValuePart): readonly string[] {
   const extra = { tasks: ['number_desc', 'number_asc'], people: ['tasks_desc', 'tasks_asc'], models: [] };
-  return sortsOf(view, extra[scope]);
+  return sortsOf(view, extra[part]);
 }
 
 /** The hub's default order, never sent. */
@@ -427,25 +428,33 @@ const HUB_DEFAULT = 'api_desc';
 
 const valuePath = (org: string) => `/v1/orgs/${encodeURIComponent(org)}/costs/value`;
 
-/**
- * The request target for `query` in `view`: the overview (`top`) asks every list in the view's order; a full list
- * asks every row of its list (`tasks=all`, `people=all`; the models are always whole) in `sort` (null: the view's
- * order). The hub orders, the client never.
- */
-export function valueTarget(
-  org: string,
-  query: CostQuery,
-  view: ValueView,
-  scope: ValueScope = 'top',
-  sort: string | null = null,
-): string {
+/** The request target of the answer for `query` in `view`: its figures and the first `limit` rows of each list in the
+ *  view's order. The hub orders, the client never. */
+export function valueTarget(org: string, query: CostQuery, view: ValueView, limit: number): string {
   const params = queryParams(query);
-  const order = sort ?? `${view}_desc`;
-  const lists = scope === 'top' ? (['tasks', 'people', 'models'] as const) : [scope];
-  if (scope === 'tasks' || scope === 'people') params.set(scope, 'all');
-  if (order !== HUB_DEFAULT) for (const name of lists) params.set(`${name}_sort`, order);
+  const order = `${view}_desc`;
+  if (order !== HUB_DEFAULT) for (const name of ['tasks', 'people', 'models']) params.set(`${name}_sort`, order);
+  params.set('limit', String(limit));
   return `${valuePath(org)}?${params.toString()}`;
 }
+
+/** The request target of one page of the full list `part` for `query` in the hub's order `sort`, from the cursor
+ *  `before` on (null: the first page). */
+export function valuePartTarget(
+  org: string,
+  query: CostQuery,
+  part: ValuePart,
+  sort: string,
+  before: string | null = null,
+): string {
+  const params = partParams(query, part, `${part}_sort`, sort === HUB_DEFAULT ? null : sort, before);
+  return `${valuePath(org)}?${params.toString()}`;
+}
+
+/** The request target of one page of the counted subscriptions (an organization admin; another member is refused),
+ *  most cost first. */
+export const subscriptionsTarget = (org: string, query: CostQuery, before: string | null = null): string =>
+  `${valuePath(org)}?${partParams(query, 'subscriptions', '', null, before).toString()}`;
 
 type Reader = Pick<RequestsContext, 'client'>;
 
@@ -453,6 +462,12 @@ type Reader = Pick<RequestsContext, 'client'>;
 export async function readValue(context: Reader, target: string): Promise<ValueAnswer> {
   return parseValue(await context.client.request('GET', target));
 }
+
+/** One page of a full list at a target of `valuePartTarget` or `subscriptionsTarget`; a malformed row is left out. */
+export const readValueTasks = pageReader('tasks', (found) => rows(found, taskRow));
+export const readValuePeople = pageReader('people', (found) => rows(found, personRow));
+export const readValueModels = pageReader('models', (found) => rows(found, modelRow));
+export const readValueSubscriptions = pageReader('subscriptions', (found) => rows(found, subscriptionRow));
 
 /** A change of the settings: monthly prices per tier (micro-USD, null: no price) and tiers per subscription. */
 export interface ValueSettings {

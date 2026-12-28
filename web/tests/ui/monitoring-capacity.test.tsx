@@ -39,6 +39,7 @@ import {
 } from '../core/monitoring/capacity-fixtures';
 import { appStandIn } from './app-stand-in';
 import { infoTexts } from './explained';
+import { readOn, toEnd } from './reach';
 
 const OVERVIEW = {
   devices: [],
@@ -492,11 +493,26 @@ const people = (count: number) =>
     workvms: index === 0 ? 1 : 0,
   }));
 
+/** The hub's pages of `count` people: the cursor is the place in its order. */
+const pagesOf =
+  (count: number): Answer =>
+  (target) => {
+    const query = new URL(target, 'https://hub.example').searchParams;
+    const from = Number(query.get('before') ?? 0);
+    const to = from + Number(query.get('limit'));
+    return {
+      ...RUNNER_USAGE,
+      people: people(count).slice(from, to),
+      total: { ...RUNNER_USAGE.total, people: count },
+      next_before: to < count ? String(to) : null,
+    };
+  };
+
 describe('Who used how much', () => {
   it('shows the hub figures and the people in its order, named by the member list', async () => {
     const t = open(`${MONITORING}?runners=1`);
     const overview = await screen.findByTestId('monitoring.runners.overview');
-    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=24h`]);
+    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=24h&limit=10`]);
     expect(infoTexts('monitoring.runners.info')).toEqual([
       expect.stringContaining('one fully used CPU core for one hour'),
     ]);
@@ -519,23 +535,19 @@ describe('Who used how much', () => {
   });
 
   it('shows ten people and the way to all of them with the range kept', async () => {
-    open(
-      `${MONITORING}?runners=1&runners_range=30d`,
-      hub(undefined, () => ({ ...RUNNER_USAGE, people: people(11) })),
-    );
+    // the hub gives the first ten and the number of everybody
+    const t = open(`${MONITORING}?runners=1&runners_range=30d`, hub(undefined, pagesOf(11)));
     await screen.findByTestId('monitoring.runners.overview');
     expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(10);
     expect(screen.getAllByTestId('monitoring.runners.secondary')[0]).toHaveTextContent('1 session · 1 work VM');
     const all = screen.getByTestId('monitoring.runners.overview.show-all');
     expect(all).toHaveTextContent('Show all 11');
+    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=30d&limit=10`]);
     expect(all).toHaveAttribute('href', `${FULL}?runners_range=30d`);
   });
 
   it('links the default range without a query', async () => {
-    open(
-      `${MONITORING}?runners=1`,
-      hub(undefined, () => ({ ...RUNNER_USAGE, people: people(11) })),
-    );
+    open(`${MONITORING}?runners=1`, hub(undefined, pagesOf(11)));
     expect(await screen.findByTestId('monitoring.runners.overview.show-all')).toHaveAttribute('href', FULL);
   });
 
@@ -553,7 +565,9 @@ describe('Who used how much', () => {
     );
     expect(screen.queryByTestId('monitoring.runners.overview')).toBeNull();
     fireEvent.click(screen.getByTestId('monitoring.runners.range.1h'));
-    await waitFor(() => expect(t.reads('runner-usage').at(-1)).toBe(`/v1/monitoring/runner-usage?org=${ORG}&range=1h`));
+    await waitFor(() =>
+      expect(t.reads('runner-usage').at(-1)).toBe(`/v1/monitoring/runner-usage?org=${ORG}&range=1h&limit=10`),
+    );
     expect(t.search()).toBe('?runners=1&runners_range=1h');
   });
 
@@ -634,7 +648,7 @@ describe('the full list of the runner usage', () => {
       'Who used how much – every person',
     );
     await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
-    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=7d`]);
+    expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=7d&limit=100`]);
     expect(infoTexts('monitoring.runners.info')).toEqual([
       expect.stringContaining('one fully used CPU core for one hour'),
     ]);
@@ -649,6 +663,25 @@ describe('the full list of the runner usage', () => {
     await waitFor(() => expect(names()).toEqual(['Bob Builder', 'you']));
     fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'consumed' } });
     await waitFor(() => expect(names()).toEqual(['you', 'Bob Builder']));
+  });
+
+  it('reads on while it is scrolled and offers the order by name once everybody is loaded', async () => {
+    const t = open(`${FULL}?sort=name`, hub(undefined, pagesOf(120)));
+    const ROWS = 'monitoring.runners.page.rows';
+    await screen.findByTestId(ROWS);
+    // a part of the list has no order of its own and no number
+    expect(screen.queryByTestId('monitoring.runners.page.sort')).toBeNull();
+    expect(screen.queryByTestId('monitoring.runners.page.count')).toBeNull();
+    toEnd(ROWS);
+    readOn(ROWS);
+    await waitFor(() =>
+      expect(screen.getByTestId('monitoring.runners.page.count')).toHaveAttribute('data-count', '120'),
+    );
+    expect(t.reads('runner-usage')).toEqual([
+      `/v1/monitoring/runner-usage?org=${ORG}&range=24h&limit=100`,
+      `/v1/monitoring/runner-usage?org=${ORG}&range=24h&before=100&limit=100`,
+    ]);
+    expect(screen.getByTestId('monitoring.runners.page.sort')).toBeInTheDocument();
   });
 
   it('says the span the hub has not computed yet above the list', async () => {

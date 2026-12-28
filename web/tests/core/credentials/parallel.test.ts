@@ -342,7 +342,7 @@ describe('the parallel login', () => {
     const start = ['GET', 'GET', 'PUT', 'POST'];
     expect(start).toHaveLength(START_REQUESTS - 1);
     expect(methods).toEqual([...start, ...start, 'GET']);
-    expect(MAX_BATCH).toBe(200);
+    expect(MAX_BATCH).toBe(10);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
       'started',

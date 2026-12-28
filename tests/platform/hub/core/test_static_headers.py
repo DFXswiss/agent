@@ -318,8 +318,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
     # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
     # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
-    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
-    assert len(SPA_ROUTES) == 147
+    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852);
+    # and the list pages of the administration, the account and the settings (06-web.md section 12.3c)
+    assert len(SPA_ROUTES) == 169
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -378,6 +379,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/costs",
         "/o/{org}/costs/people",
         "/o/{org}/costs/people/{user}",
+        "/o/{org}/costs/people/{user}/tasks",
         "/o/{org}/costs/people/{user}/models",
         "/o/{org}/costs/tasks",
         "/o/{org}/costs/models",
