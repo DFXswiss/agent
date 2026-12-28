@@ -1029,7 +1029,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Release order: the hub first, then the runner devices (they announce `ci.central_build`), then the central executor.
 - Once the central path has published the first image of each rule, a registry token still held by a pool device is revoked at the registry and its file deleted (the strip check of [ci-controller.md](../runbooks/ci-controller.md)).
 - The executor announces `central.builds` only while its archive channel is set up; the hub orders no build step without such an executor.
-- *Amended 2026-12-28 (pull request #4027):* the builds are switched by the hub's feature switch `central_builds` (`src/agent_hub/features.json`), set by pull request.
+- *Amended 2026-12-28 (pull request #4083):* the builds are switched by the hub's feature switch `central_builds` (`src/agent_hub/features.json`), set by pull request.
   The executor's own setting of the builds (`CENTRAL_BUILDS`) is not read any more.
   With the switch off the hub makes no build of any rule and starts no waiting one; a build that runs already is finished, as a newer head never stops it either (point 2).
 - The hub's read App must be installed on the repository of every rule; a rule whose head it cannot read is shown with GitHub's error and builds nothing.
