@@ -64,6 +64,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 
 9. **A session that ends counts for every job of the task.**
    A started session gets the jobs of all pull requests, so the wait before the next start ([ADR-3370](3370-a-job-no-session-takes-starts-a-session.md)) is the longest one of the jobs no session took (`store._one_wake`).
+   A job ordered after that end waits only its own, so a new conflict is not held by the failed starts of another job.
 
 ## Consequences
 

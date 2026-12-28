@@ -212,6 +212,8 @@ TEXT_MAX = 16_384
 SEVERAL_HEAD = (
     "Platform jobs of the working mode coordinator: this prompt holds {count} jobs, each for a pull request of its own."
 )
+SEVERAL_END = "End your turn once every job of this prompt is done or handed over."
+"""What a prompt of several jobs adds at rest (`prompt`); one that comes into work adds `MID_TURN` instead."""
 PARALLEL = (
     "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
     " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
@@ -237,7 +239,8 @@ def prompt(jobs: Sequence[str], *, parallel: bool, mid: bool) -> str:
     if mid or len(jobs) > 1:
         jobs = [job.replace(END, END_BESIDE) for job in jobs]
     head = (SEVERAL_HEAD.format(count=len(jobs)),) if len(jobs) > 1 else ()
-    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *((MID_TURN,) if mid else ())))
+    end = (MID_TURN,) if mid else (SEVERAL_END,) if len(jobs) > 1 else ()
+    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *end))
 
 
 HAND_BACK_REASON = {

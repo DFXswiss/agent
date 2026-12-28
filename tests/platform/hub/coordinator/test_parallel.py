@@ -345,6 +345,21 @@ def test_a_job_handed_into_a_turn_is_known_as_such_when_the_report_comes_late(op
     assert row["mid"] is True
 
 
+def test_a_turn_that_was_over_before_the_report_of_its_job_holds_nothing(ops: Ops) -> None:
+    """`State.taken` counts from the beginning of the job's turn, so the next pass sees that its session rests."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
+    _sweep(ops, now - 5 * MINUTE)
+    [job] = _jobs(ops)
+    _began(ops, session, now - 4 * MINUTE, "platform_prompt")
+    _ended(ops, session, "idle", now - 3 * MINUTE)
+    _post(ops, job["id"], session)
+    assert "taken" in _states(ops, task)[OLDER]
+    _sweep(ops, now + MINUTE)
+    assert "taken" not in _states(ops, task)[OLDER]
+
+
 def test_the_turn_a_job_was_handed_into_is_read_from_the_transitions() -> None:
     at = datetime(2026, 12, 28, 12, tzinfo=UTC)
 
@@ -454,6 +469,7 @@ def test_a_job_ends_the_turn_only_where_nothing_goes_on_after_it() -> None:
         found = texts.prompt(jobs, parallel=True, mid=mid)
         assert "then end your turn" not in found
         assert found.count(texts.END_BESIDE) == len(jobs)
+        assert found.endswith(texts.MID_TURN if mid else texts.SEVERAL_END)
 
 
 def test_a_prompt_holds_as_many_jobs_as_fit() -> None:

@@ -1620,6 +1620,8 @@ def wake(
     if locked.state == "closed":
         return state  # a closed task is a person's decision: the sweep never takes one, and a start never reopens it
     main = newest_main(connection, task.id)
+    if main is not None and main[3] is not None and order.at > in_ms(main[3]):
+        wait = machine.start_wait(order)  # ordered after that session ended or came to rest: its end says nothing of it
     session: UUID | None = None
     if main is None or gone(main, now):
         if main is None or main[3] is None or main[3] <= now - wait:
@@ -1957,8 +1959,9 @@ def _one_wake(
     """The wake of the pass (`wake`), after every read: the decisions in their order until one starts a session; the
     rest keep their state, since a started session is no `gone` one and their wake would start nothing. A started
     session gets every job of the task, so its end counts for all of them: the next start waits the longest
-    `machine.start_wait` of the jobs no session took, whichever job it is for. `wakes`
-    holds `step`'s `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
+    `machine.start_wait` of the jobs no session took, whichever job it is for; a job ordered after that end waits only
+    its own (`wake`), so a new conflict never waits for the failed starts of another job. `wakes` holds `step`'s
+    `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     started = False
     orders = [item.after.order for item in decisions if item.after.waiting]
@@ -2126,7 +2129,9 @@ def delivered(
         before = since is not None and (in_ms(since) <= order.at or cast(Any, turn)[2] != PLATFORM_TURN)
         mid = before or over(order)
         details.append({"step": str(value["step"]), **({"mid": True} if mid else {})})
-        taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(now))]}
+        # the turn of the job may have begun, and even ended, before its report: then it counts from its beginning
+        began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[1])
+        taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(began))]}
         job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid)
         return {**value, **taken, "order": job.json()}
 

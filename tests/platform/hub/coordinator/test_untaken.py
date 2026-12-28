@@ -27,6 +27,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
+    NUMBER,
     _driver,
     _ended,
     _helper,
@@ -509,6 +510,23 @@ def test_sessions_that_keep_ending_are_started_at_the_waits_of_the_task(ops: Ops
         at += timedelta(minutes=wait, seconds=1)
         _sweep(ops, at)
         assert len(_main_sessions(ops, task)) == 3 + index
+
+
+def test_a_job_ordered_after_the_last_end_waits_for_no_failed_start_of_another(ops: Ops) -> None:
+    """The session that ended never got the new job, so only `GUARD_AFTER` holds its start, as before ADR-3486."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE number = %s", NUMBER + 1)
+    _sweep(ops, now)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    _ended(ops, _main_sessions(ops, task)[-1][0], "failed", at)
+    _sweep(ops, at + timedelta(minutes=12))
+    assert len(_main_sessions(ops, task)) == 2  # the job the start was for waits 30 minutes
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 1 WHERE number = %s", NUMBER + 1)
+    _sweep(ops, at + timedelta(minutes=13))
+    assert len(_main_sessions(ops, task)) == 3
 
 
 def test_one_new_session_takes_the_undelivered_jobs_of_every_pull_request(ops: Ops) -> None:
