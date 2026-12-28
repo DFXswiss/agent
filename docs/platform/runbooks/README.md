@@ -20,7 +20,7 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [operator-subscriptions.md](operator-subscriptions.md)
   - Covers: The operator's subscriptions for approved organizations: logged in centrally as further subscriptions with the use `pool`, approval, check, and moving a device away from its token files (ADR-538)
 - Runbook: [subscription-relogin.md](subscription-relogin.md)
-  - Covers: Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls
+  - Covers: Logging a subscription of either provider in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls
 - Runbook: [model-access.md](model-access.md)
   - Covers: Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081)
 - Runbook: [model-removal.md](model-removal.md)

@@ -1,5 +1,5 @@
 // "Check key" / "Check mailbox" (06-web.md section 8.2): the stored credential is checked by an execution device
-// (`credential.check` for the API key or the subscription, `mailbox.check` for the mailbox); the answer is only
+// (`credential.check` for the API key or a subscription, `mailbox.check` for the mailbox); the answer is only
 // "valid" or "not valid" – nothing of the credential is shown.
 import { useState } from 'react';
 import { type CheckKind, checkProgress, startCheck } from '../../../../core/credentials/login';
