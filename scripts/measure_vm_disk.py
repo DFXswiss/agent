@@ -354,6 +354,24 @@ def held() -> Iterator[Released]:
             stop()
 
 
+def call(command: list[str], released: Released) -> str:
+    """What a program says that ended well. It gets a session of its own: a Ctrl-C of the terminal reaches this program
+    alone, which then ends the whole process group, for `runuser` would leave the program it started behind."""
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd="/", start_new_session=True
+    ) as process:
+        try:
+            with released():
+                out, error = process.communicate()
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, out, error)
+    return out
+
+
 class Cluster:
     """A cluster with PostgreSQL's defaults, as the test setup makes it, in a new directory of its own below
     `directory`. PostgreSQL refuses root, so root runs it as `postgres`. Signals are the caller's to hold (`held`)."""
@@ -363,14 +381,11 @@ class Cluster:
         self.data = directory
         self.root = os.geteuid() == 0
 
-    def run(self, *argv: str) -> str:
+    def run(self, *argv: str, released: Released = contextlib.nullcontext) -> str:
         command = ["runuser", "-u", "postgres", "--", *argv] if self.root else [*argv]
-        # a session of its own: a Ctrl-C of the terminal reaches this program alone, which then stops the cluster
         while True:
             try:
-                return subprocess.run(
-                    command, check=True, capture_output=True, text=True, cwd="/", start_new_session=True
-                ).stdout
+                return call(command, released)
             except subprocess.CalledProcessError as error:
                 # the Ctrl-C came just before the new process had its own session: it ended without having begun
                 if -error.returncode not in STOPS:
@@ -409,20 +424,21 @@ class Cluster:
         finally:
             shutil.rmtree(self.data, ignore_errors=True)
 
-    def client(self, program: str, *argv: str) -> str:
-        return self.run(str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
+    def client(self, program: str, *argv: str, released: Released = contextlib.nullcontext) -> str:
+        command = (str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
+        return self.run(*command, released=released)
 
     def sql(self, text: str) -> str:
         return self.client("psql", "-At", "-c", text).strip()
 
-    def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
+    def inserts(self, seconds: float, rate: int, released: Released = contextlib.nullcontext) -> list[tuple[int, int]]:
         """Began and ended of every transaction, each the INSERT of one row with its commit."""
         script = self.data / "insert.sql"
         script.write_text("INSERT INTO t (v) VALUES (repeat('x', 200));\n", encoding="utf-8")
         self.own(script)
         self.client(
             "pgbench", "-n", "-c", "1", "-R", str(rate), "-T", str(int(seconds)), "-f", str(script), "-l",
-            "--log-prefix", f"{self.data}/inserts", "postgres",
+            "--log-prefix", f"{self.data}/inserts", "postgres", released=released,
         )  # fmt: skip
         offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         values = []
@@ -456,14 +472,14 @@ def work(target: Callable[..., None], *args: object) -> None:
 @contextlib.contextmanager
 def working(workers: dict[str, multiprocessing.Process], released: Released) -> Iterator[None]:
     """All of them run beside the body and have ended after it, whatever fails. One that failed measured nothing, or
-    left the others without the load. Signals are held but for the body and the wait for the end."""
+    left the others without the load. Signals are held but for the wait for the end."""
     started = []
     try:
         for worker in workers.values():
             worker.start()
             started.append(worker)
+        yield
         with released():
-            yield
             for worker in started:
                 multiprocessing.connection.wait([worker.sentinel])
         # a signal while the end of a worker is collected would leave it as running for good
@@ -506,7 +522,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
             workers["load"] = multiprocessing.Process(target=work, args=(load, options.load_dir, seconds, options.load))
         with working(workers, released):
             if cluster:
-                inserts = cluster.inserts(seconds, options.rate)
+                inserts = cluster.inserts(seconds, options.rate, released)
         stolen = steal() - stolen
     events, rest = traced(trace_file) if trace else ([], [])
     lost: dict[str, int] = {}

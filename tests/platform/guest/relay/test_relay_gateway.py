@@ -19,6 +19,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import replace
 from email.message import Message
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any, Self
@@ -28,6 +29,7 @@ import pytest
 from agent_guest import relay_gateway, responses_usage
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
+from agent_guest.gateway import attempted
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, parse_credential
 from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
@@ -990,8 +992,11 @@ def test_a_journal_that_fails_never_interrupts_the_answer(through: Through, monk
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     through.fails = RuntimeError("unexpected")
-    assert through.send([ENDED]) == ENDED
-    assert errors.getvalue() == "agent-guest-api: journaling the usage of an answer failed: RuntimeError\n"
+    assert through.send([ENDED], named={"Content-Type": "application/json"}) == ENDED
+    assert errors.getvalue().splitlines() == [
+        "agent-guest-api: journal usage failed: RuntimeError",
+        "agent-guest-api: an answered model request named no usage content_type=application/json",
+    ]
 
 
 def test_a_wait_that_is_no_ascii_number_costs_no_record(through: Through) -> None:
@@ -1016,24 +1021,25 @@ def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.Monkey
     def read(limit: int, *chunks: bytes) -> ResponsesMeter:
         monkeypatch.setattr(responses_usage, "MAX_ANSWER_BYTES", limit)
         meter = ResponsesMeter(status=200)
-        kept = Watched()
-        meter._buffer = kept
+        line, data = Watched(), Watched()
+        meter._reader._buffer, meter._reader._data = line, data
         for chunk in chunks:
             meter.feed(chunk)
         meter.finish()
-        assert kept.largest <= limit
+        assert max(line.largest, data.largest) <= limit
         return meter
 
     plain = b" \r\n " + json.dumps({"usage": USAGE}).encode()
     line = b"data: " + ENDED
     parts = [b"data: " + part + b"\n" for part in SPREAD]
-    joined = sum(len(part) - len(b"data:\n") + 1 for part in parts)  # each value and the `\n` that joins the next
+    # the most that is kept: the values so far, joined by `\n`, and the last line as it stands
+    joined = sum(len(part) + 1 for part in SPREAD) - 2 + len(b"data: ")
     for limit, whole in (
         (len(plain), [plain]),
         (len(plain), [plain[:3], plain[3:]]),
         (len(line), [line + b"\r\n\r\n"]),
         (len(line), [line + b"\r", b"\n\r\n"]),
-        (joined + len(b"data:"), [*parts, b"\n"]),
+        (joined, [*parts, b"\n"]),
     ):
         found = read(limit, *whole)
         assert (found.unread, found.usage) == (False, USAGE), whole
@@ -1042,7 +1048,7 @@ def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.Monkey
         (len(plain) - 1, [plain[:3], plain[3:]]),
         (len(line) - 1, [line + b"\r\n\r\n"]),
         (len(line) - 1, [line[:9], line[9:], b"\n\n"]),
-        (joined // 2, [*parts, b"\n"]),
+        (joined - 1, [*parts, b"\n"]),
     ):
         found = read(limit, *whole)
         assert (found.unread, found.usage) == (True, None), whole
@@ -1138,6 +1144,62 @@ def test_an_answer_without_a_readable_usage_says_which_content_type_it_named(
     line = f"agent-guest-api: an answered model request named no usage content_type={kind}\n"
     assert errors.getvalue() == untyped + line
     assert appended == ["usage", "usage"]
+
+
+UNTYPED = "agent-guest-api: an answered model request came without a Content-Type\n"
+
+
+def note_untyped() -> None:
+    """The end of an answer without a ``Content-Type`` whose usage was read."""
+    meter = ResponsesMeter(status=200)
+    meter.usage = dict(USAGE)
+    attempted(partial(relay_gateway._note, meter, "absent"), "journaling")
+
+
+def test_two_answers_without_a_content_type_that_end_together_leave_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second answer ends between the first one's look at the flag and its line: it writes none of its own and does
+    not wait for the first."""
+    waited: list[bool] = []
+
+    class Between(threading.Event):
+        def is_set(self) -> bool:
+            found = super().is_set()
+            if not waited:
+                waited.append(True)
+                second = threading.Thread(target=note_untyped, daemon=True)
+                second.start()
+                second.join(10)
+                waited[0] = second.is_alive()
+            return found
+
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    monkeypatch.setattr(relay_gateway, "_UNTYPED", Between())
+    note_untyped()
+    assert waited == [False]
+    note_untyped()
+    assert errors.getvalue() == UNTYPED
+
+
+def test_a_line_about_a_missing_content_type_that_fails_is_written_with_the_next_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Output(io.StringIO):
+        broken = True
+
+        def write(self, text: str) -> int:
+            if self.broken:
+                raise OSError("no space")
+            return super().write(text)
+
+    errors = Output()
+    monkeypatch.setattr(sys, "stderr", errors)
+    monkeypatch.setattr(relay_gateway, "_UNTYPED", threading.Event())
+    note_untyped()  # never raised into the answer
+    errors.broken = False
+    for _ in range(2):
+        note_untyped()
+    assert errors.getvalue() == UNTYPED
 
 
 @pytest.mark.parametrize(

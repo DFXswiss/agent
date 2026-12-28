@@ -98,6 +98,14 @@ def test_every_route_refuses_another_value_with_its_pointer(desk: Any, path: str
     _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
 
 
+@pytest.mark.parametrize("path", ["/v1/me/subscriptions", "/v1/orgs/{org}/subscriptions"])
+@pytest.mark.parametrize("page", ["limit=1", "part=subscriptions"])
+def test_the_one_list_has_no_pages(desk: Any, path: str, page: str) -> None:
+    """A page would be one of the form of before, so `list=one` beside `limit` or `part` is refused."""
+    url = f"{path.format(org=desk.scene.org)}?list=one&{page}"
+    _refused(desk.scene.admin.browser.get(url, extensions=UNCHECKED), 400, "request_invalid", "/list")
+
+
 AT = datetime(2026, 12, 27, 12, tzinfo=UTC)
 
 

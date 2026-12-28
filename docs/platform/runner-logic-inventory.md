@@ -4884,6 +4884,8 @@ covers that.
   - Items: GU-12
 - Module: `src/agent_guest/api_routes/orchestrator_mcp.py`
   - Items: none - forwards to tool
+- Module: `src/agent_guest/answers.py`
+  - Items: none - recognizes the form and the events of a provider's answer; decides nothing
 - Module: `src/agent_guest/antigravity_runtime.py`
   - Items: none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04)
 - Module: `src/agent_guest/apisock.py`

@@ -85,9 +85,11 @@ def quota(account: Account, range_id: str | None = None) -> dict[str, Any]:
         query["range"] = range_id
     whole = _quota_page(account, query)
     after = whole.pop("next_after", None)
+    read: set[str] = set()
     while after is not None:
-        if not isinstance(after, str) or after == query.get("after"):
+        if not isinstance(after, str) or after in read:  # a page that leads back to one before would never end
             raise unverified("response_invalid")
+        read.add(after)
         query |= {"after": after, "to": whole["to"]}  # every page of one window; `held` and `scarcest` are those of all
         page = _quota_page(account, query)
         if page["times"] != whole["times"]:

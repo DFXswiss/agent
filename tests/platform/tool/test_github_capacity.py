@@ -128,3 +128,8 @@ def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, acco
     for wrong in (page("key:b", None, times=[120, 180]), page("key:b", "account:7")):
         pages["account:7"] = wrong
         assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    # and one that leads back to a page before the last
+    pages |= {"account:7": page("key:a", "key:a"), "key:a": page("key:b", "account:7")}
+    seen.clear()
+    assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    assert [query.get("after") for query in seen] == [None, "account:7", "key:a"]

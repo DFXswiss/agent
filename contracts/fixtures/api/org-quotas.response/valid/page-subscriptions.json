@@ -1,0 +1,27 @@
+{
+  "part": "subscriptions",
+  "subscriptions": [
+    {
+      "label": "max-01.json",
+      "state": "usable",
+      "readable": true,
+      "used_percent": 42.5,
+      "resets_at": "2026-11-21T14:05:00.000Z",
+      "limited_at": null,
+      "until": null,
+      "fetched_at": "2026-11-21T12:00:00.000Z"
+    },
+    {
+      "label": "max-02",
+      "state": "exhausted",
+      "readable": false,
+      "used_percent": null,
+      "resets_at": null,
+      "limited_at": "2026-11-21T12:00:00.000Z",
+      "until": "2026-11-21T14:05:00.000Z",
+      "fetched_at": null
+    }
+  ],
+  "next_before": "WzEsMl0",
+  "total": 30
+}

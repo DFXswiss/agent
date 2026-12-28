@@ -102,7 +102,7 @@ ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRI
 """The purposes of a login or mailbox check of an organization's subscription (ADR-1892), the second program's login
 of the organization's record included (`program_login`, `agent-platform program login --org`, ADR-1882 amendment of
 2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
-key (`agent_hub.credentials.eligibility.org_key_holders`), for every one of these purposes alike, not the devices of the
+key (`agent_hub.credentials.eligibility.HOLDERS`), for every one of these purposes alike, not the devices of the
 admin's own `CK`."""
 CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES}) - {RELEASE_REVIEW}
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
@@ -115,6 +115,17 @@ SUBSCRIPTIONS = "subscriptions"
 PARALLEL = "subscriptions.parallel"
 SCREEN = "vnc"
 LOGIN_CLI_MISSING = "login.cli_missing"
+
+READS: dict[str, tuple[str, ...]] = {
+    GITHUB_SIGN_IN: (WAYS, *sorted(SIGN_IN)),
+    GITHUB_OAUTH_APP: (OAUTH_APP,),
+    SUBSCRIPTION_LOGIN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING),
+    SUBSCRIPTION_PARALLEL: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, PARALLEL),
+    SUBSCRIPTION_SCREEN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, PARALLEL, SCREEN),
+    PROGRAM_LOGIN: (PROGRAM_LOGIN_FEATURE,),
+    RELEASE_REVIEW: (RELEASE_REVIEW_FEATURE,),
+}
+"""The features `can` reads for each purpose: with these alone it names that purpose as with all of a device's."""
 
 
 def can(features: list[str] | tuple[str, ...]) -> list[str]:
@@ -186,6 +197,35 @@ def _central_only(
     return rows, next((item["device_id"] for item in rows if item["online"]), None)
 
 
+POSITION = (int, int, int, int, int, str, int)
+"""The types of the values of `position`, for the cursor of a page."""
+
+
+def position(
+    item: dict[str, Any], purpose: str, *, front: str | None, first: str | None
+) -> tuple[int, int, int, int, int, str, int]:
+    """The place of a row of `choose` in its order, ascending: `front` the device `choose` put first when it is the
+    preferred one, `first` as `choose` takes it. Rows of one device come by the organization's ID descending."""
+    device = item["device_id"]
+    org = -UUID(item["org_id"]).int
+    if purpose in CENTRAL_ONLY_PURPOSES:
+        return 0, 0, 0, int(not item["online"]), 0, device, org
+    return (
+        int(device != front),
+        int(device != first),
+        int(not serves(purpose, item["can"])),
+        int(not item["online"]),
+        int(not item.get("in_wg", False)),
+        device,
+        org,
+    )
+
+
+def serves(purpose: str, capable: list[str]) -> bool:
+    """A device with the purposes `capable` (`can`) serves the purpose; every device serves the two unnamed ones."""
+    return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
+
+
 def choose(
     items: list[dict[str, Any]],
     purpose: str,
@@ -204,13 +244,10 @@ def choose(
     if purpose in CENTRAL_ONLY_PURPOSES:
         return _central_only(kept, purpose, central)
 
-    def serves(capable: list[str]) -> bool:
-        return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
-
     def key(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, str]:
         device = item["device_id"]
-        return (device != first, not serves(item["can"]), not item["online"], device not in in_wg, device)
+        return (device != first, not serves(purpose, item["can"]), not item["online"], device not in in_wg, device)
 
     ordered = sorted(kept, key=key)
-    preferred = next((item["device_id"] for item in ordered if serves(item["can"]) and item["online"]), None)
+    preferred = next((item["device_id"] for item in ordered if serves(purpose, item["can"]) and item["online"]), None)
     return _central(ordered, purpose, preferred, central)

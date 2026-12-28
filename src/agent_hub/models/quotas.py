@@ -18,6 +18,10 @@ checks `org:member`):
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
 
+With `limit` at most that many of `own.windows` and `operator.subscriptions` with `windows_total` and
+`subscriptions_total`; with `part=subscriptions` one page of the operator's subscriptions alone with `next_before` and
+`total` (`_operator_page`).
+
 There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
 further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
 /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription and
@@ -54,6 +58,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.events import ordered, paging
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
@@ -325,16 +330,69 @@ OPERATOR_DEVICES = (
 """The active platform devices that are active members of an organization: whose token files it is granted."""
 
 
+PARTS = ("subscriptions",)
+"""The list of the answer a request with `part` reads page by page; the own windows have their pages in
+`GET /v1/me/quotas`."""
+
+
+def _operator_page(
+    connection: Connection, org: UUID | None, now: datetime, wanted: ordered.Wanted
+) -> ordered.Page[dict[str, Any]]:
+    """One page of `operator.subscriptions` of the granted organization `org` (None: none is granted) in the order of
+    `operator_files`. The database counts the files of every device; the snapshots are decoded for the devices of the
+    page alone, and so are the limits the hub keeps (ADR-1191). `connection` holds one snapshot."""
+    after = None if wanted.before is None else ordered.parsed(wanted.before, (str, str))
+    counted = [] if org is None else connection.execute(_REPORTED_COUNTS, (org,)).fetchall()
+    asked: list[str] = []
+    held = 0
+    for device, files in counted:
+        if held > wanted.limit:
+            break
+        if files and (after is None or device >= after[0]):
+            asked.append(device)
+            held += files if after is None or device > after[0] else 0
+    found = _sorted_files(connection.execute(_REPORTED_OF, (asked,)).fetchall()) if asked else []
+    behind = [(device, entry) for device, entry in found if after is None or (device, entry["name"]) > after]
+    kept, more = paging.cut(behind, wanted.limit)
+    following = ordered.cursor((kept[-1][0], kept[-1][1]["name"])) if more else None
+    entries = limited_files(connection, [entry for _device, entry in kept], now)
+    total = sum(files for _device, files in counted)
+    return ordered.Page([operator_entry(entry, now) for entry in entries], following, total)
+
+
+_REPORTED_COUNTS = (
+    "SELECT q.device_id::text, jsonb_array_length(q.snapshot) FROM hub.operator_quota q"
+    f" WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id"
+)
+"""How many token files each device of an organization reported (`_reported`)."""
+_REPORTED_OF = (
+    "SELECT q.device_id, q.snapshot FROM hub.operator_quota q WHERE q.device_id = ANY(%s::uuid[]) ORDER BY q.device_id"
+)
+"""The newest snapshots of some devices."""
+
+
+def _reported(connection: Connection, org: UUID) -> list[tuple[str, dict[str, Any]]]:
+    """The token files of the newest snapshots, each with its device, ordered by device and name."""
+    rows = connection.execute(
+        "SELECT q.device_id, q.snapshot FROM hub.operator_quota q"
+        f" WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
+        (org,),
+    ).fetchall()
+    return _sorted_files(rows)
+
+
+def _sorted_files(rows: list[tuple[UUID, list[dict[str, Any]]]]) -> list[tuple[str, dict[str, Any]]]:
+    """The token files of snapshots that come by device, each with its device, by device and name."""
+    return [
+        (str(device), entry) for device, snapshot in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])
+    ]
+
+
 def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
     """The token files of the newest snapshots of the platform devices whose files the organization is granted, as
     the devices reported them (`name`, `state`, `windows`, `until`, ...), ordered by device and name, each with the
     limit the hub keeps centrally for its label at `now` (`limited_files`)."""
-    rows = connection.execute(
-        f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
-        (org,),
-    ).fetchall()
-    found = [entry for (snapshot,) in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])]
-    return limited_files(connection, found, now)
+    return limited_files(connection, [entry for _device, entry in _reported(connection, org)], now)
 
 
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
@@ -394,6 +452,11 @@ def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> 
     return [operator_entry(entry, now) for entry in operator_files(connection, org, now)]
 
 
+def _named(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The token files of an answer, each with its `provider` (`PROVIDER`)."""
+    return [{**entry, "provider": PROVIDER} for entry in entries]
+
+
 def platform_available(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
     """`platform.available` of the answer (module docstring)."""
     row = connection.execute(
@@ -415,8 +478,10 @@ def org_quotas(
     window: int,
     platform: PlatformState | None,
     admin: bool = False,
+    wanted: ordered.Wanted | None = None,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring). For the owner of an admin's private organization
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring); `wanted`: the request of `limit`, `part` and
+    `before`. For the owner of an admin's private organization
     while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
     one of the organizations its sessions are served for is granted (`shared.admin_orgs`, the first granted one's
     snapshots), as the decision places its sessions; never the other way, and nobody else's answer changes. While the
@@ -427,16 +492,20 @@ def org_quotas(
     served = [org, *(UUID(found) for found in reading.orgs)]
     granted_to = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     granted = bool(granted_to)
+    if wanted is not None:
+        page = _operator_page(connection, granted_to[0] if granted else None, now, wanted)
+        if wanted.part is not None:
+            return {"part": wanted.part, "subscriptions": _named(page.rows), **page.extra()}
+        own = _own(connection, user)
+        own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}
+        operator = {"granted": granted, "subscriptions": _named(page.rows), "subscriptions_total": page.total}
+    else:
+        own = _own(connection, user)
+        files = operator_subscriptions(connection, granted_to[0], now) if granted else []
+        operator = {"granted": granted, "subscriptions": _named(files)}
     answer: dict[str, Any] = {
-        "own": _own(connection, user),
-        "operator": {
-            "granted": granted,
-            "subscriptions": [
-                {**entry, "provider": PROVIDER} for entry in operator_subscriptions(connection, granted_to[0], now)
-            ]
-            if granted
-            else [],
-        },
+        "own": own,
+        "operator": operator,
         "platform": {"available": platform_available(connection, org, now, window)},
     }
     if reading.paired:

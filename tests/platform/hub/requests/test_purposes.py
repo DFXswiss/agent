@@ -13,10 +13,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from psycopg import sql
 
-from agent_hub.requests import purposes
+from agent_hub.events import ahead, ordered
+from agent_hub.requests import device_list, purposes
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.github.test_choices import named, produce
+from tests.platform.hub.walking import refused, walk
 
 FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
 NO_CONTRACT = {"contract": False}
@@ -250,3 +253,54 @@ def test_refused_queries(desk: Desk, query: dict[str, str], expected: tuple[int,
     assert (response.status_code, response.json()["error"]) == (status, code)
     if pointer is not None:
         assert response.json()["detail"]["pointers"] == [pointer]
+
+
+@pytest.mark.parametrize("purpose", purposes.CAPABILITIES)
+def test_a_purpose_is_decided_by_the_features_it_reads(purpose: str) -> None:
+    """`purposes.READS`: a page orders its devices by these features alone, as by all of a device's (`can`)."""
+    every = sorted({feature for asked in purposes.READS.values() for feature in asked})
+    for number in range(2 ** len(every)):
+        features = [feature for place, feature in enumerate(every) if number >> place & 1]
+        asked = [feature for feature in features if feature in purposes.READS[purpose]]
+        assert (purpose in purposes.can(asked)) == (purpose in purposes.can(features)), features
+
+
+def test_the_devices_are_read_by_pages(desk: Desk) -> None:
+    """Every device once, in the order of the whole list, whose preferred one each page names."""
+    scene = desk.scene
+    _presence(desk)
+    reader = scene.writer.browser
+    task, _session = scene.start_session()
+    for query in (
+        {},
+        {"purpose": "subscription_login", "wg": scene.wg},
+        {"purpose": "github_sign_in", "org": scene.org},
+        {"purpose": "request", "wg": scene.wg, "task": task},
+    ):
+        whole = reader.get("/v1/me/devices", params=query).json()
+        assert (len(whole["devices"]), "total" in whole) == (2, False)
+        for limit in (1, 2):
+            assert walk(reader, "/v1/me/devices", "devices", limit=limit, **query) == (whole["devices"], {2})
+        page = reader.get("/v1/me/devices", params={**query, "limit": "1"}).json()
+        assert page.get("preferred") == whole.get("preferred")
+    assert walk(scene.stranger.browser, "/v1/me/devices", "devices", limit=1) == ([], {0})
+    assert refused(reader, "/v1/me/devices", before="x") == ["/before"]
+    for place in ((10**30, -1, -1), (0, 1, -1)):  # no time, no ID
+        assert refused(reader, "/v1/me/devices", before=ordered.cursor(place)) == ["/before"]
+
+
+def test_the_devices_of_a_person_are_read_ahead(desk: Desk) -> None:
+    """The scan that names its reads to the system ahead (`agent_hub.events.ahead`), with a plan for the person and with
+    one for every person; the list behind it is planned as before."""
+    person = desk.uuid(desk.scene.writer)
+    for scope in (device_list.Scope(person), device_list.Scope(person, desk.uuid(desk.scene.writer), holders=True)):
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            with desk.hub.pool.connection() as connection:
+                connection.execute(ahead.ON)
+                connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+                explained = f"EXPLAIN {scope.workgroups()}{device_list.ASSIGNED_AHEAD}"
+                plan = connection.execute(explained, scope.values(), prepare=True).fetchall()
+                connection.execute(ahead.OFF)
+                for name in ("enable_indexscan", "enable_seqscan"):
+                    assert connection.execute(sql.SQL("SHOW {}").format(sql.Identifier(name))).fetchone() == ("on",)
+            assert any("Bitmap Heap Scan on device dv" in str(line[0]) for line in plan), (scope, mode, plan)

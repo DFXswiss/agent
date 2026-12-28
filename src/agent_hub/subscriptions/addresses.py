@@ -260,22 +260,29 @@ def addresses_of(connection: Connection, records: Sequence[Held], orgs: Sequence
     return found
 
 
-def _records(connection: Connection, owner: UUID) -> list[Held]:
+def _records(connection: Connection, owner: UUID, only: Iterable[str] | None = None) -> list[Held]:
+    """The owner's records; `only`: those of these IDs (the rows of a page)."""
     rows = connection.execute(OWN_RECORDS, {"owner": owner, "kinds": list(KINDS)}).fetchall()
-    return sorted((_held(row) for row in rows), key=lambda item: item.id)
+    found = sorted((_held(row) for row in rows), key=lambda item: item.id)
+    if only is None:
+        return found
+    kept = set(only)
+    return [record for record in found if record.id in kept]
 
 
-def own_addresses(connection: Connection, user: UUID) -> list[dict[str, Any]]:
+def own_addresses(connection: Connection, user: UUID, only: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """`own_addresses` of `GET /v1/me/subscriptions`: the caller's subscription records, also the primary one and the
-    login of a further program, in every organization the caller is an active member of (`addresses_of`)."""
+    login of a further program, in every organization the caller is an active member of (`addresses_of`); `only`: the
+    records of these IDs."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
-    return addresses_of(connection, _records(connection, user), orgs)
+    return addresses_of(connection, _records(connection, user, only), orgs)
 
 
-def org_addresses(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+def org_addresses(connection: Connection, org: UUID, only: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """`addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed`: the organization's records, also its login of
-    a further program (named by its `kind`), in the organization (`addresses_of`)."""
-    return addresses_of(connection, _records(connection, org), [str(org)])
+    a further program (named by its `kind`), in the organization (`addresses_of`); `only`: the records
+    of these IDs."""
+    return addresses_of(connection, _records(connection, org, only), [str(org)])
 
 
 def reach(connection: Connection, owner: UUID, *, org: bool, pooled: bool, platform: PlatformState | None) -> list[str]:
