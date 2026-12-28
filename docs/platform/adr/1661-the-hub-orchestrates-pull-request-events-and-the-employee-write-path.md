@@ -110,6 +110,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
+  Amended on 2026-12-28: it is only ever a record; the hub does not write it ([below](#addendum-a-draft-hold-is-not-written-and-the-hubs-own-statuses-are-no-checks)).
 - `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
   An explanation about a person or an account instead of the code (`live.INTERNAL`, `held:...`) is written as `not_merged_yet`; the reason stands only on agent.dfx.swiss (ADR-1517 section 8).
 - `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
@@ -241,7 +242,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
 - Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
 - Its `hub.core_check` row moves nothing (migration `20261218195431_core_pull_changed_own_status`), and a change of only the pull request's CI rollup (`ci`, `ci_counts`) and of the class and merge readiness derived from it moves nothing either (migration `20261218204032_core_pull_changed_ci`); every other check still moves `changed_at` through its own row.
-- The status itself stays in `hub.core_check` and in the CI rollup of the pull request, which the reader compares with GitHub's `statusCheckRollup`, so the overview's rollup stays GitHub's.
+- The status itself stays in `hub.core_check`, but not in the CI rollup of the pull request (amended on 2026-12-28, before: it counted there as well); the reader accounts for it when it compares that rollup with GitHub's `statusCheckRollup`.
 - The decision engine of ADR-1658 keeps its own shadow comparison with these decisions; it replaces this assessor only after that comparison shows parity.
 
 ### Step 5: the hub carries out its recorded writes
@@ -249,12 +250,13 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The job `prflow.live` (`agent_hub.prflow.live`) runs while the switches `hub_pr_orchestration` and `hub_pr_live` are on (set in `src/agent_hub/features.json`) and the hub's writer is available.
   The addendum of the full writer below (#2801) names the writer the hub's start registers.
 - The shadow job records its intents in the mode `live` only while `hub_pr_live` is on and the organization has a registered writer (amended by #2801, before: while the writer was available); a `shadow` intent is never carried out, so a head planned before is written from its next change.
-- It takes the recorded `live` writes of the last hour without any row in `hub.core_pull_intent_run` (`status`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, and `ci_approve` since the addendum of the fork run approval below), oldest first.
+- It takes the recorded `live` writes of the last hour without any row in `hub.core_pull_intent_run` (`status`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, and `ci_approve` since the addendum of the fork run approval below), oldest first.
   Since #2801 the planner's own `ready` is a record only; `prflow.ready` writes every Ready of the hub.
+  Since 2026-12-28 the planner's `draft_hold` is a record only as well.
 - For each, a first transaction takes the hub's advisory lock of its key and skips it when another process claimed or recorded it meanwhile.
 - It revalidates each against the reader's newest row in a repository still listed and coordinated: a write for another head or for a pull request no longer open is `stale`; a cancellation is `stale` the other way round, once the pull request is open at its head again.
-- A `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor again right before the write.
-- A draft hold needs a hold, a dispatch or recovery a clean Review 1 and missing light checks, and a re-run failed light checks; an assessment of exactly the head that refuses makes the write `stale`.
+- A `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor again right before the write.
+- A dispatch or recovery needs a clean Review 1 and missing light checks, and a re-run failed light checks; an assessment of exactly the head that refuses makes the write `stale`.
 - Without an assessment of exactly the head (facts not fresh, an assessor that failed) nothing is recorded and the next pass tries the write again, until its hour is over (`deferred`).
 - A pass reads the pending writes in pages of 100 after the last one it read, the next page while a page was full and fewer than 100 writes got an outcome, at most ten pages, so deferred writes never starve newer ones.
 - A `live` Ready or draft hold holds as the head's last transition once it was claimed, whatever GitHub answered, so a refused or failed write is not retried on every pass; it also holds while it can still run.
@@ -269,8 +271,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The status `agent/hub` is no check for the merge gate either: the device's `merge._decide` and the hub's `rules.gate` leave it out like the hub's facts, so an explanation never holds a merge auto-merge would make.
 - Nor is it a check for the approval gate (`approval_gate.read_facts`) or the state of a head's checks that `github.get_checks`, a brief `github.get_pull_request` and `github.merge` read (`merge.checks_state`, with the hub's copy `rules.checks.checks_state`), as defence in depth.
 - Until part 6 retires the A38 guard the hub posts `agent/hub` only with the state `success`, the explanation in its description (`live.STATUS_STATE`; `live.state_of` is the state each explanation is to carry afterwards).
-- So no reader is held by it: the guard's lifecycle, the hub's derived class of a pull request and the merge and approval gates of every runner, older ones included; no runner depends on the exclusions above, and the runner version stays as it is.
-- The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
+- So no reader is held by it: the guard's lifecycle and the merge and approval gates of every runner, older ones included; no runner depends on the exclusions above, and the runner version stays as it is.
+- The CI rollup of the pull request overview leaves the status out and so differs from GitHub's own (amended on 2026-12-28, before: it counted there, so a head without any check showed green and could show as ready to merge).
 - A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
 - All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no new App or installation and no copied key.
 - `GitHubWriter` carries a write out over one authenticated call (`live.Call`) that the hub's start hands it from that App's existing installation, scoped to this step's writes (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); it never holds a token, and the light workflows a dispatch starts are named with it per repository.
@@ -312,7 +314,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - While the switches `hub_pr_orchestration` and `hub_pr_live` are on, the hub's start registers one full writer (`agent_hub.prflow.full_writer`) for the organization of the one GitHub App, when `core_repos_org` and `dfx_app` are configured; its stop removes exactly that one.
   Without that configuration nothing is registered and nothing is written; with `hub_pr_live` off the start registers the Ready-only writer as before.
-- Each kind of write uses one operation of the provider's role `coordinator`: `status` uses `status.hub`; `ready` and `draft_hold` use `pull.lifecycle`; `ci_dispatch` and `ci_recover` use `actions.dispatch`; `ci_cancel`, `ci_rerun` and `ci_approve` use `actions.runs`.
+- Each kind of write uses one operation of the provider's role `coordinator`: `status` uses `status.hub`; `ready` and `draft_hold` use `pull.lifecycle`, both for `prflow.ready` alone; `ci_dispatch` and `ci_recover` use `actions.dispatch`; `ci_cancel`, `ci_rerun` and `ci_approve` use `actions.runs`.
   A call sends only the requests its write names, and a repository the installation does not reach is refused before any call.
 - No write reads GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)): the node ID is `hub.core_pull.node_id`, and the runs are those of `hub.gh_workflow_run` (`agent_hub.ghmirror.runs`).
   The hub migration `20261226095416_github_mirror_run_origin` keeps each run's event, branch, head repository and linked commits.
@@ -333,15 +335,16 @@ The second review of this ADR's first pull request found seven defects, and the 
     A held run that a newer going run of its workflow replaced is not approved.
 - Exactly one path writes Ready: `prflow.ready` in the mode `hub`, on the decision of auto-merge or of a session's request, with their setting `off`, the workgroup's switch, the hold and the compensation of a moved head ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)).
   The planner reads none of these, so its `ready` stays a record in the mode `shadow`.
-- A draft hold of the planner never sends back a pull request a person made ready (`Assessment.send_back`, planned and written only while it is true).
+- A draft hold of the planner never means a pull request a person made ready (`Assessment.send_back`, planned only while it is true).
+  Since 2026-12-28 it is planned and never written ([below](#addendum-a-draft-hold-is-not-written-and-the-hubs-own-statuses-are-no-checks)); this is what the record says.
   A person's hold must stand as the Ready rule reads it, which only a person's Ready ends, and the newest draft or ready event of the timeline must be the Ready that passed over the hold.
-  Two cases are left in which one is written:
+  Two cases are left in which one is planned:
   - Another bot or app took the pull request out of draft after the hold.
   - The hub did, for auto-merge or a session, and its request had not judged the hold because the timeline did not name it yet.
     The hub's own records say that (`facts.HUB_READY`): a hold the request had judged and let pass, a session's own draft, sends nothing back.
 - GitHub's timeline can lag the webhook.
-  A pull request that is out of draft although the newest event the timeline names is a draft misses the Ready after it, and that may be a person's: the write is deferred, whoever the newest known Ready is from.
-  It is deferred as well while neither the facts nor the hub's records say who made the pull request ready.
+  A pull request that is out of draft although the newest event the timeline names is a draft misses the Ready after it, and that may be a person's: no hold is planned, whoever the newest known Ready is from.
+  None is planned either while neither the facts nor the hub's records say who made the pull request ready.
 - An approval needs a clean Review 1 and a clean Review 2 of exactly the head for every fork.
   Neither an opener of `one_review_authors`, nor a Review 2 that follows the merge, nor a review the visual baseline carry kept from an earlier head stands for one, whether the reviews are records or comments (`hubfacts.REVIEWS_ON_HEAD`).
   - Why no list of script paths is added: the approved run executes the fork's code in its own tests in any case, so a list of paths would not keep that code from running.
@@ -352,21 +355,32 @@ The second review of this ADR's first pull request found seven defects, and the 
 - No other pair of paths writes twice:
   - `prflow.dispatch` alone carries out a start marked `records`; `prflow.live` leaves it out.
   - An unmarked start waits 120 seconds (`live.GATE_SECONDS`) for the CI gate of ADR-902 and is written only while the light checks are still missing.
-  - A draft hold of a pull request that is a draft already is `stale`, whoever converted it.
   - A re-run names only first attempts, so it never follows the re-run of a session, a person or the CI, and only one of the hub and the coordinator orders it (addendum of #3056).
   - GitHub releases a held run once, so the guard, the approval gate and the hub cannot approve the same run twice.
   - `records.outside_write` and `records.outside_light` take only pull requests outside the core list, and `prflow.live` only listed ones.
 - A writer that is registered but not ready loses no write: the shadow job leaves its new writes unrecorded, but a cancellation, and plans them again in every pass; the live job leaves a recorded one unclaimed.
-- The status `agent/hub` is bounded: while the writes are live, `assessment_pending` never replaces an explanation the head already has, and a head gets at most 100 statuses (`plan.STATUS_LIMIT`) of the 1000 GitHub allows per commit and context; one that never left the hub does not count.
-- That status counts in `core_pull.ci`, which is GitHub's own rollup of the head, so the overview of a head without any check shows green as GitHub does.
-  The reconciliation compares the two (`pulls.reader._differs`) and would read such a head again each time if the hub left its status out; every decision reads the kept facts, which leave it out.
+- The status `agent/hub` is bounded: while the writes are live, `assessment_pending` never replaces an explanation the head already has, and a head gets at most 100 statuses (`plan.STATUS_LIMIT`) of the 1000 GitHub allows per commit and context.
+  One that never left the hub does not count, also one that was outdated or expired: before, a head whose text changed often used up its 100 without them and kept an old explanation for good.
+- That status does not count in `core_pull.ci` (amended on 2026-12-28, [below](#addendum-a-draft-hold-is-not-written-and-the-hubs-own-statuses-are-no-checks)).
 - The writes are paced (`live.Pace`), since GitHub documents secondary limits of about 80 content-creating requests a minute and 500 an hour and does not say whether commit statuses count.
-  - The job sends at most 20 requests at once (`PACE_BURST`) and one more every 10 seconds (`PACE_SECONDS`).
+  - Four jobs share one budget (`live.PACE`): `prflow.live`, `prflow.ci_status`, `prflow.dispatch` and `prflow.ready`.
+    It gives 20 requests at once (`PACE_BURST`) and one more every 10 seconds (`PACE_SECONDS`).
     The upper bound is 20 + 3600 / 10 = 380 requests in any hour and 20 + 60 / 10 = 26 in any minute, plus what the last write sends beyond its first request, which the next writes wait for.
-    It holds per hub process; a restart starts with the 20 again.
-    The remaining 120 of 500 an hour are left to the hub's other writes (`prflow.ready`, `prflow.dispatch`, `coordinator.writes`), which this pace does not count.
-  - A pass carries out every other kind before the statuses, and a write that finds no room keeps no record and waits.
-  - A status is posted only while it is the newest planned one of its head; an older one is `stale`.
+    Before, `prflow.ci_status` had a bound of its own of 60 a minute, so the two could send 86 together, and a limit GitHub then answers pauses the whole installation, the start of the light checks included.
+  - The start of the light checks (`prflow.dispatch`) and Ready (`prflow.ready`) never wait for the budget.
+    They are booked in it, below zero if need be, and every other write waits until that is made up for.
+    So only they can pass the upper bound, by as many as come at once, and they alone would reach GitHub's limits only with hundreds in an hour or more than about 50 in a minute.
+  - Then come the other writes of `prflow.live`, those that start checks first; then the entry of the light checks, which leaves 8 requests of room to them (`ENTRY_KEEP`); last the explanation, which leaves 12 (`STATUS_KEEP`).
+    A write that finds no room keeps no record and waits.
+  - The budget is kept in memory: exactly one hub process runs per database ([hub operation](../runbooks/hub-operation.md)), and only production has the App.
+    A restart starts with the 20 again.
+  - The remaining 120 of 500 an hour are left to the writes the budget does not count: `coordinator.writes`, and the starts and Readies outside the core list (`records.outside_light`, `records.outside_write`).
+  - A status is posted only while it is the newest planned one of its head; an older one is `stale` and costs no request.
+    The newest one then takes its turn, so a head waits from the first change after its last turn on, however often the text changes (`live._SUCCESSOR`).
+    Before, a head whose text changed faster than the queue moved never came to the front.
+  - On 2026-12-27 the planner recorded about 13,000 to 21,000 statuses, 540 to 875 an hour, more than the budget sends; but a head needs only its newest text.
+    Every head gets its turn within the hour a record lives while the heads that wait and the other requests of that hour are fewer than about 350 together.
+    Beyond that explanations lag, and some may lag for as long as the load lasts; once it falls each open head gets its newest text.
   - While the provider waits out a rate limit, the writes of the organization stay unclaimed and wait for a later pass.
     A rate limit, or a failure before anything was sent, ends the pass, and the job sends nothing for 60 seconds.
     The one write GitHub itself answered with the limit is never sent again under its key; since #3056 the planner records it anew, at most three times in a row.
@@ -378,13 +392,13 @@ The second review of this ADR's first pull request found seven defects, and the 
   - The planner reads the newest 500 intents of a head (`store.KEYS_LIMIT`), so the attempts of one kind end after about ten days without any connection, sooner with several kinds.
   - A start of the light checks marked `records` is no write of this job but of `prflow.dispatch`.
     Since 2026-12-27 it follows the same rule: one that surely never left the hub is planned again under a new key, also while `hub_pr_live` is off (section "A lost start of the light checks").
-- The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status and a draft hold have their own bounds.
+- The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status has its own bound.
   A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run GitHub took is never planned again.
   The live job claims nothing in the last minute of an intent's hour, so an attempt and its successor never both run.
-- The switch turned on: a `shadow` record never stands for a live write, since the live writes have keys of their own (`plan.standing_key`); the planner's shadow `ready` counts as before.
-  - In the first hour every open pull request gets its status once, and a hold, a cancellation or an approval that is due now is planned anew.
-    The pace bounds them as at any time: 20 requests at once and 380 in the hour, every other kind before the statuses, so with more open pull requests than that the last statuses come later.
-    A status that finds no room for an hour expires and is planned again.
+- The switch turned on: a `shadow` record never stands for a live write, since the live writes have keys of their own (`plan.standing_key`); the planner's shadow `ready` and `draft_hold` count as before.
+  - In the first hour every open pull request gets its status once, and a cancellation or an approval that is due now is planned anew.
+    The shared budget bounds them as at any time: at most 8 explanations at once and 360 in the hour after, fewer by every other write of the four jobs, so with many open pull requests the last explanations come later.
+    An explanation that finds no room for an hour expires and is planned again.
   - No start and no re-run is repeated: a start marked `records` gets another key only when it never left the hub, an unmarked one needs light checks that are missing, and a re-run takes only runs whose newest attempt in the mirror is the first.
     A cancellation names only runs that still go, so for a head left long ago it sends nothing.
 - When `hub_pr_live` goes off, `prflow.live` stops at once, and new intents are recorded `shadow`.
@@ -394,11 +408,11 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 ## Addendum: an unknown state and a failure that passes (step 5, pull request #3056)
 
-- **A draft hold waits when the hub's own records know more than the timeline.**
+- **No draft hold is planned when the hub's own records know more than the timeline.**
   GitHub's timeline can miss both a newer draft and the person's Ready after it; the newest event it names is then an older Ready of a bot, an app or the hub, for which a hold would send the pull request back.
   The hub therefore compares that Ready with its own kept changes (`hub.core_pull_change`, `facts.DRAFT_CHANGES`).
   They may hold one change since then, that Ready itself, recorded within 10 minutes (`facts.SHOWN_WITHIN`).
-  With a change to draft, a second change or a later one the answer is unknown (`Assessment.send_back` None): no hold is planned, and a recorded one waits.
+  With a change to draft, a second change or a later one the answer is unknown (`Assessment.send_back` None): no hold is planned.
   - Limit: when the hub's reader missed the draft and the Ready as well, because both lie between two of its reads and no delivery came, nothing kept names them.
 - **A write that may have reached GitHub is repeated a few times.**
   It failed for a reason that passes by itself (`live.WriteRefused.passes`): a server error, no answer in time, GitHub's own rate limit, or a write of several requests sent in part.
@@ -407,7 +421,6 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Each kind is repeated only where that can do no harm, and every attempt passes the whole revalidation again:
   - `status`: the same text on the same commit, and only the newest planned one of the head.
     While the newest one is repeated, the head may show it or the one before (`plan.Done.status_unknown`), so an earlier text that is wanted again is written again, after the same waits and within the same 3 attempts.
-  - `draft_hold`: a pull request that is a draft again makes it `stale`; one out of draft goes back only while the facts say so, as above.
   - `ci_cancel`, `ci_rerun` and `ci_approve` pick their runs anew from the mirror, no earlier than 120 seconds after the attempt before (`runs.closed`), so a write sent in part goes on with the runs it did not reach.
     A re-run still names only first attempts, a cancellation only runs that go, and an approval proves every condition again.
   - `ci_dispatch` and `ci_recover` wait as long and leave out every workflow of which the mirror shows a dispatched run of the head since the first of those attempts (`runs.begun`).
@@ -461,6 +474,28 @@ The start of the light checks was refused before any request, counted as carried
     So the waits sum up to at least 61 minutes, longer than the hourly quota lasts.
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
+
+## Addendum: a draft hold is not written, and the hub's own statuses are no checks
+
+Two findings of the second review of #3240 (2026-12-28).
+Both faults were in `prflow.live` and showed only while `hub_pr_live` was on.
+
+- **The planner's `draft_hold` is a record alone** (`plan.RECORDED`, mode `shadow`), like its `ready`; `prflow.live` never writes one, also none an earlier version recorded `live`.
+  - The fault: the hub claimed a hold, a person then returned the pull request to draft and marked it Ready, and the waiting write overrode that newer decision and was recorded as `done`.
+  - Why no condition: the hold is judged on one Ready, and `convertPullRequestToDraft` takes no expected state.
+    No write reads GitHub (E-93), and a check of the kept events right before the write narrows the gap without closing it, since a delivery can come later than the write.
+  - Why no repair afterwards: to give the person's Ready back the hub would have to know that no newer draft came since, which is the same race once more, now for a Ready.
+  - What it means: when another bot or app, or the hub itself, marks a held pull request Ready, it stays out of draft.
+    The hold still keeps it from every merge of the hub (`conditions.first_missing`) and from a Ready of the hub (`readying.refusal_of`), and its status says so.
+    The parity comparison shows such a record without a return to draft as a difference like any other.
+  - `prflow.ready` still returns a pull request to draft for the hub's own Ready that raced with a new head (ADR-1939); that is its only draft write.
+- **The hub's own statuses are no checks in `core_pull.ci`** (`derive.HUB_STATUSES`: `agent/hub` and `agent/light-checks`), nor in the CI of a branch.
+  - The fault: `agent/hub` is always `success`, so a head without any CI turned from `none` to `success` and could show as `merge_ready`.
+    No merge followed from it, since every decision of a merge reads the kept facts, which leave the status out.
+  - GitHub's `statusCheckRollup` counts both, so the reconciliation compares it with the stored CI and the stored states of these statuses together (`derive.with_own`): a head that has nothing else is not read again.
+  - A pull request whose stored CI counts nothing but these statuses, as written before, equals GitHub's rollup.
+    The reconciliation therefore reads it for that alone (`store.Stored.miscounted`), once: the read writes `none`, or the checks that do count.
+  - Limit: where a head has other checks as well, an old `ci_counts` keeps the one status too many until the next check or read; its `ci` is right.
 
 ## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400, #3542 and #3633)
 
