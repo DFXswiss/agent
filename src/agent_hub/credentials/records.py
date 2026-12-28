@@ -762,6 +762,8 @@ SUBSCRIPTION_COLUMNS = (
 )
 """`IDENTITY_COLUMNS` of a subscription, read `FROM hub.credential` without an alias: `primary` by the rule of a form
 without an ID (`agent_hub.subscriptions.ownuse`), never by the mark, and whether it serves its owner's own sessions."""
+SUBSCRIPTION_NAMES = IDENTITY_COLUMNS.replace("is_primary", "primary_field") + ", own_use"
+"""The names of `SUBSCRIPTION_COLUMNS` in their order, for a statement that reads them from a subquery."""
 
 
 def _columns(kind: str) -> str:

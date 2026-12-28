@@ -52,7 +52,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/central.py",
-      "sha256": "89dec816de98147068ff0623270b085963846ae677ae7dca5f8832a6b2ddf276",
+      "sha256": "8523cb784b86a3cb1fe465921aa5c2e8af4f59f6958214ec2bc721b2a21a9c32",
       "source": "src/agent_hub/crypto/central.py"
     },
     {

@@ -58,6 +58,7 @@ from agent_hub.credentials.records import (
     SUBSCRIPTION,
     SUBSCRIPTION_COLUMNS,
     SUBSCRIPTION_KINDS,
+    SUBSCRIPTION_NAMES,
     Identity,
     identity_of,
     load_identity,
@@ -397,7 +398,8 @@ class FamilyRecord:
 
 
 FAMILY_RECORDS = (
-    "SELECT c.*, q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since"
+    f"SELECT {', '.join('c.' + column for column in SUBSCRIPTION_NAMES.split(', '))}"
+    ", q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since"
     f" FROM (SELECT {SUBSCRIPTION_COLUMNS} FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)) c"
     " JOIN hub.subscription_own_use o ON o.credential_id = c.id"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"

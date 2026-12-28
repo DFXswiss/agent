@@ -366,7 +366,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
     ("invalid_argument", "own_use"): (
-        "Only a person's subscription of the first agent program is switched to that person's own sessions; one of an "
+        "Only your own subscription of the first agent program is switched to your own sessions; one of an "
         "organization serves the organizations of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
     ),
     ("invalid_argument", "first_program_only"): (

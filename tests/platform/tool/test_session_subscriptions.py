@@ -63,7 +63,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     # never by its owner (ADR-703, owner order of 2026-12-23: none stored here, so the title says so with its ID); the
     # one in use now takes the address of its served entry
     label = f"shared-{theirs['subscription_id'][-8:]}"
-    now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
+    now = {key: value for key, value in _now(theirs).items() if key not in ("owner_id", "primary")}
     title = subaddresses.missing("owner", theirs["subscription_id"])
     assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
     assert "address" not in found["served"][0]
@@ -185,11 +185,11 @@ def test_a_served_subscription_of_an_organization_without_an_address_names_the_s
 
 
 @pytest.mark.parametrize("provider", ["claude", "openai"])
-def test_a_served_login_the_hub_calls_the_users_primary_one_stays_the_own_one(
+def test_a_served_login_the_hub_marks_for_a_form_without_an_id_stays_the_own_one(
     tool: Tool, hub: HubFake, account: User, provider: str
 ) -> None:
-    """`primary` is true only while the owner at the use holds the login, so it is the user's own one although the list
-    does not hold it."""
+    """`primary` is true only for the record a form without an ID means, and only while the owner at the use holds it,
+    so it is the user's own one although the list does not hold it."""
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     entry = _served(uuid7(), account.id, 0.5, primary=True, provider=provider)
     sessions_of(hub).served[session] = _block("subscription", _now(entry), entry)

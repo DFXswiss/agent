@@ -25,7 +25,8 @@ Four facts of the stored data decide the design:
    It holds no work-VM compute: that is a separate source of `cost_hour`.
 3. A subscription is a `claude_subscription` or an `openai_subscription` record (`hub.credential`, ADR-090; section 3a) with `created_at`; its plan is sealed inside the record's ciphertext (for example `subscription_type` and `rate_limit_tier` of `contracts/credentials/claude_subscription.json`), so the hub cannot read it.
    The plaintext the hub holds of a subscription:
-   - its owner, `is_primary` and `created_at` (`hub.credential`);
+   - its owner and `created_at` (`hub.credential`), whose `is_primary` says nothing of a subscription any more;
+   - whether it serves its owner's own sessions (`hub.subscription_own_use`);
    - the organizations and the pool its use names (`hub.subscription_use.orgs`, `pool`, `set_at`);
    - the tokens it served per five-minute slot, person, organization and session (`hub.subscription_usage`);
    - its account reference (`hub.subscription_account`) and its readings (`hub.subscription_sample`, `hub.subscription_quota`).
@@ -120,6 +121,7 @@ Until then this overview counted `claude_subscription` records only.
   Hub migration `20261227164258_ai_value_second_program_tiers` widens the CHECK of `tier` (text) in both settings tables; it changes no row, and older hub code runs on it unchanged.
 - **Mixed versions.**
   A web page loaded before the change leaves out rows with a new tier until it is reloaded, while the sums stay the hub's; an older agent tool prints the tiers as they come; an older hub refuses a new tier with `400 request_invalid` and sends no `offered_tiers`, for which the web client offers the first six.
+  Its overview never carries a new tier, but its settings answers return a stored assignment to one, because it reads every stored assignment; they leave out the prices of the new tiers.
 
 ### 4. The settings of the organization
 
@@ -171,7 +173,10 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   `unassigned` holds the number of counted subscriptions without a tier and their active days (`subscriptions`, `active_days`).
   A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
 - **The subscriptions themselves** (`subscriptions`, most cost first, at most 1 000) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
-  Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by` (`use` when the rule of section 3 releases it, `served`, or `both`), `owner_id` and `pool`.
+  Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
+  `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
+  The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
+  An owned record has no use assignment, so "assigned" would name a step nobody took; the two fields already tell the two reasons apart, so `counted_by` gets no further value, which an older client would not know.
   `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
   It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).
