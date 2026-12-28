@@ -5736,7 +5736,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
   - Auth, right: browser, `wg:read` (read resource `workgroup.deploy_targets`)
   - Request → Response: → `{targets:[target], more, total?}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
   - `total` `true`: the first page also names how many targets the workgroup has, retired ones included; 201 means more than 200
-  - `people` 1 to 20: `ask` of each target holds at most that many people, and `ask_total` says how many it asks (contracts/changes/LISTS-REST.md)
+  - `people` 1 to 20: `ask` of each target holds at most that many people, and `ask_total` says how many it asks (contracts/changes/LISTS-REST.md), a number the hub keeps when `ask` is written and does not count on reading (KONZEPT E-101, migration `20261228124942_deploy_target_ask_total`)
 - Endpoint: `GET /v1/deploy-targets/{id}`
   - Auth, right: browser, `wg:read` of the target's workgroup (read resource `deploy_target`)
   - Request → Response: → `{target}`, also a retired one

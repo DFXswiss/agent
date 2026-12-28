@@ -716,7 +716,7 @@ deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid
   fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
-  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time
+  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time ask_total:number
 device_decision: metrics | id:uuid device_id:uuid device_kind:code field:code value:clear updated_at:time
   updated_by:uuid
 device_decision_carry: metrics | device_id:uuid value:flag requested_at:time decided_at:time
