@@ -42,10 +42,13 @@ export function servedText(
   // the relative words of `TimeLabel` ("5 min. ago"), never milliseconds: the line is text, where the label cannot stand
   const when = (at: number) => relativeTime(at, { locale, timeZone: localTimeZone(), now });
   const number = (value: number) => formatNumber(value, locale);
+  // by its owner as well: a record that was transferred during the session has one entry per owner
+  const inUse = (served: ServedBy) =>
+    served.subscriptionId === found.current?.subscriptionId && served.ownerId === found.current.ownerId;
   const parts = found.served.map((served) =>
     t('consumption.subscriptions.entry', {
       name: name(served),
-      now: served.subscriptionId === found.current ? t('consumption.subscriptions.now') : '',
+      now: inUse(served) ? t('consumption.subscriptions.now') : '',
       tokens: number(served.tokens),
       input: number(served.inputTokens),
       output: number(served.outputTokens),

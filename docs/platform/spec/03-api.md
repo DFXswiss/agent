@@ -3644,6 +3644,7 @@ Without `order` a running window comes in the first answer, and a `range` is `42
 `five_hour`/`week`: the running window of each subscription by its newest reading (`measured`), else the last 5 h / 7 d (`measured` null); `range`: `since` required, `until` default now, at most 92 days, `measured` null.
 Every own subscription with every person and the `total`; every subscription of the caller's workspace (ADR-896: another owner's that the caller's sessions may use through one of the caller's organizations, the scope of `shared`) when anybody used it in the span, with `workspace: true`, every person of its use by the sessions of those organizations and the caller's own use, and their `total`;
 any other subscription of another owner only when the caller used it in the span, with the caller's row only and `total` null.
+One the caller held at the use and gave away since is such a subscription: its `own` is false, also when `owner_id`, the owner at the use, is the caller.
 `token_share` is over the tokens of everybody on the subscription.
 `estimated_percent` = `token_share` × `measured.used_percent` (an estimate; null without `measured`).
 `people` and `people_total` (ADR-103 §7, the owner's decision of 2026-12-11; contract change USAGE-PER-PERSON): every person listed in any entry once, the most consumed first – the sums of the counts, `sessions` (distinct), `quota_percent` (the sum of the person's `estimated_percent` over the subscriptions with a measured window:

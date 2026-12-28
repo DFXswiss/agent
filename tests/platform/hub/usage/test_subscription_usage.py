@@ -280,8 +280,9 @@ def test_a_subscription_the_caller_used_before_leaving_its_organization_is_no_pe
     assert entry["provider"] == BOTH[kind]
 
 
-def _used_under(meter: Meter, record: str, *owners: str) -> None:
-    """One use of `record` by the writer, of 10 tokens each, while each of `owners` held it, in slots of their own."""
+def _used_under(meter: Meter, record: str, *owners: str, person: Actor | None = None) -> None:
+    """One use of `record` by the writer, or by `person`, of 10 tokens each, while each of `owners` held it, in slots of
+    their own."""
     for index, owner in enumerate(owners):
         meter.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
@@ -289,7 +290,7 @@ def _used_under(meter: Meter, record: str, *owners: str) -> None:
             " VALUES (%s, %s, %s, %s, %s, %s, 1, 10, 0, 0, 0)",
             record,
             owner,
-            meter.scene.writer.id,
+            (person or meter.scene.writer).id,
             meter.desk.org,
             new_id(),
             slot_of(meter.hub.clock() - timedelta(minutes=10 * (index + 1))),
@@ -334,6 +335,38 @@ def test_a_subscription_the_caller_took_back_is_listed_and_counted_once(meter: M
     [person] = found["people"]
     assert (person["user_id"], person["requests"], person["tokens"]) == (writer.id, 2, 20)
     assert found["people_total"]["tokens"] == 20
+
+
+@pytest.mark.parametrize("both", [False, True])
+@pytest.mark.parametrize("kind", BOTH)
+def test_a_subscription_the_caller_gave_away_keeps_the_own_use_alone(meter: Meter, kind: str, both: bool) -> None:
+    """The caller held the subscription at the use, and an organization the caller is no member of holds it now: listed
+    once with the caller's own row, also when the caller used it under both owners, and nothing of anybody else, since
+    it is no own one any more. The hours of the page count the same tokens."""
+    writer, reader, elsewhere = meter.scene.writer, meter.scene.reader, new_id()
+    record = _second(meter, elsewhere, primary=False, organization=True, kind=kind)
+    _used_under(meter, record, writer.id, *([elsewhere] if both else []))
+    _used_under(meter, record, writer.id, elsewhere, person=reader)
+    meter.sum_hours()
+    tokens = 20 if both else 10
+    found = _usage(writer, "period=week")
+    [entry] = found["subscriptions"]
+    assert (entry["subscription_id"], entry["owner_id"]) == (record, elsewhere if both else writer.id)
+    assert (entry["own"], entry["workspace"], entry["primary"], entry["total"]) == (False, False, False, None)
+    assert entry["provider"] == BOTH[kind]
+    assert [(p["user_id"], p["tokens"], p["token_share"]) for p in entry["people"]] == [
+        (writer.id, tokens, tokens / (tokens + 20))
+    ]
+    assert [(p["user_id"], p["tokens"]) for p in found["people"]] == [(writer.id, tokens)]
+    assert (found["people_total"]["people"], found["people_total"]["tokens"]) == (1, tokens)
+    # asked for alone: the caller's sessions only
+    [asked] = _usage(writer, f"period=week&subscription={record}")["subscriptions"]
+    [person] = asked["people"]
+    assert (person["user_id"], len(person["by_session"]), asked["total"]) == (writer.id, tokens // 10, None)
+    hours = writer.browser.get(f"/v1/me/subscriptions/usage/hours?since={meter.time(-3600)}").json()
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("other", BOTH[kind], tokens)
+    ]
 
 
 def test_the_owner_sees_every_person_with_the_estimated_share(meter: Meter) -> None:
@@ -825,7 +858,7 @@ def test_an_entry_of_nobody(meter: Meter, kind: str) -> None:
     with meter.hub.pool.connection() as connection:
         [entry] = usage.subscription_usage(
             connection,
-            [usage.Wanted(UUID(record), UUID(writer.id), False, kind)],
+            [usage.Wanted(UUID(record), UUID(writer.id), False, kind, True)],
             [usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""})],
             caller=UUID(writer.id),
         )

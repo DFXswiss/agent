@@ -104,6 +104,24 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A record that was transferred during the session has one entry per owner at the use."""
+    record = uuid7()
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    now = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "owner"}}
+    before = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "absent"}}
+    sessions_of(hub).served[session] = _block("subscription", _now(now), now, before)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    titles = [subaddresses.missing(reason, record)["title"] for reason in ("owner", "absent")]
+    assert titles[0] != titles[1]
+    assert [item["title"] for item in found["served"]] == titles
+    assert found["now"]["title"] == titles[0]
+
+
 def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub: HubFake, account: User) -> None:
     """The owner's order of 2026-12-15: an own record names the address of its account, in the served subscriptions
     and in the line of the decision, word for word as the page (`fullName`, `emailText`). One that names none shows no
