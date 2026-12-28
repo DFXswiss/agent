@@ -29,7 +29,7 @@ from agent_hub.subscriptions import summary
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.candidate_support import PROGRAM, ended, pin
 from tests.platform.hub.models.pending_support import left
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_reading, own_record
 from tests.platform.hub.models.test_access import (
     FABLE,
     LATER,
@@ -74,13 +74,12 @@ def _held(
     keys: Keys, program: str, used: float | None = None, *, windows: list[Any] | None = None, forged: bool = False
 ) -> str:
     """A subscription of the organization of either program with a reading: one a member released for it, or one of the
-    second program it holds (the first of them its primary record); `forged`: the hub does not verify it."""
+    second program it holds; `forged`: the hub does not verify it."""
     scene = keys.bill.scene
     if program != PROGRAM:
         return _further(keys, scene.writer.id, used, windows=windows, forged=forged)
-    held = keys.rows("SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", keys.org, program)
     author = scene.reader if forged else scene.admin
-    return org_further(keys, author, used, program, primary=not held, windows=windows)
+    return org_further(keys, author, used, program, windows=windows)
 
 
 def _used_up(keys: Keys, release: datetime) -> None:
@@ -227,14 +226,7 @@ def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -
     # the member's own subscription used up: the session waits on it, the organization's subscription is free
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        writer,
-        T0 + timedelta(hours=1),
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, writer, [window("five_hour", 100, format_time(T0 + timedelta(hours=1)))], T0)
     session = _session(keys, keys.device)
     own = _decide(keys, session, T0 + timedelta(minutes=1))
     assert own is not None
@@ -340,12 +332,11 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, pro
         assert outage(granted=True) is None
 
 
-@pytest.mark.parametrize("family_key", [False, True])
-def test_one_outage_over_the_subscriptions_of_both_programs(keys: Keys, family_key: bool) -> None:
+def test_one_outage_over_the_subscriptions_of_both_programs(keys: Keys) -> None:
     """The organization is in an outage only when every subscription of either agent program is used up, with the
-    earliest true release of all; a limit of the primary record of the second program counts under its ID and under the
-    family's key of the organization alike. A further record of the second program no device of the organization opens
-    serves nobody, and neither does one while the switch `multi_agent` is off: neither hides nor makes an outage."""
+    earliest true release of all. While no device of the organization keeps the records of the second program by ID,
+    only the one a form without an ID means serves it, and neither does one while the switch `multi_agent` is off:
+    neither hides nor makes an outage."""
     session = _session(keys)
 
     def outage() -> Outage | None:
@@ -353,11 +344,10 @@ def test_one_outage_over_the_subscriptions_of_both_programs(keys: Keys, family_k
             return access.org_outage(connection, UUID(keys.org), T0, None)
 
     _held(keys, "claude_subscription", 100)
-    primary = _held(keys, PROGRAM, 5)
+    first = _held(keys, PROGRAM, 5)
     assert outage() is None  # the second program's is free
     release = T0 + timedelta(hours=1)
-    key = limits.own_key(UUID(keys.org), "openai") if family_key else primary
-    _limit(keys, key, "exhausted", session, until=release)
+    _limit(keys, first, "exhausted", session, until=release)
     assert outage() == Outage(release)
     _held(keys, PROGRAM, 5)
     assert outage() == Outage(release)  # no device opens the free one
@@ -497,16 +487,9 @@ def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_no_acces
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _settings(keys, "subscription")
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, true, %s, %s)",
-        writer,
-        T0,
-        keys.device.id,
-        T0,
-    )
+    own_limit(keys, writer, T0)
     parent = _session(keys)
-    _limit(keys, limits.own_key(writer), "blocked", parent)
+    _limit(keys, own_record(keys, writer), "blocked", parent)
     main = _decide(keys, parent, T0)
     assert main == Order(reason=access.UNAVAILABLE)
     child = _child(keys, parent)
@@ -523,14 +506,7 @@ def test_an_organization_without_subscriptions_for_the_session_has_no_outage(key
     writer = keys.bill.scene.writer.id
     _settings(keys, "subscription", own_to_dfx=True)
     _record(keys, writer, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        writer,
-        T0 + timedelta(hours=1),
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, writer, [window("five_hour", 100, format_time(T0 + timedelta(hours=1)))], T0)
     session = _session(keys)
     order = _decide(keys, session, T0)
     assert order is not None

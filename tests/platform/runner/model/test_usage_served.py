@@ -360,7 +360,7 @@ CREATED = datetime(2025, 1, 1, tzinfo=UTC)
         (
             order(),
             OLDER,
-            "DELETE FROM runner.credential_cache",
+            "DELETE FROM runner.subscription_cache",
             {"subscription_id": None, "subscription_unknown": True},
         ),
     ],
@@ -378,9 +378,12 @@ def test_the_first_record_of_a_session_from_before_the_set_was_kept(
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET held_records = NULL, created_at = %s", (CREATED,))
             await conn.execute(
-                "UPDATE runner.credential_cache SET record = jsonb_set(record, '{header,id}', to_jsonb(%s::text))",
-                (cached,),
+                "INSERT INTO runner.subscription_cache (id, owner_id, version, record)"
+                " SELECT %s::uuid, s.owner_id, s.version, jsonb_set(s.record, '{header,id}', to_jsonb(%s::text))"
+                " FROM runner.own_order o JOIN runner.subscription_cache s ON s.id = o.id",
+                (cached, cached),
             )
+            await conn.execute("UPDATE runner.own_order SET id = %s", (cached,))
             if change is not None:
                 await conn.execute(change)
         session = await found.stored(sid)

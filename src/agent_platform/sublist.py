@@ -11,9 +11,9 @@ which such a hub names in its figures alone, is taken from there for the callers
 
 A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's own login of the second
 provider is the one exception, kept in this module: a hub before this form serves it under `/v1/me/credentials/{kind}`
-alone (`BY_KIND` marks such an answer), and every hub takes a write of the user's primary record there alone. That route
-removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so such a
-login is never removed at such a hub (`discard`).
+alone (`BY_KIND` marks such an answer), and every hub takes a write of the one a form without an ID means there. That
+route removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so
+such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations
@@ -219,7 +219,8 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 def store(
     account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
 ) -> dict[str, Any]:
-    """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
+    """`PUT /v1/subscriptions/{id}`; the user's own login of the second provider a form without an ID means
+    (`own_second`) by its kind.
     There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
     changed); a hub before that field refuses it, points at the body and is asked once more without it."""
     if not own_second:

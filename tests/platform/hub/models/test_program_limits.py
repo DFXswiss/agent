@@ -1,8 +1,9 @@
-"""U-HUB-models (KONZEPT E-73, ADR-818 sections 5 and 6, ADR-1027): the limits of the second agent program's own
-records are kept under keys of their own (`own:<family>:<owner>`, `apikey:<family>:<owner>`), never under the first
-program's. An observation, a success or a runner's refusal of a session pinned to the second program's family limits
-only that family's record, one of a first-program session only the first program's - and the second program's own
-step (`agent_hub.models.access.program_step`) honours the limits and refusals of its record."""
+"""U-HUB-models (KONZEPT E-73, ADR-818 sections 5 and 6, ADR-1027): the limits of an own subscription of either agent
+program are kept under the ID of its record, a refusal of the second program's own API key under a key of its family
+(`apikey:<family>:<owner>`), never under the first program's. An observation, a success or a runner's refusal of a
+session pinned to the second program's family limits only that family's record, one of a first-program session only the
+first program's - and the second program's own step (`agent_hub.models.access.program_step`) honours the limits and
+refusals of its record."""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from agent_hub.models import access, limits, moves, pending
 from agent_hub.models.access import Order
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.pending_support import left
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
 
 FAMILY = "openai"
@@ -62,6 +63,11 @@ def _record(keys: Keys, kind: str) -> None:
     )
 
 
+def _own(keys: Keys, kind: str) -> Order:
+    """The order on the writer's own access `kind` of the second program: a subscription is named by its record."""
+    return own_order(keys, program=FAMILY) if kind == "subscription" else Order(kind, "own")
+
+
 def _pinned(keys: Keys, kind: str) -> str:
     """A session of the writer whose task is pinned to the second program's family with `kind`, placed now on an
     order a runner carries out (its own record)."""
@@ -74,14 +80,14 @@ def _pinned(keys: Keys, kind: str) -> str:
         _now(keys),
         session,
     )
-    assert _decide(keys, session, _now(keys), applied=True) == Order(kind, "own")
+    assert _decide(keys, session, _now(keys), applied=True) == _own(keys, kind)
     return session
 
 
 def _claude(keys: Keys) -> str:
     """A first-program session of the writer on the own subscription, placed now."""
     session = _session(keys)
-    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
+    assert _decide(keys, session, _now(keys), applied=True) == own_order(keys)
     return session
 
 
@@ -129,17 +135,17 @@ def _decisions(keys: Keys, session: str) -> int:
 
 def _keys(keys: Keys) -> tuple[str, str]:
     writer = keys.bill.scene.writer.id
-    return limits.own_key(writer), limits.own_key(writer, FAMILY)
+    return own_record(keys, writer), own_record(keys, writer, FAMILY)
 
 
 def test_the_keys_of_the_second_programs_own_records() -> None:
+    """An own API key is kept under its owner; the keys the limits of an own subscription had until 2026-12-27 are
+    read for the history of the record alone (`agent_hub.subscriptions.refusals`)."""
     owner = "0193002d-0000-7000-8000-000000000042"
-    assert limits.own_key(owner) == f"own:{owner}"
-    assert limits.own_key(owner, FAMILY) == f"own:openai:{owner}"
+    assert limits.former_own_key(owner) == f"own:{owner}"
+    assert limits.former_own_key(owner, FAMILY) == f"own:openai:{owner}"
     assert limits.own_api_key(owner) == f"apikey:{owner}"
     assert limits.own_api_key(owner, FAMILY) == f"apikey:openai:{owner}"
-    assert limits.owned(limits.own_key(owner)) == (None, owner)
-    assert limits.owned(limits.own_key(owner, FAMILY)) == (FAMILY, owner)
 
 
 def test_observations_and_successes_of_either_program_limit_only_its_own_record(keys: Keys) -> None:
@@ -147,8 +153,8 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     `401` blocks only its own record - and the first program's streak and block stay its own, both ways."""
     meter = keys.bill.meter
     meter.subscribe(keys.bill.scene.writer)
-    first, second = _keys(keys)
     _record(keys, "subscription")
+    first, second = _keys(keys)
     codex, claude, other = _pinned(keys, "subscription"), _claude(keys), _claude(keys)
     _wait(keys, 120)
     # two counted `429` each; the success of the second program's session ends its streak alone
@@ -170,7 +176,7 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert _observe(keys, codex, "401") == ("ok", None)
     assert _held(keys, second) == [("blocked", None, None)]
     assert _held(keys, first) == [("exhausted", until, None)]
-    assert _current(keys, codex)[1:4] == ("subscription", "own", None)
+    assert _current(keys, codex)[1:4] == ("subscription", "own", second)
     # another session of the second program is not placed on the refused record (ADR-818 amendment 2026-12-16): its
     # pinned combination has no record it could run on, and it fails visibly instead of with `401`
     fresh = _session(keys)
@@ -198,7 +204,7 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert _held(keys, second) == [("blocked", None, now)]
     assert _held(keys, first)[-1] == ("blocked", None, None)
     # the session kept its order through the block and runs on the stored record
-    assert _current(keys, codex)[1:4] == ("subscription", "own", None)
+    assert _current(keys, codex)[1:4] == ("subscription", "own", second)
     # it gets the hub's row for that, exactly once, as a first-program session does from its own stored record
     # (`occasions._renewed`, ADR-818 section 6); the first program's sessions get none from the second program's record
     renewed = {session: _renewed_rows(keys, session) for session in (codex, claude, other)}
@@ -212,8 +218,8 @@ def test_a_pinned_session_is_held_on_its_providers_refusal_also_after_a_producti
     order is kept - also for a task that has read production logs (ADR-775 section 3 as amended on 2026-12-23: the
     family `openai` is a permitted provider family). A family outside the list is left out, fail closed."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _first, second = _keys(keys)
     _record(keys, "subscription")
+    _first, second = _keys(keys)
     codex = _pinned(keys, "subscription")
     now = _now(keys)
     _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
@@ -250,11 +256,11 @@ def test_a_runner_refusal_of_the_pinned_record_is_no_refusal_of_its_provider(key
 
 def test_an_observation_changes_no_order_of_the_other_programs_session(keys: Keys) -> None:
     """One `429` of a first-program session is counted and changes none of its orders, as on the base; a streak of the
-    second program's session marks only the family's own key used up, so it decides again for the pinned session and
-    changes no order of the first program's session, which runs under the first program's key."""
+    second program's session marks only the record of the family used up, so it decides again for the pinned session and
+    changes no order of the first program's session, which runs on the first program's record."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    first, second = _keys(keys)
     _record(keys, "subscription")
+    first, second = _keys(keys)
     codex, claude = _pinned(keys, "subscription"), _claude(keys)
     _wait(keys, 120)
     made = _decisions(keys, claude)
@@ -273,8 +279,8 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
     is the refusal of the token its renewal revoked - judged by that record, never by the first program's."""
     meter = keys.bill.meter
     meter.subscribe(keys.bill.scene.writer)
-    first, second = _keys(keys)
     _record(keys, "subscription")
+    first, second = _keys(keys)
     codex = _pinned(keys, "subscription")
     _wait(keys, 120)
     keys.execute(
@@ -299,7 +305,7 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
 
 
 def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
-    """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
+    """`_renewed_since` of an access key: one that is a record's ID is judged by the write of that record
     (after `since`, not at it), and a token file (`operator:<label>`) has no record, so it was never renewed."""
     _record(keys, "subscription")
     [(record, written)] = keys.rows(
@@ -316,33 +322,32 @@ def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
 
 @pytest.mark.parametrize("kind", ["subscription", "api_key"])
 def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, kind: str) -> None:
-    """The runner's refusal of the second program's order is kept under its family's key, on that device: its own
+    """The runner's refusal of the second program's order is kept under its own access, on that device: its own
     step is not usable there until the refusal ends, and the first program's own step stays usable - and a refusal of
     the first program's order leaves the second program's step as it is."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     writer = keys.bill.scene.writer.id
-    first = limits.own_key(writer)
-    second = (limits.own_key if kind == "subscription" else limits.own_api_key)(writer, FAMILY)
     _record(keys, kind)
+    first = own_record(keys, writer)
+    second = own_record(keys, writer, FAMILY) if kind == "subscription" else limits.own_api_key(writer, FAMILY)
     codex, claude = _pinned(keys, kind), _claude(keys)
-    # the first program's refusal: kept under its key, the second program's own step stays free
+    # the first program's refusal: kept under its record, the second program's own step stays free
     assert _refuse(keys, claude) == ("ok", None)
     assert [row[0] for row in _held(keys, first)] == ["runner_refused"]
-    assert _decide(keys, codex, _now(keys), again=True) == Order(kind, "own")
-    # the second program's refusal: kept under its family's key alone
+    assert _decide(keys, codex, _now(keys), again=True) == _own(keys, kind)
+    # the second program's refusal: kept under its own access alone
     assert _refuse(keys, codex) == ("ok", None)
     ends = _now(keys) + limits.RUNNER_REFUSED_TIME
     assert _held(keys, second) == [("runner_refused", ends, None)]
     assert [row[0] for row in _held(keys, first)] == ["runner_refused"]
-    for other in (limits.own_api_key(writer), limits.own_key(writer, "google")):
-        assert _held(keys, other) == []
+    assert _held(keys, limits.own_api_key(writer)) == []
     # the refused session waits until the refusal ends (decided again after the push), then runs on it again
     assert _current(keys, codex)[1] is None
     assert _current(keys, codex)[4] == {"until": format_time(ends), "dfx_choice": False}
-    assert _decide(keys, codex, ends) == Order(kind, "own")
+    assert _decide(keys, codex, ends) == _own(keys, kind)
     # the first program's own step on the device is barred by its own refusal only, not by the second program's
     _wait(keys, limits.RUNNER_REFUSED_TIME.total_seconds() + 1)
-    assert _decide(keys, claude, _now(keys)) == Order("subscription", "own")
+    assert _decide(keys, claude, _now(keys)) == own_order(keys)
 
 
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
@@ -352,15 +357,15 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
     session that runs on the refused record keeps its order exactly as a first-program session on its own
     subscription does under the same limits (`_holds`, ADR-818 section 6)."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    first, second = _keys(keys)
     _record(keys, "subscription")
+    first, second = _keys(keys)
     codex, claude = _pinned(keys, "subscription"), _claude(keys)
     now = _now(keys)
     soon, later = now + timedelta(minutes=5), now + timedelta(minutes=10)
     # the first program's limits mean nothing for it
     for kind, until in (("blocked", None), ("exhausted", later)):
         _limit(keys, first, kind, codex, at=now - timedelta(seconds=1), until=until)
-    assert _decide(keys, codex, now, again=True) == Order("subscription", "own")
+    assert _decide(keys, codex, now, again=True) == own_order(keys, program=FAMILY)
     # a refused model of another model means nothing; a streak mark uses it up until its end
     _limit(keys, second, "refused_model", codex, at=now - timedelta(seconds=1), until=later, model=REFUSED)
     _limit(keys, second, "exhausted", codex, at=now - timedelta(seconds=1), until=soon)
@@ -368,20 +373,21 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
         assert facts.model != REFUSED
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=soon)
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, key=second, until=soon)
         # the refused model of the session's model ends later: the latest end counts
         found = access.program_step(connection, dataclasses.replace(facts, model=REFUSED))
-        assert found == access.Step(access.USED_UP, until=later)
+        assert found == access.Step(access.USED_UP, key=second, until=later)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
+        found = access.program_step(connection, facts)
+        assert found == access.Step(access.REFUSED, key=second, until=soon, why=access.BLOCKED)
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was
-    for session in (codex, claude):
+    for session, record in ((codex, second), (claude, first)):
         made = _decisions(keys, session)
-        assert _decide(keys, session, now, again=True) == Order("subscription", "own")
-        assert _current(keys, session)[1:5] == ("subscription", "own", None, None)
+        assert _decide(keys, session, now, again=True) == Order("subscription", "own", record)
+        assert _current(keys, session)[1:5] == ("subscription", "own", record, None)
         assert _decisions(keys, session) == made
     # a new session is not placed on the refused record, nor waits on it (ADR-818 amendment 2026-12-16): its pinned
     # combination has no record it could run on

@@ -7,10 +7,10 @@
 // in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
 // myself" gives the automation up; the reason why the automation gave up is named with the link. Where the device
 // offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only devices that can
-// run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
-// when none can.
+// run the login are offered (`plainLoginDevices`: never one whose login program is missing, 2026-12-07, and none that
+// would drop what the stored record holds), with the cause when none can.
 import { type FormEvent, useEffect, useState } from 'react';
-import { loginDevices } from '../../../../core/credentials/subscriptions';
+import { plainLoginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -243,7 +243,7 @@ export function LoginFlow({
           testId="claude"
           startLabel={t('credentials.claude.start')}
           onPick={(device) => void start(device)}
-          load={loginDevices}
+          load={plainLoginDevices}
         >
           <fieldset className="flex flex-col gap-1" data-testid="claude.mode">
             <legend>{t('credentials.claude.mode.label')}</legend>

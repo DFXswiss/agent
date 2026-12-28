@@ -98,10 +98,10 @@ Concurrency: two samples of one record (or token file) in the same bucket meet o
 READ COMMITTED and would miss the other's uncommitted sample, leaving the steps between them unwritten. The not-older
 rule of the upserts alone does not cover that; it rests on the callers' row locks, taken earlier in the same
 transaction and held until its commit, so the second sample's lookups run after the first committed and see it: the
-items of one device are ordered by its `hub.device_stream` row (`agent_hub.outbox.process`); across devices a further
-or family reading holds the record's `hub.subscription_quota` row (`subscriptions.store.store_reading`,
-`store_family_reading`), an own reading the owner's `hub.quota_snapshot` rows (`agent_hub.usage.outbox`), and a
-snapshot of token files is one device's. A new caller of `history.store_sample` or `store_file_sample` must take such
+items of one device are ordered by its `hub.device_stream` row (`agent_hub.outbox.process`); across devices
+every reading of a record, of either program and with or without its ID, holds the record's `hub.subscription_quota`
+row (`subscriptions.store.store_reading`, `store_family_reading`; `agent_hub.usage.outbox`), and a snapshot of token
+files is one device's. A new caller of `history.store_sample` or `store_file_sample` must take such
 a lock first. The steps a request leaves to the job keep this: the request writes its gap row in the sample's
 transaction, so the job sees it only with the committed sample, and the job writes the rows of a committed sample with
 the neighbours it reads then. Every request takes the transaction lock of the record (of the device's token file,

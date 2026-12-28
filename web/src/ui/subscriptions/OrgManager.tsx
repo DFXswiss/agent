@@ -102,7 +102,7 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
+          programHeld={found.programHeld}
           onAdded={() => {
             setAdding(false);
             reload();

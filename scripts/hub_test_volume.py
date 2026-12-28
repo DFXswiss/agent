@@ -197,10 +197,10 @@ messages, written when the user has joined (`joined`), since they are sealed to 
 full list holds (`agent_hub.costs.read.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
 responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier.
 `value_served`, `value_usage_*`: the usage rows of `hub.subscription_usage` the overview and its settings write find the
-subscriptions that served the organization in (about 1.27 million rows, as in production): a member's primary record and
-`value_served` other records without a use mirror (counted only because they served; the first one is a member's
-primary record of the second program) carry `value_usage_sessions` sessions of the volume org in every five-minute slot
-of the last `value_usage_days` days and `value_usage_foreign` sessions of another organization; the shared
+subscriptions that served the organization in (about 1.27 million rows, as in production): a member's own subscription
+and `value_served` other records without a use mirror (counted only because they served; the first one is a member's
+own subscription of the second program) carry `value_usage_sessions` sessions of the volume org in every five-minute
+slot of the last `value_usage_days` days and `value_usage_foreign` sessions of another organization; the shared
 subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
@@ -1353,13 +1353,13 @@ class Seeder:
 
     def value_usage(self, org: Org, people: Sequence[str], counts: Mapping[str, int]) -> list[str]:
         """The usage rows of the AI value overview (ADR-1164; rows without content, as the outbox stores them): a
-        primary record of the first of `people` and `value_served` records of the next ones without a use mirror,
-        created 100 days ago, are counted only because they served the organization. The first of these is the primary
-        `openai_subscription` record of its owner, with the tier `VALUE_PROGRAM_TIER`; the others are further
-        `claude_subscription` records without a tier. They carry `value_usage_sessions` sessions of the volume org in
-        every five-minute slot of the last `value_usage_days` days (`VALUE_USAGE`), and the first two records
-        `value_usage_foreign` sessions of another organization. The shared subscriptions get no row, so the pages of
-        "Who used how much" keep their data. The records, those two first."""
+        subscription that serves the first of `people` and `value_served` records of the next ones without a use mirror,
+        created 100 days ago, are counted only because they served the organization. The first of these is an
+        `openai_subscription` record that serves its owner, with the tier `VALUE_PROGRAM_TIER`; the others are
+        `claude_subscription` records without a use and without a tier. They carry `value_usage_sessions` sessions of
+        the volume org in every five-minute slot of the last `value_usage_days` days (`VALUE_USAGE`), and the first two
+        records `value_usage_foreign` sessions of another organization. The shared subscriptions get no row, so the
+        pages of "Who used how much" keep their data. The records, those two first."""
         at = now()
         created = at - timedelta(days=100)
         owners = [people[index % len(people)] for index in range(counts["value_served"] + 1)]
@@ -2720,7 +2720,8 @@ class Seeder:
             own = [
                 row[0]
                 for row in connection.execute(
-                    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND NOT is_primary ORDER BY id",
+                    "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+                    " AND id IS DISTINCT FROM hub.subscription_unnamed(owner_id, kind) ORDER BY id",
                     (user_id, SUBSCRIPTION),
                 )
             ]

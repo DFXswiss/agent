@@ -11,7 +11,7 @@ from datetime import timedelta
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_order, own_record
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
@@ -88,7 +88,7 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _settings(keys, "subscription")
-    session = _session(keys)
+    session, record = _session(keys), own_record(keys, writer)  # every step names the record it judged
     hub = keys.hub
 
     def step() -> Step:
@@ -97,32 +97,25 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
             assert facts is not None
             return access.own_step(connection, facts, "subscription")
 
-    assert step() == Step(FREE)
+    assert step() == Step(FREE, key=record)
     # the measuring device reported a limit and no time it ends
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, false, %s, %s)",
-        writer,
-        T0,
-        keys.device.id,
-        T0,
-    )
+    own_limit(keys, writer, T0, readable=False)
     retry = T0 + limits.PROBE
-    assert step() == Step(USED_UP, until=retry, probe=True)
+    assert step() == Step(USED_UP, key=record, until=retry, probe=True)
     # no wait until a time that has passed, and no session without access (2026-12-14): it waits on it until the time
     # of the next try, and its order stands within that time
-    waits = Order("subscription", "own", None, retry)
+    waits = own_order(keys, retry)
     assert _decide(keys, session, T0, applied=True) == waits
     assert _decide(keys, session, T0 + SECOND, applied=True, again=True) == waits
     assert (_current(keys, session)[0], len(_log(keys, session))) == (1, 1)
     # a known end is a release
-    keys.execute("UPDATE hub.quota_limit SET until = %s WHERE owner_id = %s", LATER, writer)
-    assert step() == Step(USED_UP, until=LATER)
+    own_limit(keys, writer, T0, LATER)
+    assert step() == Step(USED_UP, key=record, until=LATER)
     # refused by its provider besides: no access for any session (ADR-818 amendment 2026-12-16), with the release it
     # has besides the refusal - and when nobody knows it the time of its next try (Review 2 at 1429e0b: never no wait)
-    _limit(keys, limits.own_key(writer), "blocked", session)
-    assert step() == Step(access.REFUSED, until=LATER, why=access.BLOCKED)
-    keys.execute("UPDATE hub.quota_limit SET until = NULL WHERE owner_id = %s", writer)
-    assert step() == Step(access.REFUSED, until=retry, lasting=True, probe=True, why=access.BLOCKED)
-    keys.execute("DELETE FROM hub.quota_limit WHERE owner_id = %s", writer)
-    assert step() == Step(access.REFUSED, why=access.BLOCKED)
+    _limit(keys, record, "blocked", session)
+    assert step() == Step(access.REFUSED, key=record, until=LATER, why=access.BLOCKED)
+    own_limit(keys, writer, T0)
+    assert step() == Step(access.REFUSED, key=record, until=retry, lasting=True, probe=True, why=access.BLOCKED)
+    keys.execute("DELETE FROM hub.subscription_limit WHERE owner_id = %s", writer)
+    assert step() == Step(access.REFUSED, key=record, why=access.BLOCKED)

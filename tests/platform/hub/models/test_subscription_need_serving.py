@@ -124,7 +124,7 @@ def test_a_403_of_the_usage_endpoint_keeps_the_record_serving(
 
 
 def _further(keys: Keys, owner: str, owner_kind: str) -> str:
-    """A further subscription of the first program."""
+    """A subscription of the first program beside the login of the second one."""
     record, now = str(uuid7()), _now(keys)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

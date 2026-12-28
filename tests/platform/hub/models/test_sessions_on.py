@@ -11,8 +11,9 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import limits
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _kind, _session
+from tests.platform.hub.models.test_choice import _record
 
 JOINED = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
@@ -56,6 +57,9 @@ def test_the_sessions_on_some_accesses_are_those_of_the_join_over_every_order(ke
     _kind(keys, org_device, "org")
     _kind(keys, platform_device, "platform")
     record, other = str(uuid7()), str(uuid7())
+    _record(keys, writer, "claude_subscription")
+    _record(keys, writer, "openai_subscription")
+    mine, program = own_record(keys, writer), own_record(keys, writer, "openai")
     shared = _session(keys)
     _order(keys, shared, "subscription", "shared", record)
     waits = _session(keys)
@@ -65,7 +69,9 @@ def test_the_sessions_on_some_accesses_are_those_of_the_join_over_every_order(ke
     own = _session(keys)
     _order(keys, own, "subscription", "own", None)
     own_waits = _session(keys)
-    _order(keys, own_waits, "subscription", "own", None, wait=WAIT)
+    _order(keys, own_waits, "subscription", "own", None, wait=WAIT)  # made before own orders named their record
+    named = _session(keys)
+    _order(keys, named, "subscription", "own", mine)
     pinned = _session(keys)
     _order(keys, pinned, "subscription", "own", None)
     keys.execute(
@@ -87,18 +93,18 @@ def test_the_sessions_on_some_accesses_are_those_of_the_join_over_every_order(ke
     candidates = [
         record,
         other,
-        limits.own_key(writer),
-        limits.own_key(writer, "openai"),
+        mine,
+        program,
         limits.own_api_key(writer),
         f"{limits.DFX_KEY}{org_device.id}",
         f"{limits.DFX_KEY}{platform_device.id}",
-        limits.own_key(str(uuid7())),
+        str(uuid7()),
         "operator:max-1",
     ]
     # every kind of key finds its sessions: the reference is no empty comparison
     assert _found(keys, JOINED, [record], False) == sorted([UUID(shared), UUID(waits)])
-    assert _found(keys, JOINED, [limits.own_key(writer)], False) == sorted([UUID(own), UUID(own_waits)])
-    assert _found(keys, JOINED, [limits.own_key(writer, "openai")], False) == [UUID(pinned)]
+    assert _found(keys, JOINED, [mine], False) == sorted([UUID(own), UUID(own_waits), UUID(named)])
+    assert _found(keys, JOINED, [program], False) == [UUID(pinned)]
     assert _found(keys, JOINED, [f"{limits.DFX_KEY}{org_device.id}"], False) == [UUID(dfx)]
     for size in (1, 2, len(candidates)):
         for wanted in combinations(candidates, size):

@@ -69,10 +69,10 @@ def device_estate(first: Json, desk: Desk, owner: psycopg.Connection[Any], migra
     return Estate(tasks, started)
 
 
-def _primary(desk: Desk) -> tuple[str, int]:
+def _unnamed(desk: Desk) -> tuple[str, int]:
     """The owner's stored `claude_subscription` (`login_timing.placed` stores it): its record ID and version."""
     [(record_id, version)] = desk.world.rows(
-        "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
+        "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)",
         desk.scene.writer.id,
         KIND,
     )
@@ -115,7 +115,7 @@ def my_login(
     each call starts that task's next attempt."""
     tasks, started = estate.desk, estate.started
     writer = desk.scene.writer
-    record_id, version = _primary(desk)
+    record_id, version = _unnamed(desk)
     stored = [version]
     central_images.seed(migrated_db)
 
@@ -150,7 +150,7 @@ def device_login(
     call starts that task's next attempt."""
     tasks, started = estate.desk, estate.started
     writer, device = desk.scene.writer, desk.scene.device
-    record_id, version = _primary(desk)
+    record_id, version = _unnamed(desk)
     stored = [version]
     requests: list[str] = []
     central_images.seed(migrated_db)

@@ -5,9 +5,9 @@ timeout, `429`, `5xx` - reports nothing, so the record stays in service, and wha
 monitoring counts the time, the login is read and renewed again soon, and the first reading after that withdraws a
 need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
-Every test runs the pollers of the task `quota` for the subscriptions of the first program, a person's primary one
-(`PRIMARY`) and the further ones, and for the records of the second one, of a person and of an organization, against one
-transport that plays both provider endpoints."""
+Every test runs the pollers of the task `quota` for the subscriptions of the first program, the one an older hub renews
+through the form without an ID (`PRIMARY`) and those measured by their ID, and for the records of the second one, of a
+person and of an organization, against one transport that plays both provider endpoints."""
 
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ from .test_program_quota import USAGE, quota_items
 NOW = 1_000_000.0
 DAY = 86_400.0
 PRIMARY = "first-primary"
-"""The `kind` of a scene for a person's primary record of the first program."""
+"""The `kind` of a scene for the record of the first program a form without an ID means for a person, towards a
+hub below `subscriptions.BY_ID_API`."""
 USAGE_URL = "https://usage.example.test/api/oauth/usage"
 FIRST_WINDOWS = {
     "five_hour": {"utilization": 12.0, "resets_at": "2027-01-01T00:00:00+00:00"},
@@ -105,7 +106,7 @@ class Scene:
     id: str
     api: int = program_quota.RECORDS_API
     takes: bool = True
-    """The hub takes the renewal of a first-program primary login."""
+    """The hub takes the renewal of a first-program login through the form without an ID."""
     central: bool = True
     """This device is a central executor."""
     first: SubscriptionPoller = field(init=False)
@@ -120,7 +121,7 @@ class Scene:
         """A start of the daemon: only the store stays."""
         context, client = self.env.context, self.provider.client
         need.watch_for(context, "further").since.clear()
-        need.watch_for(context, "primary").since.clear()
+        need.watch_for(context, "unnamed").since.clear()
         need.watch_for(context, "program").since.clear()
         self.first = SubscriptionPoller(context=context, url=USAGE_URL, client=client)
         self.further = FurtherPoller(context=context, url=USAGE_URL, client=client)
@@ -155,8 +156,7 @@ class Scene:
         desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
-            return
-        if self.kind == KIND:
+        if self.record_kind == KIND:
             await self.further.tick(desired, at)
             return
         await self.renewing.tick(desired, at)
@@ -165,7 +165,7 @@ class Scene:
     async def items(self) -> list[tuple[bool, str | None]]:
         """`(it carries windows, the cause of its need)` of every item sent, all of this record."""
         found = await quota_items(self.env)
-        # an item without an ID is one of the owner's primary record
+        # an item without an ID is one of the record the form without an ID means
         assert {item.get("subscription_id", self.id) for item in found} <= {self.id}
         return [("windows" in item, item["need"]["cause"] if "need" in item else None) for item in found]
 
@@ -194,7 +194,7 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """A person holds one record of the second program, the primary one."""
+    """A form without an ID means the record; a person holds one record of the second program."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
 
 

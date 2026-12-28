@@ -41,6 +41,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.credentials import own_order
 from agent_runner.model import orders, provision
 from agent_runner.model.access import Stamp
 from agent_runner.model.operator import SHARED_PREFIX
@@ -118,7 +119,8 @@ async def _ordered(
     conn: AsyncConnection[Any], order: Order, owner: str | None, program: str | None, before: datetime | None = None
 ) -> str:
     """The record the access `order` runs the session on, or a mark: the one it names, for the owner's own subscription
-    the primary record of the program's family this device caches (made `before` that time, when it is given)."""
+    that names none the record of the program's family such an order means (`own_order`; made `before` that time, when
+    it is given)."""
     if order.kind != "subscription":
         return NONE
     if order.subscription_id is not None:
@@ -128,11 +130,7 @@ async def _ordered(
     kind = provision.CREDENTIAL_KINDS.get(provision.family_of(program) or "", {}).get("subscription")
     if owner is None or kind is None:
         return UNKNOWN
-    cursor = await conn.execute(
-        "SELECT record #>> '{header,id}' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
-    )
-    row = await cursor.fetchone()
-    record = None if row is None else _record_id(row[0])
+    record = await own_order.named(conn, owner, kind)
     if record is None or (before is not None and _born(record) > before):
         return UNKNOWN
     return record

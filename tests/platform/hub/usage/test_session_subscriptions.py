@@ -108,8 +108,9 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
 def test_every_subscription_that_served_a_session_names_its_provider(meter: Meter) -> None:
     """`provider` is the family of the record's kind (SUB-PROVIDER), also for a record of another owner, in the answer
     of the session and in the task's consumption; `current` names it as well. `primary` says the same for both programs:
-    true for a person's own subscription, false for every one an organization holds, also for the organization's primary
-    record of the second program, and for one the organization held at the use and a person holds now."""
+    true for a person's own subscription, false for every one an organization holds, also for the organization's record
+    of the second program a form without an ID means, and for one the organization held at the use and a person holds
+    now."""
     writer, reader, admin = meter.scene.writer, meter.scene.reader, meter.scene.admin
     task, session = meter.session("subscription")
     slot = slot_of(meter.hub.clock())

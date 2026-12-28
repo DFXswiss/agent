@@ -1,18 +1,22 @@
 """The subscriptions of both providers in the hub fake as `agent_hub.subscriptions.routes` and `store` run them
 (ADR-090, 03-api.md section 4.8):
 
-- the primary record of a user of either provider is the row of its kind in `HubFake.credentials`; further records live
-  in `records` by ID with their reading (`readings`, by ID; the first provider's primary one's under the user's ID);
-- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-703);
+- every record is equal; the one of a provider the forms without an ID mean (`primary` of the answers) is the row of its
+  kind in `HubFake.credentials`, the others live in `records` by ID with their reading (`readings`, by ID; the first
+  provider's one of those forms under the user's ID);
+- `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings and `own_use` (that row and the
+  ones in `serving`; none of it from a hub before that use, `knows_own_use` false), and `shared` as it is (ADR-703);
   with `list=one` the records of both providers in one shape (PR-3381), without it the first provider's in the answer of
   before; with `older` the hub is one before that form: it refuses the parameter (`400 request_invalid`) and serves the
   second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
 - `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
-- `GET /v1/subscriptions/{id}`: an own record, else `404`;
-- `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
-  the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
-- `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
+- `GET /v1/subscriptions/{id}`: an own record of either provider, else `404`;
+- `PUT /v1/subscriptions/{id}`: an own record signed by the caller under the current `CK` epoch (`409 epoch_stale`), at
+  the stored version (`409 version_conflict`), with `use.own` (absent: as it is; `keep`); a `use` of the second
+  provider's record is `400 request_invalid`; a hub before that use refuses `use.own` so and the record without an ID
+  with `403 forbidden`;
+- `DELETE /v1/subscriptions/{id}`: an own record, with the kind it removed, else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
   the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries
@@ -28,7 +32,8 @@
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), `subscriptions.parallel` (KOR-73) for the devices in
-  `parallel`, `vnc` for those in `screens` and `login.program` for those in `programs`.
+  `parallel`, `vnc` for those in `screens`, `login.program` for those in `programs` and `model.own_records` for those
+  in `own_records`.
 """
 
 from __future__ import annotations
@@ -67,6 +72,12 @@ class Subscriptions:
     """Devices that announce `vnc` (ADR-106 section 6)."""
     programs: set[str] = field(default_factory=set)
     """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
+    own_records: set[str] = field(default_factory=set)
+    """Devices that announce `model.own_records`: they keep every own subscription by its ID."""
+    serving: set[str] = field(default_factory=set)
+    """IDs in `records` that serve their owner's own sessions."""
+    knows_own_use: bool = True
+    """False: a hub before the use for the own sessions, which names no `own_use` and refuses `use.own`."""
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
@@ -180,9 +191,9 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
     of one answer has the same `updated_at` and the IDs decide."""
     found = state_of(hub)
     listed = []
-    primary, second = hub.credentials.get((user, KIND)), hub.credentials.get((user, SECOND_KIND))
-    if primary is not None:
-        listed.append((primary["record"], True, found.readings.get(user)))
+    unnamed, second = hub.credentials.get((user, KIND)), hub.credentials.get((user, SECOND_KIND))
+    if unnamed is not None:
+        listed.append((unnamed["record"], True, found.readings.get(user)))
     if second is not None:
         listed.append((second["record"], True, found.readings.get(second["record"]["header"]["id"])))
     for record_id, row in found.records.items():
@@ -197,7 +208,8 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "kind": kind_of(record),
             "provider": "openai" if kind_of(record) == SECOND_KIND else "claude",
             "owner_id": user,
-            "primary": primary,
+            "primary": unnamed,
+            **({"own_use": unnamed or record["header"]["id"] in found.serving} if found.knows_own_use else {}),
             "version": record["header"]["version"],
             "epoch": record["header"]["epoch"],
             "created_at": changed,
@@ -207,11 +219,12 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "need": found.needs.get(record["header"]["id"]),
             "record": record,
         }
-        for record, primary, reading in listed
+        for record, unnamed, reading in listed
     ]
 
 
-BEFORE = ("id", "owner_id", "primary", "version", "epoch", "created_at", "updated_at", "reading", "duplicate", "need")
+BEFORE = ("id", "owner_id", "primary", "own_use", "version", "epoch", "created_at", "updated_at", "reading",
+          "duplicate", "need")  # fmt: skip
 """The fields of a row of the first provider in the answer of before."""
 
 
@@ -225,6 +238,39 @@ def summary_form(answer: Json) -> Json:
                 row["source"] = "record"
                 row.pop("program", None)
     return answer
+
+
+def _checked(hub: HubFake, user: Any, record: Json, wanted: tuple[str, str]) -> tuple[int, Json]:
+    """The header of a written record (200) when its author and epoch are the caller's, else the refusal; `wanted`: the
+    kind and the ID it must name."""
+    header = record["header"]
+    key = user.identity.sig_public() if header["author"] == user.id else hub.agents[header["author"]].sig
+    try:
+        checked = verify_credential(record, key)
+    except CryptoError:
+        return 400, {"error": "signature_invalid"}
+    if (checked["owner"], checked["kind"], checked["id"]) != (user.id, *wanted):
+        return 400, {"error": "header_invalid"}
+    if checked["epoch"] != user.cred_epoch:
+        return 409, {"error": "epoch_stale"}
+    return 200, checked
+
+
+def keep(hub: HubFake, user: str, record: Json, own: bool | None) -> None:
+    """Store a checked record where it lies and set its use for the own sessions (`own` None: as it is). The record of
+    the forms without an ID that loses that use lies in `records` from then on; no other one takes its place here."""
+    found, header = state_of(hub), record["header"]
+    kept = hub.credentials.get((user, header["kind"]))
+    if kept is not None and kept["record"]["header"]["id"] == header["id"]:
+        if own is not False:
+            hub.credentials[(user, header["kind"])] = {"record": record, "version": header["version"]}
+            return
+        del hub.credentials[(user, header["kind"])]
+        if header["kind"] == KIND:
+            found.readings[header["id"]] = found.readings.pop(user, None)
+    found.records[header["id"]] = {"owner_id": user, "record": record}
+    if own is not None:
+        (found.serving.add if own else found.serving.discard)(header["id"])
 
 
 def install(hub: HubFake) -> None:  # noqa: PLR0915
@@ -247,7 +293,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 200, {**found.raw_list, "subscriptions": named}
         found_rows = [row for row in rows(cast(str, request.user)) if one or row["kind"] == KIND]
         shape = [name for name in found_rows[0] if name != "record"] if one and found_rows else BEFORE
-        answer: Json = {"subscriptions": [{name: row[name] for name in shape} for row in found_rows]}
+        answer: Json = {"subscriptions": [{name: row[name] for name in shape if name in row} for row in found_rows]}
         if found.shared is not None:
             answer["shared"] = found.shared
         return 200, answer
@@ -267,28 +313,24 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             found.conflicts -= 1
             return 409, {"error": "version_conflict", "detail": {"expected": 0}}
         row = own(user.id, record_id)
-        if row is not None and row["primary"]:
+        kind = KIND if row is None else str(row["record"]["header"]["kind"])
+        serves = body.get("use", {}).get("own")
+        if (kind != KIND and "use" in body) or (serves is not None and not found.knows_own_use):
+            return 400, {"error": "request_invalid"}
+        if row is not None and row["primary"] and not found.knows_own_use:
             return 403, {"error": "forbidden"}
         record = body["record"]
-        header = record["header"]
-        key = user.identity.sig_public() if header["author"] == user.id else hub.agents[header["author"]].sig
-        try:
-            checked = verify_credential(record, key)
-        except CryptoError:
-            return 400, {"error": "signature_invalid"}
-        if (checked["owner"], checked["kind"], checked["id"]) != (user.id, KIND, record_id):
-            return 400, {"error": "header_invalid"}
-        if checked["epoch"] != user.cred_epoch:
-            return 409, {"error": "epoch_stale"}
+        status, checked = _checked(hub, user, record, (kind, record_id))
+        if status != 200:
+            return status, checked
         version = 0 if row is None else int(row["version"])
-        stored = found.records.get(record_id)
-        if stored is not None and stored["record"] == record:
+        if row is not None and row["record"] == record:
             # the identical record again (a resend whose first answer was lost) is answered as unchanged, as in the
             # hub (`agent_hub.credentials.records`)
             return 200, {"version": version}
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
-        found.records[record_id] = {"owner_id": user.id, "record": record}
+        keep(hub, user.id, record, serves)
         return 200, {"version": checked["version"]}
 
     def delete(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
@@ -333,6 +375,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         row["features"].append("vnc")
                     if device in found.programs:
                         row["features"].append("login.program")
+                    if device in found.own_records:
+                        row["features"].append("model.own_records")
         return status, answer
 
     def usage(request: Request, body: Any) -> tuple[int, Any]:

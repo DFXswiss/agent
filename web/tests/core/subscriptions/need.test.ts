@@ -126,7 +126,7 @@ describe('the need of a subscription', () => {
       ({
         key,
         source: 'record',
-        primary: false,
+        ownSessions: false,
         status,
         need: { cause: 'token_expired', blocker: 'manual', since },
         ...extra,
@@ -144,28 +144,19 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
     expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe(
-      '/subscriptions/all?login=a%20b',
-    );
-    expect(loginPath({ key: 'own', source: 'record', provider: 'claude', primary: true })).toBe(
+    // every record's login by its ID on the list, whatever it is used for
+    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
+    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude' })).toBe('/subscriptions/all');
+    // every login of the second provider stands on "Model access"
+    expect(loginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
       '/subscriptions/access#settings-credentials',
     );
-    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude', primary: false })).toBe(
-      '/subscriptions/all',
-    );
-    // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
+    // a click that starts a login opens that one at once there ("Log in again"); every other way is
     // `loginPath`
-    // of either provider: the mark names the login to open
-    const own = (provider: string, renew: string) =>
-      expect(startLoginPath({ key: 'own', source: 'record', primary: true, provider })).toBe(
-        `/subscriptions/access?${RENEW_PARAM}=${renew}#settings-credentials`,
-      );
-    own('claude', '1');
-    own('openai', 'openai');
-    const further = (provider: string) => startLoginPath({ key: 'a b', source: 'record', primary: false, provider });
-    expect(further('claude')).toBe('/subscriptions/all?login=a%20b');
-    // every login of the second provider stands on that page; the mark opens the own one alone
-    expect(further('openai')).toBe('/subscriptions/access#settings-credentials');
+    expect(startLoginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
+      `/subscriptions/access?${RENEW_PARAM}=openai#settings-credentials`,
+    );
+    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
   });
 });
 

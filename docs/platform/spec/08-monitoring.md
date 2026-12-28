@@ -773,7 +773,7 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
   The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
-  (`usage_counter`, `usage_model_counter` per model, `quota_snapshot`).
+  (`usage_counter`, `usage_model_counter` per model, `subscription_quota` per subscription).
 
 ### 4.1 Memory and CPU timeline of every job (JOB-TIMELINE)
 

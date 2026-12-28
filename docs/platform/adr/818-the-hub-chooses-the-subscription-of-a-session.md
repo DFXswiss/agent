@@ -268,7 +268,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 - **`sessions[].access`** = `{seq, kind, source, subscription_id | file, wait, cause}`:
   - `seq`: a number that grows with every new order of the session;
   - `kind`: `subscription`, `api_key` or `platform` (the closed list of the contracts);
-  - `source`: `own` (the owner's own record of that kind), `shared` (a further subscription, named by
+  - `source`: `own` (the owner's own record of that kind, a subscription named by `subscription_id` since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `shared` (a subscription of the organization or released to it, named by
     `subscription_id`) or `file` (a token file of this device, named by `file`); absent for `platform`;
   - `wait`: null, or `{until, dfx_choice}` when nothing the session may use is free (ADR-081 §3 and §4);
   - `cause`: why the order was made - `trigger`, `reason` - with what the session ran on before and until when that
@@ -427,10 +427,14 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The release the order names for the access it leaves (`cause.former`) stays the true one.
   When a session waits while every subscription of its organization is used up as a whole or exhausted or blocked by a limit the hub keeps, every admin of the organization gets the notification `model.access_none` once per outage, with the earliest true release or none (`agent_hub.models.access.org_outage`, `agent_hub.notifications.rules.no_access_rule`).
   Every subscription means those of both agent programs: one that is usable, of either program, is no outage, the release named is the earliest of all, and an organization that holds subscriptions of one program only is told alike.
-  A subscription of the second program counts while sessions can run on it: while the switch `multi_agent` is on, and one that is not the primary record while a device of the organization opens it.
+  A subscription of the second program counts while sessions can run on it: while the switch `multi_agent` is on and a device of the organization opens it.
   The hub asks it with every decision that waits and, once per organization with a waiting session, in every pass of the periodic job, in a short transaction per organization (`agent_hub.models.occasions.outage`), so an outage that shows only after the orders were made is told within a minute.
   The job asks the session's own organization; a waiting session of the hosted orchestrator, whose decision asks the organization it uses, adds nothing to the job's check of that organization: an outage there that shows later is told within a minute while one of its own sessions waits, else with the next decision that waits on its subscriptions.
   Two writers of one organization's notice take the lock of the audit chain and then the lock of that organization in turn (`agent_hub.notifications.rules.NOTICE_LOCK`), so a decision and the job never write it twice and never wait for each other in a cycle.
+- **Amendment 2026-12-27: the own subscriptions are records like every other** ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: every subscription is an equal record")).
+  An owner may let several subscriptions serve the own sessions; a session takes the usable one with the highest selection figure and keeps the one it runs on while that is free.
+  The limits, the observed limit and the need of each are kept by its record ID, no longer by the owner's key `own:<owner>` or `own:<family>:<owner>`; an order names its record.
+  What the amendments below say of "the own subscription" holds for each of them by itself, and the owner counts as refused only when none of them is an access.
 - **Amendment 2026-12-16: a refused or login-required own subscription is no access for any session** (contract note `contracts/changes/ADR-818-own-refused.md`).
   On 2026-12-16 the owner's own subscription expired at 16:31 UTC, its measuring device reported the expired token at 16:39, and a session's `401` blocked it at 16:55:49.
   The session on it moved to a subscription of the organization at 16:55:51, but three review children started at 17:06 and 17:07 were each placed on the refused record, because the block counted for the refused session alone; each exited with `401` and no token used.
@@ -473,7 +477,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
 - **Amendment 2026-12-17: a new login of an own subscription ends its used-up mark.**
-  The limits of an own subscription are kept per owner (`own:<owner>`, `own:<family>:<owner>`), not per record version, and a new version ended only its block.
+  The limits of an own subscription were kept per owner (`own:<owner>`, `own:<family>:<owner>`; since 2026-12-27 by record ID), not per record version, and a new version ended only its block.
   An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.
   So an owner whose subscription was used up and who stored a login of another account with free quota kept every session waiting until the former account's release, and the new login was never tried.
   Now a new version of the owner's own subscription also ends its `exhausted` marks that still hold, of either kind, with `ended_by` `version`, in the transaction of the record's write before its audit rows (`limits.renewed_marks`, `occasions.new_version`), so a failed decision after the commit cannot leave them.
@@ -826,8 +830,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
    `platform:<device>`, and for a session whose task is pinned to a further program's family (ADR-1027) its own
-   subscription under `own:<family>:<owner>` and its own API key under `apikey:<family>:<owner>`, apart from the
-   first program's `own:<owner>` and `apikey:<owner>` (`limits.own_key`, `limits.own_api_key`; amendment 2026-12-15);
+   API key under `apikey:<family>:<owner>`, apart from the first program's `apikey:<owner>` (`limits.own_api_key`;
+   amendment 2026-12-15), while every subscription is kept under its record ID (amendment 2026-12-27);
    a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
    that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`.

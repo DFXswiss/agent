@@ -16,13 +16,13 @@ from typing import Any
 import psycopg
 
 from agent_hub.http import timing
+from agent_hub.models import limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, _request
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_limits_timing import (
     VOLUME_TABLES,
-    _own,
     clone,
     deferred_indexes,
     place,
@@ -97,10 +97,11 @@ def placed(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[Json, str]:
     status(desk.put(writer, own, 0), 200)
     status(desk.put(writer, desk.record(writer, further.KIND), 0), 200)
     pinned = place(desk.hub, desk.scene, "subscription")
+    keys = [str(own["header"]["id"]), limits.own_api_key(writer.id, FAMILY)]  # those the pinned session runs under
     # only the bulk loads run as marked fixture setup (`tests/platform/hub/statement_budget.py`): the stored records,
     # the placed sessions and the request are hub work and stay unmarked (in a test's call the marker exempts nothing)
     with statement_budget.fixture_setup("placed_volume"):
-        volume(desk.hub, owner, pinned, list(_own(writer.id)))
+        volume(desk.hub, owner, pinned, keys)
     place(desk.hub, desk.scene, None)  # after the volume, whose load pins every task without a combination
     template = _request(desk, writer, device)
     with statement_budget.fixture_setup("placed_estate"):

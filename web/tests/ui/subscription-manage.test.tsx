@@ -185,8 +185,8 @@ describe('Manage subscriptions: the landing page', () => {
   });
 });
 
-/** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside a
- *  further one of the first provider: rows of the one list. */
+/** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside
+ *  another one of the first provider: rows of the one list. */
 const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) => {
   await hub.add(id(1), body({ name: 'Further', email: 'further@example.com' }));
   const email = 'own@example.com';
@@ -199,18 +199,13 @@ const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) 
 };
 
 describe.each([
-  { provider: 'claude', shown: 'Claude', renew: '1' },
-  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
-])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  { provider: 'claude', shown: 'Claude' },
+  { provider: 'openai', shown: 'ChatGPT' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    { refused: false, state: 'Logged in' },
+    { refused: true, state: 'Login needed' },
+  ])('is a counted row with its provider: $state', async ({ refused, state }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
@@ -220,18 +215,16 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; the first provider's is changed there only, the second one's here as well
-    const actions = provider === 'openai';
-    expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
-    expect(own.getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      actions ? '/subscriptions/access#settings-credentials' : to,
-    );
-    if (actions) expect(own.getByTestId('subcard.actions')).toBeVisible();
-    else expect(own.queryByTestId('subcard.actions')).toBeNull();
-    if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    // changed here like every other one; the second provider's one has the link to "Model access" beside its actions
+    expect(own.getByTestId('subcard.actions')).toBeVisible();
+    if (refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    if (provider === 'claude') expect(own.queryByTestId('subcard.access')).toBeNull();
+    else {
+      expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+      expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
+    }
     expect(document.body.innerHTML).not.toContain('not-real');
-    // a further one is changed here
+    // and so is another one
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();

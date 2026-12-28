@@ -1,5 +1,5 @@
 """U-HUB-usage (SUB-NEED, 2026-12-01: a subscription is never "not readable"): `quota.need` of the measuring device is
-kept per record (a further subscription, or the owner's primary record), `GET /v1/me/subscriptions` names it with
+kept per record (a further subscription, or the owner's unnamed record), `GET /v1/me/subscriptions` names it with
 since when, a new blocker notifies the owner once (`subscription.attention`, account level) and the need stays until a
 reading without one clears it (no job of the hub removes it)."""
 
@@ -82,17 +82,17 @@ def test_a_need_is_kept_named_with_since_and_notified_once_per_new_blocker(meter
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
 
-def test_the_need_of_the_primary_record_and_of_records_that_are_not_the_owners(meter: Meter) -> None:
+def test_the_need_of_a_reading_without_an_id_and_of_records_that_are_not_the_owners(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(writer)
     meter.subscribe(reader)
-    primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)[0][0])
+    unnamed = meter.record(writer)
     expiring = {"cause": "token_expiring", "blocker": "manual"}
     at = meter.time(-5)
     body = {**meter.quota_body(writer.id, window("seven_day", 3), fetched=at), "need": expiring}
     assert meter.status("quota", body, meter.low) == ("ok", None)
-    assert _needs(writer)[primary] == {**expiring, "since": at}
-    assert [notice["ref"] for notice in _notices(writer)] == [f"manual:{primary}:token_expiring"]
+    assert _needs(writer)[unnamed] == {**expiring, "since": at}
+    assert [notice["ref"] for notice in _notices(writer)] == [f"manual:{unnamed}:token_expiring"]
     # a record of somebody else, or one that does not exist, keeps nothing
     check = {"cause": "token_refused", "blocker": "human_check"}
     theirs = _further(meter, reader)
@@ -101,27 +101,27 @@ def test_the_need_of_the_primary_record_and_of_records_that_are_not_the_owners(m
     assert _unavailable(meter, writer, meter.time(-4), None, subscription_id=theirs) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(1,)]
     assert _notices(reader) == []
-    # an owner without a primary record (still measured for a further one): nothing to keep
+    # an owner without a record for its own sessions (still measured for another one): nothing to keep
     _further(meter, writer)
-    meter.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", unnamed)
     assert _unavailable(meter, writer, meter.time(-3), check) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
 
-@pytest.mark.parametrize("which", ["primary", "further"])
+@pytest.mark.parametrize("named", [False, True])
 @pytest.mark.parametrize("blocker", [None, "human_check"])
 def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
-    meter: Meter, which: str, blocker: str | None
+    meter: Meter, named: bool, blocker: str | None
 ) -> None:
     """The usage endpoint refused the reading alone (`403`): the device reports it unreadable without a need, and
     the hub names `unreadable`. A need of a `401` the device reports goes before it, while the platform's own login runs
     (blocker null) and after it stopped at a check for humans; a later report without a need withdraws it."""
     writer = meter.scene.writer
     meter.subscribe(writer)
-    if which == "further":
+    if named:
         record, extra = (found := _further(meter, writer)), {"subscription_id": found}
     else:
-        record, extra = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0]), {}
+        record, extra = meter.record(writer), {}
     first, second, third = meter.time(-30), meter.time(-20), meter.time(-10)
     assert _unavailable(meter, writer, first, None, **extra) == ("ok", None)
     assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": first}
@@ -131,9 +131,8 @@ def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
     assert _needs(writer)[record] == {**wanted, "since": second}
     assert len(_notices(writer)) == (0 if blocker is None else 1)
     assert _unavailable(meter, writer, third, None, **extra) == ("ok", None)
-    # a primary record keeps since when no reading of it came, a further one the time of its last report
-    since = first if which == "primary" else third
-    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": since}
+    # since the last report, whether it names the record's ID or not
+    assert _needs(writer)[record] == {"cause": "unreadable", "blocker": "manual", "since": third}
 
 
 def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -> None:
@@ -177,9 +176,9 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         )  # fmt: skip
     else:
         owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
-    # a person holds one record of the second program so far (`credential_owner_primary`)
+    # a person holds one login of the second program so far
     records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
-    # an organization's records of the first program are all further ones (migration 20261221110000)
+    # the mark follows the own use, which an organization's record of the first program never has
     first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]
     for record in records:
         meter.execute(

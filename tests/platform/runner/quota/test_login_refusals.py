@@ -179,13 +179,13 @@ def test_only_a_reading_withdraws_a_need_after_a_restart(store_dsn: str, kind: s
     run(store_dsn, kind, owner, body)
 
 
-def test_a_primary_login_is_measured_from_the_level_its_quota_is_read_from() -> None:
+def test_a_login_without_an_id_is_measured_from_the_level_its_quota_is_read_from() -> None:
     renewer = program_renewal.ProgramRenewer(context=None)
-    renewer.primary[ALICE] = "primary"
+    renewer.unnamed[ALICE] = "unnamed"
     seen = {}
     for level in (0, 7, 8, 9, 10):
         renewer.measures = level
-        seen[level] = (renewer._reads(ALICE, "primary"), renewer._reads(ALICE, "further"))
+        seen[level] = (renewer._reads(ALICE, "unnamed"), renewer._reads(ALICE, "by-id"))
     assert seen == {0: (False, False), 7: (False, False), 8: (True, False), 9: (True, False), 10: (True, True)}
 
 
@@ -374,7 +374,7 @@ async def recreate(scene: Scene, provider: Provider) -> None:
 
 
 async def waiting_rows(scene: Scene) -> int:
-    return len(await scene.env.rows("SELECT 1 FROM runner.credential_renewal"))
+    return len(await scene.env.rows("SELECT 1 FROM runner.subscription_renewal"))
 
 
 @pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
@@ -400,7 +400,8 @@ def test_a_waiting_renewal_stays_until_the_list_proves_its_record_gone(store_dsn
         scene.hub.list_refusals[ALICE] = (503, {"error": "unavailable"})
         await scene.tick(NOW + RETRY_S)
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
-        kept = f"pending_kept id={old} error=RecordRefused code=version_conflict record=unproven"
+        refused = "error=CredentialUnavailable reason=refused code=request_invalid"
+        kept = f"pending_kept id={old} {refused} record=unproven"
         assert kept in scene.env.log()
         scene.hub.list_refusals.clear()
         await scene.tick(NOW + 2 * RETRY_S)

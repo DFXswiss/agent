@@ -2,10 +2,10 @@
 4.9; 2026-12-01: ""nicht lesbar" darf es nicht geben").
 
 The device that measures a subscription sends its need with the readings (`quota.need`: `cause` and `blocker`,
-`agent_hub.usage.outbox`). `store(connection, ...)` keeps it in `hub.subscription_need`, one row per record (a further
-subscription by its ID, the primary record of the owner without one). The subscriptions of the second agent program
-(`openai_subscription`, ADR-1882), a person's and an organization's alike, are always reported by their ID, by the
-device that renews them, in an item of its own beside their readings:
+`agent_hub.usage.outbox`). `store(connection, ...)` keeps it in `hub.subscription_need`, one row per record (an item
+that names no record means the one of `agent_hub.subscriptions.ownuse.unnamed`). The subscriptions of the second agent
+program (`openai_subscription`, ADR-1882), a person's and an organization's alike, are always reported by their ID, by
+the device that renews them, in an item of its own beside their readings:
 
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
@@ -31,10 +31,10 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
+from agent_hub.subscriptions import ownuse
 
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
-PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
 UPSERT = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s FROM hub.credential c"
@@ -48,11 +48,8 @@ CLEAR = "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id
 
 
 def record_of(connection: Connection, owner: UUID, subscription: UUID | None) -> UUID | None:
-    """The record a report is about: the further subscription, else the owner's primary record (None without one)."""
-    if subscription is not None:
-        return subscription
-    found = connection.execute(PRIMARY, (owner,)).fetchone()
-    return None if found is None else UUID(str(found[0]))
+    """The record a report is about: the one it names, else the one an item without an ID means (None without one)."""
+    return ownuse.unnamed(connection, owner, "claude_subscription") if subscription is None else subscription
 
 
 def store(

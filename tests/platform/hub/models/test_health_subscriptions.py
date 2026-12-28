@@ -4,7 +4,7 @@ scene of the organization's figure (`test_subscription_summary_org`), which hold
 
 - scope (owner decision of 2026-12-23): only the organization's own records count, so a member's record released to
   the organization's sessions by name or through the operator's pool and the operator's token files granted to it never
-  count, whatever they need, and neither does a member's private or primary record or a record of another tenant;
+  count, whatever they need, and neither does a member's private or own record or a record of another tenant;
 - in scope, in `test_org_owned` (where the organization holds its key): the organization's own waiting record counts,
   its record that does not verify and its record whose need names no blocker do not, and the answer names no record;
 - healthy: nothing of the organization's own waits, the state is `ok`;
@@ -95,9 +95,9 @@ def test_the_operators_pool_does_not_count_even_with_the_grant(keys: Keys) -> No
 
 def test_foreign_tenants_and_private_subscriptions_never_count(keys: Keys) -> None:
     """Records of other owners never count, whatever they need: one released only to another organization, a
-    member's private record and primary record, and a member's record that does not verify."""
+    member's private record and the one of the member's own sessions, and a member's record that does not verify."""
     found = _scene(keys)
-    for name in ("elsewhere", "own", "primary", "forged"):
+    for name in ("elsewhere", "own", "unnamed", "forged"):
         _need(keys, found[name])
     keys.execute(UNREADABLE, found["elsewhere"])
     _need(keys, _own(keys, keys.bill.scene.reader.id))

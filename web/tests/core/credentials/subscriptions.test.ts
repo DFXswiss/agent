@@ -10,28 +10,37 @@ import {
   isSubscriptionRecord,
   isUse,
   loadSubscriptions,
+  loginIsPlain,
   logoutSubscription,
   newSubscriptionId,
   noteSubscription,
   openSubscription,
+  OWN_RECORDS,
+  plainLoginDevices,
+  plainProgramLoginDevices,
   readingOf,
   removeSubscription,
   renameSubscription,
+  servesOwn,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
+import { Secret } from '../../../src/core/crypto/secret';
+import { blockOrg, logsIncomplete, type OrgsState, setLog } from '../../../src/core/store/slices/orgs';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
+import { programWorld } from './full-records';
+import { seed, SUBSCRIPTION } from './world';
 
 describe('bodies', () => {
   it('accepts the bodies of further subscriptions and their uses', () => {
     expect(isSubscriptionRecord(body({ name: 'Team', note: 'n', use: { pool: true, orgs: [ORG] } }))).toBe(true);
     expect(isSubscriptionRecord({ email: null, kind: 'setup_token' })).toBe(true);
+    for (const own of [true, false]) expect(isSubscriptionRecord(body({ own_sessions: own }))).toBe(true);
     expect(isSubscriptionRecord({ ...body(), expires_at: TS, kind: 'login_token' })).toBe(true);
     const full = {
       ...body(),
@@ -67,6 +76,7 @@ describe('bodies', () => {
       { ...body(), name: '' },
       { ...body(), note: 'n'.repeat(501) },
       { ...body(), use: { pool: true } },
+      { ...body(), own_sessions: 'yes' },
     ])
       expect(isSubscriptionRecord(bad)).toBe(false);
     expect(isUse({ pool: false, orgs: [ORG, ORG] })).toBe(false);
@@ -79,6 +89,19 @@ describe('bodies', () => {
     expect(validRequestBody('claude.login', { mode: 'automatic', email: 'a@example.com' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'manual', name: '' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual', note: '' }, false)).toBe(false);
+  });
+
+  it('reads whether a record serves the own sessions, and whether an older device may log it in without its ID', () => {
+    expect([servesOwn({ own_use: true, primary: false }), servesOwn({ own_use: false, primary: true })]).toEqual([
+      true,
+      false,
+    ]);
+    // an older hub names no `own_use`: there the record it marks serves them
+    expect([servesOwn({ primary: true }), servesOwn({ primary: false }), servesOwn({})]).toEqual([true, false, false]);
+    expect([loginIsPlain(true, body(), 'claude'), loginIsPlain(false, body(), 'claude')]).toEqual([true, false]);
+    // what a login without the ID would lose
+    for (const held of [{ name: 'N' }, { note: 'n' }, { use: {} }, { mailbox: {} }, { own_sessions: true }])
+      expect(loginIsPlain(true, body(held), 'claude')).toBe(false);
   });
 
   it('reads the weekly and the five-hour window of a reading', () => {
@@ -115,10 +138,22 @@ describe('loadSubscriptions', () => {
     const gone = '0190f000-0000-7000-8000-0000000000c9';
     const found = await loadSubscriptions(t.context);
     expect(found.map((item) => [item.id, item.status, item.name, item.use])).toEqual([
-      [B, 'logged_in', null, null],
+      [B, 'logged_in', null, { pool: false, orgs: [] }],
       [A, 'logged_in', 'Team', { pool: false, orgs: [ORG] }],
       [C, 'not_logged_in', 'Out', { pool: false, orgs: [] }],
       [unread, 'logged_in', null, { pool: false, orgs: [] }],
+    ]);
+    // the own sessions are a use beside the others, never a record of another kind
+    expect(found.map((item) => [item.ownSessions, item.plainLogin])).toEqual([
+      [true, true],
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+    hub.rows.get(A)!.own = true;
+    expect((await loadSubscriptions(t.context)).filter((item) => item.ownSessions).map((item) => item.id)).toEqual([
+      B,
+      A,
     ]);
     expect(found[1]!.note).toBe('reviews');
     expect(found[1]!.reading?.weekPercent).toBe(40);
@@ -318,6 +353,92 @@ describe('the login', () => {
       { mode: 'automatic', subscription_id: id, email: 'a@example.com' },
     ]);
   });
+
+  it('names no ID to an older device for a record that holds nothing such a login would lose', async () => {
+    const { t } = await world();
+    const features = (found: string[] | undefined, device = t.device.id) =>
+      t.client.on('GET /v1/me/devices', () => ({
+        devices: [
+          {
+            device_id: device,
+            kind: 'platform',
+            org_id: t.org,
+            wg_ids: [t.wg],
+            online: true,
+            last_seen_at: null,
+            ...(found !== undefined && { features: found }),
+          },
+        ],
+      }));
+    t.client.on('POST /v1/device-requests', (sent) => ({
+      request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
+      state: 'pending',
+    }));
+    const login = async (plain: boolean) => {
+      await startSubscriptionLogin(t.context, t.device.id, { subscriptionId: A, mode: 'manual', plain });
+      const { envelope } = t.client.of('POST /v1/device-requests').at(-1)!.body as { envelope: never };
+      const sig = b64uDecode(t.me.identity.public().sig);
+      return JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, envelope, sig))) as unknown;
+    };
+    const byId = { mode: 'manual', subscription_id: A };
+    features(['subscriptions']);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+    // every other record, and every record on a device that keeps them all, by its ID
+    expect(await login(false)).toEqual(byId);
+    features(['subscriptions', OWN_RECORDS]);
+    expect(await login(true)).toEqual(byId);
+    // what another device or none announces says nothing of the asked one
+    features(undefined);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+    features(['subscriptions', OWN_RECORDS], ORG);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+  });
+});
+
+describe('the devices of a login that names no record', () => {
+  const PROGRAMS = [
+    ['claude_subscription', plainLoginDevices, 'subscriptions', SUBSCRIPTION],
+    ['openai_subscription', plainProgramLoginDevices, 'login.program', { token: 'double-program' }],
+  ] as const;
+
+  it.each(PROGRAMS)('of a stored %s with a name are only the ones that keep it', async (kind, load, feature, plain) => {
+    const t = await programWorld();
+    const other = await actor('newer-device');
+    await t.world.admitDevice(t.me, other, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const item = (device: string, features: string[], online = true) => ({
+      device_id: device,
+      kind: 'org',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online,
+      last_seen_at: null,
+      features,
+    });
+    const listed = (...devices: ReturnType<typeof item>[]) => t.client.on('GET /v1/me/devices', () => ({ devices }));
+    const found = async () => {
+      const { devices, preselected, cause } = await load(t.context);
+      return [devices.map((device) => device.device), preselected, cause];
+    };
+    const older = item(t.device.id, [feature]);
+    // no record, and one that holds nothing such a login would lose: an older device runs it
+    listed(older);
+    expect(await found()).toEqual([[t.device.id], t.device.id, null]);
+    await seed(t, kind, plain);
+    expect(await found()).toEqual([[t.device.id], t.device.id, null]);
+    // with a name only a device that keeps it, and none is an outdated one
+    await seed(t, kind, { ...plain, name: 'Mine' });
+    expect(await found()).toEqual([[], null, 'device_outdated']);
+    listed(older, item(other.id, [feature, OWN_RECORDS]));
+    expect(await found()).toEqual([[other.id], other.id, null]);
+    // the one that keeps it is offline: no device is outdated
+    listed(older, item(other.id, [feature, OWN_RECORDS], false));
+    expect(await found()).toEqual([[other.id], null, null]);
+    // a record that does not open here may hold a name
+    await seed(t, kind, plain, { key: Secret.random() });
+    listed(older);
+    expect(await found()).toEqual([[], null, 'device_outdated']);
+  });
 });
 
 describe('changes', () => {
@@ -354,17 +475,43 @@ describe('changes', () => {
     expect(after.scopes).toEqual(['user:profile']);
   });
 
-  it('refuses bad input, the primary record and gone records, and retries one concurrent write', async () => {
+  it('sets and keeps whether the record serves the own sessions', async () => {
+    const { t, hub } = await world();
+    const none = { pool: false, orgs: [] };
+    const mirror = () => hub.puts.at(-1)!.body.use;
+    // a body from before the field consents by holding no name, note or use: an edit that adds one says so
+    await hub.add(A, body(), { primary: true });
+    await logoutSubscription(t.context, A);
+    expect(await hub.opened(A)).not.toHaveProperty('own_sessions');
+    await renameSubscription(t.context, A, 'Mine');
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', own_sessions: true });
+    // the mirror names it only when it is set
+    expect(mirror()).toEqual(none);
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG] }, false);
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: false, use: { pool: false, orgs: [ORG] } });
+    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ pool: false, orgs: [ORG], own: false }, false]);
+    await setSubscriptionUse(t.context, A, null, true);
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: true });
+    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ ...none, own: true }, true]);
+    // another edit leaves the sealed word as it is
+    await noteSubscription(t.context, A, 'docs');
+    expect(await hub.opened(A)).toMatchObject({ note: 'docs', own_sessions: true });
+    // one with a name never consented, so nothing is written for it
+    await hub.add(B, body({ name: 'Team' }));
+    await noteSubscription(t.context, B, 'docs');
+    expect(await hub.opened(B)).not.toHaveProperty('own_sessions');
+  });
+
+  it('refuses bad input and gone records, and retries one concurrent write', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());
     await hub.add(B, body(), { primary: true });
     expect(() => renameSubscription(t.context, A, '')).toThrow();
     expect(() => noteSubscription(t.context, A, 'n'.repeat(501))).toThrow();
     expect(() => setSubscriptionUse(t.context, A, { pool: false, orgs: ['x'] })).toThrow();
-    await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = false;
+    // the one of the own sessions is changed like every other
+    await renameSubscription(t.context, B, 'x');
+    expect((await hub.opened(B)).name).toBe('x');
     await expect(renameSubscription(t.context, C, 'x')).rejects.toMatchObject({ code: 'not_found' });
     hub.failPut = [new HubError('version_conflict', 409)];
     await renameSubscription(t.context, A, 'Again');

@@ -431,7 +431,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     writer = keys.bill.scene.writer
     realistic, heavy = _groups(started, CREDENTIAL_HEAVY)
     found_record = keys.rows(
-        "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
+        "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)",
         writer.id,
         MODEL_KIND,
     )

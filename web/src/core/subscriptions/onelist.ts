@@ -58,8 +58,8 @@ export async function asked(
 const headerOf = (record: unknown): Record<string, unknown> =>
   isRecord(record) && isRecord(record.header) ? record.header : {};
 
-/** A record of the second provider of an older hub as a row of the one list; a hub that names no `primary` lists the
- *  primary one alone. */
+/** A record of the second provider of an older hub as a row of the one list; a hub that names no `primary` lists
+ *  the one a form without an ID means alone. */
 function secondRow(item: Record<string, unknown>): Record<string, unknown> {
   const { record, ...named } = item;
   const { id, version, ts } = headerOf(record);
@@ -186,7 +186,7 @@ const unknownField = (error: unknown): boolean =>
   error.detail.pointers.length === 1 &&
   error.detail.pointers[0] === '';
 
-/** Writes a new version of the user's own login of the second provider by its kind, the one route the hub takes it on.
+/** Writes a new version of the user's own login of the second provider by its kind, the route every hub takes it on.
  *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
  *  changed); a hub before that field is asked once more without it. */
 export async function writeSecond(

@@ -998,7 +998,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
-  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
+  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record whose sealed body does not serve its owner's own sessions counts as missing (`own_sessions`, ADR-1882 as amended on 2026-12-27).
   - Package: WP-21
 - ID: MQ-24
   - Risk: high
@@ -1102,7 +1102,7 @@ covers that.
     `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
     `src/agent_runner/quota/refusals.py` `Known.settles`, `note_renewed`, `moved`, `dropped`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`, `accepts_renewal` (a person's own login of the first program);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (a primary record of either program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token of either program in `runner.subscription_renewal`, by record ID, until the hub confirmed it, or until the owner's list proves the record gone;
     after a `401` renews one version once and keeps that version in `runner.login_refusal`;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
     on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
@@ -1586,7 +1586,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, retry-policy
   - Where: `src/agent_runner/credentials/subscriptions.py` `store_login` (294), `KEPT` (60)
-  - Decides: which body fields survive a re-login, that the primary record and another owner's record are refused, and up to three attempts.
+  - Decides: which body fields survive a re-login, that another owner's record is refused, and up to three attempts.
   - Package: WP-24
 - ID: CR-14
   - Risk: medium
@@ -2538,7 +2538,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
+  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_manual`; `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
     `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`_report`, `usage_settled`) (the second program's login); `src/agent_runner/quota/refusals.py` `Known` (what a `403` keeps)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
   - Package: WP-24
@@ -3332,7 +3332,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, schedule
   - Where: `src/agent_runner/credentials/subscriptions.py` `reseal` (328)
-  - Decides: that a further subscription under an older epoch is written again under the newest epoch this device holds.
+  - Decides: that a subscription under an older epoch is written again under the newest epoch this device holds.
   - Package: WP-24
 - ID: CR-15
   - Risk: low
@@ -5400,6 +5400,10 @@ covers that.
   - Items: none - carries hub hint
 - Module: `src/agent_runner/credentials/identities.py`
   - Items: CR-08, CR-09, CR-10
+- Module: `src/agent_runner/credentials/kept.py`
+  - Items: none - names the fields a login keeps from the record it writes
+- Module: `src/agent_runner/credentials/own_order.py`
+  - Items: none - keeps the record the hub named for a form without an ID
 - Module: `src/agent_runner/credentials/program_records.py`
   - Items: none - opens the ordered record, re-reads on the notice
 - Module: `src/agent_runner/credentials/reconcile.py`

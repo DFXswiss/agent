@@ -2,24 +2,24 @@
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3); a body of a further subscription is
-  no own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
+  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3), a subscription exactly the one the
+  order names (`subscription_id`); a body that does not serve the owner's own sessions (`provision.further`) is no own
+  access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
   ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
   its organization's subscription comes as `shared` (below).
 - `shared` (`subscription`) of the second program's family (ADR-1882 as amended on 2026-12-21, like the organization's
-  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, its primary or a
-  further one, opened by that ID through the executor's credential cache with the organization's credential key
-  (`credentials.program_records`) - only while this executor holds that key -, else
-  `unreadable`; never another record and never the
+  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened by that ID
+  through the executor's credential cache with the organization's credential key (`credentials.program_records`) - only
+  while this executor holds that key -, else `unreadable`; never another record and never the
   owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
   the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
   and only when its cached record is the ordered one. The executor's cache of the records follows the organization's
   change notice and list like that of every device that holds the organization's key
   (`credentials.program_records.reread`, `reread_regularly`; ADR-1882 as amended on 2026-12-23 and 2026-12-24).
-- `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
+- `shared` (`subscription`) of the first program: the subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
   the record's owner holds the role `operator` and the platform log grants the organization the operator's
@@ -28,7 +28,7 @@
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
   the sealed use must still allow it.
 - `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
-  replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
+  replaced by subscriptions with `use: pool`, which the central executor writes from the operator's central
   secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
@@ -47,7 +47,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.credentials import cache, own_order, program_records, subscriptions
 from agent_runner.model import orders, provision
 from agent_runner.model.access import upstream_anthropic, upstream_of
 from agent_runner.orgs.db import session as store_session
@@ -115,7 +115,7 @@ class ExecutorResolver:
         if injection.credential_kind in program_families.KINDS:
             return await self._central(listed, injection, source)
         if source == "own":
-            return await self._own(listed.owner_id, injection.credential_kind)
+            return await self._own(listed, injection.credential_kind)
         if source == "shared" and injection.credential_kind in ("claude_subscription", ORG_KIND):
             return await self._ordered_shared(listed, injection.credential_kind)
         if source == "file" and injection.credential_kind == "claude_subscription":
@@ -132,12 +132,18 @@ class ExecutorResolver:
         found = await program_families.secret(self.context, listed.owner_id, injection.credential_kind)
         return found if isinstance(found, str) else families.Secret(*found)
 
-    async def _own(self, owner: str, kind: str) -> families.Secret | str:
+    async def _own(self, listed: books.Listed, kind: str) -> families.Secret | str:
         """The owner's own record of `kind` under `CK` - the first program's and the second program's (module
-        docstring): the same opening, the same refusals."""
+        docstring): the same opening, the same refusals. A subscription is the one the order names."""
+        owner, record = listed.owner_id, (listed.access or {}).get("subscription_id")
+        named = isinstance(record, str) and kind in own_order.KINDS
         try:
             # the header of the very record the body was opened from: the relay names it with the answers it serves
-            async with cache.opened_header(self.context, owner, kind) as (header, body):
+            async with (
+                program_records.opened(self.context, owner, kind, str(record))
+                if named
+                else cache.opened_header(self.context, owner, kind)
+            ) as (header, body):
                 if provision.further(kind, body):
                     return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
@@ -153,7 +159,7 @@ class ExecutorResolver:
 
     async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:
         """An order `shared` (module docstring): the organization's subscription of the second program for its kind,
-        else a further subscription of the first program; without the record's ID `order_invalid`."""
+        else a subscription of the first program; without the record's ID `order_invalid`."""
         record = (listed.access or {}).get("subscription_id")
         if not isinstance(record, str):
             return orders.ORDER_INVALID
@@ -189,7 +195,7 @@ class ExecutorResolver:
         return families.Secret(secret, {"owner_id": org, provision.ACCOUNT_FIELD: account})
 
     async def _record(self, record_id: str) -> subscriptions.Subscription | str:
-        """The further subscription `record_id`, cached or fetched; the reason when there is none to open."""
+        """The subscription `record_id`, cached or fetched; the reason when there is none to open."""
         async with store_session(self.context.pool) as conn:
             found = await subscriptions.cached(conn, record_id)
         try:
@@ -197,7 +203,7 @@ class ExecutorResolver:
                 found = await subscriptions.fetch(self.context, record_id)
         except Exception:
             return orders.UNREADABLE
-        return orders.ABSENT if found is None or found.primary else found
+        return orders.ABSENT if found is None else found
 
     async def _shared(self, record_id: str, listed: books.Listed) -> families.Secret | str:
         found = await self._record(record_id)

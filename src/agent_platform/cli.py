@@ -364,7 +364,8 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
-    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`."""
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`; the name and
+    the note of the stored one stay (`put_record`)."""
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
         body["expires_at"] = args.expires_at

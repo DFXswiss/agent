@@ -18,7 +18,7 @@
 After a stored certificate every active platform device gets the hint `reconcile`, so it reads the flag of its desired
 state (`central`) without waiting for the next reconcile.
 
-- `POST /v1/device/renewal-handovers` (`device`): a platform device hands a pending renewal of a further subscription
+- `POST /v1/device/renewal-handovers` (`device`): a platform device hands a pending renewal of a subscription
   to the central executors, sealed to each one's device key; the executors named get the hint `reconcile`;
 - `POST /v1/device/renewal-handovers/confirm` (`device`): the central executor a hand-over is addressed to confirms it;
   the handing device gets the hint `reconcile`.

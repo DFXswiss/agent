@@ -189,7 +189,7 @@
   "col.plan": "Tarif",
   "col.changed": "Geändert",
   "manage": "Name, Notiz, Verwendung, Abmelden und Entfernen: unter „Abos verwalten“",
-  "manage.own": "Dein eigenes Abo: unter „Modellzugang“",
+  "manage.own": "Deine Anmeldung: unter „Modellzugang“",
   "section.workspace": "DFX Workspace",
   "section.view": "Nur Ansicht",
   "section.workspace.hint": "Abos, die Sessions nutzen dürfen: deine eigenen Sessions, der Pool oder Organisationen. Nur diese zählen in „jetzt nutzbar“.",

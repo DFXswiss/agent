@@ -91,7 +91,8 @@ describe('the own subscriptions of both providers in one list', () => {
     expect(items[1]).toEqual({
       id: SECOND,
       provider: 'openai',
-      primary: true,
+      ownSessions: true,
+      plainLogin: true,
       use: null,
       mailbox: null,
       name: null,
@@ -290,7 +291,7 @@ describe('the state of the own login of the second provider', () => {
 
   it('is "not verifiable" with the code of the record', async () => {
     const { t, hub } = await world();
-    const broken = { id: SECOND, status: 'unverifiable', name: null, email: null, reading: null, primary: true };
+    const broken = { id: SECOND, status: 'unverifiable', name: null, email: null, reading: null, ownSessions: true };
     await second(hub, { token: 7 });
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ ...broken, code: 'params_invalid' }]);
     // a record without a header

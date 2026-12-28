@@ -66,7 +66,6 @@ def _store(
             UUID(record),
             UUID(owner),
             kind="claude_subscription",
-            primary=False,
             at=at,
             reading=reading,
             state=state,

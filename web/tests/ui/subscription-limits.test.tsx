@@ -211,7 +211,7 @@ describe('refusals and limits of a subscription', () => {
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('7');
   });
 
-  it('names no record version for a limit of the own subscription, and no facts where there are none', async () => {
+  it('names no record version for a limit that has none, and no facts where there are none', async () => {
     const t = await world();
     t.client.on(LIMITS, () => ({ ...page([limit(1, { identity: null })]), primary: true }));
     open(t);

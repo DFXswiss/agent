@@ -31,7 +31,7 @@ runner log and the metrics.
   checks every `tasks.TICK_S`), so a short-lived token replaced in the file never ends the session. The binding
   survives a restart of the daemon. It records what was carried out (the usage of the session names the subscription
   that served it, `model.served`); nothing is decided with it.
-- **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
+- **Shared subscriptions** (KOR-69, ADR-090 section 3): Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
   **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of
@@ -424,7 +424,7 @@ def pool_allows(state: PlatformState | None, env_orgs: frozenset[str], org_id: s
 
 
 def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Use, org_id: str | None) -> bool:
-    """The sealed use of a further subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
+    """The sealed use of a subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
     is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
     (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
     platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals` and of the relay
@@ -437,7 +437,7 @@ def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Us
 
 
 def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> bool:
-    """The sealed use `value` of a further subscription of `owner` allows `org_id` on this device: `sealed_allows`
+    """The sealed use `value` of a subscription of `owner` allows `org_id` on this device: `sealed_allows`
     with the daemon's verified platform state (`platform_of`) and the environment's organizations of a configured pool
     (none without one). A central executor has no `OPERATOR_SUBSCRIPTION_DIR` and needs none (ADR-538 section 3a). A
     use out of form allows nothing."""
@@ -692,7 +692,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         found = await _fetch(context, pool, record_id, stale=False)
     elif _stale(pool, name):
         found = await _fetch(context, pool, record_id, stale=True) or found
-    if found is None or found.owner != owner or found.primary:
+    if found is None or found.owner != owner:
         return False
     known = pool.uses.get(name)
     if known is not None and known.version == found.version and name in pool.shared:

@@ -1455,6 +1455,12 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
     expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
+    // it serves the own sessions and is changed where it lives
+    fireEvent.click(within(own).getByTestId('subscriptions.account.toggle'));
+    expect(within(own).getByTestId('subscriptions.account.fact.use')).toHaveTextContent(/^own sessions$/);
+    const manage = within(own).getByTestId('subscriptions.account.manage');
+    expect(manage).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
+    expect(manage).toHaveTextContent('Your login: under “Model access”');
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
@@ -1477,42 +1483,37 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(address(router)).toBe('/subscriptions/access?renew=openai');
   });
 
-  it.each([
-    { provider: 'claude', key: id(1), renew: '1' },
-    { provider: 'openai', key: PROGRAM, renew: 'openai' },
-  ])(
-    'opens the login of the own subscription of $provider on "Model access" from its notification',
-    async ({ key, renew }) => {
-      const t = await world();
-      t.client.on(LIST, () => ({
-        subscriptions: [
-          item(1, { primary: true, need: refused }),
-          item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
-        ],
-      }));
-      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
-      const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
-      t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
-      const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
-      t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
-      const figures = program({ state: 'exhausted', figure: figure(0, false) });
-      t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
-      await assertServedPair(t.client);
-      const { router } = mount(
-        t,
-        PAGES,
-        notificationTarget({
-          kind: 'subscription.attention',
-          org_id: null,
-          target: { kind: 'subscriptions', subscription: key },
-        } as never),
-      );
-      expect(await screen.findByTestId('settings')).toBeInTheDocument();
-      // the mark that opens this login there at once (`credentials.test.tsx`)
-      expect(address(router)).toBe(`/subscriptions/access?renew=${renew}`);
-      expect(router.state.location.hash).toBe('#settings-credentials');
-    },
-  );
+  it('opens its login on "Model access" from its notification', async () => {
+    // (the first provider's opens on the list: `subscriptions.test.tsx`)
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { primary: true, need: refused }),
+        item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
+      ],
+    }));
+    const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+    const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
+    t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
+    const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+    t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+    const figures = program({ state: 'exhausted', figure: figure(0, false) });
+    t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
+    await assertServedPair(t.client);
+    const { router } = mount(
+      t,
+      PAGES,
+      notificationTarget({
+        kind: 'subscription.attention',
+        org_id: null,
+        target: { kind: 'subscriptions', subscription: PROGRAM },
+      } as never),
+    );
+    expect(await screen.findByTestId('settings')).toBeInTheDocument();
+    // the mark that opens this login there at once (`credentials.test.tsx`)
+    expect(address(router)).toBe('/subscriptions/access?renew=openai');
+    expect(router.state.location.hash).toBe('#settings-credentials');
+  });
 
   it('names it in German', async () => {
     const t = await programWorld({});

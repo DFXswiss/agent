@@ -43,7 +43,7 @@ its `kas` record (a rotation must carry every record, so it could not leave the 
 only the person's own identity.
 
 No device reads the organization's record: the device routes serve an organization only its records of
-`records.ORG_PRIMARY_KINDS` (`agent_hub.credentials.routes.get_device_credential`), so a write of it notes no change
+`records.ORG_PROGRAM_KINDS` (`agent_hub.credentials.routes.get_device_credential`), so a write of it notes no change
 for a device. The move notes the change of the user's record for the devices that hold the user's `CK`, as a delete
 does. Every write appends `credential.put` / `credential.delete` with `owner_kind` (and `org_id` for the
 organization's record); a move appends both, the delete of the user's record and the put of the organization's. The

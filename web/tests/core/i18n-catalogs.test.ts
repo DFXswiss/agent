@@ -98,6 +98,7 @@ describe('the subscriptions of both providers in the texts', () => {
     'credentials.model.openai.subscription',
     // why a token of a Claude record cannot be renewed, shown for that record only
     'credentials.list.renew.why.login_token',
+    'credentials.list.renew.why.oauth_login',
     'credentials.list.renew.why.setup_token',
     // which access serves a model of the family
     'claude.binding.claude',

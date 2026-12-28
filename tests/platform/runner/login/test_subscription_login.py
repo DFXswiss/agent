@@ -271,19 +271,23 @@ def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_pr
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
-def test_a_login_of_the_primary_record_through_its_id_is_refused(
+def test_a_login_by_id_of_the_record_the_forms_without_an_id_mean_is_stored_like_every_other(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
     login = doubles()
 
     async def check(run: Run) -> None:
         hub = SubscriptionHub(run.env.hub).install()
-        hub.add(subscription_body(), owner=ALICE, primary=True, record_id=RECORD)
+        hub.add(
+            subscription_body(email=None, name="Mine", own_sessions=True), owner=ALICE, primary=True, record_id=RECORD
+        )
         first = await run.wait_bodies(1)
         follow = await run.follow({"code": await asyncio.to_thread(code_for, login, first[0]["url"])})
         await run.settle()
-        assert run.bodies(follow) == [{"step": "failed", "code": "upstream_error"}]
-        assert "store_failed reason=refused code=primary" in run.env.log()
+        assert run.bodies(follow) == [{"step": "done"}]
+        stored = hub.opened(RECORD)
+        assert (stored["kind"], stored["own_sessions"], stored["name"]) == ("oauth_login", True, "Mine")
+        assert (hub.served[RECORD].primary, hub.served[RECORD].record["header"]["version"]) == (True, 2)
 
     run_request(
         store_dsn,

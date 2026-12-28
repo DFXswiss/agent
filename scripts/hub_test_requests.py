@@ -157,7 +157,9 @@ def _store_credential(
     else:
         with pool.connection() as connection:
             found = connection.execute(
-                "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
+                "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s"
+                " AND CASE WHEN kind IN ('claude_subscription', 'openai_subscription')"
+                " THEN id = hub.subscription_unnamed(owner_id, kind) ELSE is_primary END",
                 (user, kind),
             ).fetchone()
         record_id = str(uuid7()) if found is None else str(json.loads(found[1])["id"])

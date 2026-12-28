@@ -74,8 +74,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   this is `ordered_target`; `bound_target` is what is left for a bound session **without an order** - a hub that
   sends none (`subscriptions.api` below 6, ADR-818 section 7: sessions that already run keep what they hold) or a
   session the device state does not list: the same entry again when this device still reads a token from it, else
-  the gateway keeps what it holds - also a further subscription whose record this device cannot open right now,
-  while the hub's list still names it for the session. The record of a further subscription a live session is bound
+  the gateway keeps what it holds - also a subscription whose record this device cannot open right now,
+  while the hub's list still names it for the session. The record of a subscription a live session is bound
   to is opened and verified whether an order names it or not (`operator.refresh_shared`): the session runs on its
   token, and only the opened record says whether its sealed use still allows the session's organization. The
   owner's record does not matter for a bound session (a purge of it does not withdraw it).
@@ -96,7 +96,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
   a shared subscription into the pool and provisions the sessions bound to it at once, before the hub has the new
-  record version.
+  record version; the sessions on their owner's own order of the record follow once it has it (`renewed_own`).
 - **Budget refusal of new work** (`platform_budget_spent`): the organization's daily platform budget is spent; used by
   the pre-check of `subagent.request` (operation code `budget_exceeded`); new platform sessions are refused by
   `model.ordered` (session reason `budget_exceeded`).
@@ -115,7 +115,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.credentials import cache, program_records
+from agent_runner.credentials import cache, own_order, program_records, subscriptions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, credential_not_taken
 from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation, served
@@ -235,8 +235,8 @@ async def target(
     # whose delivery the guest took before the daemon stopped keeps `entry:<name>` while `model_access` still names the
     # former kind (`taken` had not run yet), and an unknown holder may hold such an entry (Review 2 of #2371, finding 1)
     if kind == "subscription" or await _pool_evidence(env, session, held):
-        return await _subscription_target(env, session, wanted)
-    return await owner_target(env, session, wanted)
+        return await _subscription_target(env, session, wanted, order)
+    return await owner_target(env, session, wanted, order)
 
 
 async def _platform_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str:
@@ -257,7 +257,7 @@ async def _platform_target(env: SessionEnv, session: LocalSession) -> tuple[Stam
 
 
 async def _subscription_target(
-    env: SessionEnv, session: LocalSession, wanted: Any
+    env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order | None = None
 ) -> tuple[Stamp, dict[str, Any] | None] | str | None:
     """`target` of a session on a subscription, or holding an entry of the pool (`_pool_evidence`), without an order
     that names another access."""
@@ -290,7 +290,7 @@ async def _subscription_target(
         return KEEP
     if installed not in (None, access.UNKNOWN_HOLDER) and pool is not None:
         return await bound_target(env, session, str(installed))
-    return await owner_target(env, session, wanted)
+    return await owner_target(env, session, wanted, order)
 
 
 async def _pool_evidence(env: SessionEnv, session: LocalSession, held: Holding) -> bool:
@@ -345,6 +345,11 @@ class Holding:
         if self.holder is None:
             return access.UNKNOWN_HOLDER
         return self.holder.removeprefix(ENTRY) if self.holder.startswith(ENTRY) else None
+
+    @property
+    def record(self) -> str | None:
+        """The record it holds (`access.record_held`); None when the holder names none."""
+        return access.record_held(self.holder)
 
     def owner(self, session: LocalSession) -> str | None:
         """The owner whose record it holds (`access.owner_held`): that owner, the session's owner for the relay form,
@@ -652,10 +657,13 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         # before a delivery that did not complete - the own record is then opened and delivered, never left to the
         # renewal without an order, which would keep that entry
         pooled = held.entry is not None or await operator.bound(env.context, session.id) is not None
-        if not foreign and not pooled:
+        # another subscription of the owner than the one the gateway holds: a change of record, never a renewal
+        moved = order.subscription_id is not None and held.record not in (None, order.subscription_id)
+        if not foreign and not pooled and not moved:
             return None
-        # from a subscription of the organization to the owner's own record: opened as a start opens it, and refused
-        # (`ordered.Refused`, the old credential withdrawn) when it does not open - the gateway keeps nothing
+        # from a subscription of the organization, or another one of the owner, to the ordered own record: opened as a
+        # start opens it, and refused (`ordered.Refused`, the old credential withdrawn) when it does not open - the
+        # gateway keeps nothing
         found = await ordered.provide(env, wanted, order, start=False)
         await operator.unbind(env.context, session.id)
         return found.stamp, found.credential
@@ -687,8 +695,29 @@ def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read)
         orders.memory(env.context).held[session.id] = order.seq
 
 
+async def _renewed_record(
+    env: SessionEnv, owner: str, credential_kind: str, held: Holding, order: orders.Order | None
+) -> tuple[int, str | None] | str | None:
+    """`(version, record ID)` of the owner's cached record a renewal of its own kind is about, None when there is none.
+    An order names its subscription; one this device does not cache yet is that ID alone. Without one it is the record
+    the forms without an ID mean (`cache.cached`) - but a session without an order keeps the subscription its gateway
+    holds while this device caches it (ADR-818 section 7)."""
+    named = None if order is None else order.subscription_id
+    async with store_session(env.db) as conn:
+        if named is not None:
+            exact = await subscriptions.cached(conn, named, credential_kind)
+            return named if exact is None or exact.owner != owner else (exact.version, exact.id)
+        found = await cache.cached(conn, owner, credential_kind)
+        current = access.record_of(found)
+        if order is None and credential_kind in own_order.KINDS and held.record not in (None, current):
+            kept = await subscriptions.cached(conn, str(held.record), credential_kind)
+            if kept is not None and kept.owner == owner:
+                return kept.version, kept.id
+    return None if found is None else (found[0], current)
+
+
 async def owner_target(
-    env: SessionEnv, session: LocalSession, wanted: Any = None
+    env: SessionEnv, session: LocalSession, wanted: Any = None, order: orders.Order | None = None
 ) -> tuple[Stamp, dict[str, Any] | None] | str | None:
     """`target` of a session on the owner's own `subscription` or `api_key` credential - of the second program's
     family for a session of that program (`wanted`: its entry, `read_order`), renewed by the same rule: a new record
@@ -714,43 +743,45 @@ async def owner_target(
         # record outside the pool, whose binding has its own rule
         return KEEP
     credential_kind = provision.credential_kind(family, str(kind))
-    async with store_session(env.db) as conn:
-        found = await cache.cached(conn, owner, credential_kind)
+    found = await _renewed_record(env, owner, credential_kind, held, order)
     if found is None:
         return None
+    if isinstance(found, str):  # an ordered record this device does not cache yet: read while it is opened
+        return await _opened_target(env, session, wanted, family, found)
     # the same version of the same record of the owner: a gateway that holds the organization's record of the family
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
-    # one that holds another record of the owner at that version (a further family's stamp names its record), and one
-    # that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be at
-    # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
-    record = access.record_of(found) if family != provision.CLAUDE else None
+    # one that holds another record of the owner at that version (`access.by_record`: the stamp names its record), and
+    # one that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be
+    # at version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
+    version, current = found
+    record = current if access.by_record(credential_kind) else None
     if (
         known is not None
         and held.kind == kind
         and held.owner(session) == owner
-        and (known.version, known.record) == (found[0], record)
+        and (known.version, known.record) == (version, record)
     ):
         return known, None
-    return await _opened_target(env, session, wanted, family)
+    subscription = current if credential_kind in own_order.KINDS else None
+    return await _opened_target(env, session, wanted, family, subscription)
 
 
-async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, family: str) -> Target:
+async def _opened_target(
+    env: SessionEnv, session: LocalSession, wanted: Any, family: str, record: str | None
+) -> Target:
     """`owner_target` once the record must be opened: the stamp and the body of the new version, `KEEP` when it does
-    not open on this device right now."""
+    not open on this device right now. `record`: the subscription to open, None for an API key."""
     kind, owner = session.model_access, session.owner_id or ""
     credential_kind = provision.credential_kind(family, str(kind))
-    if family != provision.CLAUDE:
-        opened = await access.owner_opened(env, owner, credential_kind)
-        if isinstance(opened, str):
-            return KEEP
-        body = access.own_body(env, wanted, str(kind), opened, family)
-        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record), body
-    first = await access.owner_opened(env, owner, credential_kind)
-    if isinstance(first, str):
+    opened = await access.owner_opened(env, owner, credential_kind, record)
+    if isinstance(opened, str):
         return KEEP
+    stamp = Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record, opened=opened.source)
+    if family != provision.CLAUDE:
+        return stamp, access.own_body(env, wanted, str(kind), opened, family)
     upstream = access.upstream_anthropic(env.context)
-    body = provision.owner_credential(kind=str(kind), secret=first.secret, upstream=upstream, catalog=env.catalog)
-    return Stamp(access=str(kind), owner_id=owner, version=first.version, opened=first.source), body
+    body = provision.owner_credential(kind=str(kind), secret=opened.secret, upstream=upstream, catalog=env.catalog)
+    return stamp, body
 
 
 async def bound_target(
@@ -798,7 +829,7 @@ def _not_served(
     env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, orgs: frozenset[str]
 ) -> str | None:
     """`target` of a bound session none of whose organizations the pool serves any more: `ENDED` for an ended release,
-    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a further subscription
+    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a subscription
     the list still names for the session whose record could not be opened now - a failed fetch, an expired token, a
     record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds) -,
     else None (no longer approved)."""
@@ -814,7 +845,7 @@ def _not_served(
         pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={name}")
         return KEEP
     if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
-        # the hub's list still names the further subscription for the session, and this device could not open its
+        # the hub's list still names the subscription for the session, and this device could not open its
         # record now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without
         # an order). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
         pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
@@ -1259,7 +1290,7 @@ async def on_purge(context: Any, owner: str, credential_kind: str, record: str |
     member's session on the organization's record keeps it when the member deletes an own login, and a purge of the
     organization's record withdraws it from the sessions that hold it, whatever their owner. `record`: the ID of the
     purged record; a session whose gateway holds another record of the same owner that this device still caches keeps it
-    (an organization holds several records of the second program, ADR-1882 as amended on 2026-12-24, `_other_held`).
+    (an owner holds several subscriptions of either program, ADR-1882, `_other_held`).
 
     Each session is decided under its own lock (`_purge_one`): a renewal that switches the gateway between the owner's
     own record and the organization's one - or a subagent's access between its kinds - runs to its end first, so a
@@ -1469,6 +1500,20 @@ async def hand_over(context: Any, record_id: str, version: int, token: str, expi
     for session in await live_sessions(env, set(service.tasks), RENEWED):
         if pool.bindings.get(session.id) == name:
             await refresh(env, session)
+
+
+async def renewed_own(context: Any, record_id: str) -> None:
+    """A renewal of this device was written (`quota.renewal`): the provider revoked the former token, so the sessions
+    provisioned from the record by its owner's own order (`Stamp.record`) are provisioned from its new version now, not
+    at the next renewal."""
+    service = running_service(context)
+    if service is None:
+        return
+    stamps = provisions(context).stamps
+    for session in await live_sessions(service.env, set(service.tasks), RENEWED):
+        stamp = stamps.get(session.id)
+        if stamp is not None and stamp.record == record_id:
+            await refresh(service.env, session)
 
 
 def platform_budget_spent(context: Any, org_id: str) -> bool:

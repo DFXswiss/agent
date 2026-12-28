@@ -9,7 +9,7 @@ quota like an owner's subscription:
   provider on a file its read is brought forward (`hasten`, `quota.after_limit`), never before the wait the usage
   endpoint demanded after its own `429` (`reader.ask`). A reading marks nothing
   and feeds no choice on this device: the hub derives the state of a file from the snapshot and decides with it. A
-  further subscription of the pool (`sub-<record ID>`) is not read here - its measuring device reports its quota
+  subscription of the pool (`sub-<record ID>`) is not read here - its measuring device reports its quota
   (`quota.further`).
 - `report(context, desired, now)`: one outbox item `operator_quota` - the whole snapshot of the device's token files -
   when something changed since the last one, at most every `REPORT_S`, and only towards a hub whose device state

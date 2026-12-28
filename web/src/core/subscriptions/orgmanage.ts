@@ -66,8 +66,8 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
-  /** The organization holds its primary subscription of the second provider. */
-  readonly primaryHeld: boolean;
+  /** The organization holds a subscription of the second provider. */
+  readonly programHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -124,7 +124,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   return {
     org,
     items,
-    primaryHeld: rows.some((row) => row.provider === 'openai' && row.primary),
+    programHeld: rows.some((row) => row.provider === 'openai'),
     rotationDue: body.rotation_due,
   };
 }
@@ -163,7 +163,8 @@ export interface AccountCheck {
   readonly notCompared: readonly NotCompared[];
 }
 
-/** The check after a login of the organization's subscription `id` of the second provider ended (null: its primary one;
+/** The check after a login of the organization's subscription `id` of the second provider ended (null: the one the
+ *  forms without an ID mean;
  *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and was
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
  *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
@@ -179,6 +180,7 @@ export async function refuseSameAccount(
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
   const rows = orgRows(body).filter((row) => row.provider === 'openai');
+  // without an ID the login wrote the record such a form means (the hub's `primary`)
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   const keys = await orgKeys(context, org);
   const logins = [];

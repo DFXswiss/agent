@@ -23,7 +23,7 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
-  it('moves a further subscription of the first provider with everything its record holds', async () => {
+  it('moves a subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
     expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
@@ -36,6 +36,22 @@ describe('a move to an organization', () => {
     expect(JSON.stringify(w.t.client.calls.map((call) => call.body))).not.toContain('seat@example.com');
   });
 
+  it('ends the use for the own sessions: the sealed word goes, and a body without any words says no', async () => {
+    const w = await manageWorld();
+    const content = body({ name: 'Seat' });
+    for (const [before, after] of [
+      [{ ...content, own_sessions: true }, content],
+      // without a name, a note and a use a body from before the field would say yes
+      [body(), body({ own_sessions: false })],
+      [body({ own_sessions: true }), body({ own_sessions: false })],
+    ]) {
+      await w.put(SEAT, before, { own: true });
+      await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
+      expect([w.owner(SEAT), await w.opened(SEAT)]).toEqual(['org', after]);
+      w.hub.rows.delete(SEAT);
+    }
+  });
+
   it.each([false, true])('moves the own login of the second provider, from an older hub too (%s)', async (older) => {
     const w = await filled({ older });
     const content = programBody({ email: 'mine@example.com', expires_at: w.at(RENEW_BEFORE_MS + MOVE_MARGIN_MS + 1) });
@@ -43,7 +59,7 @@ describe('a move to an organization', () => {
     // one of the organization's records does not open here: it was not compared, and the answer names it
     await w.put(P3, programBody(), { program: true, key: w.t.credKey });
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([{ id: P3, code: 'decrypt_failed' }]);
-    // a further one beside the organization's primary one
+    // beside the organization's others, of which the forms without an ID mean another one
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['org', false]);
     expect(await w.opened(MINE)).toEqual(content);
     expect(starts(w)[0]!.body).toMatchObject({ filter: 'program=openai_subscription', subscriptions: [MINE] });

@@ -181,6 +181,67 @@ def test_record_of_another_author_is_kept(tool: Tool, hub: HubFake, account: Use
     assert tool.run("claude", "sync")[1]["reason"] == "setup_token_kept"
 
 
+SET_BY_THE_OWNER: dict[str, Any] = {
+    "name": "Mine",
+    "note": "Kept",
+    "use": {"pool": False, "orgs": ["0190f0f0-0000-7000-8000-0000000000a1"]},
+    "own_sessions": True,
+    "mailbox": {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "own@example.com",
+        "imap_password": "double-mailbox-password",
+        "email": "own@example.com",
+    },
+}
+"""Every field of a subscription its owner sets and no login names."""
+
+
+def _named_record(tool: Tool, hub: HubFake, user: User) -> None:
+    """The stored login gets what its owner sets on it, as the tool's `subscriptions set` and the web write it."""
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        put_record(opened, claude.KIND, {**stored_body(hub, user), **SET_BY_THE_OWNER})
+    finally:
+        opened.close()
+    assert _set_by_the_owner(hub, user) == SET_BY_THE_OWNER
+
+
+def _set_by_the_owner(hub: HubFake, user: User) -> dict[str, Any]:
+    body = stored_body(hub, user)
+    return {name: body.get(name) for name in SET_BY_THE_OWNER}
+
+
+@pytest.mark.parametrize("command", [("connect",), ("sync",), ("watch", "--iterations", "1")])
+def test_a_new_login_keeps_what_the_owner_set(
+    tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]
+) -> None:
+    """Name, note, uses, own sessions and the own mailbox with its password: `watch` writes with nobody looking."""
+    tool.claude_keychain(login())
+    tool.run("claude", "connect")
+    _named_record(tool, hub, account)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    document = tool.run("claude", *command)[1]
+    assert document["stored"] in (True, 1), document
+    assert _set_by_the_owner(hub, account) == SET_BY_THE_OWNER
+    body = stored_body(hub, account)
+    assert body["token"] == TOKEN + "b"
+    assert set(body) == {*SET_BY_THE_OWNER, "token", "email", "kind", "expires_at"}
+    assert "double-mailbox-password" not in json.dumps(document)
+
+
+def test_a_record_that_does_not_open_is_never_replaced(tool: Tool, hub: HubFake, account: User) -> None:
+    """Not with `--replace` either: what its owner set on it would be lost with nobody told."""
+    tool.claude_keychain(login())
+    tool.run("claude", "connect")
+    row = hub.credentials[(account.id, claude.KIND)]
+    broken = row["record"] = {**row["record"], "sig": row["record"]["sig"][::-1]}
+    code, result = tool.run("claude", "connect", "--replace")
+    assert (code, result["error"]) == (1, "hub_refused")
+    assert result["reason"]
+    assert hub.credentials[(account.id, claude.KIND)]["record"] == broken
+
+
 def test_version_conflict_is_retried_once(tool: Tool, hub: HubFake, account: User) -> None:
     tool.claude_keychain(login())
     calls: list[int] = []
@@ -768,6 +829,10 @@ def test_setup_token_with_the_login_double(
     # a later login token does not replace it
     tool.claude_keychain(login())
     assert tool.run("claude", "sync")[1]["reason"] == "setup_token_kept"
+    # and the next setup token keeps what the owner set meanwhile
+    _named_record(tool, hub, account)
+    assert tool.run("claude", "setup-token", env=claude_double("ok"))[1]["stored"] is True
+    assert _set_by_the_owner(hub, account) == SET_BY_THE_OWNER
 
 
 @pytest.mark.parametrize("variant", ["wrong", "exit"])

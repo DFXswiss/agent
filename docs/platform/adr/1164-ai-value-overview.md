@@ -25,7 +25,8 @@ Four facts of the stored data decide the design:
    It holds no work-VM compute: that is a separate source of `cost_hour`.
 3. A subscription is a `claude_subscription` or an `openai_subscription` record (`hub.credential`, ADR-090; section 3a) with `created_at`; its plan is sealed inside the record's ciphertext (for example `subscription_type` and `rate_limit_tier` of `contracts/credentials/claude_subscription.json`), so the hub cannot read it.
    The plaintext the hub holds of a subscription:
-   - its owner, `is_primary` and `created_at` (`hub.credential`);
+   - its owner and `created_at` (`hub.credential`), whose `is_primary` says nothing of a subscription any more;
+   - whether it serves its owner's own sessions (`hub.subscription_own_use`);
    - the organizations and the pool its use names (`hub.subscription_use.orgs`, `pool`, `set_at`);
    - the tokens it served per five-minute slot, person, organization and session (`hub.subscription_usage`);
    - its account reference (`hub.subscription_account`) and its readings (`hub.subscription_sample`, `hub.subscription_quota`).
@@ -75,10 +76,11 @@ A live subscription record of either kind (section 3a) counts for organization `
 - it served a session of `o` in the span (a `subscription_usage` row with `org_id` `o` and a slot in the span).
 
 The rule is the one the list of shared subscriptions, the placement and the model picker use; the overview adds only the ownership to it.
-It releases a further record (not its owner's primary one) for `o` when its use mirror names `o` (`subscription_use.orgs` holds `o`) and its owner is an active member of `o` (`OWNER_IN_ORG`).
-It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
+It releases a record for `o` when its use mirror names `o` (`subscription_use.orgs` holds `o`) and its owner is an active member of `o` (`OWNER_IN_ORG`).
+It also releases a record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
 The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
-A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
+A member's own record counts by its use like every other one, also when it serves the member's own sessions.
+A record the rule does not release for `o`, a pool record included, counts only for the spans in which it served a session of `o`.
 The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
 
 **The active time.**
@@ -113,7 +115,7 @@ Until then this overview counted `claude_subscription` records only.
   A record of an organization counts by its ownership, for either kind, with `counted_by` `use`: the use mirror the rule of the shared subscriptions reads exists for `claude_subscription` records only.
   Its `owner_id` is the organization's own ID, and both clients name the organization as the owner.
 - **What still counts for one kind only.**
-  The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so a further `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
+  The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so an `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
   The overview then counts them without a change of its own.
 - **The schema.**
   Hub migration `20261227164258_ai_value_second_program_tiers` widens the CHECK of `tier` (text) in both settings tables; it changes no row, and older hub code runs on it unchanged.
@@ -182,7 +184,7 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   A record counted because its use mirror names the organization always has its `owner_id`: the rule of section 3 counts it only while its owner is an active member.
   `pool` is the fact `use.pool` of the list of shared subscriptions shows (ADR-788); `owner_id` follows the membership alone and so goes one step further than that list.
   A pool record of an operator who is an active member carries both its `owner_id` and `pool: true` here, while the list names no owner for a record that only the pool makes usable (`owner_shown()`, ADR-754); the admin reads that member's name in the organization's member list anyway.
-  The hub sends no name, no account and not whether a record is its owner's primary one.
+  The hub sends no name, no account and not whether a record serves its owner's own sessions.
 - **The remaining assumptions** are a sorted list of codes the clients translate (`assumptions`); the always-present ones describe the method, the conditional ones appear only when they apply to the span:
   - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`, `view_only_not_counted`;
   - `view_only_not_counted` names that a subscription only to look at (not released for the organization by the rule of section 3, never serving one of its sessions in the span) is not counted;
@@ -222,7 +224,7 @@ The settings tables are not behind the switch in the database (the migration alw
   Its lookup of a task's first `task.meta` has an index of its own (hub migration `20261214162345_event_task_meta_scope`: `hub.event (task_id, scope_id, scope_seq) WHERE kind = 'task.meta'`); without it the planner could combine two indexes and read every event of the workgroup per task (3.5 s instead of 36 ms for the read on the volume data set).
   Those two times were measured on a head no later than commit `d44dfe10` of this pull request.
 - The time of the three routes as ADR-1191 section 2 measures it was taken with the code of commit `93af0ba3` on the volume data set of `scripts/hub_test_volume.py`, after `VACUUM ANALYZE`, in a work VM with 4 CPUs.
-  The data set holds 1 200 tasks with 3 600 token hours, 183 412 events and 133 590 audit rows, 400 shared subscriptions counted by their use and five counted only because they served (a member's primary record among them).
+  The data set holds 1 200 tasks with 3 600 token hours, 183 412 events and 133 590 audit rows, 400 shared subscriptions counted by their use and five counted only because they served (a member's own record among them).
   It holds 1 271 808 rows of `hub.subscription_usage` (`Seeder.value_usage`): 1 059 840 of the volume org, 40 sessions in every five-minute slot of the last 92 days, and 211 968 of another organization.
   The measuring copy adds 100 further counted subscriptions, so that the largest settings body names 500.
   The hub records no such time itself (only `Server-Timing`, which ends at the start of the response), so the measured hub process carried an outermost ASGI layer for the measurement only: from uvicorn's call of the application after the request line and the headers to the return of the `send` of the last body message.

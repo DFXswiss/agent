@@ -67,6 +67,7 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
     stranger, elsewhere = meter.scene.stranger, new_id()
     log = _platform(meter, operator=admin)
     records = [_record(meter, reader, primary=True), _record(meter, reader, primary=False)]
+    _use(meter, records[0], reader, orgs=[org])  # it serves the reader's own sessions and is released as well
     uses: tuple[tuple[Actor, bool, list[str]], ...] = (
         (writer, True, [org]),
         (reader, False, [org]),
@@ -107,12 +108,12 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
                     found = len(listed)
         return found
 
-    assert usable() == 5  # two of the reader's, two of the admin's, the organization's
+    assert usable() == 6  # three of the reader's, two of the admin's, the organization's
     log.add("org_operator_subscriptions", org=org, granted=False)
     insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock(), first=len(log.entries) - 1)
-    assert usable() == 4
+    assert usable() == 5
     meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[3])
-    assert usable() == 3
+    assert usable() == 4
     left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
     meter.execute(left, org, reader.id)
     assert usable() == 2
@@ -427,7 +428,7 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     def one_by_one(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("read per subscription")
 
-    monkeypatch.setattr(usage, "readings_for", one_by_one)
+    monkeypatch.setattr(store, "reading_of", one_by_one)
     monkeypatch.setattr(usage, "subscription_usage", one_by_one)
     rows = {row["id"]: row for row in _shared(writer)}
     assert next(iter(rows)) == busy  # the newest change first
@@ -665,7 +666,7 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     for owner, record in ((writer, refused), (writer, fine), (writer, forged), (reader, shared)):
         assert _reading(meter, owner, record, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _asking(writer)[0] == {"count": 0, "subscriptions": []}
-    for key in (refused, forged, shared, f"own:{writer.id}"):
+    for key in (refused, forged, shared, primary):
         _blocked(meter, key, clock - timedelta(minutes=5))
     # the measuring device's needs: one that waits for the owner's check, one the platform renews itself
     for record, need in (

@@ -15,7 +15,9 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`) - for a subscription of either
+    program exactly the record the order names (`subscription_id`), and the one the forms without an ID mean only for
+    an order that names none; for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
     organization's subscription, `shared`, opened with the organization's key on this device like the organization's
@@ -131,7 +133,8 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
-    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
+    credential_kind = provision.credential_kind(provision.CLAUDE, kind)
+    found = await access.owner_opened(env, desired.owner_id, credential_kind, order.subscription_id)
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = provision.owner_credential(
@@ -139,7 +142,9 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
     )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
     # the record it opened from: a resume delivers it only while exactly that record is cached (`access.record_present`)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, opened=found.source)
+    stamp = Stamp(
+        access=kind, owner_id=desired.owner_id, version=found.version, record=found.record, opened=found.source
+    )
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 
@@ -164,7 +169,8 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
         await outside(env, desired)
     if shared:
         return await _program_org(env, desired, order, choice, family)
-    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
+    credential_kind = provision.credential_kind(family, kind)
+    found = await access.owner_opened(env, desired.owner_id, credential_kind, order.subscription_id)
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
@@ -176,11 +182,10 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
 async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
     """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
     2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
-    organization's record of the family's subscription kind the order names (`subscription_id`), its primary or a
-    further one, opened by that ID with the organization's credential key this device holds
-    (`program_records.opened`); else `unreadable` - never another record and never the owner's own. Without an
-    organization or a record ID the order is `order_invalid`. For a session of an admin's private organization
-    while the hub's switch `admin_private_accesses`
+    organization's record of the family's subscription kind the order names (`subscription_id`), opened by that ID with
+    the organization's credential key this device holds (`program_records.opened`); else `unreadable` - never another
+    record and never the owner's own. Without an organization or a record ID the order is `order_invalid`. For a session
+    of an admin's private organization while the hub's switch `admin_private_accesses`
     is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
     (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
     and only when it is exactly the ordered record - asked only after the session's own organization, as before."""

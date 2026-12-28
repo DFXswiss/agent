@@ -86,7 +86,7 @@ OPEN = 2_000
 """Live main sessions held now (one per task of the first `OPEN` tasks)."""
 SUBSCRIPTIONS = 20
 """Subscriptions of each agent program the organization's sessions may use, each read once: further ones released for
-it, and those of the second program it holds, the first of them its primary record."""
+it, and those of the second program it holds."""
 ROUNDS = 30
 """Measured requests of each call."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -183,8 +183,8 @@ def test_every_call_and_statement_holds_the_bound(
 ) -> None:
     for _ in range(SUBSCRIPTIONS):
         _further(keys, keys.bill.scene.writer.id, 95.0)
-    for number in range(SUBSCRIPTIONS):
-        org_further(keys, keys.bill.scene.admin, 95.0, PROGRAM, primary=number == 0)
+    for _ in range(SUBSCRIPTIONS):
+        org_further(keys, keys.bill.scene.admin, 95.0, PROGRAM)
     task, session = started(keys)
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",

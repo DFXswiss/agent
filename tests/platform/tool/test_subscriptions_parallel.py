@@ -152,10 +152,10 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(tool: Tool, hub:
     broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
     assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "decrypt_failed"
     with pytest.raises(PlatformError) as gone:
-        subscriptions._own_mailbox(cast(Any, SimpleNamespace(call=_not_found)), uuid7())
+        subscriptions._login_form(cast(Any, SimpleNamespace(call=_not_found)), uuid7())
     assert gone.value.code == "not_found"
     with pytest.raises(PlatformError) as refused:
-        subscriptions._own_mailbox(cast(Any, SimpleNamespace(call=_forbidden)), uuid7())
+        subscriptions._login_form(cast(Any, SimpleNamespace(call=_forbidden)), uuid7())
     assert refused.value.fields["hub_error"] == "forbidden"
 
 

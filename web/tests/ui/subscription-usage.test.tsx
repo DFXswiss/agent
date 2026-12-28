@@ -1105,7 +1105,7 @@ describe('who used how much: one subscription', () => {
         [
           row('1', { pool: false, orgs: ['org-c', 'org-a'] }),
           row('2', { pool: true, orgs: [] }),
-          row('3', 'own', 'record'),
+          row('3', { pool: false, orgs: [] }, 'record'),
           row('4', null),
           row('5', { pool: false, orgs: ['org-d'] }, 'record'),
         ],

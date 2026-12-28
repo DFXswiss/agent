@@ -55,7 +55,8 @@ def record_id(record: Any) -> str:
 
 def first(row: Json) -> Json:
     """A row of the first provider in the one shape."""
-    return {**SHAPE, "duplicate": False, "kind": FIRST_KIND, "provider": "claude", **row}
+    named = {"duplicate": False, "kind": FIRST_KIND, "provider": "claude", "own_use": row.get("primary") is True}
+    return {**SHAPE, **named, **row}
 
 
 def second(item: Json, owner: str) -> Json:
@@ -70,6 +71,7 @@ def second(item: Json, owner: str) -> Json:
         "provider": "openai",
         "owner_id": owner,
         "primary": True,
+        "own_use": item.get("primary", True),
         "version": signed.get("version", 1),
         "epoch": signed.get("epoch", 1),
         "created_at": TS,

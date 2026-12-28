@@ -36,7 +36,7 @@ def own_access(monkeypatch: pytest.MonkeyPatch) -> None:
     """The second program runs on the owner's own record of its family (owner decision of 2026-12-14, its direct
     path; `model.ordered._program_own`): the record opens - its storage is not what these tests are about."""
 
-    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+    async def opened(_env: Any, _owner: str, _kind: str, _record: str | None) -> access.Opened:
         return access.Opened("test-program-key-not-real", 1)
 
     monkeypatch.setattr(access, "owner_opened", opened)

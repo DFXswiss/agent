@@ -30,6 +30,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
+from ..credentials.kit import make_record
 from ..sessions.kit import desired, session_id
 from ..sync.fakehub import SCHEMAS
 from .kit import (
@@ -87,6 +88,30 @@ def test_a_new_record_version_is_provisioned_again_and_an_unchanged_one_is_not(s
         assert f"credential_renewed session_id={sid} access=api_key" in "\n".join(found.lines)
         await step(found)
         assert len(credentials(found)) == 1
+
+    run(store_dsn, body)
+
+
+def test_a_renewal_reaches_the_sessions_on_the_owners_own_order_of_exactly_that_record(store_dsn: str) -> None:
+    """The provider revoked the former token with the renewal: the sessions provisioned from the record get the new one
+    at once, a renewal of another record touches none (ADR-1882, amendment of 2026-12-27)."""
+
+    async def body(env: Env) -> None:
+        found = await running(env, "subscription")
+        await gateways.renewed_own(env.context, uuid7())  # no session service: nothing to do
+        attach(found)
+        stamp = provisions(env.context).stamps[session_id()]
+        kind, owner = "claude_subscription", desired().owner_id
+        renewed = subscription_body("test-subscription-token-RENEWED-0123456789")
+        env.hub.records[(owner, kind)] = make_record(renewed, kind=kind, owner=owner, version=2, record_id=stamp.record)
+        await cache.refresh_owner(env.context, owner)
+        await gateways.renewed_own(env.context, uuid7())
+        assert credentials(found) == []
+        assert stamp.record is not None
+        await gateways.renewed_own(env.context, stamp.record)
+        [(sid, credential)] = credentials(found)
+        assert (sid, credential["auth_value"]) == (session_id(), f"Bearer {renewed['token']}")
+        assert provisions(env.context).stamps[sid].version == 2
 
     run(store_dsn, body)
 
