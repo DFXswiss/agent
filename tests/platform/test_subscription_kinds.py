@@ -16,7 +16,8 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping
 from importlib import resources
 from pathlib import Path
 from types import ModuleType
@@ -349,6 +350,7 @@ def use(kind: str) -> bool:
     assert python(tmp_path, code) == [
         "JOINED | built | _subscription",
         *["built | built | _subscription"] * 9,
+        "use | provider | claude",
         "use | alias | JOINED",
     ]
 
@@ -482,14 +484,35 @@ async def later(OWN: str) -> str:
         "real | alias | OWN",
         "real | alias | OWN",
         "inner_import | alias | MINE",
-        "loops | alias | OWN",
-        "loops | alias | OWN",
-        "loops | alias | OWN",
+        *["loops | alias | OWN"] * 4,  # `[OWN for OWN in OWN]` goes over the constant, so its name may be the kind
         "outside.module | alias | OWN",
         "outside.module | alias | OWN",
         "Rule.read | alias | OWN",
         "Plain.read | alias | OWN",
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "alias"),
+    [
+        # the module's own import counts, whatever a function elsewhere imports under the name
+        ("from agent_hub.names import OWN\ndef other():\n    from agent_hub.names import ALL as OWN\ny = OWN\n", True),
+        ("from agent_hub.names import ALL as OWN\ndef other():\n    from agent_hub.names import OWN\ny = OWN\n", False),
+        # but `global` binds it in the module
+        (
+            "from agent_hub.names import ALL as OWN\ndef other():\n    global OWN\n"
+            "    from agent_hub.names import OWN\ny = OWN\n",
+            True,
+        ),
+        # an import of the module's function alone, and one beside another binding
+        ("async def other():\n    global OWN\n    from agent_hub.names import OWN\ny = OWN\n", True),
+        ("def use(x):\n    from agent_hub.names import OWN\n    OWN = x\n    y = OWN\n", True),
+        ("def use(x):\n    from agent_hub.names import ALL as OWN\n    OWN = x\n    y = OWN\n", False),
+    ],
+)
+def test_the_import_in_force_counts(tmp_path: Path, code: str, alias: bool) -> None:
+    names = f'OWN = "claude_subscription"\nALL = {BOTH}\n'
+    assert any("alias | OWN" in place for place in python(tmp_path, code, names=names)) is alias
 
 
 def test_a_constant_that_holds_one_kind_is_followed_through_imports(tmp_path: Path) -> None:
@@ -545,6 +568,7 @@ TABLE = {
 }
 PART = {"one": "claude_subscription", "none": 1}
 CYCLE = CYCLE["x"]
+KEYED = TABLE[KEYED + "x"]
 """
     code = """
 from agent_hub import names
@@ -685,8 +709,8 @@ def of_a_provider_module() -> object:
     return {"family": "openai"}, reading(family=ONE)
 """
     assert python(tmp_path, code) == [
-        "Body | value | claude",
         "Body | value | openai",
+        "Body | value | claude",
         "options | value | claude",
         "options | value | codex",
         "options | value | openai",
@@ -903,6 +927,7 @@ export const use = (kind: string) => kind === JOINED;
         "JOINED | built | _subscription",
         *["built | built | _subscription"] * 4,
         "use | alias | JOINED",
+        "use | provider | claude",
     ]
 
 
@@ -1005,6 +1030,221 @@ def test_a_place_before_every_declaration_and_an_open_constant_are_read(tmp_path
     assert script(tmp_path, "register('claude_subscription');\nconst [first] = list;\nexport const open = 'x'") == [
         "(module) | kind | claude_subscription"
     ]
+
+
+# --- every form of a finding in every place it can stand -------------------------------------------------------------
+
+NAMES = """OWN = "claude_subscription"
+KEY = "renew_" + OWN
+FIRST = "claude"
+PREFIX = ""
+"""
+HEADS = {
+    "own names": f"import agent_hub.names as names\n{NAMES}",
+    "imported names": "from agent_hub import names\nfrom agent_hub.names import FIRST, KEY, OWN, PREFIX\n",
+}
+FORMS = [
+    ("OWN", "OWN", {"alias": 1}),
+    ("KEY", "KEY", {"alias": 1}),
+    ("names.OWN", "names", {"alias": 1}),
+    ("x == names.FIRST + '/default'", "names", {"provider": 1}),
+    ("x == FIRST", "FIRST", {"provider": 1}),
+    ("x == FIRST + '/default'", "FIRST", {"provider": 1}),
+    ("x in (FIRST, 'google')", "FIRST", {"provider": 1}),
+    ("{FIRST: 1}", "FIRST", {"provider": 1}),
+    ("row.get('family', FIRST)", "FIRST", {"value": 1}),
+    ("(x or FIRST)", "FIRST", {"value": 1}),
+    ("Literal[FIRST]", "FIRST", {"value": 1}),
+    ("f'{PREFIX}_subscription'", "PREFIX", {"built": 1}),
+    ("f'{x}_subscription, ' + f'{PREFIX}_subscription'", "PREFIX", {"built": 2}),
+    ("x + '_subscription'", "PREFIX", {"built": 1}),
+]
+"""An expression, the constant it reads and what stands there; `x` is no constant."""
+PLAIN = {
+    "a module": "y = @",
+    "a function": "def use(x, row):\n    return @",
+    "a method": "class Rule:\n    def use(self, x, row):\n        return @",
+    "a function in a function": "def use(x, row):\n    def deeper():\n        return @\n    return deeper",
+    "a class body": "class Rule:\n    y = @",
+    "a comprehension": "y = [@ for x in rows]",
+    "the condition of a comprehension": "y = [x for x in rows if @]",
+    "a comprehension in a class body": "class Rule:\n    y = [@ for x in rows]",
+    "a loop": "for x in rows:\n    print(@)",
+    "a branch": "if rows:\n    print(@)\nelse:\n    pass",
+    "a handler": "try:\n    pass\nexcept ValueError:\n    print(@)",
+    "a default argument": "def use(x, y=@):\n    return y",
+    "a keyword": "use(y=@)",
+    "a decorator": "@@\ndef use():\n    pass",
+    "a lambda": "y = lambda x: @",
+    "an f-string": 'y = f"""{ @ }"""',
+    "a chain": "y = 'a' + str(@)",
+    "an assignment in an expression": "print(y := @)",
+}
+"""Places where the name is the constant; `@` is the form, which the tests look for in its line alone."""
+DOUBT = {
+    "a class field of the same name": "class Rule:\n    NAME: str = @",
+    "behind a class field of the same name": "class Rule:\n    NAME: str = NAME\n    y = @",
+    "behind a branch of a class body": "class Rule:\n    if rows:\n        NAME = 'z'\n    y = @",
+    "behind a loop of a class body": "class Rule:\n    for NAME in rows:\n        pass\n    y = @",
+    "behind a `del` in a class body": "class Rule:\n    NAME = 'z'\n    del NAME\n    y = @",
+    "a function that sets the name of the module": "def use(x, row):\n    global NAME\n    NAME = x\n    return @",
+    "beside a function that sets the name of the module": "def put(x):\n    global NAME\n    NAME = x\ny = @",
+    "behind a loop of the module": "for NAME in rows:\n    pass\ny = @",
+    "behind a branch of the module": "if rows:\n    NAME = 'z'\ny = @",
+    "behind a handler of the module": "try:\n    pass\nexcept ValueError:\n    NAME = 'z'\ny = @",
+    "behind `+=` in the module": "NAME += 'z'\ny = @",
+    "a function that takes the constant on": "def use(x, row):\n    NAME = other or NAME\n    return @",
+    "a parameter with the constant as default": "def use(x, row, NAME=NAME):\n    return @",
+    "a keyword parameter with that default": "def use(x, row, *, NAME=NAME):\n    return @",
+    "a lambda with that default": "y = lambda x, NAME=NAME: (\n    @\n)",
+    "a loop over the constant": "def use(x, row):\n    for NAME in (NAME, 'z'):\n        print(@)",
+    "a comprehension over the constant": "y = [\n    @\n    for NAME in (NAME, 'z')\n]",
+    "a `with` on the constant": "def use(x, row):\n    with opened(NAME) as NAME:\n        print(@)",
+    "a `match` on the constant": "def use(x, row):\n    match (NAME, x):\n        case NAME:\n            print(@)",
+    "an assignment in an expression of a function": "def use(x, row):\n    print(NAME := NAME)\n    return @",
+    "behind an assignment in a comprehension": (
+        "def use(x, row):\n    print([z for z in x if (NAME := NAME)])\n    return @"
+    ),
+    "a function whose inner one binds the name": (
+        "def use(x, row):\n    NAME = x\n    def put():\n        nonlocal NAME\n        NAME = str(NAME)\n    return @"
+    ),
+    "a function in such a function": (
+        "def use(x, row):\n    NAME = other or NAME\n    def deeper():\n        return @\n    return deeper"
+    ),
+    "a function that imports the name and binds it again": (
+        "def use(x, row):\n    from agent_hub.names import PREFIX as NAME\n    NAME = x\n    return @"
+    ),
+}
+"""Places where the name may stand for something else, which nothing proves: found as if it were the constant."""
+PROVEN = {
+    "a parameter": "def use(x, row, NAME):\n    return @",
+    "the rest of the arguments": "def use(x, row, *NAME):\n    return @",
+    "a parameter of the function around": (
+        "def use(x, row, NAME):\n    def deeper():\n        return @\n    return deeper"
+    ),
+    "a name of the function": "def use(x, row):\n    NAME = x.name\n    return @",
+    "a loop over something else": "def use(x, row):\n    for NAME in x:\n        print(@)",
+    "a comprehension over something else": "y = [@ for NAME in rows]",
+    "behind an assignment in a comprehension over something else": (
+        "def use(x, row):\n    print([z for z in x if (NAME := z)])\n    return @"
+    ),
+    "a parameter of a lambda": "y = lambda x, NAME: @",
+    "a caught error": "def use(x, row):\n    try:\n        pass\n    except ValueError as NAME:\n        print(@)",
+    "another import": "def use(x, row):\n    from agent_hub.names import PREFIX as NAME\n    return @",
+    "a class field of its own": "class Rule:\n    NAME = 'z'\n    y = @",
+}
+"""Places where the name stands for something else for certain."""
+SCRIPT_NAMES = """export const OWN = 'claude_subscription';
+export const KEY = 'renew_' + OWN;
+export const FIRST = 'claude';
+export const MODEL = FIRST + ':x';
+"""
+SCRIPT_HEADS = {"own names": SCRIPT_NAMES, "imported names": "import { FIRST, KEY, MODEL, OWN } from './names';\n"}
+SCRIPT_FORMS = [
+    ("OWN", {"alias": 1}),
+    ("KEY", {"alias": 1}),
+    ("(x === FIRST)", {"provider": 1}),
+    ("(x === MODEL)", {"provider": 1}),
+    ("['claude'].includes(x)", {"provider": 1}),
+    ("(x ?? FIRST)", {"value": 1}),
+    ("`${x}_subscription`", {"built": 1}),
+    ("`${x}_subscription, ` + `${y}_subscription`", {"built": 2}),
+    ("`${x}_subscription, ` + y + '_subscription'", {"built": 2}),
+    ("`a${`${x}_subscription`}`", {"built": 1}),
+    ("`${x}${`_subscription`}`", {"built": 1}),
+    ("(x + '_subscription')", {"built": 1}),
+]
+SCRIPT_PLACES = {
+    "a constant": "const y = @;",
+    "a function": "function use(x: string) {\n  return @;\n}",
+    "a method": "class Rule {\n  use(x: string) {\n    return @;\n  }\n}",
+    "an arrow": "const use = (x: string) => @;",
+    "a default argument": "const use = (x: string, y = [@]) => y;",
+    "an expression of a template": "const y = `a${[@]}b`;",
+    "a chain": "const y = 'a' + String(@);",
+    "a branch": "if (rows) {\n  use(@);\n}",
+    "a loop": "for (const x of rows) use(@);",
+    "a `case`": "switch (z) {\n  case 1:\n    use(@);\n}",
+    "a field": "const y = { a: [@] };",
+    "behind a division by a call": "const y = [a.with(0, 1) / (b === c ? 1 : 2) / 3, @];",
+    "behind a type parameter": "const same = <T,>(a: T) => a; const y = @;",
+    "behind a `const` type parameter": "const same = <const T,>(a: T) => a; const y = @;",
+    "behind a type with one": "type F = <const T>(a: T) => T; const y = @;",
+    "the contents of an element": "const y = <p>it's {[@]}</p>;",
+    "an attribute of an element": "const y = <Card look={[@]} />;",
+}
+CONTRACT_FORMS = [
+    ({"description": "for claude_subscription"}, {"kind": 1}),
+    ({"const": "claude_subscription"}, {"kind": 1}),
+    ({"enum": ["claude_subscription", "kas"]}, {"kind": 1}),
+    ({"enum": ["claude", "google"]}, {"value": 1}),
+    ({"default": "claude"}, {"value": 1}),
+    ({"pattern": "^(claude|agy)$"}, {"value": 1}),
+    ({"by_family": {"claude": 1}}, {"provider": 1}),
+    ({"title": "a program record"}, {"text": 1}),
+    ({"properties": {"program_records": {}}}, {"term": 1}),
+]
+CONTRACT_PLACES: list[Callable[[object], object]] = [
+    lambda form: form,
+    lambda form: {"properties": {"a": form}},
+    lambda form: {"$defs": {"a": form}},
+    lambda form: {"items": form},
+    lambda form: {"allOf": [{"if": form}]},
+    lambda form: {"oneOf": [form, {"type": "null"}]},
+]
+
+
+def placed(head: str, place: str, form: str, name: str = "") -> tuple[str, int]:
+    """The source with the form in its place behind `head`, and the line the form stands in."""
+    before, _, after = place.replace("NAME", name).rpartition("@")
+    return f"{head}{before}{form}{after}\n", f"{head}{before}".count("\n") + 1
+
+
+def here(source: str, text: str, line: int, names: Mapping[str, str]) -> dict[str, int]:
+    """How often each shape is found in one line of `text`."""
+    places = TOOL.scan(TOOL.Registry((FIRST, SECOND)), {**names, source: text})
+    return dict(Counter(place.shape for place in places if (place.source, place.line) == (source, line)))
+
+
+@pytest.mark.parametrize("head", HEADS)
+@pytest.mark.parametrize("place", PLAIN | DOUBT | PROVEN)
+def test_a_form_is_found_in_every_place_where_its_name_may_be_the_constant(head: str, place: str) -> None:
+    code = (PLAIN | DOUBT | PROVEN)[place]
+    wrong = {}
+    for form, name, shapes in FORMS:
+        text, line = placed(HEADS[head], code, form, name)
+        wanted = shapes if place not in PROVEN or "built" in shapes else {}
+        if (got := here("src/agent_hub/rule.py", text, line, {"src/agent_hub/names.py": NAMES})) != wanted:
+            wrong[form] = got
+    assert wrong == {}
+
+
+@pytest.mark.parametrize("head", SCRIPT_HEADS)
+@pytest.mark.parametrize("place", SCRIPT_PLACES)
+def test_a_form_is_found_in_every_place_of_a_script(head: str, place: str) -> None:
+    wrong = {}
+    for form, shapes in SCRIPT_FORMS:
+        text, line = placed(SCRIPT_HEADS[head], SCRIPT_PLACES[place], form)
+        assert problem(text, elements=True) == ""
+        if (got := here("web/src/rule.tsx", text, line, {"web/src/names.ts": SCRIPT_NAMES})) != shapes:
+            wrong[form] = got
+    assert wrong == {}
+
+
+@pytest.mark.parametrize("place", CONTRACT_PLACES)
+def test_a_form_is_found_in_every_place_of_a_contract(place: Callable[[object], object]) -> None:
+    source, registry = "contracts/api/a.json", TOOL.Registry((FIRST, SECOND))
+    for form, shapes in CONTRACT_FORMS:
+        places = TOOL.scan(registry, {source: json.dumps(place(form), indent=1)})
+        assert Counter(found.shape for found in places) == shapes, form
+
+
+def test_a_name_bound_again_is_no_certain_text() -> None:
+    """`PREFIX` is empty in the module, so `PREFIX + "_subscription"` is no kind; bound again it may make one."""
+    for place, code in (PLAIN | DOUBT | PROVEN).items():
+        text, line = placed(NAMES, code, "PREFIX + '_subscription'", "PREFIX")
+        wanted = {} if place in PLAIN else {"built": 1}
+        assert here("src/agent_hub/rule.py", text, line, {}) == wanted, place
 
 
 # --- catalogs and prose -----------------------------------------------------------------------------------------------
