@@ -7,7 +7,6 @@ re-runs the run on GitHub's page."""
 
 from __future__ import annotations
 
-import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
