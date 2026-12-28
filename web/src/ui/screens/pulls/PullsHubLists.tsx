@@ -45,7 +45,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { Levels, type PullsPage, type PullsScope, useLocked } from './parts';
 import { PERSON_LINK } from './StalePeople';
 
-/** The most rows a list of pull requests renders: its rows are heavy (KOR-35, `PullsAllScreen` `PULLS_MAX_ROWS`). */
+/** The most rows a list of pull requests renders: its rows are heavy (KOR-35, `LinkList` `PULLS_MAX_ROWS`). */
 const MAX_ROWS = 100;
 
 /** What the search matches: the pull request's address (a link without details has none). */

@@ -213,9 +213,13 @@ export class TargetsHub {
       return { version: row.version };
     });
     this.client.on(`GET /v1/deploy-targets/${id}/entries`, (_body, target) => {
-      const after = Number(new URLSearchParams(target.split('?')[1]).get('after'));
-      const list = (this.entries.get(id) ?? []).filter((item) => item.seq > after);
-      return { entries: list, more: false, next: list.at(-1)?.seq ?? after };
+      const query = new URLSearchParams(target.split('?')[1]);
+      const newest = query.has('before');
+      const start = Number(query.get(newest ? 'before' : 'after'));
+      const all = this.entries.get(id) ?? [];
+      const list = newest ? all.filter((item) => item.seq < start).reverse() : all.filter((item) => item.seq > start);
+      const page = list.slice(0, Number(query.get('limit')));
+      return { entries: page, more: list.length > page.length, next: page.at(-1)?.seq ?? start };
     });
     this.client.on(`POST /v1/deploy-targets/${id}/signatures`, (body) => {
       this.signatures.push({ target: id, body });

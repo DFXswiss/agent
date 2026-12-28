@@ -4,7 +4,7 @@
 // share, and shown by
 // `LinkList` in the task's tab: one `PullRow` each in the design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the
 // loading and the empty text), read on while the hub has further pages. The rows are a `WindowedList` (ADR-086
-// section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
+// section 1, list `task.pulls`): at most `PULLS_MAX_ROWS` rendered – and only the rendered rows read their state from the
 // device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
@@ -20,7 +20,7 @@ import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { WindowedList } from '../lists/WindowedList';
-import { MAX_ROWS, PAGE, sameValue } from '../screens/members/lists';
+import { sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
 import { BUTTON } from './look';
 import { CARD } from '../calm/Card';
@@ -28,6 +28,16 @@ import { PullHead, PullRow } from './PullRow';
 
 const ROW =
   'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]';
+
+/** The most rows a list of pull requests on a page of its own renders, the workgroup's full list and the task's tab. A
+ *  pull request row is a heavy row (its name and title, the actions, the state words, the task, person and age, the
+ *  verdict, the auto-merge and auto-fix lines and "Details"), so the lists set their window from that weight, below the
+ *  200 of a table (ADR-086 section 1, "Weight, not only rows"; 06-web.md: heavy rows fewer): 175 rows of the full list
+ *  measured 6 515 elements and 200 of the tab 7 436, over the page budget of 6 000 (KOR-35). */
+export const PULLS_MAX_ROWS = 100;
+
+/** Rows a move of the task's tab adds, as on the full list (`FullListPage`); it opens with two steps. */
+const PULLS_STEP = 25;
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {
@@ -164,8 +174,8 @@ export function LinkList({
             Row={LinkRow}
             same={sameValue}
             newest="start"
-            page={PAGE}
-            maxRows={MAX_ROWS}
+            page={PULLS_STEP}
+            maxRows={PULLS_MAX_ROWS}
             testId="pulls.list"
             className="flex flex-col divide-y divide-gray-200"
             rowHeight="md"
