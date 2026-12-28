@@ -145,11 +145,12 @@ class _Body:
 
 class _Metered(_Body):
     """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it,
-    which never interrupts it (``gateway.guarded``); at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
-    as the first program's gateway journals one per forwarded request (``gateway.Gateway._finish``). An answer the
-    program leaves is closed and not read on, the first program's rule for the same access (``gateway._drain``; this
-    program has no ``platform`` access). The Responses wire names the usage only in its last event, so the record of an
-    answer broken off before it has zero tokens, where the first program's keeps the input its first event named."""
+    which never interrupts it (``gateway.guarded``); at its end - read through, broken off or closed - one ``usage``
+    record of the request is journaled (``journal``), as the first program's gateway journals one per forwarded
+    request (``gateway.Gateway._finish``). An answer the program leaves is closed and not read on, the first program's
+    rule for the same access (``gateway._drain``; this program has no ``platform`` access). The Responses wire
+    names the usage only in its last event, so the record of an answer broken off before it has zero tokens, where the
+    first program's keeps the input its first event named."""
 
     def __init__(
         self,

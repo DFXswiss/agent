@@ -956,7 +956,13 @@ def test_json_nested_too_deeply_never_interrupts_the_answer(
         assert tokens_of(through.record([answer[:at], answer[at:]])) == expected
 
 
-@pytest.mark.parametrize("answer", [b"data: " + ENDED + b"\n\n", json.dumps({"usage": USAGE}).encode()])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(b"data: " + ENDED + b"\n\n: more after it\n\n", id="stream"),
+        pytest.param(json.dumps({"usage": USAGE}).encode(), id="json"),
+    ],
+)
 def test_a_meter_that_fails_never_interrupts_the_answer(
     through: Through, monkeypatch: pytest.MonkeyPatch, answer: bytes
 ) -> None:
@@ -1002,7 +1008,7 @@ def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.Monkey
     class Watched(bytearray):
         largest = 0
 
-        def __iadd__(self, more: Any) -> Self:
+        def __iadd__(self, more: Any) -> Self:  # type: ignore[misc]
             self.extend(more)
             self.largest = max(self.largest, len(self))
             return self
