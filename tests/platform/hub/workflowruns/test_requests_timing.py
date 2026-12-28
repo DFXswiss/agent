@@ -75,15 +75,17 @@ PLANNED = {
     "CALLS": 2,
 }
 """The volume and the calls of the test of every run; `WAITING` stays, it lies just under a bound of the hub."""
-KEYS = {
-    "RUNS": ("gh_workflow_run_open", "(as_of > "),  # never the whole primary key
-    "STARTED": ("gh_workflow_run_branch", "(head_branch = "),
-    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", "(head_branch = "),
-    "NEWEST": ("gh_workflow_run_newest", "(repository_id = "),
-    "REQUESTS": ("workflow_run_request_branch", "(branch = "),
+REPOSITORY = ("(repository_id = ", "(owner = ")
+BRANCH = (*REPOSITORY, "(head_repository_id = ", "(head_branch = ")
+KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "RUNS": ("gh_workflow_run_open", (*REPOSITORY, "(as_of > ")),  # never the whole primary key
+    "STARTED": ("gh_workflow_run_branch", (*BRANCH, "(created_at >= ", "(created_at < ")),
+    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", BRANCH),
+    "NEWEST": ("gh_workflow_run_newest", REPOSITORY),
+    "REQUESTS": ("workflow_run_request_branch", ("(org_id = ", "(repo = ", "(branch = ", "(created_at > ")),
 }
-"""The index each of these statements enters and the condition that keeps it off the rows of other branches,
-repositories or times, which another index would read and filter."""
+"""The index each of these statements enters and every condition it must enter it by. A condition missing there is only
+a filter: the statement then reads the rows of other repositories, owners, branches or times first."""
 RUN = (
     "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status, conclusion,"
     " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
@@ -317,8 +319,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
 
 
 def _entered(plan: str) -> dict[str, str]:
-    """The indexes `plan` scans, each with a condition it enters them by. The line below every scan is its `Index Cond`:
-    a walk of a whole index, which is no sequential scan either, fails."""
+    """The indexes `plan` scans, each with the conditions it enters them by. The line below every scan is its
+    `Index Cond`: a walk of a whole index, which is no sequential scan either, fails."""
     lines = plan.splitlines()
     found = {}
     for number, line in enumerate(lines):
@@ -349,8 +351,8 @@ def _measured(
             scanned = {f"hub.{table}" for table in re.findall(r"Seq Scan on (\w+)", plan)}
             assert not scanned & set(SEEDED), (name, plan)
             entered = _entered(plan)
-            index, key = KEYS.get(name, ("", ""))
-            assert key in entered.get(index, ""), (name, plan)
+            index, conditions = KEYS.get(name, ("", ()))
+            assert [part for part in conditions if part not in entered.get(index, "")] == [], (name, plan)
             taken = []
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):
