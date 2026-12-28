@@ -66,5 +66,6 @@ This lifts the owner's decision of 2026-11-23 for repositories.
 - The reading above that admins narrow the list only if they want to is no longer valid.
 
 The cutover restores today's state: a workgroup with an empty list is assigned every repository the organization's installations reach at that moment and those it verifiably used in the days before, and one with a list exactly that list.
+An admin of the organization confirms that list per workgroup before, and only confirmed entries become assignments.
 A list the hub does not know counts as unknown, never as empty; the cutover waits for it.
 Until the package RA-05 of the [specification](../repository-access/specification.md) is deployed, the built state is the one of the sections above.

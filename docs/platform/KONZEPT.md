@@ -4725,7 +4725,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The rule applies to every repository that appears afterwards.
 - **What follows:**
   - An empty list means nothing, no longer everything.
-  - The hub holds the assignments in the clear and enforces them before every access, on every path and for every GitHub identity, the App of the organization and a person's own account alike.
+  - The hub holds the assignments in the clear and decides by them before an access, for every GitHub identity, the App of the organization and a person's own account alike.
+    This comes package by package: from RA-05 for git transport, the GitHub operations of tasks and the minting of their tokens, with RA-06 for the hub's own executors, with RA-07 for the read routes and with RA-09 for deploy targets.
+    Until its package is deployed, a path stays open as today; the [threat model](repository-access/threat-model.md) names the package for each detour and what stays open after all of them.
     A check on a device is a second line only, and in the end no device mints a token of the App itself.
   - A session has the reach of its workgroup, also when the task owner is an admin.
   - A task that needs a repository that is not assigned waits; the hub asks the admins for its workgroup, and the task goes on by itself after the assignment.
@@ -4739,7 +4741,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
     Where no value is the stricter one, or the strictest would stop the merges of a workgroup, an admin settles it before the cutover.
   - At the cutover a workgroup with an empty list gets what the installations reach and what it verifiably used, and one with a list gets that list.
-    The hub cannot read the sealed list, so a person of the workgroup publishes it; a list nobody published counts as unknown, never as empty, and holds the cutover back.
+    The hub cannot read the sealed list, so a person who holds the workgroup's key publishes it; a list nobody published counts as unknown, never as empty, and holds the cutover back.
+    An admin of the organization confirms the resulting list in exactly one version (its settings event, the resolved repository IDs and the exclusions), and only confirmed entries become assignments.
 - **What stays with the workgroup:** its members and keys, tasks and their contents, the session VM, the releases of sensitive access (production data, logs, mailboxes, vault, host bridge, support), whiteboard, milestones, reports and costs.
   They belong to the people, not to a repository.
   Many small workgroups cost more: each has its own session VM, and a Mac is booked per workgroup ([E-86](#e-86)).
@@ -5129,9 +5132,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
     Geschützte Branches, Merge-Kriterien und die übrigen Regeln eines Repositorys liegen je Workgroup, und ein Deploy-Ziel gehört einer Workgroup.
+    Im Klartext hat der Hub heute schon eine veröffentlichte Kopie der Merge-Kriterien, der Funktionstrennung und der geschützten Branches je Workgroup (`hub.wg_merge_constraints`) und das Repository verknüpfter Pull Requests (`hub.pr_link_pull`).
+    Beides ist keine Zuweisung.
     Geräte öffnen den Schlüssel der GitHub App und stellen Tokens selbst aus, und die Tokens der Lese-App des Hubs und des CI-Controllers sind nicht auf ein Repository begrenzt.
     Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
-  - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md); ab RA-05 setzt der Hub die Zuweisung bei Zugriffen durch, mit RA-07 folgen die Lese-Routen, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
+  - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md).
+    Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

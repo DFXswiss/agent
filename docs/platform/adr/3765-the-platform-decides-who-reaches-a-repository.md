@@ -9,9 +9,10 @@ Section 9 names the points that are not the owner's decisions and wait for the o
 - Deviates from DESIGN.md: no
 - Summary: Whether a person or a task reaches a repository through the platform is decided by the platform alone.
   An admin of the organization assigns a repository to every workgroup whose people need it; without an assignment only admins reach it, and an empty list means nothing.
-  The hub holds the assignments in the clear and enforces them before every access, for every GitHub identity and on every path, and its read routes show a repository only to those who reach it.
+  The hub holds the assignments in the clear and decides by them before an access, for every GitHub identity, and its read routes show a repository only to those who reach it.
+  The packages bring this path by path: from RA-05 for the operations of tasks, and for the other paths with RA-06, RA-07 and RA-09.
   A member asks for a repository for their own workgroup, and a task that needs one waits and goes on by itself after the assignment.
-  The rollout first restores exactly what every workgroup reaches today.
+  The rollout first restores what every workgroup reaches today, from a list an admin of the organization confirms.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -39,6 +40,7 @@ Read in the code at `develop` 9daef3ca; the [inventory](../repository-access/inv
 - **Where the list lives.**
   `repositories` is a field of the `settings.workgroup` event, sealed with the workgroup key.
   The hub stores the event and cannot read it.
+  It holds a published copy of the merge criteria, separate duties and protected branches in the clear (`hub.wg_merge_constraints`), but none of the repository list.
 - **What empty means.**
   `WorkgroupSettings.allows` (`src/agent_runner/operations/settings.py`) allows every repository while the list is empty, and that is the default ([ADR-054](054-repository-list-optional.md)).
   An event that no longer opens allows none.
@@ -92,6 +94,9 @@ Read in the code at `develop` 9daef3ca; the [inventory](../repository-access/inv
   - the hub's own readers and executors that act for a task or a workgroup, merge and release included;
   - attachments and context objects that carry a repository's content;
   - links of pull requests and the start of checks.
+- This is the state after the packages; section 10 says which package brings which path, and until then a path is open as today.
+- **Every repository an operation touches is decided for itself.**
+  Where `github.rebase` names no `upstream`, the parent of the fork takes its place; that parent needs its own decision before anything is read from it, and the assignment of the fork does not cover it.
 - **At the source of tokens.**
   As long as devices hold the App's key, a manipulated device can mint a token without asking the hub.
   The hub cannot mint for the device instead, because no raw token leaves its provider ([ADR-1759](1759-one-github-app-for-dfx-agent.md)).
@@ -260,12 +265,22 @@ They hold until the owner decides otherwise.
    This differs from the merge constraints of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), which only the author of the event can set: a workgroup whose author left could never publish.
    Two different publications of one event make the list disputed, and an admin's publication settles it.
 4. A list nobody published is **unknown**, never empty: taking it as empty would open every repository to the workgroup.
-5. Admins see the proposal with every difference of rules, choose where section 8 asks them to, and can take single repositories out.
-6. The package RA-05 is released only when no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
-7. RA-05 applies the proposal in its migration on deployment.
-   Should a list be unknown or disputed even then, its workgroup gets only the repositories it verifiably used, and the admins are told.
-   From then on the hub enforces, empty means nothing, and the devices no longer read the sealed list.
-8. Every repository that appears afterwards follows section 4.
+5. An admin of the organization **confirms** the proposal of each workgroup, in person.
+   Before that, admins see every difference of rules, choose where section 8 asks them to, and can take single repositories out.
+   The proposal has a version: the settings event it comes from, the repository IDs its names resolved to, and the exclusions.
+   The confirmation holds for exactly that version; after a change of any of them the proposal must be confirmed again.
+   Reason: every assignment is made by an admin (the owner's decision 4), and a publication by a member of the workgroup alone must not open a repository.
+6. The package RA-05 is released only when the proposal of every workgroup that is not archived is confirmed in its newest version, no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
+7. RA-05 applies the confirmed entries in its migration on deployment, and nothing else.
+   Should a proposal have no valid confirmation even then, none of its entries is applied, and the admins are told.
+   From then on empty means nothing, and the devices no longer read the sealed list.
+8. The protection comes package by package, and the [threat model](../repository-access/threat-model.md) names the package that closes each detour:
+   - from RA-05 the hub decides git transport, the GitHub operations of tasks and the minting of their tokens;
+   - RA-06 adds the hub's own readers and executors, merges and check starts included;
+   - RA-07 adds the read routes and every other way out of the hub;
+   - RA-09 adds the rollout of deploy targets; one without a named repository follows with RA-10.
+9. A revert of RA-05 after a later package keeps what the later packages protect; the specification says how.
+10. Every repository that appears afterwards follows section 4.
 
 A repository that only a person's own account reaches and that no task used in those days is not in the proposal, because listing it would show the organization that person's other repositories.
 Its first use after the cutover waits for an admin's release.
@@ -356,11 +371,16 @@ So a new workgroup is worth it where the people differ, not where only the repos
 ## Consequences
 
 - A new private repository is closed to everybody but the admins until one of them assigns it.
-- A person not released for a repository learns nothing of it through the platform from the cutover on, except what section "What the rebuild cannot undo or enforce" names; the [threat model](../repository-access/threat-model.md) lists each detour with the package that closes it.
+- The cutover alone does not make a repository confidential.
+  From RA-05 the hub decides git transport, the GitHub operations of tasks and the minting of their tokens; the hub's own executors, the read routes and the deploy targets stay open as today until RA-06, RA-07 and RA-09.
+- Once RA-05 to RA-09 are deployed, a person not released for a repository gets nothing of it through the platform.
+  Excepted is what the [threat model](../repository-access/threat-model.md) leaves to RA-10, RA-11 and RA-12 or calls not closable, and what section "What the rebuild cannot undo or enforce" names.
 - Admins get work they do not have today: they assign new repositories and decide requests.
 - Members see fewer pull requests and smaller numbers where a repository is not theirs.
-- The hub knows in the clear which workgroup works with which repository, and the merge rules of each; until now both were sealed.
-  A hub that cannot read them cannot enforce them.
+- The hub holds the assignments and the rules of each repository in the clear, as the source it decides by; a hub that cannot read them cannot enforce them.
+  - **Sealed today:** the settings event of a workgroup, with its repository list and its rules.
+  - **In the clear already today:** a published copy of the merge criteria, separate duties and protected branches per workgroup (`hub.wg_merge_constraints`), and the workgroup and repository of each linked pull request that was named to the hub (`hub.pr_link_pull`).
+  - **New in the clear:** the complete assignments, also of repositories without a linked pull request, and the rules that have no published copy today, such as the draft default, unsigned commits and fixed tasks.
 - Until RA-12 the bound holds for every device that runs the platform's runner, and not for a manipulated one, which could mint a token with the App's key.
   That is a known gap of high effect; it needs control over a device of the organization.
 - From RA-05 on a runner that does not ask the hub is refused, and no current one reads the sealed list, so an old, narrower list never refuses an assigned repository.

@@ -1904,7 +1904,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
 - ID: E-103
   - Ref: [E-103](../KONZEPT.md#e-103)
-  - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub enforces it on every path and for every GitHub identity, new repositories are for admins only, members can ask for access, and the rollout restores today's state.
+  - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub decides for every GitHub identity, path by path with the packages, new repositories are for admins only, members can ask for access, and the rollout restores today's state.
   - Status: offen
   - Where: [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-repository.md); the packages RA-01 to RA-12 in [repository-access/specification.md](../repository-access/specification.md)
 
