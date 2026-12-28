@@ -1016,7 +1016,7 @@ A person with several subscriptions could not say that a second one serves the o
    A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
 5. The order of such a record has the form every runner knows for a further subscription (`shared` with its ID); its limits, readings and needs are kept by its ID.
    The session shows it as the own subscription, and the hold by urgency does not apply to it.
-6. A runner that opens such a record announces `model.own_records`, and only then the hub lists the owner among `orgs` of its row and orders it (`shared.TAKES_OWN`).
+6. A runner that opens such a record announces `subscriptions.own`, and only then the hub lists the owner among `orgs` of its row and orders it (`shared.TAKES_OWN`).
    A session served by the central relay needs the announcement of every central executor that may serve it.
    The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
    A record without a sealed use never serves the own sessions.

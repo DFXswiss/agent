@@ -579,7 +579,7 @@ TAKES_OWN = (
     f" AND NOT ('{OWN_RECORDS}' = ANY(oe.features)))))"
 )
 """SQL over a device `{dv}`: a session on it can run on a record its owner uses for the own sessions (`own_used`). Its
-runner announced `model.own_records`, and so did every central executor that may serve the model traffic of its sessions
+runner announced `subscriptions.own`, and so did every central executor that may serve the model traffic of its sessions
 instead (as `RELAY_ADMITS` judges them, whose docstring names what counts as one): an older one refuses the order as
 released for no organization of the session."""
 ASSIGNED_IN = (

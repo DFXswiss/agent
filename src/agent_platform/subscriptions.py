@@ -1704,6 +1704,21 @@ def _new_login(account: Account, header: dict[str, Any], email: str | None, keys
     return subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
 
 
+def _mark_as_use(account: Account, body: dict[str, Any], *, marked: bool) -> None:
+    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions."""
+    if marked:
+        body["use"] = {"pool": False, "orgs": [account.user_id]}
+
+
+def _gives_own(account: Account, body: dict[str, Any], before: list[str], org: str | None) -> bool:
+    """The edited `body` names the user itself, which its use `before` did not: the write gives the own sessions. A
+    record of an organization (`org`) cannot, it has none."""
+    own = account.user_id in _used_orgs(body) and account.user_id not in before
+    if own and org is not None:
+        raise PlatformError("invalid_argument", reason="use")
+    return own
+
+
 def change(
     account: Account,
     record_id: str,
@@ -1745,16 +1760,13 @@ def change(
             raise unverified(error.code) from None
         before, login_before = _used_orgs(body), _login_of(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
-        if released and org is None and answer.get("primary") is True:
-            body["use"] = {"pool": False, "orgs": [account.user_id]}
+        _mark_as_use(account, body, marked=released and org is None and answer.get("primary") is True)
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         version = int(str(header["version"]))
-        own = account.user_id in _used_orgs(body) and account.user_id not in before
         try:
-            if own and org is not None:
-                raise PlatformError("invalid_argument", reason="use")  # an organization has no own sessions
+            own = _gives_own(account, body, before, org)
             named = _released(account, header, body, before, org)
             if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)

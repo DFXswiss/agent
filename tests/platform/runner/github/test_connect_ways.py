@@ -57,7 +57,7 @@ ANNOUNCED = (
     "model.admin_private",
     "model.program_records",
     "model.program_personal",
-    "model.own_records",
+    "subscriptions.own",
     "ready.hub",
     "review.ended",
     "github.release_review",
@@ -77,7 +77,7 @@ ANNOUNCED = (
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
 `ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal`, `loki.pending`, `log.capacity` and `child.program` as that
 list names them; `subscriptions.addresses`: ADR-1892 section 6e; `model.program_records`, `model.program_personal`,
-`model.own_records`: ADR-1882; `start.confirmed`, `subagent.beside`: ADR-2928;
+`subscriptions.own`: ADR-1882; `start.confirmed`, `subagent.beside`: ADR-2928;
 `github.release_review`: ADR-1821 section 7;
 `github.person_act`: ADR-3726;
 `wait.self_pull`: ADR-1191;

@@ -7,8 +7,8 @@ Owner decision of 2026-12-27: there is no primary subscription, every subscripti
 - New optional field `use.own` (boolean): true on the write that adds this use, and on no other one.
   `400 request_invalid` at `/use/own` answers it when `orgs` does not name the caller, or for a record of an organization.
   It is no part of the mirror and is never answered.
-- `subscriptions.shared` of the device state: to a device that announced `model.own_records`, `orgs` of a row may name the owner of the record, and records of a person that no organization may use are listed for it.
-- New announced feature `model.own_records`: the runner opens such a record for a session of its owner.
+- `subscriptions.shared` of the device state: to a device that announced `subscriptions.own`, `orgs` of a row may name the owner of the record, and records of a person that no organization may use are listed for it.
+- New announced feature `subscriptions.own`: the runner opens such a record for a session of its owner.
   A fully configured central executor then announces 69 tokens, within the 72 the hub keeps (`agent_hub.device.features.MAX_FEATURES`).
 
 An older hub refuses `use.own` as an unknown field and stores nothing.
