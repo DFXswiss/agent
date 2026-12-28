@@ -410,7 +410,7 @@ This part is built and active without a switch.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
-  The recovery and the question `ci_lost` follow only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run.
+  The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` follows when the recovery brought none either, or when every attempt of one of them was lost.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head, except where the rule names an exception, such as a pull request no task leads.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
@@ -1317,7 +1317,7 @@ The comments of every coordinated repository end together with `records_decide` 
 - `src/agent_hub/github_echo.py:443`: the hub recognises a comment the platform wrote when its `issue_comment` delivery comes back.
   Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
   Precondition: the switch `records_decide`, in the one activation.
-- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:220`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate.
+- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:221`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate.
   The entry of `issue_comment` names `.github/workflows/ci-after-review-1.yml`.
   Replaced by: an evidence entry that names the record; when the CI gate workflow ends, its file leaves the entries of the inventory.
   The release gate has no `issue_comment` trigger; it reads the release records people write when it runs (section "What stays on GitHub").
@@ -1389,7 +1389,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires.
   An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
-  At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.
+  At `.github/workflows/platform-release-gate.yml:257` and `.github/workflows/platform-release-gate.yml:261`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.
   Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.

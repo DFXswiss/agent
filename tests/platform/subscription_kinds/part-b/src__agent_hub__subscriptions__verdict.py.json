@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/subscriptions/verdict.py",
+  "why": "The verdict on a login names its kinds by hand and checks the identity of one.",
+  "found": {
+    "kind": 1,
+    "alias": 3
+  }
+}

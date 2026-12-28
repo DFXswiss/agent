@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-report.request.json",
   "title": "POST /v1/device/work-placements/report request",
-  "description": "The target's report of a placed work VM (03-api.md section 6.1, ML-18 of docs/platform/runner-host-inventory.md): accepted (it obtained the VM), refused with a reason, alive (its lease), started (the VM booted), stopped (after a restart of its runner: it had stopped the running VM and keeps the disk), ended (it deleted the VM).",
+  "description": "The target's report of a placed work VM (03-api.md section 6.1, ML-18 of docs/platform/runner-host-inventory.md): accepted (it obtained the VM), refused with a reason, alive (its lease), started (the VM booted), stopped (after a restart of its runner: it had stopped the running VM and keeps the disk), ending (it can serve the running VM no more and asks for the end of the placement, before it deletes anything), ended (the VM is gone).",
   "type": "object",
   "properties": {
     "placement_id": {
@@ -16,6 +16,7 @@
         "alive",
         "started",
         "stopped",
+        "ending",
         "ended"
       ]
     },

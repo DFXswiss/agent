@@ -344,10 +344,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/bell/Bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
-  'src/ui/settings/sections/model-quotas/index.tsx': {
-    count: 1,
-    reason: 'the operator subscriptions configured for the platform',
-  },
   'src/ui/settings/sections/model/index.tsx': {
     count: 2,
     reason: 'the fixed access kinds and the two fallback settings (ADR-081 section 1); the models are PickerSelects',
@@ -672,12 +668,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
-  'src/ui/release/ReleaseSection.tsx': {
-    count: 1,
-    reason:
-      'the release section per organisation and workgroup that links the release pull request (a handful, ' +
-      'ADR-1821 section 4)',
-  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:
@@ -728,6 +718,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
       '(a closed list, each with its number)',
+  },
+  'src/ui/subscriptions/SubscriptionCard.tsx': {
+    count: 1,
+    reason:
+      'the writes of one subscription that failed since the last one was started: at most one per form that waited for ' +
+      'an earlier write (a handful, as a rule one), each a sentence below its card',
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,

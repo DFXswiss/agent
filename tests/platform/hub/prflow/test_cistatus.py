@@ -8,10 +8,12 @@ The writer (`StatusWriter`) against a fake provider."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -25,8 +27,9 @@ from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app import provider
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.prflow import cistatus, routes
+from agent_hub.prflow import cistatus, plan, ready_writer, routes
 from agent_hub.prflow.cistatus import Entry, StatusWriter
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FixedClock
@@ -569,7 +572,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, None, 0, None, [], None]
+    row += [None, None, None, None, None, None, None, None, 0, None, [], None, None, False]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -579,6 +582,16 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert (found.review1, found.carried) == ("clean", False)
+    at = datetime(2026, 12, 28, tzinfo=UTC)
+    row[17:20], row[29:31] = [at, at, ["claimed", "refused:limited_github_403"]], [True, True]
+    found = cistatus._eligible(row, CHAIN[REPO])
+    assert found is not None
+    assert found.start is not None
+    assert (found.start.last, found.start.repeats, found.earlier_start) == (True, False, None)
+    row[29] = False  # of an earlier open cycle: the reopened pull request waits for a start of its own
+    found = cistatus._eligible(row, CHAIN[REPO])
+    assert found is not None
+    assert (found.start, found.earlier_start) == (None, at)
 
 
 def test_a_head_that_moves_during_the_run_leaves_the_run_to_its_own_entry(
@@ -737,12 +750,198 @@ def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(cloc
     assert cistatus.desired(head, [green], late, PAGE_URL) == ended
 
 
-def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(clock: FixedClock) -> None:
+@pytest.mark.parametrize("code", ["not_found", "cross_tenant", "permission_missing", "platform_ci"])
+def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(
+    clock: FixedClock, code: str
+) -> None:
     now = clock()
-    start = cistatus.Start(now, now, ("claimed", "refused:not_found"))
+    start = cistatus.Start(now, now, ("claimed", f"refused:{code}"))
     head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
     entry = cistatus.desired(head, [], now, PAGE_URL)
-    assert entry == Entry("error", "not started: the start was refused (not_found)", PAGE_URL)
+    assert entry == Entry("error", f"not started: the start was refused ({code})", PAGE_URL)
+
+
+CLIENT = frozenset(
+    {
+        *("_repo_parts", "role", "_client", "_scope", "_installation_on", "_grant", "_token", "_current_further"),
+        *("_fresh", "verify"),
+    }
+)
+"""The functions of the provider that make the client of a start, before its first request."""
+
+
+def test_every_lasting_refusal_of_the_client_of_a_start_is_known() -> None:
+    """Read from the provider's code, so a new refusal there is not forgotten here."""
+    tree = ast.parse(Path(provider.__file__).read_text(encoding="utf-8"))
+    makers = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in CLIENT]
+    assert {node.name for node in makers} == CLIENT
+    refusals = [
+        call.args[0]
+        for maker in makers
+        for call in ast.walk(maker)
+        if isinstance(call, ast.Call) and call.args and ast.unparse(call.func) in ("DfxAppError", "self._refuse")
+    ]
+    codes = {
+        text.value
+        for refusal in refusals
+        for text in ast.walk(refusal)
+        if isinstance(text, ast.Constant) and isinstance(text.value, str)
+    }
+    # a start has no authorization of a person, and GitHub answers `unauthorized` to a request itself as well
+    others = {"authorization_missing", "authorization_mismatch", "unauthorized"}
+    assert codes - ready_writer.TRANSIENT - others == cistatus.NO_CLIENT
+
+
+@pytest.mark.parametrize(("name", "minutes"), [("DFXswiss/agent", 0), ("DFXswiss/app", 15.1)])
+def test_the_last_refusal_by_the_rate_limit_ends_as_a_start_that_no_attempt_follows(
+    clock: FixedClock, name: str, minutes: float
+) -> None:
+    """Red before: it counted as one that is planned again, so the entry waited 35 minutes for nothing."""
+    now = clock()
+    start = cistatus.Start(now, now, ("claimed", "refused:limited_github_403"), last=True)
+    workflows = ("ci.yml", "static.yml")
+    head = _head(repo=name, review1="clean", workflows=workflows, start=start)
+    entry = cistatus.desired(head, [], now + timedelta(minutes=minutes), PAGE_URL)
+    assert entry == Entry("error", "not started: the start was refused (limited_github_403)", PAGE_URL)
+    if minutes:
+        entry = cistatus.desired(head, [], now + timedelta(minutes=15), PAGE_URL)
+        assert entry is not None
+        assert entry.state == "pending"  # its one recovery may still come
+    again = dataclasses.replace(head, start=dataclasses.replace(start, last=False))
+    entry = cistatus.desired(again, [], now + timedelta(minutes=35), PAGE_URL)
+    assert entry is not None
+    assert entry.state == "pending"
+
+
+def test_a_start_that_was_never_sent_ends_the_entry_only_once_no_attempt_follows(clock: FixedClock) -> None:
+    now, late = clock(), clock() + timedelta(hours=2)
+    for start in (cistatus.Start(now, None, ()), cistatus.Start(now, now, ("stale",))):
+        head = _head(repo="DFXswiss/agent", review1="clean", start=start)
+        assert cistatus.desired(head, [], late, PAGE_URL) == Entry("pending", "the start is due", PAGE_URL)
+        given_up = dataclasses.replace(head, start=dataclasses.replace(start, last=True))
+        said = "not started: the hub could not send the start"
+        assert cistatus.desired(given_up, [], late, PAGE_URL) == Entry("error", said, PAGE_URL)
+
+
+def test_an_entry_that_ended_without_a_run_keeps_its_words_until_a_run_shows(clock: FixedClock) -> None:
+    now = clock()
+    for kept in (
+        Entry("error", cistatus.UNRUN, PAGE_URL),
+        Entry("error", "not started: the start was refused (github_403)", PAGE_URL),
+    ):
+        head = _head(left=True, kept=kept)
+        assert cistatus.desired(head, [], now, PAGE_URL) == kept
+        green = cistatus.Run(901, "ci.yml", "completed", "success", now, "workflow_dispatch")
+        assert cistatus.desired(head, [green], now, PAGE_URL) == Entry("success", "passed", _run_url(901), 901)
+
+
+def test_a_run_of_the_head_s_start_before_a_reopening_is_not_taken_for_a_stray_one(clock: FixedClock) -> None:
+    now = clock()
+    red = cistatus.Run(901, "ci.yml", "completed", "failure", now, "workflow_dispatch")
+    assert cistatus.of_runs(_head(other_start=now), [red]) is None
+    found = cistatus.of_runs(_head(other_start=now, earlier_start=now), [red])
+    assert found == Entry("failure", "failed: ci.yml", _run_url(901), 901)
+
+
+def _ended(owner: Connection, now: datetime) -> None:
+    owner.execute("UPDATE hub.core_pull SET state = 'merged', closed_at = %s", (now,))
+
+
+@pytest.mark.parametrize("flows", [(FLOW,), (FLOW, OTHER_FLOW)])
+def test_a_run_that_arrives_after_the_entry_ended_takes_its_place_for_a_day(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, flows: tuple[str, ...]
+) -> None:
+    """Red before: only a waiting entry was followed. With two workflows the run of one of them is there."""
+    now = clock()
+    _facts(owner, repo, flows=flows)
+    if len(flows) > 1:
+        _run(owner, 900, "completed", now, conclusion="success", flow=OTHER_FLOW)
+    assert _shown(hub_pool, now)[0] == "pending"
+    _ended(owner, now)
+    late = now + timedelta(minutes=10)
+    assert _shown(hub_pool, late)[0] == "error"
+    assert _pass(hub_pool, late, Posting()) == {}
+    _run(owner, 901, "completed", now, conclusion="failure")
+    assert _pass(hub_pool, now + cistatus.FOLLOW + timedelta(seconds=1), Posting()) == {}
+    shown = _shown(hub_pool, now + cistatus.FOLLOW - timedelta(seconds=1))
+    assert shown == ("failure", "failed: ci.yml", _run_url(901))
+
+
+def test_every_page_of_the_pull_requests_that_ended_is_read(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two that closed at one time, a page of one: the run of the second one still takes the place of its entry."""
+    now = clock()
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
+        (uuid7(), NEXT),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
+        (NEXT,),
+    )
+    assert _pass(hub_pool, now, Posting()) == {"done": 2}
+    _ended(owner, now)
+    late = now + timedelta(minutes=10)
+    assert _pass(hub_pool, late, Posting()) == {"done": 2}
+    _run(owner, 902, "completed", now, conclusion="success", head=NEXT)
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    writer = Posting()
+    assert _pass(hub_pool, late, writer) == {"done": 1}
+    assert writer.posts == [(NEXT, Entry("success", "passed", _run_url(902), 902))]
+
+
+def test_the_read_tells_the_last_refusal_by_the_rate_limit_from_one_that_is_repeated(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Counted as `store._lost_limited` counts: the starts of both kinds, of this head, cycle and reason alone."""
+    now, refused = clock(), ("claimed", "refused:limited_github_403")
+    _reviewed(owner, repo)
+    for tried in range(plan.LIMITED_TRIES):
+        kind = "ci_recover" if tried % 2 else "ci_dispatch"
+        _started(owner, repo, now + timedelta(seconds=tried), *refused, kind=kind)
+    _started(owner, repo, now, *refused, head=NEXT)
+    late = now + timedelta(minutes=16)
+    assert _shown(hub_pool, late)[0] == "pending"
+    _started(owner, repo, now + timedelta(seconds=plan.LIMITED_TRIES), *refused)
+    assert _shown(hub_pool, late)[0] == "error"
+
+
+def test_the_read_ends_a_start_that_was_never_sent_once_the_question_was_asked(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now = clock()
+    _reviewed(owner, repo)
+    _started(owner, repo, now)
+    late = now + timedelta(minutes=70)
+    assert _shown(hub_pool, late)[:2] == ("pending", "the start is due")
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ask', %s, 'shadow', %s, %s)",
+        (uuid7(), ORG, repo, HEAD, "e" * 64, json.dumps({"reason": "ci_lost"}), now + timedelta(minutes=61)),
+    )
+    assert _shown(hub_pool, late)[:2] == ("error", "not started: the hub could not send the start")
+
+
+def test_a_reopened_pull_request_waits_for_a_start_of_its_own(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: the refused start of the cycle before kept its `error` at the same head."""
+    now = clock()
+    _reviewed(owner, repo)
+    _started(owner, repo, now, "claimed", "refused:github_422")
+    late = now + timedelta(minutes=16)
+    assert _shown(hub_pool, late)[0] == "error"
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'reopened', 'open', 'reconcile')",
+        (uuid7(), ORG, repo, late),
+    )
+    assert _shown(hub_pool, late)[:2] == ("pending", "the start is due")
 
 
 @pytest.mark.parametrize("state", ["merged", "closed"])

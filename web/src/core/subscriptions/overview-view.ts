@@ -35,12 +35,12 @@ export function waiting(
 
 /**
  * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `needs`
- * (it asks its owner for a login or a check – by its status (the hub's `need`; a token file's from its
- * readability), also with a figure: one the provider refused has the figure 0 % until a new login or, for a further
- * record whose block is not confirmed, until a reading or an answered request shows its current version works, the
- * own subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only
- * to look at: never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted
- * windows, or none yet), else `usable` or `unusable` by the hub's figure.
+ * (it asks its owner for a login or a check – by its status (the hub's `need`), also with a figure: one the provider
+ * refused has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or
+ * an answered request shows its current version works, the own subscription only once it has a reading –, or it has no
+ * figure and the platform renews its login), `view` (only to look at: never "usable", it shows what is left), `no-data`
+ * or `not-measured` (no figure otherwise: with counted windows, or none yet), else `usable` or `unusable` by the hub's
+ * figure.
  */
 export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
 
@@ -55,9 +55,8 @@ export function rowState({ row, account }: Entry): RowState {
   return account.figure.usable ? 'usable' : 'unusable';
 }
 
-/** The login a row offers: `check` or `login` for one that asks its owner (an own
- *  record: a token file is replaced by the operator on the device), `login` for a further subscription that holds no
- *  token, else none. */
+/** The login a row offers: `check` or `login` for one that asks its owner (an own record), `login` for a further
+ *  subscription that holds no token, else none. */
 export function rowAction(row: SubscriptionRow): 'login' | 'check' | null {
   if (row.source !== 'record') return null;
   if (asksOwner(row.status)) return row.status === 'check_needed' ? 'check' : 'login';
@@ -158,3 +157,11 @@ export function inOrder(
     return left === right ? compare[order](a, b) : left < right ? -1 : 1;
   });
 }
+
+/** The rows of the page before their figures (`figured` false), only from an older hub, whose figures may take up to a
+ *  minute or fail: they stand without them. Null otherwise: the figures come first and the rows with them. */
+export const unfigured = (
+  rows: readonly SubscriptionRow[] | null,
+  figured: boolean,
+): readonly SubscriptionRow[] | null =>
+  !figured && rows !== null && rows.some((row) => row.late === true) ? rows : null;

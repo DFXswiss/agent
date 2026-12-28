@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/sessions/desired.py",
+  "why": "The fields of a session depend on one program.",
+  "found": {
+    "provider": 1
+  }
+}

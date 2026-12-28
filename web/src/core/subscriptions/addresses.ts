@@ -32,7 +32,8 @@
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
 //   such an organization (`outside`), and the hub shows none stored before the operator left: only the operator who
-//   owns the subscription can store it, once a member again.
+//   owns the subscription can store it, once a member again. A subscription that served a session and belongs to another
+//   organization or a person outside now has the same reason: it goes by the present holder, whom the hub never names.
 // - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { epochKey, ORG } from '../log/state';
@@ -91,10 +92,9 @@ export type HubMissing = (typeof HUB_MISSING)[number];
 /** Why a subscription shows no address (`subscriptions.address.missing.*`): the hub's reasons (`HubMissing`),
  *  `unopened` a sealed address that does not open here, `unloaded` an answer without the address or a key of the
  *  organization the browser has not loaded, and the reasons of an own row: `none` an own record that names none,
- *  `unverifiable` one that does not verify, `file` a token
- *  file, `gone` a subscription no longer in the reader's list; `loading` while it is opened. */
-export type MissingReason =
-  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'file' | 'gone';
+ *  `unverifiable` one that does not verify, `gone` a subscription no longer in the reader's list; `loading` while it
+ *  is opened. */
+export type MissingReason = HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'gone';
 
 /** A sealed address as the hub returns it. */
 export interface SealedAddress {

@@ -289,7 +289,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   names (the figure of `/subscriptions` that counts the subscriptions asking their owner to act, read from a hub
   without `owner_requests`, counts the statuses
   `login_needed` and `check_needed` of `asksOwner` over every row of the page, a status the browser derives from what
-  the hub delivers – the `need` of a record, except one that does not verify, and the `readable` of a token file –
+  the hub delivers – the `need` of a record, except one that does not verify (until 2026-12-27 also the `readable` of a token file) –
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation.
   From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
@@ -544,8 +544,7 @@ For this page only, therefore:
    The full list does not change.
 3. A subscription that asks its owner for a login or a check – one the figure "Action needed" counts (C14) – is not
    hunted for: when there are some, the first three of them in the hub's order stand in the open below the charts,
-   a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
-   device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
+   a record with its button (until 2026-12-27 also an unreadable token file of the operator without one), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
    further subscription that holds no token yet among them, with its "Log in now"), so
    no row is shown twice.
    The next ten that ask stand behind a closed line of their own below the first three, "Show the other waiting ones (n)" (`?waiting=1`), at most ten as every list of a landing page (C3).

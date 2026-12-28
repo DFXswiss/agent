@@ -79,7 +79,7 @@ It releases a further record (not its owner's primary one) for `o` when its use 
 It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
 The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
 A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
-The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
+The token files of platform devices, no subscriptions since 2026-12-27 (ADR-538 section 5a), were no records and are not counted for the time before either (`pool_token_files_not_counted`).
 
 **The active time.**
 A counted subscription is active from its record's `created_at`, or the start of the span when it is older, to the end of the span, or the hub's clock when the span reaches into the future.

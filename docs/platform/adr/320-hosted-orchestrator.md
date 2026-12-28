@@ -15,6 +15,7 @@ orchestrator may look up code and web pages itself, read only (GitHub reads, `gi
 §3a point 2 amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (2026-12-11, the owner's directive):
 obvious and professional choices are decided, recorded and reported; only real business decisions are asked.
 §3 amended by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (2026-12-26): the hosted orchestrator has the same mission as the user's local orchestrator and the coordinating GitHub writes it needs; it still writes no code, documentation or review.
+§1 amended by pull request #3390: the hosted orchestrator runs on either agent program, on the subscriptions of an organization of its owner.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -65,6 +66,10 @@ developing itself.
   session to run and, unless its agent is active already, approves it (§2).
   A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
+- **Either agent program** (pull request #3390): `POST /v1/tasks` with `orchestrator: true` takes `agent_program` `claude-code` or `codex-app-server` with the access kind `subscription`; the third program is `400 request_invalid` at `/agent_program`, another access kind at `/access_kind`.
+  Without a named combination the program follows ADR-1027 section 13: the workgroup's default, else the named model, else the program with the freer subscription, by one rule for both programs.
+  The hosted orchestrator walks the subscriptions of its program in an organization of its owner, never an own access of a private organization and never DFX access, with the same order, limits and states for both programs (`agent_hub.models.access`).
+  Its main orchestrator pairing, its profile `orchestrator` and its second MCP server are the same on both programs.
 - ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary
   key `user_id`, unique `task_id`; since `0088_hosted_orchestrator_tasks` it only names the user's newest one for the
   previous hub code, the rows per task are in `hub.hosted_orchestrator_task`), written in
@@ -522,7 +527,7 @@ Decision:
   Its **model access** is re-scoped: a main session whose effective profile is the built-in
   `orchestrator` (no operation type) in the private organization of its owner in the verified log (private, the owner
   its only active user member: `orgs.book.private_refusal`, the test of the main orchestrator's keys) takes the pool
-  (token files and shared subscriptions, `model.operator`) **of the first organization (by ID) of the owner that the
+  (further subscriptions with `use: pool`, until 2026-12-27 also token files, `model.operator`) **of the first organization (by ID) of the owner that the
   pool serves** (`agent_runner.model.hosted.pool_org`) - never the owner's own subscription or API key and never
   `platform` (that budget is the private organization's).
   The pool's own rules apply: the most room first, a pause

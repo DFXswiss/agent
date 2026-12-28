@@ -213,6 +213,8 @@ def test_a_task_in_place_of_an_overrun_of_the_same_run_is_judged(
         assert judge(writer, scene, entry(until, task, run=same)) == found
     assert judge(writer, scene, entry(until, run=same)) is None  # no reason, so `heavy test rows` alone judges it
     assert judge(writer, scene, entry(until, "106.2 ms: COMMIT", run=same)) is None
+    spelled = entry(until, uuid7(), run=("2026-12-27T10:00:00+00:00", *FAILED[1:]))  # the same moment in another form
+    assert judge(writer, scene, spelled) == [[ROW, ignores.CLOSED]]
     writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
     far = entry("2027-01-26T12:00:00Z", task_of(writer, scene, "closed"), run=same)
     assert judge(writer, scene, far) is None  # it takes the place of no overrun
@@ -248,6 +250,16 @@ def test_a_task_of_an_older_run_hides_no_task_of_the_run_that_counts(
     older = entry(task=task_of(writer, scene), run=("2026-12-27T10:30:00Z", *FAILED[1:]))
     assert judge(writer, scene, entry(task=task_of(writer, scene, "closed")), older) == [[ROW, ignores.CLOSED]]
     assert judge(writer, scene, entry(), older) == []  # the run that counts names none
+
+
+def test_a_task_of_an_older_run_judges_no_row_of_the_base(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """The base has a newer run with the same time. Red on the old state: the closed task held the pull request."""
+    develop(writer, scene, datetime(2026, 12, 29, 12, tzinfo=UTC))
+    closed = task_of(writer, scene, "closed")
+    older = entry(task=closed, run=("2026-12-27T09:00:00Z", *FAILED[1:]))
+    assert judge(writer, scene, older) is None
+    same = entry(task=closed, run=("2026-12-27T10:00:00Z", *FAILED[1:]))
+    assert judge(writer, scene, older, same) == [[ROW, ignores.CLOSED]]
 
 
 def test_only_what_the_entries_say_together_counts(writer: psycopg.Connection[Any], scene: Scene) -> None:

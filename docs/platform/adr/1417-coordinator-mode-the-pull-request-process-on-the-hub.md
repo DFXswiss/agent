@@ -18,6 +18,7 @@ Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): an unconfirmed job is told again at growing intervals, a resting session that never takes it is replaced after one hour, and a start that ended without taking it is repeated.
 Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the step `done` reads what holds the finished pull request, orders a job for what a session can remove, names a person's step `person_merge` and gives the hub one hour for its own.
+Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -530,7 +531,8 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
 - **Every open pull request of a task.**
   Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
   The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
-  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request the hub keeps as waiting for a person (ADR-1517, amendment of 2026-12-27).
+  A task whose mode a person switched off stays off, and so does a task with the mode `monitor`.
+  A pull request that waits for a person is led like every other one since [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md).
   The task of a running review of a release takes no working mode at all ([pull request records](../pull-request-records.md), "How a release is recorded").
   A device reads the way `inherited` for it, because an older device does not know the value `hub`.
 - **Review 1 of a finished head at once.**
@@ -580,7 +582,7 @@ When that session stopped before its first push, no job came, and the early-stop
   The first push with a change ends both, and the machine goes on.
   The machine still gives such a head no job, and it is still no hand-back.
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
-- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request the hub keeps as waiting for a person, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
+- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
 - None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
 
 ## Addendum 2026-12-26: Work for another pull request holds no job

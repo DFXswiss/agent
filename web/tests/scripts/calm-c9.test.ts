@@ -22,8 +22,7 @@ const sentences = (locale: string): string[] =>
   Object.entries(catalog(locale))
     .filter(([key]) => key.startsWith(PREFIX))
     .map(([, text]) => text);
-const filled = (text: string, id: string, label = 'pool-1'): string =>
-  text.replaceAll('{id}', id).replaceAll('{label}', label);
+const filled = (text: string, id: string): string => text.replaceAll('{id}', id);
 
 /** The findings of a page whose only element with an ID shows `text`. */
 const findings = (text: string, id = ID, fullList = true): string[] =>
@@ -102,13 +101,8 @@ describe('calm guard: C9 accepted', () => {
   });
 
   it.each(LOCALES)('refuses a second UUID in the same text, in full or shortened (%s)', (locale) => {
-    const labelled = sentences(locale).filter((text) => text.includes('{label}'));
-    expect(labelled.length).toBeGreaterThan(0);
-    for (const second of [ID, OTHER, SHORT]) {
-      // the place of a name takes any text but an ID
-      for (const text of labelled) expect(findings(filled(text, ID, second)), text).toEqual(FINDING);
+    for (const second of [ID, OTHER, SHORT])
       for (const text of sentences(locale)) expect(findings(`${filled(text, ID)} ${second}`), text).toEqual(FINDING);
-    }
   });
 
   it('names at most five places and the number of the others', () => {

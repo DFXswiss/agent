@@ -71,7 +71,7 @@ class ReportRequest(Closed):
     """Body of `POST /v1/device/work-placements/report`."""
 
     placement_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
-    event: Literal["accepted", "refused", "alive", "started", "stopped", "ended"]
+    event: Literal["accepted", "refused", "alive", "started", "stopped", "ending", "ended"]
     reason: Annotated[StrictStr, Field(pattern=REASON_PATTERN)] | None = None
     resumed_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)] | None = None
 

@@ -239,7 +239,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible";
     then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" to that list, `/subscriptions/all` (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
     The other subscriptions are counted, never listed: their list is `/subscriptions/all` (E-61; `one-place.test.tsx` holds the link).
-    The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
+    The chosen one is named as the reader may read it - a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization", a token file of a decision from before 2026-12-27 by its label.
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
     Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
@@ -1024,11 +1024,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
   A read that answers after a later one has answered changes nothing, neither with its figures nor with its failure (`useRead`, for the number of the organizations `loadAcross`).
   After a later read that failed, a late answer still brings its figures; the number of the organizations takes none then.
-  What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
-  A page that shows the list reads it again at once then, so a failure of before does not hold the figures until the next minute.
   A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
-  One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
+  It holds for every reader: no row needs a name from a record any more.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
@@ -1061,7 +1059,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
   Behind the name stands its provider ("· Claude", "· ChatGPT"), the one the hub names for its figures, by which the list filters.
-  Its facts are status, note, use, listed, plan and changed.
+  Its facts are status, note, use, listed and changed.
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
@@ -1072,10 +1070,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A search, a filter or an order changes no figure and no (i): they stay the hub's.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.
-  Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
+  Such a row says so in that word, by its status (the hub's `need`): "Login needed", "Check needed" or "Login being renewed".
   Beside it such a row shows since when, the cause of its need and what stops the platform, for example "the provider refused the subscription".
-  A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
-  A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
   Without a choice it orders the rows as the hub's order "least free first".
@@ -1113,8 +1110,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
-  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" shows the hub's
-  `free_percent` of each token file the same way – nothing is computed in the browser, owner rule 2026-12-10) – in
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e
+  – nothing is computed in the browser, owner rule 2026-12-10) – in
   three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
@@ -1136,7 +1133,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1).
      This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
-     right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
+     right above it counted only the own subscription and the operator's token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
   2. on `/subscriptions/all`, per subscription ONE row: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
@@ -1148,28 +1145,25 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);
-  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
-     binding one), each with share left, a thinner bar and its reset as time of day and the time to it, and the source
+  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week),
+     each with share left, a thinner bar and its reset as time of day and the time to it, and the source
      and age of its reading.
      The clicks replace the former switch "detailed"; there are no totals per window.
      Whether an account is usable and
      the release of an exhausted one ("usable again 14:05 (in 1 hr 30 min)") are the hub's, by
-     the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
+     the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`); "usable
      now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
      Amber at 30 % left or less, red at 10 % or
      less, a reading older than 60 minutes marked old.
      Data of the list: `GET /v1/me/subscriptions` and every record opened in the
      browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
-     /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
-     not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
-     token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
-     listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-     (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
-     "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-     by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
-     the accessible name of its bars keeps the ID, so a
-     screen reader tells several apart), counted once in
+     /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none, and the query names no record and no key of a name),
+     and the subscriptions of other owners the user's sessions may use
+     (`shared`, ADR-703: the operator's pool, an organization's share), each named by its e-mail address like an own one,
+     never by its owner: the address the hub returns sealed for the reader's organization, else the sentence that says
+     why there is none, with its ID and the step that repairs it (`subscriptionNames` of
+     `web/src/ui/subscriptions/texts.ts`, ADR-1892 §6c); the (i) texts and the accessible name of its bars name it the
+     same way, and its ID stands behind a copy control ("Copy ID" of the row menu, ADR-796 C9), counted once in
      the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
      usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
      they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
@@ -1182,7 +1176,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      A hub from before that form refuses the parameter; the page asks once more without it, and the same module maps the
      answer of before, the one place that knows it.
      Every account names the source of its
-     reading (device or token file); a line of a total one of whose counted headline readings is older than 60
+     reading (the device); a line of a total one of whose counted headline readings is older than 60
      minutes is marked old.
      "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
      place of its forms (ADR-642).
@@ -1202,12 +1196,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      release and the old mark; a category with one provider names it in its line,
      one with several has a line per provider below.
      The third level of the page adds what the former table showed and the
-     levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+     levels did not: status (where the line does not say it), note, use, listed and changed
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
      The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
      What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
+     A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
+     `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
      Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
@@ -1254,7 +1250,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
      The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
-     the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
+     the (i) beside the title (`subscriptions.hours.note`) says so.
      The
      hours are those of the viewer's clock (they begin at the minute of
      the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
@@ -1278,7 +1274,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
-     use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+     use) has no course: the chart is shown alone, with the range switch of its own, and counts that
      person's use of other people's subscriptions (`subscriptions.hours.note.own`).
      **The whole workspace** (WS-HOURS, ADR-896 §8; the owner, 2026-12-12: "Ich will hier beim Tokenverbrauch den
      Gesamtverbrauch sehen, nicht nur meinen."): while the hub has the feature `workspace_usage` on (`GET /v1/config`;
@@ -1407,9 +1403,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     (a dash without a measured window), and quieter the tokens and sessions.
     Which subscriptions the person used is
     the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
-    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
-    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
-    share of its quota and of its tokens, leading to its page.
+    the pages name it (its e-mail address, an own one as in the list, one of another owner by the address sealed for the
+    reader's organization or the sentence that says why there is none, never its owner – ADR-1892 §6c) with the person's
+    estimated share of its quota and of its tokens, leading to its page.
     "Show all {n}" leads to the full list of the people; the
     view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
     unused subscriptions (that list filtered by them).
@@ -1729,12 +1725,12 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   beside the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
   model of the workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of
   the task's handling (§8.6, ADR-1012 §4 and §7), else the person's default of §8.2; an orchestrator task whose
-  workgroup default is another program, or a combination sent of the first program's families - the organization's
+  workgroup default is the third program, or a combination sent of the first program's families - the organization's
   model, else the person's default (the hub takes no default's model for a named combination); a combination of
   another program - "the default model of the agent program".
-  "Orchestrator session" runs only Claude Code
-  (ADR-1012 §7): while it is chosen the field "Agent" offers only Claude Code's rows, and a workgroup default or a pick
-  of another program sends no combination ("your current access"), so the hub gives the task the first program.
+  "Orchestrator session" runs the first and the second agent program
+  (ADR-1012 §7): while it is chosen the field "Agent" offers only the rows of these two (`fullProgram`), and a workgroup default or a pick
+  of the third program sends no combination ("your current access"), so the hub gives the task the first program.
   Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
   no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
   `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
@@ -2622,6 +2618,10 @@ will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, a
 composer (WEB-04), an analysis or the hosted orchestrator started an agent.
 The plain link of a task opens Details
 (§5.2b).
+The tab exists for every agent program that runs in a terminal, so for the first and the second alike (`terminalTab` of
+`core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
+link of the orchestrator's page.
+Only a task of the third program has no such tab and opens the chat.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
@@ -3999,6 +3999,9 @@ Until the setting names a task no run can start, and the page says so.
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
+  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
+  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, those the hub names before the linked ones, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
+  That view of the sub-page lists every one in the shared sub-page shell, those of a grant first or by name (`?sort=name`), with a search over the names of organization and workgroup.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
   The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
@@ -4865,7 +4868,8 @@ The check of the record comes before that need, for either provider: one that do
 The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
-The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
+The same holds while the list is read again after a change: its rows stay, and the numbers come back when every row is read again.
+All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4879,7 +4883,14 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-"Name and note" opens with what the record holds now, and saving writes only the field the person changed there.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
+A name that was written stays written when the note could not be saved; the form then compares with that name.
+A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
+The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
+A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
+The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -4920,12 +4931,8 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, provider, state, what is left
-  of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available.
-  Shares and the time named are the hub's (`free_percent`, `release_at` of each
-  token file, by the rule of the figures of the page "My subscriptions", ADR-091 §3 and §3e; owner rule 2026-12-10:
-  never computed on the browser's clock).
+  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
@@ -5102,11 +5109,13 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
+  The organization's list gets its rows as soon as the own list has all of its own, also while an older hub's summary is still to come.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
-  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  Every new one is logged in by its new record ID, also the first one of the second program without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
+  A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
   Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
@@ -5400,9 +5409,9 @@ the client shows nothing of this section and sends no `handling`.
   handling", saved at once (`PUT /v1/tasks/{task}/handling`; a reader sees its label and value; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
   session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` with reason `profile` -
-  a task pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - as "Only a
-  task on Claude Code can be handled by an orchestrator session." / "Nur ein Task mit Claude Code kann von einer
-  Orchestrator-Session bearbeitet werden."; for such a task, pinned while `multi_agent` is on, the option "Orchestrator
+  a task pinned to the third agent program never becomes an orchestrator task, ADR-1012 §7 - as "The agent program of
+  this task cannot run an orchestrator session." / "Das Agentenprogramm dieses Tasks kann keine Orchestrator-Session
+  ausführen."; for such a task, pinned while `multi_agent` is on, the option "Orchestrator
   session" is shown but cannot be chosen, with that sentence).
   The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
@@ -5411,7 +5420,7 @@ the client shows nothing of this section and sends no `handling`.
   five fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`),
   preselected handling (the three options) and preselected working modes (none or the coordinator, by the title of `GET /v1/modes`; not shown for a hub that does not answer them) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
   model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
-  runs that model; an orchestrator session always runs Claude Code) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
+  runs that model) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
   ID only while that list cannot name it); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered.
   A calm page (§12.3c): five fields, no list.
@@ -7356,6 +7365,7 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
+While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.

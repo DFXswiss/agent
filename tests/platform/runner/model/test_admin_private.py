@@ -272,7 +272,7 @@ def _direct(monkeypatch: pytest.MonkeyPatch, desired_state: Any, org: str, owner
     context = _daemon(monkeypatch, desired_state)
     monkeypatch.setattr(runner_access, "own_body", lambda _env, _desired, kind, found, family: {"secret": found.secret})
     env = SimpleNamespace(context=context, desired=desired_state)
-    desired = SimpleNamespace(org_id=org, owner_id=owner, session_id="s")
+    desired = SimpleNamespace(org_id=org, owner_id=owner, session_id="s", parent_session_id="p", depth=1)
     order = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=RECORD)
     return asyncio.run(ordered._program_org(env, cast(Any, desired), order, cast(Any, None), "openai"))
 
@@ -310,7 +310,7 @@ def test_the_device_opens_the_admins_organizations_subscription_of_the_second_pr
     getattr(context, BOOK).logs[ADMINED] = log_of(private=False, users={OWNER: "member"})
     monkeypatch.setattr(runner_access, "own_body", lambda _env, _desired, kind, found, family: {"secret": found.secret})
     env = SimpleNamespace(context=context, desired=ON)
-    desired = SimpleNamespace(org_id=PRIVATE, owner_id=OWNER, session_id="s")
+    desired = SimpleNamespace(org_id=PRIVATE, owner_id=OWNER, session_id="s", parent_session_id="p", depth=1)
     order = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=RECORD)
     with pytest.raises(ordered.Refused):
         asyncio.run(ordered._program_org(env, cast(Any, desired), order, cast(Any, None), "openai"))
@@ -345,9 +345,9 @@ def _ordered(monkeypatch: pytest.MonkeyPatch, released: frozenset[str], desired:
     `released` and whose sealed use names `ADMINED`."""
     context = _daemon(monkeypatch, desired)
     name = operator.SHARED_PREFIX + RECORD
-    pool = operator.Pool(directory=None, orgs=frozenset())
+    pool = operator.Pool()
     pool.released = {name: released}
-    pool.shared[name] = operator.Entry((0, 0, 1, 0), "TOKEN", None)
+    pool.shared[name] = operator.Entry((0, 0, 1, 0), "TOKEN")
     pool.uses[name] = operator.Use(owner=RECORD_OWNER, pool=False, orgs=frozenset({ADMINED}), version=1)
 
     async def refreshed(_context: Any) -> Any:

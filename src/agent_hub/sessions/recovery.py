@@ -20,8 +20,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   (`agent_hub.sessions.model_retry`, ADR-079). A start that got no model access because of its device
   (`model_access_unavailable` or `combination_unavailable` whose access decision excluded a subscription for a reason
   of the device, `agent_hub.scheduler.health.device_access`; task 01a29cae, 2026-12-22) counts whatever the owner
-  holds: the attempt goes to another device (`health.avoided`), so the task does not end `failed` because one device
-  cannot open the organization's subscriptions.
+  holds: the attempt avoids the device while another one is eligible (`health.avoided`), so the task does not end
+  `failed` because one device cannot open the organization's subscriptions.
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - also when that turn was broken off before the failure (`cut_by_platform`: the runner
@@ -216,7 +216,8 @@ def applies_on(cause: str | None, *, device: Callable[[], bool], credential: Cal
     credential that serves it (`_model_credential`). The pr-watch decides it on facts it read for a whole report at once
     (`agent_hub.contexts.watch._startable`), by this same rule."""
     if cause in health.ACCESS_CAUSES and device():
-        # no access because of the device (task 01a29cae): the attempt goes to another device (`health.avoided`)
+        # no access because of the device (task 01a29cae): the attempt avoids it while another one is eligible
+        # (`health.avoided`)
         return True
     if cause not in CAUSES:
         return False

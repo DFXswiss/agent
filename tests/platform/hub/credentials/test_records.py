@@ -15,6 +15,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
 from tests.platform.hub.credentials.support import Desk, database_dump
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -23,6 +24,7 @@ from tests.platform.hub.credentials.test_device import (
     _request,
     program_device,
 )
+from tests.platform.kind_cases import body_of
 
 NO_CONTRACT = {"contract": False}
 
@@ -31,10 +33,9 @@ def _hints(published: MemoryPublisher, frame: str = "credentials") -> list[tuple
     return [(str(item.audience.id), dict(item.data)) for item in published.items() if item.frame == frame]
 
 
-AUDITED_KINDS = ("github", "anthropic_api_key", "claude_subscription", "openai_api_key", "openai_subscription")
+AUDITED_KINDS = ("github", *sorted(API_KEY_KINDS), *sorted(SUBSCRIPTION_KINDS))
 """Kinds whose write and delete are checked for the audit detail (kind, version and owner only - never the record) and
-for a hard delete: the model-access records of both agent programs (the owner decision of 2026-12-14 gives the second
-program's every protection of the first's)."""
+for a hard delete: the model-access records of every registered provider (ADR-3383), which have the same protection."""
 
 
 @pytest.mark.parametrize("kind", AUDITED_KINDS)
@@ -260,14 +261,16 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 404
 
 
-PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = (
-    (("anthropic_api_key", {"key": "k"}), ("openai_api_key", {"key": "k"})),
-    (
-        ("claude_subscription", {"token": "t", "email": None, "kind": "setup_token"}),
-        ("openai_subscription", {"token": "t"}),
-    ),
+_FIRST, *_OTHERS = SUBSCRIPTIONS
+PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = tuple(
+    pair
+    for other in _OTHERS
+    for pair in (
+        ((_FIRST.api_key_kind, {"key": "k"}), (other.api_key_kind, {"key": "k"})),
+        ((_FIRST.kind, body_of(_FIRST.kind)), (other.kind, body_of(other.kind))),
+    )
 )
-"""The first program's record kinds and the second program's of the same access kind (owner decision of 2026-12-14)."""
+"""The record kinds of the registry's first provider and of every other one of the same access kind (ADR-3383)."""
 
 
 def _readers(desk: Desk, published: MemoryPublisher, kind: str, body: dict[str, Any], outsider: Any) -> tuple[Any, ...]:
