@@ -11,7 +11,7 @@ import pytest
 
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.monitoring.server_watch import ServerWatch, difference, used
+from tests.platform.hub.monitoring.server_watch import FLUSH, ServerWatch, difference, used
 
 
 @pytest.fixture
@@ -57,6 +57,24 @@ def test_a_watch_that_cannot_look_says_so_and_raises_nothing(server: ServerWatch
     server.close()
     assert server not in timing.LOG.filters
     assert "not recorded (" in server.line("late", time.perf_counter() - 0.1, time.perf_counter())
+
+
+def test_a_write_shows_its_wal_in_the_totals_once_the_flush_is_committed(
+    server: ServerWatch, migrated_db: HubDatabase
+) -> None:
+    with migrated_db.admin(autocommit=False) as connection:
+        connection.execute("CREATE TABLE public.written (n integer)")
+        connection.commit()
+        before = server.totals()
+        connection.execute("INSERT INTO public.written SELECT generate_series(1, 20000)")
+        connection.execute(FLUSH)
+        still_open = server.totals()
+        connection.commit()
+        after = server.totals()
+    # over 1 MiB for the 20,000 rows; what other processes of the server write meanwhile is far less
+    assert still_open["WAL KiB"][0] - before["WAL KiB"][0] < 500
+    assert after["WAL KiB"][0] - before["WAL KiB"][0] > 500
+    assert "WAL KiB " in difference(before, after)
 
 
 def test_the_difference_names_only_what_changed() -> None:
