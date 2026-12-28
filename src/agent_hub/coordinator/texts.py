@@ -391,14 +391,24 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_REPORT = "python3 -I scripts/list_checks.py --hold own --rows"
+"""The command whose report names every row the check asks for, in full; it starts no test and measures nothing."""
 ROWS_STEP = (
-    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and the hub refused no ignored test run (step 1):"
-    " every light check of this head is green, so its heavy test runs may start now, once Review 1 of"
-    " this head has no defect. The status names"
-    " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
-    " Review 1 again."
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed, the hub refused no ignored test run (step 1) and"
+    " there is no code to fix: every light check of this head is green, so its heavy test runs may start now, once"
+    " Review 1 of this head has no defect. While that status"
+    " is pending or missing, nobody has judged the rows yet: start nothing and wait once with github.get_checks and"
+    " wait_seconds 1800. When it is red, read the whole report in your checkout of this head, because GitHub cuts the"
+    f" status after 140 characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without"
+    " that script names its own check of the heavy runs in its CONTRIBUTING.md. It names two kinds. For"
+    " each run without a row that passed or is ignored, start that run once with test.run and enter its row. For each"
+    " ignored_until that may not stand there, start no run: correct the entry through the script of the list as your"
+    " rules say, or take the ignored time back. Push all of it in one commit that changes nothing but these CSV files,"
+    " and go no further below. The new head keeps its reviews and needs only its light checks again: order no Review 1"
+    " for it."
 )
-"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
+entry, not for a fix of the code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"

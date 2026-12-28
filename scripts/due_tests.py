@@ -241,9 +241,9 @@ def state_of(row: Any, own: Any | None) -> str:
     return "older than the run of the branch" if row.last_run < own.last_run else row.result or "no result"
 
 
-def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], bool]:
+def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], dict[str, str]]:
     """What the change since `base` touches, the touched runs that are not renewed or did not pass and are not ignored
-    at the time `now`, and whether every `ignored_until` of the list is one that may stand there (`unrepaired`)."""
+    at the time `now`, and each row whose `ignored_until` may not stand there (`unrepaired`) with the reason."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
@@ -265,16 +265,16 @@ def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], 
         lines += ["", f"{len(touched.central)} central files touch no run by themselves"]
         lines += [f"- {file}" for file in touched.central]
     lacking = [name for name, state in states.items() if state != "pass" and name not in ignored]
-    return "\n".join(lines), lacking, not wrong
+    return "\n".join(lines), lacking, wrong
 
 
 def touched_check(root: Path, base: str, now: datetime) -> int:
-    text, lacking, valid = touched_text(root, base, now)
+    text, lacking, wrong = touched_text(root, base, now)
     print(text)
     if lacking:
         print("\nStart each one alone, enter the line it prints, commit the row (a red run needs its repair first):")
         print("\n".join(f"  python3 scripts/due_tests.py run {shlex.quote(name)}" for name in lacking))
-    return int(bool(lacking) or not valid)
+    return int(bool(lacking or wrong))
 
 
 def due_text(root: Path, now: datetime) -> str:

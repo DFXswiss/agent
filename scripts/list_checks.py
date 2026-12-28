@@ -25,8 +25,9 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
 `heavy test rows` (ADR-3478): a heavy run starts only after fully green light checks, so no light check may ask for its
 row. The check fails while a run the change touches has no renewed row that passed or is ignored
 (`scripts/due_tests.py check`), and while the change brings a run without a row or with a row that does not pass. It
-is written to `--json` as an entry of its own and holds the pull request by its commit status alone: it never fails
-this call, unless it could not be judged.
+is written to `--json` as an entry of its own and holds the pull request by that alone: it never fails this call,
+unless it could not be judged. The report names every such run in full, which a commit status cuts, and apart from them
+the rows whose `ignored_until` may not stand there: those need an edit and no run.
 
 The report names the rows that pass today and are over 72 hours old within the next 24 hours, so that they are renewed
 before they hold a release. They fail nothing.
@@ -241,16 +242,22 @@ def result(
 def of_rows(root: Path, base: str, now: datetime, brought: Sequence[str]) -> tuple[dict[str, str], str]:
     """The entry and the report of the check `ROWS`; `brought`: the runs whose missing or red row the change itself
     brings, as the list of the heavy runs says it."""
-    text, lacking, valid = due.touched_text(root, base, now)
-    held = list(dict.fromkeys([*lacking, *brought]))
+    text, lacking, wrong = due.touched_text(root, base, now)
+    held = list(dict.fromkeys([*lacking, *(name for name in brought if name not in wrong)]))
+    edits = {name: why for name, why in wrong.items() if name not in held}
     report = f"# {ROWS}\n\n{text}\n"
+    if edits:
+        title = f"{len(edits)} with an `ignored_until` that may not stand there"
+        report += f"\n## {title}\n\nNo run is asked for these: correct the entry of each or take its time back, and"
+        report += " commit that.\n\n" + "".join(f"- `{name}`: {why}\n" for name, why in edits.items())
     if held:
         report += f"\n## {len(held)} without a row that passed or is ignored\n\nOnce every light check of this head is"
         report += " green, start each of these runs and commit its row.\n\n" + "".join(f"- `{name}`\n" for name in held)
-        message = f"{len(held)} heavy runs without a row that passed or is ignored: {', '.join(held)}"
+        more = f"; {len(edits)} entries to correct" if edits else ""
+        message = f"{len(held)} heavy runs without a row that passed or is ignored{more}: {', '.join(held)}"
         return entry(ROWS, "failure", message, "warning"), report
-    if not valid:
-        return entry(ROWS, "failure", "An `ignored_until` that may not stand there (job summary)", "warning"), report
+    if edits:
+        return entry(ROWS, "failure", f"No run missing, {title}: {', '.join(edits)}", "warning"), report
     return entry(ROWS, "success", text.partition("\n")[0], "notice"), report
 
 

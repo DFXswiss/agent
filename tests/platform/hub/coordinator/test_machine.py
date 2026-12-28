@@ -2773,6 +2773,22 @@ def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
         assert cast(machine.Order, step(fixes, State()).order).kind == "fix_review", more
 
 
+def test_the_step_for_missing_rows_reads_the_whole_report_and_separates_runs_from_edits() -> None:
+    """The status is cut and `github.get_checks` leaves its text out, so the job names the script whose options exist;
+    a pending verdict starts nothing, an ignore that may not stand there is edited, and the rows keep the reviews."""
+    script = (ROOT / "scripts" / "list_checks.py").read_text(encoding="utf-8")
+    assert texts.ROWS_REPORT == "python3 -I scripts/list_checks.py --hold own --rows"
+    assert all(option in script for option in ('"--hold"', '"--rows"'))
+    for words in (
+        texts.ROWS_REPORT,
+        "nobody has judged the rows yet: start nothing and wait once with github.get_checks",
+        "start that run once with test.run",
+        "start no run: correct the entry",
+        "order no Review 1 for it.",
+    ):
+        assert words in texts.ROWS_STEP
+
+
 def test_review_2_waits_for_the_light_checks() -> None:
     """ADR-3478: no Review 2 while the light checks run, have not started or cannot be read; a red one is fixed first
     and a green one brings Review 2; the wait ends with the question after `CHECKS_WAIT`."""
@@ -2796,6 +2812,40 @@ def test_review_2_waits_for_the_light_checks() -> None:
             assert cast(machine.Order, red.order).kind == "fix_checks"
             late = step(running, waits, machine.CHECKS_WAIT + timedelta(minutes=1))
             assert cast(machine.Order, late.order).reason == machine.CHECKS_REASON
+
+
+def test_the_question_after_a_late_check_ends_with_open_rows() -> None:
+    """The hub asked for checks that did not end in `CHECKS_WAIT`; they end later with only the rows of the heavy runs
+    open, so the job for those runs follows instead of the question staying."""
+    running = facts(ci="pending", wait=(machine.CHECKS_PENDING, None, ()), review1=clean(1), records=True, leads=True)
+    waits = step(running, State())
+    asked = delivered(step(running, waits, machine.CHECKS_WAIT + timedelta(minutes=1)))
+    assert asked.order is not None
+    assert (asked.step, asked.order.reason) == ("asked", machine.CHECKS_REASON)
+    late = machine.CHECKS_WAIT + timedelta(minutes=9)
+    done = step(replace(running, ci=machine.ROWS_OPEN, rows_open=True, wait=machine.NO_WHY), asked, late)
+    assert (done.step, cast(machine.Order, done.order).kind) == ("fixing", "fix_checks")
+
+
+@pytest.mark.parametrize("leads", [False, True])
+@pytest.mark.parametrize("red", [machine.ROWS_OPEN, "failure"])
+def test_a_red_check_that_is_pending_for_a_while_gives_no_second_job(red: str, leads: bool) -> None:
+    """The session has the job; its heavy runs show at the head, or a read fails, and the same state comes again."""
+    found = facts(ci=red, rows_open=red == machine.ROWS_OPEN, review1=clean(1), records=True, leads=leads)
+    given = delivered(step(found, State()))
+    assert (cast(machine.Order, given.order).kind, given.rounds) == ("fix_checks", 1)
+    busy = replace(found, helping=True, operating=True)
+    pending = replace(busy, ci="pending", wait=(machine.CHECKS_PENDING, None, ()))
+    waits = step(pending, given, timedelta(minutes=5))
+    assert (waits.step, waits.order, waits.wait_reason) == ("fixing", given.order, machine.CHECKS_PENDING)
+    again = step(busy, waits, timedelta(minutes=9))
+    assert (again.step, again.order, again.rounds) == ("fixing", given.order, 1)
+    # once every check is green the head goes on, and after the limit the wait for the push goes on as before
+    green = step(replace(found, ci="success", rows_open=False), waits, timedelta(minutes=9))
+    assert cast(machine.Order, green.order).kind == "review_2"
+    ended = step(replace(pending, helping=False, operating=False), waits, machine.CHECKS_WAIT + timedelta(hours=1))
+    order = cast(machine.Order, ended.order)
+    assert (order.kind, ended.rounds) == ("fix_checks" if leads else "ask", 1)
 
 
 def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -> None:

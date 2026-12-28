@@ -1,0 +1,296 @@
+"""The verdict on the rows of the heavy runs, from the run that judged them (`agent_hub.automerge.heavyrows`, ADR-3478):
+what counts, what is unjudged and what owes none, and the facts of the build that follow it up to the coordinator's
+next step, with the real gate rule of the light checks."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+import yaml
+
+from agent_hub.automerge import heavyrows, hubfacts
+from agent_hub.automerge.conditions import Conditions, ready_wanted
+from agent_hub.automerge.rules import checks, gate
+from agent_hub.coordinator import machine, store
+from agent_hub.prflow import facts as prflow_facts
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform import dispatch_status
+from tests.platform.hub.automerge.test_hubfacts_build import (
+    CONFIG,
+    HEAD,
+    NOW,
+    NUMBER,
+    REPO,
+    Answers,
+    Rules,
+    pull,
+    rules,
+    run_,
+    world,
+)
+from tests.platform.hub.coordinator import test_machine as machines
+
+__all__ = ["rules"]
+
+ROOT = Path(__file__).resolve().parents[4]
+PATH, JOB = heavyrows.WORKFLOWS["dfxswiss/agent"]
+CHECK = ".github/workflows/check.yml"
+RUNS, LIGHT = f"/repos/{REPO}/actions/runs", f"/repos/{REPO}/commits/{HEAD}/check-runs"
+STATUSES = f"/repos/{REPO}/commits/{HEAD}/status"
+NOTES = f"/repos/{REPO}/check-runs/22/annotations"
+
+
+def note(level: str, title: str = checks.HEAVY_ROWS) -> dict[str, Any]:
+    return {"annotation_level": level, "title": title, "message": "x"}
+
+
+@pytest.fixture
+def owing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repository of the tests has the check, in the workflow its lifecycle requires."""
+    monkeypatch.setitem(cast(Any, heavyrows.WORKFLOWS), REPO.lower(), (CHECK, JOB))
+
+
+def judged(notes: Any, *, conclusion: str = "success", status: str = "completed") -> Answers:
+    """The head with its light workflow, whose job `JOB` (ID 22) has the annotations `notes`."""
+    read = world()
+    read.answers[LIGHT] = {
+        "check_runs": [run_("check"), run_(JOB, conclusion, status=status, ident=22), run_(JOB, "failure", ident=21)]
+    }
+    read.answers[NOTES] = notes
+    read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = [note("warning")]
+    return read
+
+
+def built(read: Answers, *, triage: bool = False) -> dict[str, Any]:
+    return asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=triage)).facts
+
+
+def rows(read: Answers) -> str | None:
+    """`heavyrows.state` over the lists of `read`."""
+
+    async def asked() -> str | None:
+        listed = await hubfacts.check_lists(read, REPO, HEAD)
+        runs = await hubfacts.workflow_runs(read, REPO, HEAD, NUMBER)
+        found = read.pulls[0]
+        return await heavyrows.state(read, REPO, found, HEAD, head_runs=listed and listed[0], runs=runs)
+
+    return asyncio.run(asked())
+
+
+def test_the_job_and_the_title_are_those_of_the_workflow() -> None:
+    """The hub reads what the workflow writes: the file, the name of the job and the title of the annotation."""
+    job = yaml.safe_load((ROOT / PATH).read_text(encoding="utf-8"))["jobs"]["platform"]
+    [step] = [step for step in job["steps"] if step.get("name") == dispatch_status.LISTS_STEP]
+    assert job["name"] == JOB
+    assert '"::$level title=$context::$description"' in step["run"]
+    assert dispatch_status.ROWS_CONTEXT == checks.HEAVY_ROWS
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("notes", "found"),
+    [
+        ([note("notice"), note("warning", "response times check")], "success"),
+        ([note("warning")], "failure"),
+        ([note("failure")], "failure"),  # `::error`: the script could not judge
+        ([note("notice"), note("warning")], "failure"),
+        ([], "pending"),
+        ([note("notice", "another")], "pending"),
+        (["no annotation"], "pending"),
+        ({"message": "no list"}, "pending"),
+        (GitHubAppError("unavailable", 502), "pending"),
+    ],
+)
+def test_the_annotations_of_the_newest_job_decide(notes: Any, found: str) -> None:
+    read = judged(notes)
+    read.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
+    assert rows(read) == found
+
+
+@pytest.mark.usefixtures("owing")
+def test_only_a_job_of_the_light_workflow_at_the_head_counts() -> None:
+    """A run of the same name from another workflow, a job that runs and a head without the job prove nothing."""
+    assert rows(judged([note("notice")], status="in_progress")) == "pending"
+    foreign = judged([note("notice")])
+    foreign.answers[LIGHT] = {"check_runs": [run_(JOB, suite=77, ident=22), run_(JOB, suite=None, ident=23)]}
+    assert rows(foreign) == "pending"
+    assert rows(world()) == "pending"
+    unread = heavyrows.state(world(), REPO, pull(), HEAD, head_runs=None, runs=[])
+    assert asyncio.run(unread) == "pending"
+    assert asyncio.run(heavyrows.state(world(), REPO, pull(), HEAD, head_runs=[], runs=None)) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_branch_older_than_the_check_owes_no_verdict() -> None:
+    """Only a job that passed without the annotation, and whose own workflow does not name the check, says that."""
+    old = judged([])
+    old.files[CHECK] = "name: check"
+    assert rows(old) is None
+    old.files[CHECK] = None  # no file at the head: not proven
+    assert rows(old) == "pending"
+    old.files[CHECK] = GitHubAppError("unavailable", 502)
+    assert rows(old) == "pending"
+    red = judged([], conclusion="failure")
+    red.files[CHECK] = "name: check"
+    assert rows(red) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_failure_that_holds_the_reader_is_raised() -> None:
+    held = judged(GitHubAppError("rate_limited", 403))
+    with pytest.raises(GitHubAppError):
+        rows(held)
+    older = judged([])
+    older.files[CHECK] = GitHubAppError("rate_limited", 403)
+    with pytest.raises(GitHubAppError):
+        rows(older)
+
+
+def test_who_owes_the_verdict() -> None:
+    own = {"repo": {"full_name": "DFXswiss/agent"}, "ref": "task/x"}
+    assert heavyrows.owes("DFXswiss/agent", {"head": own})
+    assert not heavyrows.owes("DFXswiss/app", {"head": {**own, "repo": {"full_name": "DFXswiss/app"}}})
+    assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "repo": {"full_name": "someone/agent"}}})
+    assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "repo": None}})
+    assert not heavyrows.owes("DFXswiss/agent", {})
+    for branch in ("develop", "Staging", "main", None):
+        assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "ref": branch}}), branch
+
+
+# --- the facts --------------------------------------------------------------------------------------------------------
+
+
+def ready(found: dict[str, Any]) -> tuple[bool, bool, bool]:
+    """Whether the kept facts of a draft let auto-merge set Ready, and their rows as the assessment of the flow says
+    them: open, unjudged."""
+    kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, {**found, "draft": True}, True, ())
+    conditions = Conditions(merge_order=True)
+    facts = hubfacts.facts_of(kept, conditions)
+    judge = prflow_facts.assessment_of(facts, NOW, kept.facts)
+    return ready_wanted(facts, conditions, NOW, "draft"), judge.heavy_rows_open, judge.heavy_rows_unjudged
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_posted_status_never_decides_the_rows(rules: Rules) -> None:
+    """Whoever may post statuses can neither turn the check green nor red: the run's own verdict decides."""
+    read = judged([note("warning")])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "success"}]}
+    found = built(read)
+    assert (found["checks"], found["red_checks"]) == ("failure", True)
+    assert store.checks_of(found) == machine.ROWS_OPEN
+    assert ready(found) == (False, True, False)
+    read = judged([note("notice")])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "failure"}]}
+    found = built(read)
+    assert (found["checks"], found["red_checks"], checks.LIGHT_ALONE in found) == ("success", False, False)
+    assert ready(found) == (True, False, False)
+
+
+@pytest.mark.usefixtures("owing")
+def test_rows_nobody_judged_hold_the_head_and_ask_for_no_run(rules: Rules) -> None:
+    read = judged(GitHubAppError("unavailable", 502))
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    for triage in (False, True):
+        found = built(read, triage=triage)
+        assert (found["checks"], found["red_checks"]) == ("pending", False)
+        assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success", "rows": "pending"}
+        assert store.checks_of(found, triage) == "pending"
+        assert store.wait_of(cast(Any, None), UUID(int=1), found, triage) == (machine.CHECKS_PENDING, None, ())
+        assert ready(found) == (False, False, True)
+    read.answers[LIGHT] = GitHubAppError("unavailable", 502)  # not even the lists read
+    assert ready(built(read)) == (False, False, True)
+
+
+@pytest.mark.usefixtures("owing")
+def test_the_runs_are_read_for_the_verdict_where_the_lifecycle_asks_for_none(rules: Rules) -> None:
+    rules.config = {**CONFIG, "lifecycle": {"required_workflows": []}}
+    read = judged([note("notice")])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    assert built(read)["checks"] == "success"
+    read.answers[RUNS] = GitHubAppError("unavailable", 502)
+    assert built(read)["checks"] == "pending"
+
+
+def running(status: str) -> Answers:
+    """The head whose light workflow GitHub reports as `status`, before any job of it ended."""
+    read = world()
+    read.answers[RUNS] = {
+        "workflow_runs": [
+            {"id": 1, "path": CHECK, "status": status, "conclusion": None, "created_at": "2026-12-15T10:00:00Z",
+             "check_suite_id": 1, "pull_requests": [{"number": NUMBER}]},
+        ]
+    }  # fmt: skip
+    read.answers[LIGHT] = {"check_runs": [run_("check", cast(Any, None), status=status)]}
+    read.files[".github/pr-guard.json"] = json.dumps(
+        {"schema": "pr-guard/v1", "lifecycle": {"enabled": True, "auto_ready": True, "required_workflows": [CHECK]}}
+    )
+    return read
+
+
+@pytest.fixture
+def light_rule(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> Rules:
+    """The build with the real light-check rule of the gate beside the stand-ins of the other rules."""
+    modules = rules.modules()
+    modules["gate"].light_passes = gate.light_passes
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    return rules
+
+
+@pytest.mark.parametrize("triage", [False, True])
+@pytest.mark.parametrize("owes", [False, True])
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_review_2_waits_while_the_light_checks_run(
+    light_rule: Rules, monkeypatch: pytest.MonkeyPatch, status: str, owes: bool, triage: bool
+) -> None:
+    """From the workflow runs through the real gate rule, the facts and the wait to the machine: the gate holds a head
+    whose light checks are queued or run, and that is no head nothing would turn green. No Review 2 of it is ordered."""
+    if owes:
+        monkeypatch.setitem(cast(Any, heavyrows.WORKFLOWS), REPO.lower(), (CHECK, JOB))
+    found = built(running(status), triage=triage)
+    assert found["checks"] == "failure"  # the gate's hold, for the merge
+    assert found[checks.RUNNING] is True
+    ci, wait = store.checks_of(found, triage), store.wait_of(cast(Any, None), UUID(int=1), found, triage)
+    assert (ci, wait) == ("pending", (machine.CHECKS_PENDING, None, ()))
+    head = machines.facts(ci=ci, wait=wait, records=True, review1=machines.clean(1))
+    waits = machines.step(head, machine.State())
+    assert (waits.step, waits.order, waits.wait_reason) == ("checks", None, machine.CHECKS_PENDING)
+
+
+def test_a_head_the_gate_holds_after_its_light_checks_is_held(light_rule: Rules) -> None:
+    """Without a running check the hold is one nothing turns green, so Review 2 does not wait for it."""
+    light_rule.gate = False
+    read = running("completed")
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = "success"
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_("agent/approval", cast(Any, None), status="queued")]}
+    found = built(read)
+    assert checks.RUNNING not in found
+    assert store.wait_of(cast(Any, None), UUID(int=1), found) == (machine.CHECKS_HELD, None, ())
+
+
+def test_what_runs() -> None:
+    def found(
+        *, workflows: Any = (), runs: Any = (), statuses: Any = (), ignored: frozenset[int] | None = None
+    ) -> bool:
+        listed = checks.running(
+            ("w",), list(workflows), list(runs), list(statuses), verdicts=frozenset({"v"}), ignored=ignored
+        )
+        return listed == {checks.RUNNING: True}
+
+    done = {"path": "w", "status": "completed", "conclusion": "success", "order": ("", 1)}
+    job = {"name": "job", "status": "queued", "conclusion": None, "suite": 5}
+    assert not found(workflows=[done])
+    assert found(workflows=[])  # a required workflow without a run has still to come
+    assert found(workflows=[done], runs=[job])
+    assert not found(workflows=[done], runs=[job], ignored=frozenset({5}))
+    assert not found(workflows=[done], runs=[{**job, "name": "v"}])
+    assert found(workflows=[done], statuses=[{"context": "s", "state": "pending"}])
+    quiet = [{"context": "v", "state": "pending"}, {"context": checks.HEAVY_ROWS, "state": "pending"}]
+    assert not found(workflows=[done], statuses=quiet)
+    assert checks.running(("w",), None, [], [], verdicts=frozenset(), ignored=None) == {}

@@ -299,7 +299,8 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
     re-run waits for a workflow run still going (`going`) is `pending`.
     The check of the rows of the heavy runs is no light check (`rules.checks.LIGHT_ALONE`, ADR-3478): the head is judged
-    without it, and `machine.ROWS_OPEN` where every other check passed and that one is not green."""
+    without it. Where every other check passed, it is `machine.ROWS_OPEN` while that one is red and `pending` while
+    nobody judged the rows: a missing verdict asks for no run and proves none (`automerge.heavyrows`)."""
     if found is None:
         return "pending"
     judged = found.get("triage") if triage else None
@@ -314,7 +315,7 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     if red is True:
         return "failure"
     if state == "success" and found.get("light_missing") is False:
-        return "success" if alone is None else machine.ROWS_OPEN
+        return {"success": "success", "failure": machine.ROWS_OPEN}.get(checks.rows_state(found), "pending")
     return "pending"
 
 
@@ -1300,7 +1301,8 @@ def wait_of(
     branch is in a fork, whose light checks the hub never starts; else `checks_held` when the checks
     of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
     verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
-    goes (`going`, ADR-1467); else `checks_pending`."""
+    goes (`going`, ADR-1467) or a check of the head has no result yet (`checks.RUNNING`: the gate holds a head already
+    while its light checks run, and their end changes that); else `checks_pending`."""
     if kept is None:  # the reason of exactly the pull request decided (`pull`), not of the task's newest
         return start_reason_of(connection, task_id, pull)
     if kept.get("light_missing") is not False:
@@ -1310,7 +1312,7 @@ def wait_of(
         state, going = judged.get("checks"), judged.get("going") is True
     else:
         state, going = (kept.get(checks.LIGHT_ALONE) or kept).get("checks"), False
-    if state == "failure" and not going:
+    if state == "failure" and not going and kept.get(checks.RUNNING) is not True:
         return machine.CHECKS_HELD, None, ()
     return machine.CHECKS_PENDING, None, ()
 

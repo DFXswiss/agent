@@ -523,7 +523,8 @@ jobs:
             refs/heads/develop) hold=(all) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
-            # `heavy test rows` (ADR-3478): no light check, so its verdict is a commit status alone and fails no step
+            # `heavy test rows` (ADR-3478): no light check, so a red verdict fails no step. The hub reads the verdict
+            # from the annotation of this title on this job (`agent_hub.automerge.heavyrows`); the status shows it
             *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
@@ -534,6 +535,12 @@ jobs:
             echo "::error title=lists of the release gate::not judged (exit code $code)"
             exit 1
           fi
+          # into a file first: a loop over a process substitution would not see that jq failed
+          if ! jq -r '.[] | [.context, .state, .level, .description, .soon] | @tsv' "$out.json" > "$out.tsv"; then
+            echo "::error title=lists of the release gate::the entries of the lists do not read"
+            exit 1
+          fi
+          rows=missing
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
@@ -541,10 +548,12 @@ jobs:
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
                 -f description="$description" -f target_url="$url" > /dev/null; then
+                if [ "$context" = "heavy test rows" ]; then rows=posted; fi
                 break
               fi
               if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
-                # nothing else says that the rows are missing, so the part fails without it
+                # nothing on the page of the pull request says that the rows are missing, so the part fails without it
+                rows=refused
                 echo "::error::the commit status ${context} (${state}) was not posted"
                 if [ "$code" = 0 ]; then code=1; fi
               elif [ "$try" = 3 ]; then
@@ -553,7 +562,12 @@ jobs:
                 sleep 2
               fi
             done
-          done < <(jq -r '.[] | [.context, .state, .level, .description, .soon] | @tsv' "$out.json")
+          done < "$out.tsv"
+          # the branch of a pull request owes the verdict on its rows: green without it would say that none is missing
+          if [ "${hold[*]}" = "own --rows" ] && [ "$rows" = missing ]; then
+            echo "::error::the lists have no verdict heavy test rows"
+            if [ "$code" = 0 ]; then code=1; fi
+          fi
           exit "$code"
       - name: The time of this part
         env:
