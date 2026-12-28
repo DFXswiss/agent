@@ -11,8 +11,9 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
 - **the version of a claim is the login it is for.** A write that keeps the login takes the claims along (`carry`): the
   rotation of a credential key, an edit whose client says that the login stayed (`same_login`), and what a device wrote
   without a request (a re-seal, a renewal, the mark of a refused one) for the claims of the other devices. Every other
-  write leaves the claims behind, so they end by themselves: a login or a logout of a person, a login on a device, a
-  new owner, and an edit of which the hub cannot tell whether the login stayed, a changed release among them. The first
+  write leaves the claims behind, so they end by themselves: a login or a logout of a person, a login on a device -
+  also one the platform made itself, which has no request and names the account's address -, a new owner, and an edit of
+  an older client, of which the hub cannot tell whether the login stayed. The first
   write of the claiming device leaves its own claim behind as well;
 - the device of a claim that did not end may write its renewal after the election moved, until `FINISH` (`may_finish`,
   read by `renewal.may_renew`). The routes ask for the device's right on the owner before, at every write;

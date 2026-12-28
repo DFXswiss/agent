@@ -131,7 +131,8 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   Nobody else gets a claim on the record for 15 minutes, whatever became of it.
   The device of a claim may write its renewal for 7 days whatever the election says by then, so a renewal that waited for the hub wins over the mark `relogin` of the device that took over.
   **A claim is for one login, not for the record** (corrected after #3714, where it allowed any write of the record for 7 days).
-  Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login`, and for the claims of the other devices whatever a device wrote without a request (a re-seal, a renewal, a mark).
+  Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login` of any record of either program, and for the claims of the other devices what a device wrote without a request (a re-seal, a renewal, a mark).
+  A login the platform makes itself comes without a request too, but names the account's address, and ends them.
   Every other write ends it: the first write of its own device, a login or a logout of a person, a login on a device, a new owner, and any edit of which the hub cannot tell that the login stayed, a changed release among them.
   The hub cannot open a record, so in doubt the claim ends: at worst a renewal is lost that waited while the election moved, and the owner logs in again.
   The right of the device on the owner is asked at every write, so a device that lost it writes nothing.

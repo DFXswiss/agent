@@ -40,6 +40,7 @@ def texts() -> dict[str, str]:
     found |= {f"next:{reason}": text for reason, text in diagnose.REASONS.items()}
     found |= {f"next:model_access.{choice}": text for choice, text in diagnose.ACCESS.items()}
     found["next:model_access.others"] = diagnose.OTHERS
+    found["next:model_access.served"] = diagnose.SERVED
     for module in (remote, alone):
         name = module.__name__.rsplit(".", 1)[-1]
         found |= {f"next:{name}.{key}": value for key, value in vars(module).items() if key.startswith("NEXT")}

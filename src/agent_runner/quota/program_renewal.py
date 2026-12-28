@@ -751,7 +751,10 @@ class ProgramRenewer(OwnLogins):
             _line(self.context, f"program_renew_failed {slot} stage=key reason={exc.reason}")
             self._hold(slot, now)
             return False
-        if not await claims.allowed(self.context, self.desired, owner=slot.owner, record_id=login[0], version=version):
+        asked_by = await claims.allowed(
+            self.context, self.desired, owner=slot.owner, record_id=login[0], version=version
+        )
+        if asked_by is None:
             self._hold(slot, now, login)  # a passing failure: nothing is known of the login
             return False
         request = {
@@ -782,26 +785,26 @@ class ProgramRenewer(OwnLogins):
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
                 marked = await self._refused(slot, login[0], body["refresh_token"], now)
-                await self._give_back(slot, login)
+                await self._give_back(slot, login, asked_by)
                 return marked
             _line(self.context, f"program_renew_failed {slot} status={status}")
             self._hold(slot, now, login)
-            await self._give_back(slot, login)
+            await self._give_back(slot, login, asked_by)
             if status in renewal.REFUSALS:
                 self.denied[slot.key] = (login, self.retry_at[slot.key])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"program_renew_failed {slot} error={type(exc).__name__}")
             self._hold(slot, now, login)
-            await self._give_back(slot, login)
+            await self._give_back(slot, login, asked_by)
             return False
         finally:
             request.clear()
             answer.clear()
 
-    async def _give_back(self, slot: Slot, login: Version) -> None:
+    async def _give_back(self, slot: Slot, login: Version, asked_by: Mapping[str, Any]) -> None:
         record_id, version = login
-        await claims.give_back(self.context, self.desired, owner=slot.owner, record_id=record_id, version=version)
+        await claims.give_back(self.context, asked_by, owner=slot.owner, record_id=record_id, version=version)
 
     async def _resealed(self, item: Pending) -> dict[str, Any]:
         """The pending record sealed again under the newest `CK` epoch this device holds, as `quota.renewal.flush`

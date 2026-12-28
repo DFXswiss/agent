@@ -36,6 +36,7 @@ from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
+from tests.platform.kind_cases import each_kind
 
 Call = tuple[str, str, str | None, bool]
 
@@ -236,9 +237,12 @@ def test_a_new_name_keeps_the_account_the_last_upload_named(desk: Desk, calls: l
     assert write(4, account_ref="b" * 64) is False
 
 
-@pytest.mark.parametrize(("kind", "expected"), [(KIND, 1), ("openai_subscription", 0)])
-def test_only_a_stored_second_login_can_be_the_same_login(desk: Desk, kind: str, expected: int) -> None:
-    """`same_login` for another kind, or for a write that creates the record, is refused and stores nothing."""
+@pytest.mark.parametrize(
+    ("kind", "expected"), [(KIND, 0), ("openai_subscription", 0), ("anthropic_api_key", 1), ("openai_api_key", 1)]
+)
+def test_only_a_stored_subscription_can_be_the_same_login(desk: Desk, kind: str, expected: int) -> None:
+    """`same_login` for a kind that is no subscription, or for a write that creates the record, is refused and stores
+    nothing."""
     writer = desk.scene.writer
     record = desk.record(writer, kind, version=expected + 1)
     if expected:
@@ -247,6 +251,19 @@ def test_only_a_stored_second_login_can_be_the_same_login(desk: Desk, kind: str,
     answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
     assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
     assert [row[1] for row in desk.stored(writer, kind)] == ([1] if expected else [])
+
+
+@each_kind()
+@pytest.mark.parametrize("said", [{"expected_version": 0}, {"address": {"epoch": 1, "sealed": "A" * 496}}])
+def test_a_new_record_and_one_that_names_an_account_are_never_the_same_login_by_id(
+    desk: Desk, said: dict[str, Any], subscription_kind: str
+) -> None:
+    writer = desk.scene.writer
+    record = desk.record(writer, subscription_kind)
+    body = {"record": record, "expected_version": 1, "same_login": True, **said}
+    answer = writer.browser.put(f"/v1/subscriptions/{record['header']['id']}", json=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    assert desk.stored(writer, subscription_kind) == []
 
 
 def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(

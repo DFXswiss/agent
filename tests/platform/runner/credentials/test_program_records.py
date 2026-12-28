@@ -546,6 +546,10 @@ def test_the_platforms_own_login_is_written_without_a_request(store_dsn: str, ow
         assert await program_records.store_login(env.context, owner, record, fresh, None) == 2
         assert hub.opened(record) == {**fresh, **kept}
         assert hub.served[record].primary is primary
+        # the hub tells this login from a renewal by the account's address
+        written = env.hub.writes[-1] if primary else hub.puts[-1]
+        assert {"address", "addresses"} <= set(written)
+        assert "request_id" not in written
 
     run(store_dsn, body)
 

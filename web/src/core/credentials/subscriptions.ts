@@ -1203,7 +1203,7 @@ async function changeOnce(
   const put = { record, expected_version: version, ...addresses };
   try {
     if (second) await writeSecond(context, kindOfProvider(provider), put, same);
-    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, only?.sig);
+    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, only?.sig);
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;

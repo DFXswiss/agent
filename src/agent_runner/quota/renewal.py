@@ -565,9 +565,10 @@ class Renewer:
             _line(self.context, f"renew_failed id={current.id} stage=key reason={exc.reason}")
             self._hold(current.id, now)
             return False
-        if not await claims.allowed(
+        asked_by = await claims.allowed(
             self.context, self.desired, owner=current.owner, record_id=current.id, version=current.version
-        ):
+        )
+        if asked_by is None:
             self._hold(current.id, now, current.version)  # a passing failure: nothing is known of the login
             return False
         config = self.context.config
@@ -603,27 +604,29 @@ class Renewer:
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
                 marked = await self._refused(current, body["refresh_token"], now)
-                await self._give_back(current)  # a mark that was not written leaves the refusal to the next device
+                await self._give_back(
+                    current, asked_by
+                )  # a mark that was not written leaves the refusal to the next device
                 return marked
             _line(self.context, f"renew_failed id={current.id} status={status}")
             self._hold(current.id, now, current.version)
-            await self._give_back(current)
+            await self._give_back(current, asked_by)
             if status in REFUSALS:
                 self.denied[current.id] = (current.version, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
             self._hold(current.id, now, current.version)
-            await self._give_back(current)
+            await self._give_back(current, asked_by)
             return False
         finally:
             request.clear()
             answer.clear()
             fields.clear()
 
-    async def _give_back(self, current: Subscription) -> None:
+    async def _give_back(self, current: Subscription, asked_by: Mapping[str, Any]) -> None:
         owner, version = current.owner, current.version
-        await claims.give_back(self.context, self.desired, owner=owner, record_id=current.id, version=version)
+        await claims.give_back(self.context, asked_by, owner=owner, record_id=current.id, version=version)
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end

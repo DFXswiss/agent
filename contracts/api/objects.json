@@ -529,6 +529,10 @@
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
         },
+        "serving_org_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "ADR-371 section 1 (contracts/changes/ADR-371-serving-org.md): the organization whose subscriptions serve a hosted orchestrator (ADR-320) that failed for want of a model access; a login of one of them continues the task, never the owner's own access. Absent for every other task and from an older hub"
+        },
         "status_id": {
           "anyOf": [
             {

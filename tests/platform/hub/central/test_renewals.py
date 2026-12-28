@@ -753,13 +753,16 @@ def claim(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 
     return bool(response.json()["claimed"])
 
 
-def renewed(desk: Desk, device: Actor, owner: Actor, record: Json, version: int, *, primary: bool) -> Any:
+def renewed(
+    desk: Desk, device: Actor, owner: Actor, record: Json, version: int, *, primary: bool, **said: object
+) -> Any:
     """The device writes its renewal of `record` as `version`."""
     header = record["header"]
     new = desk.record(owner, header["kind"], record_id=header["id"], version=version, author=device, body=PROGRAM_LOGIN)
     if not primary:
-        return device_put(desk, device, owner, new, version - 1)
-    body = {"record": new, "expected_version": version - 1, "renewal": True}
+        body = {"owner_id": owner.id, "record": new, "expected_version": version - 1, **said}
+        return desk.client(device).put(f"/v1/device/subscriptions/{header['id']}", json=body)
+    body = {"record": new, "expected_version": version - 1, "renewal": True, **said}
     return desk.client(device).put(f"/v1/device/credentials/{owner.id}/{header['kind']}", json=body)
 
 
@@ -964,18 +967,39 @@ def test_a_claim_goes_along_with_a_rotation_of_the_owners_key(
     assert not claim(desk, higher, writer, record, version=2)
 
 
+@EVERY_LOGIN
 def test_a_claim_goes_along_with_an_edit_whose_client_says_that_the_login_stayed(
-    desk: Desk, pair: tuple[Actor, Actor]
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
 ) -> None:
-    """`same_login` exists for the second program's primary record alone; an edit without the word may be a login."""
+    """`same_login`: a new name or note is no login, so the device writes its renewal over it; an edit without the word
+    may be a login."""
     lower, _higher = pair
     writer = desk.scene.writer
-    record = program_login(desk, writer)
+    record = store(desk, writer)
     assert claim(desk, lower, writer, record)
-    by_the_owner(desk, writer, record, 2, primary=True, same_login=True)
+    by_the_owner(desk, writer, record, 2, primary=primary, same_login=True)
     assert claimed(desk) == [(lower.id, 2)]
-    by_the_owner(desk, writer, record, 3, primary=True)
+    by_the_owner(desk, writer, record, 3, primary=primary)
     assert claimed(desk) == [(lower.id, 2)]
+
+
+@EVERY_LOGIN
+def test_a_claim_ends_with_a_login_the_platform_made_itself(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The elected device logs the account in again without a person (`login.unattended`): the write has no request but
+    names the account's address, so what the first device renewed belongs to the login before."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, UNANSWERED.total_seconds(), higher)
+    address = {"epoch": 1, "sealed": "A" * 496}
+    assert renewed(desk, higher, writer, record, 2, primary=primary, address=address).json() == {"version": 2}
+    assert claimed(desk) == [(lower.id, 1)]
+    answer = renewed(desk, lower, writer, record, 3, primary=primary)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
 
 
 @EVERY_LOGIN

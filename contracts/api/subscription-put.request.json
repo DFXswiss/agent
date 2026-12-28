@@ -16,6 +16,10 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
     },
+    "same_login": {
+      "const": true,
+      "description": "contract change PR-4098: the client that sealed the record says that its login is the one of the stored version and only the owner's name, note, mailbox or use changed; the claim of a device on the renewal of that login then goes along to the new version. 400 params_invalid with expected_version 0 and with address, which names an account; without it a claim ends with the write"
+    },
     "use": {
       "type": "object",
       "description": "the plaintext mirror of the use sealed in the record (ADR-090 section 3): the one rule of the list and the placement (ADR-788, agent_hub.subscriptions.shared.released_in) reads it - an organization named here counts only while the owner is an active member of it, the pool only while the owner holds the platform role operator and the platform log grants it -; the hub lists the subscription to the devices serving such organizations (or, with pool, to platform devices) with the organizations it is released for, and the runner uses it only for those and only while the sealed use allows them as well. Absent: the mirror stays as it is; a new openai_subscription record of an organization then serves that organization, a new claude_subscription record is measured only.",

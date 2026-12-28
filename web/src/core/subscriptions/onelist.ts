@@ -291,23 +291,25 @@ const unknownField = (error: unknown): boolean =>
   error.detail.pointers.length === 1 &&
   error.detail.pointers[0] === '';
 
-/** Writes `body` with the fields of `newer`; a hub that does not know them is asked once more without them. */
+/** Writes `body` with the fields of `newer`, the oldest first; a hub that does not know one is asked once more without
+ *  the newest. */
 async function write(
   context: RequestsContext,
   target: string,
   body: Readonly<Record<string, unknown>>,
-  newer: Readonly<Record<string, unknown>> | null,
+  newer: readonly Readonly<Record<string, unknown>>[],
 ): Promise<void> {
-  if (newer !== null) {
-    try {
-      await context.client.request('PUT', target, { body: { ...body, ...newer } });
-      return;
-    } catch (error) {
-      if (!unknownField(error)) throw error;
-    }
+  try {
+    await context.client.request('PUT', target, { body: Object.assign({}, body, ...newer) as Record<string, unknown> });
+  } catch (error) {
+    if (newer.length === 0 || !unknownField(error)) throw error;
+    await write(context, target, body, newer.slice(0, -1));
   }
-  await context.client.request('PUT', target, { body });
 }
+
+/** The word of a write whose login is the stored one: only the owner's words or the use changed, which the hub cannot
+ *  see in the sealed record. */
+const kept = (sameLogin: boolean) => (sameLogin ? [{ same_login: true }] : []);
 
 /** Writes a new version of a subscription by its ID; `sig`: only over the record with this signature, which a hub from
  *  before compares by its version alone. */
@@ -315,9 +317,13 @@ export const writeById = (
   context: RequestsContext,
   id: string,
   body: Readonly<Record<string, unknown>>,
+  sameLogin: boolean,
   sig?: string,
 ): Promise<void> =>
-  write(context, `/v1/subscriptions/${encodeURIComponent(id)}`, body, sig === undefined ? null : { expected_sig: sig });
+  write(context, `/v1/subscriptions/${encodeURIComponent(id)}`, body, [
+    ...(sig === undefined ? [] : [{ expected_sig: sig }]),
+    ...kept(sameLogin),
+  ]);
 
 /** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on.
  *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
@@ -327,7 +333,7 @@ export const writeSecond = (
   kind: string,
   body: Readonly<Record<string, unknown>>,
   sameLogin: boolean,
-): Promise<void> => write(context, `/v1/me/credentials/${kind}`, body, sameLogin ? { same_login: true } : null);
+): Promise<void> => write(context, `/v1/me/credentials/${kind}`, body, kept(sameLogin));
 
 /** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it: the own login of the
  *  second provider an older hub still holds is refused, and nothing is removed (module comment). With `only` the hub

@@ -1106,8 +1106,8 @@ def _seal_put(
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The user's own primary login of the second provider (`primary`) goes where the hub
-    takes it, which knows no use, and says whether its login is the stored one (`same_login`, `sublist.store`)."""
+    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    The user's own primary login of the second provider (`primary`) goes where the hub takes it, which knows no use."""
     latest = max(keys)
     fields = new_header(
         id=record_id,

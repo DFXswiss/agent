@@ -481,10 +481,19 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     older = cast(Any, Older({path: {"version": 4}}))
     assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
     assert older.bodies == [said, put]
-    # by its ID the hub compares nothing it could be told, and every other refusal stands
+    # by its ID the same, for either provider; an older hub loses the newest field first, never the signature with it
+    signed = {**put, "expected_sig": "a-b_c"}
     account = at({("PUT", BY_ID): {"version": 4}})
-    sublist.store(account, RECORD, put, same_login=True)
-    assert account.bodies == [put]
+    sublist.store(account, RECORD, signed, same_login=True)
+    assert account.bodies == [{**signed, "same_login": True}]
+    older = cast(Any, Older({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(older, RECORD, signed, same_login=True) == {"version": 4}
+    assert older.bodies == [{**signed, "same_login": True}, signed]
+    # an address names an account, so the write is a login; and every other refusal stands
+    named = {**put, "address": {"epoch": 1, "sealed": "x"}}
+    account = at({("PUT", BY_ID): {"version": 4}})
+    sublist.store(account, RECORD, named, same_login=True)
+    assert account.bodies == [named]
     for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
         account = at({path: error})
         with pytest.raises(PlatformError):

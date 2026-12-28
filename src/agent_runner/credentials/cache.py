@@ -596,7 +596,13 @@ async def open_record(context: Any, owner: str, kind: str, record: object) -> di
 
 
 async def put_renewal(
-    context: Any, owner: str, kind: str, record: Mapping[str, Any], expected_version: int
+    context: Any,
+    owner: str,
+    kind: str,
+    record: Mapping[str, Any],
+    expected_version: int,
+    *,
+    sealed: Mapping[str, object] | None = None,
 ) -> int | None:
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
@@ -605,13 +611,18 @@ async def put_renewal(
     needs, since a write without a request was never valid on it (`contracts/api/device-credential-put.request.json`,
     `contracts/changes/second-program-direct-access.md`). The stored version (cached at once), None after
     `version_conflict` (the caller reads the current record and decides); any other refusal is
-    `CredentialUnavailable("refused", code)`, transport errors propagate."""
-    body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True}
+    `CredentialUnavailable("refused", code)`, transport errors propagate. `sealed`: the address fields
+    (`addresses.sealed`) of a login the platform made itself (`login.unattended`), by which the hub tells it from a
+    renewal, as at a further record."""
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True, **(sealed or {})}
+    send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
     # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
         try:
-            answer = await _sync(context).client.request("PUT", _target(owner, kind), body_out)
+            answer = await addresses.write(send, body_out, owner)
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None

@@ -91,12 +91,11 @@ async def _give_back(context: Any, owner: str, record_id: str, version: int) -> 
         _line(context, f"claim_not_returned id={record_id} version={version} error={type(exc).__name__}")
 
 
-async def give_back(
-    context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int
-) -> None:
-    """The request to the provider ended without a new login, so no other device need wait for this one. A failure only
+async def give_back(context: Any, asked: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int) -> None:
+    """The request to the provider ended without a new login, so no other device need wait for this one. `asked`: what
+    `allowed` answered, so a claim is given back also when the hub was replaced since the round began. A failure only
     logs: the claim then ends by its time, and a hub that takes no returned claim refuses it."""
-    if announced(desired):
+    if announced(asked):
         await _give_back(context, owner, record_id, version)
 
 
@@ -106,19 +105,23 @@ def _stops(context: Any) -> bool:
     return isinstance(stopping, asyncio.Event) and stopping.is_set()
 
 
-async def allowed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int) -> bool:
-    """This device may ask the provider now for the renewal of the record at `version` (module docstring)."""
+async def allowed(
+    context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int
+) -> Mapping[str, Any] | None:
+    """This device may ask the provider now for the renewal of the record at `version` (module docstring): the state of
+    the hub that said so, which `give_back` takes, None when it may not."""
     try:
         known = desired if announced(desired) else await named_now(context, owner)
         asks = announced(known)
         found = await _claimed(context, owner, record_id, version) if asks else known is not None
     except (HubRefusal, HubTransportError, ResponseInvalid) as exc:
         _line(context, f"renewal_not_claimed id={record_id} version={version} error={type(exc).__name__}")
-        return False
+        return None
     if not found:
         _line(context, f"renewal_not_claimed id={record_id} version={version}")
-    elif _stops(context):
+        return None
+    if _stops(context):
         _line(context, f"renewal_not_begun id={record_id} version={version} reason=stopping")
         await give_back(context, known, owner=owner, record_id=record_id, version=version)
-        return False
-    return found
+        return None
+    return known

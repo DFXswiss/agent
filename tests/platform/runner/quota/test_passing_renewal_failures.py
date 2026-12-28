@@ -770,6 +770,25 @@ def test_a_request_without_a_new_login_gives_its_claim_back(
 
 
 @EVERY_LOGIN
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.Response(503, text="unavailable")], ids=["lost", "503"])
+def test_a_claim_of_a_round_begun_before_the_hub_was_replaced_is_given_back(
+    two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, failure: Answer
+) -> None:
+    """The state of the round named no claims, but the device claimed on the one it read right before the request, so it
+    gives that claim back as every other one."""
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+
+    async def body(pair: Pair) -> None:
+        pair.election.replaced = True
+        pair.provider.renewals.append(failure)
+        await pair.a.tick(NOW)
+        assert (pair.election.asked, pair.election.returned) == ([("a", 1, True)], [("a", 1)])
+        assert pair.election.held is None
+
+    duo(two_stores, kind, owner, body, announced=False)
+
+
+@EVERY_LOGIN
 def test_a_renewal_that_waits_for_its_write_keeps_its_claim(two_stores: tuple[str, str], kind: str, owner: str) -> None:
     async def body(pair: Pair) -> None:
         scene = pair.a
@@ -827,7 +846,8 @@ def test_a_claim_is_used_at_once_or_not_at_all(
     context = SimpleNamespace(log=SimpleNamespace(write=lambda _text: None, flush=lambda: None))
     monkeypatch.setattr(claims, "runtime", lambda _context: sync)
     desired = {"subscriptions": {claims.FLAG: True}}
-    assert asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3)) is expected
+    asked_by = asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3))
+    assert asked_by == (desired if expected else None)
     claim = {"owner_id": "o", "subscription_id": "r", "version": 3}
     unused = answer.get("claimed") is True and not expected  # given back, so nobody waits for it
     assert sent == [("POST", claims.TARGET, claim), *[("POST", claims.TARGET, {**claim, "returned": True})] * unused]

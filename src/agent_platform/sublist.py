@@ -238,20 +238,21 @@ def store(
     account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
-    There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
-    changed). A hub before that field, or before `expected_sig` of `put`, refuses it, points at the body and is asked
-    once more without it; `expected_version` still holds then."""
+    The hub cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's
+    words or the use changed. A hub before that field, or before `expected_sig` of `put`, refuses it, points at the body
+    and is asked once more without it, the newest field first; `expected_version` still holds then."""
     path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
-    full = {**put, "same_login": True} if own_second and same_login else put
-    known = {name: value for name, value in put.items() if name != "expected_sig"}
-    if full == known:
-        return account.call("PUT", path, put)
-    try:
-        return account.call("PUT", path, full)
-    except PlatformError as error:
-        if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
-            raise
-    return account.call("PUT", path, known)
+    body = {**put, "same_login": True} if same_login and "address" not in put else put
+    for field in ("same_login", "expected_sig"):
+        if field not in body:
+            continue
+        try:
+            return account.call("PUT", path, body)
+        except PlatformError as error:
+            if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
+                raise
+        body = {name: value for name, value in body.items() if name != field}
+    return account.call("PUT", path, body)
 
 
 Seen = tuple[int, str]
