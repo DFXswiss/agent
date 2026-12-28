@@ -426,14 +426,27 @@ What this decision says of Claude Code holds for the second program too, where t
    The client starts when a person attaches, and it starts again only after it ended with an error while somebody is attached.
    A session nobody attached to therefore holds no client.
    After each failure in a row the pause before the next start doubles, from 2 up to 32 seconds, and the pane says when it starts again and that the session goes on.
+   When the guest cannot make the client's socket or launch file (a full disk), it tries again after a growing pause while the session goes on.
    A client the person left ends the session, as leaving the first program in its pane does: `agent_start_failed` within the first 10 seconds, `agent_exited` later, with systemd's account of the unit.
+   An end of the program itself without a reason of its unit is judged by the same 10 seconds on every program.
    systemd stops the client together with the session's unit and reports that end like a person's leaving, so the guest counts it as one only while the unit and its program still run.
    When the unit itself ended (out of memory, a kill, its runtime limit), the session ends or rests by that reason, as in the first program's pane.
+   A restart of the guest's control process ends no session of either program.
+   The first program keeps running in its pane; the second one ends with the pipes of the control process, so the restarted process starts it again on the same conversation, in the same state and without a failure.
+   A window attached to the second program loses its pane by that and attaches to the new one by itself.
+   The new unit gets only the rest of the session's runtime limit, so a restart never extends it.
+   A turn that ran is continued: a prompt the program had recorded in its conversation is not run again, one it had not recorded is run again.
+   The program records a prompt before its first step on it, so a restart loses no prompt and runs none twice.
+   The session's first prompt is kept until it is accepted or refused, and a prompt that runs again keeps the line that names its sender.
+   Where the record cannot be read, the prompt runs again, because a lost instruction would go unnoticed.
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
+   A wake in the same VM continues the conversation the guest recorded last, also when the request names an older one.
+   The guest reports a new conversation at once with the session's current state, so a wake in another VM knows it as well.
 5. **Which devices.**
    The guest change `SECOND-PROGRAM-TERMINAL` brings the terminal, and the runner feature `program.sessions` says that a runner heeds it.
    The hub places a window of the second program only on a device with that feature and names the change in the device state (`guest_change`).
+   The runner starts and resumes such a window only in a VM whose guest holds the change; without one the session fails `combination_unavailable`.
    An attach to a session whose guest lacks the change ends `no_terminal`.
 6. **A conversation of any length.**
    An answer to the client is at most 16 MiB.

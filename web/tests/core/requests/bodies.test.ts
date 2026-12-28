@@ -263,22 +263,23 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
     expect(validRequestBody('program.login', { kind: 'google_subscription' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_api_key' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_subscription', mode: 'manual' }, false)).toBe(false);
-    // the record to fill, also a person's own (ADR-1882); an organization's names its owner, and only with both it may
-    // carry the label and the note
+    // the record to fill, a person's own or an organization's, which names its owner (ADR-1882); the label and the note
+    // only with the record
     const [owner, subscription_id] = ['0190f000-0000-7000-8000-0000000000d1', '0190f000-0000-7000-8000-0000000000e1'];
     const valid = (more: object) => validRequestBody('program.login', { kind: 'openai_subscription', ...more }, false);
     const byId = { owner, subscription_id };
     const named = [
       { ...byId, name: 'Second' },
       { ...byId, note: 'for reviews' },
+      { subscription_id, name: 'Mine' },
+      { subscription_id, note: 'for reviews' },
     ];
     for (const body of [{ owner }, { subscription_id }, byId, ...named]) expect(valid(body)).toBe(true);
     for (const body of [
       { owner: 'x' },
       { owner, subscription_id: 'x' },
       { subscription_id: 'x' },
-      { subscription_id, name: 'Second' },
-      { subscription_id, note: 'for reviews' },
+      { name: 'Mine' },
       { owner, name: 'Second' },
       { owner, note: 'for reviews' },
       { ...byId, name: '' },

@@ -21,9 +21,10 @@ The placement now asks the same facts the access decision reads, per candidate d
   differs is data, the records of the family (`_records`): for the first program the subscriptions the one rule
   releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by the organization, or on a
   platform device through the operator's pool while the verified platform log grants it), for the second program the
-  organization's own records of the pinned kind - the first of the rule on every device, each other one only on a
-  device whose runner opens such records by their ID (`model.program_records`, ADR-1882), as the access decision
-  there. The order in which the decision takes them plays no part otherwise. For `auto` the owner's own API key counts
+  organization's own records of the pinned kind while their use names it (`agent_hub.subscriptions.ownuse.own_records`):
+  the one a form without an ID means on every device, each other one only on a device whose runner opens such records by
+  their ID (`model.program_records`, ADR-1882), as the access decision there. The order in which the decision takes them
+  plays no part otherwise. For `auto` the owner's own API key counts
   as well (the `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
   takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
   it opens of the rest.
@@ -323,24 +324,31 @@ def _records(
     organizations `admin` its private organization is served for included: for the first program one statement, for the
     second one for the organization's own records and, only with `admin`, a bounded one. `platform`: the verified
     platform state, without which the operator's pool releases nothing."""
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+    from agent_hub.subscriptions import ownuse, shared  # noqa: PLC0415 - their imports reach the scheduler
 
     if walk.program is None:
-        releases = shared.released_in(connection, [org, *admin], platform, private=org)
+        releases = shared.released_in(connection, [org, *admin], platform, kinds=shared.walk_kinds(), private=org)
         return [
             _Record(str(item.id), str(item.owner), frozenset(item.named), pooled=frozenset(item.pooled))
             for item in releases
         ]
     kind = walk.own_kind
-    own = [str(row[0]) for row in connection.execute(shared.ORG_PROGRAM, ([org], [kind])).fetchall()]
-    held = [(org, own)]
-    held += sorted(
-        (holder, list(map(str, of))) for holder, of in shared.admin_records(connection, org, admin, kind).items()
-    )
+    unnamed = ownuse.unnamed(connection, org, kind)
+    held = [(org, unnamed, ownuse.own_records(connection, org, kind))]
+    held += [
+        (holder, ownuse.unnamed(connection, holder, kind), list(of))
+        for holder, of in sorted(shared.admin_records(connection, org, admin, kind).items())
+    ]
     return [
-        _Record(record, holder, frozenset((holder,)), further=index > 0, fetched=None if index else f"{holder}:{kind}")
-        for holder, records in held
-        for index, record in enumerate(records)
+        _Record(
+            str(record),
+            holder,
+            frozenset((holder,)),
+            further=record != first,
+            fetched=f"{holder}:{kind}" if record == first else None,
+        )
+        for holder, first, records in held
+        for record in records
     ]
 
 

@@ -67,6 +67,8 @@ CREDENTIAL_KINDS = {
     OPENAI: {"api_key": "openai_api_key", "subscription": "openai_subscription"},
 }
 """Per provider family: the credential kind of the owner behind an access kind."""
+SUBSCRIPTION_KINDS = frozenset(kinds["subscription"] for kinds in CREDENTIAL_KINDS.values())
+"""The kinds of an owner's subscriptions, one per family."""
 ACCESS_KINDS = frozenset(CREDENTIAL_KINDS[CLAUDE])
 """The access kinds of an owner's own record (`api_key`, `subscription`), the same for every family."""
 LOG_PROVIDERS = frozenset({CLAUDE, OPENAI})
@@ -205,41 +207,55 @@ FURTHER_FIELDS = frozenset({"name", "note", "use"})
 """Fields an owner's client seals into a subscription it manages by its ID (ADR-090 section 1): such a body serves the
 owner's own sessions only when it says so itself (`OWN_SESSIONS`)."""
 OWN_SESSIONS = "own_sessions"
-"""The sealed consent of a `claude_subscription` body to serve its owner's own sessions (ADR-1882, owner decision of
-2026-12-27): the hub names the record of an order, and only this field makes it one the owner released for that."""
+"""The sealed consent of a subscription's body, of either program, to serve its owner's own sessions (ADR-1882, owner
+decision of 2026-12-27): the hub names the record of an order, and only this field makes it one the owner released for
+that."""
 
 
 def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
-    """The body of the owner's `claude_subscription` does not serve the owner's own sessions: it is measured only or
-    shared with organizations. The field `OWN_SESSIONS` decides; a body without it serves them only when it carries
-    none of `FURTHER_FIELDS` (a login stored through a form without a record ID). So a hub cannot make a subscription
-    serve sessions its owner did not release it for."""
-    if credential_kind != "claude_subscription":
+    """The body of the owner's subscription does not serve the owner's own sessions: it is measured only or shared with
+    organizations. The field `OWN_SESSIONS` decides. A body without it serves them as it did before the field: one of
+    the first program only when it carries none of `FURTHER_FIELDS` (a login stored through a form without a record
+    ID), one of the second program, which always could carry a name and a note, only when it carries no `use`. So a
+    hub cannot make a subscription serve sessions its owner did not release it for."""
+    if credential_kind not in SUBSCRIPTION_KINDS:
         return False
     if OWN_SESSIONS in body:
         return body[OWN_SESSIONS] is not True
+    if credential_kind == CREDENTIAL_KINDS[OPENAI]["subscription"]:
+        return "use" in body
     return bool(FURTHER_FIELDS & set(body))
 
 
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or does not
     serve the owner's own sessions, `further`)."""
-    if further(credential_kind, body):
-        return None
+    return None if further(credential_kind, body) else login_secret(credential_kind, body)
+
+
+def login_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
+    """The secret of a decrypted credential whoever's session it serves, or None when the body does not carry a usable
+    one. The caller of a released record checks its sealed use."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None
-    if credential_kind == CREDENTIAL_KINDS[OPENAI]["subscription"] and owner_account(credential_kind, body) is None:
+    needed, account = _account(credential_kind, body)
+    if needed and account is None:
         return None  # a login without its account cannot be sent (module docstring)
     return value
 
 
+def _account(credential_kind: str, body: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """Whether a login of the kind is sent with its account (`ACCOUNT_FIELD`), and that account, None for a malformed
+    one."""
+    needed = credential_kind == CREDENTIAL_KINDS[OPENAI]["subscription"]
+    value = body.get(ACCOUNT_FIELD) if needed else None
+    return needed, value if isinstance(value, str) and _ACCOUNT_RE.fullmatch(value) else None
+
+
 def owner_account(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     """The account of an `openai_subscription` body (`ACCOUNT_FIELD`), None for any other kind or a malformed one."""
-    if credential_kind != CREDENTIAL_KINDS[OPENAI]["subscription"]:
-        return None
-    value = body.get(ACCOUNT_FIELD)
-    return value if isinstance(value, str) and _ACCOUNT_RE.fullmatch(value) else None
+    return _account(credential_kind, body)[1]
 
 
 def owner_credential(

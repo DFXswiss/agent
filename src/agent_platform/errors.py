@@ -56,11 +56,11 @@ NEXT: dict[str, str] = {
         "nothing was stored; run `agent-platform claude sync` again in a few minutes."
     ),
     "subscription_duplicate_account": (
-        "This computer's Claude Code is signed in with an account that is already a subscription of one of your "
-        "organizations, so it is not stored as an own subscription (it would spend the same quota twice and first). "
-        "Nothing to do: the organization's subscription serves your sessions. An own subscription needs another "
-        "account in Claude Code; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is "
-        "removed with `agent-platform subscriptions remove --id <id>`."
+        "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
+        "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
+        "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
+        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
+        "with `agent-platform subscriptions remove --id <id>`."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -316,7 +316,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
         "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
-        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "transfer --org <org_id>` with the same `--program` or `--id <subscription_id>` again after `retry_after` (the "
+        "dry run with `--dry-run` shows when)."
     ),
     ("invalid_argument", "renewal_due_job"): (
         "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
@@ -366,12 +367,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
     ("invalid_argument", "own_use"): (
-        "The use for your own sessions is set only on your own subscription that has a use; one of an "
+        "The use for your own sessions is set only on your own subscription; one of an "
         "organization serves the organizations of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
     ),
     ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its owner's sessions. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+        "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
+        "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -412,10 +413,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
-        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or remove your own (`agent-platform subscriptions list`). An "
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. An "
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
-        "environment."
+        "environment. A person holds several on every hub since 2026-12-27; on an older one first move or remove your "
+        "own (`agent-platform subscriptions list`)."
     ),
     ("hub_refused", "not_moved_by_you"): (
         "The hub moves a subscription of an organization back only to the person whose move brought it there, so "

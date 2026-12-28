@@ -43,9 +43,11 @@ def _listed(owner: Actor) -> dict[str, object]:
 
 
 def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
-    # 11: the test hub has the switch multi_agent on (every subscription of both programs by its record ID, `api_of`)
+    # 12: the test hub has the switch multi_agent on (the renewal of the second program's login, the readings of its
+    # quota, the `account_ref` of either provider and every subscription of both programs by its record ID, `api_of`)
     assert meter.state(meter.low)["subscriptions"] == {
-        "api": 11,
+        "api": 12,
+        "family_elected": True,  # the readings of the second program are taken from whatever device is elected
         "shared": [],
         "duplicates": [],
         "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)
@@ -124,7 +126,7 @@ def test_a_reading_without_an_id_is_that_of_the_record_it_means(meter: Meter) ->
         "fetched_at": first,
         "device_id": meter.low.id,
         "unreadable": False,
-        "windows": [window("five_hour", 90), window("seven_day", 40)],
+        "windows": list(windows),
     }
     gone = {"owner_id": writer.id, "unavailable": True, "fetched_at": second}
     assert meter.status("quota", gone, meter.low) == ("ok", None)

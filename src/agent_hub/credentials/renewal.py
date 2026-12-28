@@ -15,6 +15,9 @@ re-seal or renew the stored record of the owner (`may_renew`) when
 4. otherwise the device wrote the stored version itself (it finishes a renewal it started before the measuring duty
    moved).
 
+Rule 4 keeps a login alive when the election moves between the renewal at the provider and its write: the provider
+has rotated the refresh token, and the former device holds its only copy. `expected_version` keeps a stale write out.
+
 The caller checks the rest: that a stored record exists and belongs to the owner, the device's eligibility for the
 owner's `CK`, and the record's form and version (`agent_hub.credentials.records`).
 """

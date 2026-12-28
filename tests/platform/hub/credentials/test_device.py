@@ -4,7 +4,8 @@
 - `GET /v1/device/credentials/{owner}/{kind}` only for devices eligible for the owner's CK; the read clears the
   device's change notice of the owner (also on `404` after a deletion);
 - `PUT` only while answering an active device request of the owner whose kind produces the credential, or as the
-  renewal (`renewal: true`) of a primary subscription login by the elected measuring device only;
+  renewal (`renewal: true`) of a primary subscription login by the rule `renewal.may_renew`: the elected measuring
+  device, or the device that wrote the stored version;
 - the notices are listed while the device is eligible and pruned by the job when it is not.
 """
 
@@ -301,7 +302,7 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/renewal"]}},
     )
-    # no device measures the owner: only the device that wrote the stored version renews it
+    # no device measures the owner: a device that did not write the stored version does not renew
     assert (polls(desk, device), polls(desk, other)) == ([], [])
     early = desk.record(writer, kind, author=other, version=2, record_id=record_id, body=renewed)
     assert _renew(desk.client(other), writer, early, 1).json() == {"error": "forbidden"}
@@ -319,6 +320,9 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     assert _renew(desk.client(device), writer, after, 3).json() == {"error": "forbidden"}
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
     assert (actor_kind, str(actor_id)) == ("device", other.id)
+    # the device that wrote only an older version is neither elected nor the author of the stored one
+    mine = desk.record(writer, kind, author=device, version=3, record_id=record_id, body=renewed)
+    assert _renew(desk.client(device), writer, mine, 2).json() == {"error": "forbidden"}
     # the usual checks: a stale `expected_version` is `409 version_conflict`, the author must be the writing device
     stale = desk.record(writer, kind, author=other, version=2, record_id=record_id, body=PROGRAM_LOGIN)
     assert _renew(desk.client(other), writer, stale, 1).json() == {
@@ -343,6 +347,34 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     assert writer.id not in polls(desk, outsider)
     late = desk.record(writer, kind, author=outsider, version=4, record_id=record_id)
     assert _renew(desk.client(outsider), writer, late, 3).json() == {"error": "forbidden"}
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_the_author_of_the_stored_version_finishes_its_renewal_after_the_election_moved(desk: Desk, kind: str) -> None:
+    """The provider rotated the refresh token, and the election moved before the former device wrote it: its write is
+    stored, as for the first program's further subscriptions (`renewal.may_renew`, rule 4). Written late, after the
+    elected device's own version, it is a `409 version_conflict` or refused, never a silent overwrite."""
+    writer, former, elected = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    online(desk, former)
+    online(desk, elected, ago=WINDOW)
+    first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+    assert desk.put(writer, first, 0).status_code == 200
+
+    def renewal(author: Any, version: int) -> Any:
+        body = {**PROGRAM_LOGIN, "token": f"t{version}", "refresh_token": f"r{version}"}
+        record_id = first["header"]["id"]
+        record = desk.record(writer, kind, author=author, version=version, record_id=record_id, body=body)
+        return _renew(desk.client(author), writer, record, version - 1)
+
+    assert polls(desk, former) == [writer.id]
+    assert renewal(former, 2).json() == {"version": 2}
+    online(desk, former, ago=WINDOW)
+    online(desk, elected)
+    assert (polls(desk, former), polls(desk, elected)) == ([], [writer.id])
+    assert renewal(former, 3).json() == {"version": 3}
+    assert renewal(former, 3).json() == {"error": "version_conflict", "detail": {"expected": 3}}
+    assert renewal(elected, 4).json() == {"version": 4}
+    assert renewal(former, 5).json() == {"error": "forbidden"}
 
 
 @pytest.mark.parametrize(

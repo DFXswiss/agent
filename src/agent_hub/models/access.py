@@ -259,7 +259,7 @@ from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_records
 from agent_hub.subscriptions.sessions import served_one
-from agent_hub.subscriptions.shared import Release, Shared, released_in
+from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import FAMILY_KINDS, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
@@ -942,9 +942,9 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     with the volume bound of ADR-1907 section 7a in their own statement, which fails closed (`shared.admin_records`).
     Each record's verdict is the one rule of both programs (`verdict.of_records`), by which the first program's
     candidates are judged as well: by the digest of the stored bytes, with the signature checks this process keeps since
-    before it served (`verdict.warm`). It is asked here and not kept in the prepared lists, whose rows belong to a
-    release of a subscription to organizations (`hub.subscription_use`), which an organization's own record of this
-    program does not have (ADR-1963, section 1b)."""
+    before it served (`verdict.warm`). It is asked here and not kept in the prepared lists, which serve the walk the
+    releases of the first program alone (ADR-1963, section 1b). Only a record whose use names its organization is read
+    (`shared.SERVES_OWNER`)."""
     kind = FAMILY_KINDS[family]
     held: dict[UUID, Sequence[UUID]] = {scope.org: own_records(connection, scope.org, kind)}
     for org, records in shared_rule.admin_records(connection, scope.org, scope.admin, kind).items():
@@ -1467,20 +1467,24 @@ SETTING_MODEL = "s.subagent_setting_model"
 it created it (`settings.subagent_model_id`, ADR-1032; `agent_hub.operations.children.create_child`). NULL for a main
 session, for a child whose request named a model, for every child of a task handled by `orchestrator` (the hub does
 not read the setting there, ADR-1012 section 4) and while the setting was null."""
+OWN_PROGRAM = "sc.session_id IS NOT NULL"
+"""SQL over a session `s` with its own combination joined as `sc` (`review_child.SESSION_PIN`): it runs that one and
+not its task's (`agent_hub.agents.review_child`, `agent_hub.agents.choice.for_child`), so neither its task's model nor
+its parent's binding is one of its program."""
 CHOSEN_MODEL = (
     "s.requested_model IS NOT NULL OR " + SETTING_MODEL + " IS NOT NULL"
-    " OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
+    " OR (t.model_id IS NOT NULL AND NOT t.model_by_role) OR " + OWN_PROGRAM
 )
 """The session's model is named for it: its `subagent.request` asked for one or the hub chose the executor model of
-an orchestrator task's subagent (`requested_model`), its owner's setting for subagents named one (ADR-1032), or a
-person chose the task's model; such a session takes no
+an orchestrator task's subagent (`requested_model`), its owner's setting for subagents named one (ADR-1032), a
+person chose the task's model, or it runs a program of its own (`OWN_PROGRAM`); such a session takes no
 binding of its parent's. A role model on the task (`model_by_role`, ADR-1012 section 4) is a preference and blocks
 nothing: a child nobody named a model for takes its parent's binding (ADR-791 section 2), so a task never mixes
 provider families without a model someone chose."""
 REQUIRED_MODEL = (
     "CASE WHEN s.requested_model IS NOT NULL THEN NOT s.requested_by_role"
     " WHEN " + SETTING_MODEL + " IS NOT NULL THEN true"
-    " ELSE t.model_id IS NOT NULL AND NOT t.model_by_role END"
+    " ELSE t.model_id IS NOT NULL AND NOT t.model_by_role AND NOT (" + OWN_PROGRAM + ") END"
 )
 """A person chose the model the session runs on, so it is required (ADR-641 section 2) - judged for the model
 `COALESCE(s.requested_model, s.subagent_setting_model, t.model_id, ...)` picks: the request's model when there is one
@@ -1501,7 +1505,8 @@ BOUND_MODEL = (
 """The model of that binding (null: the family's default model), from the same session as `BOUND_FAMILY`."""
 DECIDED_MODEL = (
     "CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + ""
-    " ELSE COALESCE(s.requested_model, " + SETTING_MODEL + ", t.model_id, u.model_id) END,"
+    " ELSE COALESCE(s.requested_model, " + SETTING_MODEL + ", CASE WHEN NOT (" + OWN_PROGRAM + ") THEN t.model_id END,"
+    " u.model_id) END,"
     " CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + " IS NOT NULL ELSE " + REQUIRED_MODEL + " END"
 )
 """The model the hub decides a session's access for, and whether it is required. A bound session runs the model it
@@ -1519,8 +1524,9 @@ PINNED_JOIN = (
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
 )
 """The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
-attempt, a subagent - reads the same row; and, read first, the own combination of a review subagent of the accepted
-second program (`sc`, ADR-1882, `agent_hub.agents.review_child`)."""
+attempt, a subagent - reads the same row; and, read first, the own combination of a subagent that has one (`sc`): a
+review subagent of the accepted second program (ADR-1882, `agent_hub.agents.review_child`), or one the hub chose the
+other program for (`agent_hub.agents.choice.for_child`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
@@ -1536,7 +1542,8 @@ SESSION = (
 MODEL_OF = (
     "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + " IS NOT NULL"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + ""
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
 )
 
 
@@ -1689,8 +1696,8 @@ def relay_online(now: datetime) -> central_relay.Online:
 def own_records(connection: Connection, owner: UUID, kind: str, kept: dict[Any, Any] | None = None) -> list[UUID]:
     """The owner's records of a subscription kind that serve the owner's own sessions, in the order of the rule
     (`ownuse`: the one a form without an ID means first) - for an organization every record of the second program it
-    holds. `kept`: the reads of a pass of `decide_again` (`Pass.shared`), where the answer is read once per owner and
-    kind - no decision writes a record."""
+    holds whose use names it. `kept`: the reads of a pass of `decide_again` (`Pass.shared`), where the answer is read
+    once per owner and kind - no decision writes a record."""
     found: list[UUID] = _kept(
         {} if kept is None else kept,
         ("own_records", owner, kind),
@@ -1940,7 +1947,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     if program is not None:
         kind = FAMILY_KINDS[program.family]
         return bool(own_records(connection, org, kind)) and bool(released_owners(connection, facts.device, [org]))
-    releases = released_in(connection, [str(org)], facts.platform)
+    releases = released_in(connection, [str(org)], facts.platform, kinds=walk_kinds())
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
 
@@ -2380,11 +2387,12 @@ class Outage:
 
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions of every agent program as a whole, whatever any session runs or
-    asks: an outage when it has at least one subscription - a subscription the one rule releases for it or a further
-    program's subscription it holds that the hub's verdict verifies (`candidate_rows.read`) - and every one of
-    them is used up by a window of the whole subscription (`quotas.whole_used_up`) or exhausted or blocked by a limit
-    the hub keeps (`limits.state`). A deferral, a record on probation, a refused model, a refusal of a runner and a week
-    per model are no outage; None without one.
+    asks: an outage when it has at least one subscription - a subscription of either program the one rule releases for
+    it and the decision can give a session (`shared.Release.orderable`), which the hub's verdict verifies
+    (`candidate_rows.read`) - and every one of them is used up by a window of the whole subscription
+    (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`).
+    A deferral, a record on probation, a refused model, a refusal of a runner and a week per model are no outage; None
+    without one.
 
     A further program's subscription counts while sessions can run on it: while the switch `multi_agent` is on and a
     device of the organization opens it - a runner that does not keep these records by ID opens the one a form without
@@ -2395,8 +2403,9 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     prepared = candidate_rows.read(connection, org, platform, now, None if settings is None else settings.verdict_key)
     verdicts = {release.id: verdict for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)}
     if settings is not None and settings.features.enabled(MULTI_AGENT):
-        opened = any(not held.unnamed for held in prepared.programs) and shared_rule.takes_further(connection, org)
-        for held in prepared.programs:
+        programs = [held for held in prepared.programs if held.release.orderable()]
+        opened = any(not held.unnamed for held in programs) and shared_rule.takes_further(connection, org)
+        for held in programs:
             if held.unnamed or opened:
                 verdicts[held.id] = held.verdict
     states = limits.states(connection, [str(record) for record in verdicts], now)
@@ -2511,7 +2520,7 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     if _further(facts):
         holder = connection.execute(HOLDER, (order.key, served)).fetchone()
         return reader.org if holder is None else UUID(str(holder[0]))
-    for release in released_in(connection, [str(org) for org in served], facts.platform):
+    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=walk_kinds()):
         if str(release.id) != order.key:
             continue
         named = release.orgs()

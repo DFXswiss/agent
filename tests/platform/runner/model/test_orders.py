@@ -955,9 +955,9 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         # a session the hub sent no order for keeps what it holds, renewed from the same record only
         # (a hub that obeys orders: `ordered.current` falls back to the order the session's entry names, none here)
         found.set_desired(obeying(listed(1, None)))
-        store_record(
-            found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"}, version=2
-        )
+        record_id = await own_record(found)
+        login = {"token": token(9), "email": None, "kind": "setup_token"}
+        store_record(found.env, "claude_subscription", login, version=2, record_id=record_id)
         await cache.refresh_owner(found.context, ALICE)
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == token(9)
@@ -965,9 +965,8 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
         assert ordered.away(env, "subscription", desired_of(env, await found.stored(sid))) is False
         # ... and the same towards a hub that sends no orders at all (`orders.obeys` false)
         found.set_desired(state(listed(1, None), subscriptions=OLD_HUB))
-        store_record(
-            found.env, "claude_subscription", {"token": token(10), "email": None, "kind": "setup_token"}, version=3
-        )
+        login = {"token": token(10), "email": None, "kind": "setup_token"}
+        store_record(found.env, "claude_subscription", login, version=3, record_id=record_id)
         await cache.refresh_owner(found.context, ALICE)
         await renew(found, sid)
         assert secret(found.credentials()[-1][1]) == token(10)
@@ -3359,6 +3358,32 @@ def test_the_size_a_registration_answer_named_is_kept_bounded_and_dropped() -> N
     orders.remember_cpus(context, "newest", 8)
     assert len(found) == orders.MAX_CHILDREN
     assert (orders.remembered_cpus(context, "second"), orders.remembered_cpus(context, "child-0")) == (1, None)
+
+
+def test_the_program_a_registration_answer_named_is_kept_bounded_dropped_and_forgotten() -> None:
+    """ADR-1027 (contracts/changes/ADR-1027-child-program.md): the agent program of a child (`child_program`) is kept
+    like its size: per child until the device state lists it, replaced by a later answer, dropped with its operation
+    or its end and bounded by `MAX_CHILDREN` (oldest first); without a daemon context nothing is kept."""
+    first, second = ("codex-app-server", object()), ("codex-app-server", object())
+    orders.remember_program(None, "child", first)
+    assert orders.remembered_program(None, "child") is None
+    context = SimpleNamespace()
+    assert orders.remembered_program(context, "child") is None
+    orders.remember_program(context, "child", first)
+    orders.remember_program(context, "child", second)
+    assert orders.remembered_program(context, "child") is second
+    orders.drop(context, "child")
+    assert orders.remembered_program(context, "child") is None
+    for child in ("listed", "starting", "ended", "running"):
+        orders.remember_program(context, child, first)
+    orders.memory(context).held.update({"ended": 1, "running": 1})
+    orders.forget(context, {"running"}, {"sessions": [{"session_id": "listed"}]})
+    kept = [orders.remembered_program(context, child) for child in ("listed", "starting", "ended", "running")]
+    assert kept == [None, first, None, first]
+    for n in range(orders.MAX_CHILDREN):
+        orders.remember_program(context, f"child-{n}", first)
+    assert len(orders.memory(context).programs) == orders.MAX_CHILDREN
+    assert orders.remembered_program(context, "starting") is None
 
 
 def test_the_size_of_a_child_is_forgotten_once_the_state_lists_it_or_it_ended() -> None:

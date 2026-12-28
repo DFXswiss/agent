@@ -25,6 +25,8 @@ export interface SessionEvent {
   readonly body: unknown;
   /** Header time relative to now (ms; negative: earlier). */
   readonly ts_offset_ms?: number;
+  /** The header's reference, for a kind that names one: the run of a `ci.check` (ADR-691). */
+  readonly ref?: string;
 }
 
 /** Stores the events as the session's device; returns their `scope_seq`s. */

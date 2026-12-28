@@ -5,10 +5,9 @@ one more an owner may hold since before 2026-12-27, 401 records. An organization
 number by `test_org_program_manage_timing.py`.
 
 Every subscription has a reading, a need of a login, a use, `HELD` limits that hold and `ENDED` ended ones; behind them
-lie the records and limits of other owners of `test_org_program_subscription_timing`. A person cannot store several
-records of the second provider through the hub yet, so the seed inserts them. The form of before is measured beside the
-one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without coverage
-tracing."""
+lie the records and limits of other owners of `test_org_program_subscription_timing`. The form of before is measured
+beside the one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without
+coverage tracing."""
 
 from __future__ import annotations
 

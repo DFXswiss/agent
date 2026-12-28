@@ -732,7 +732,7 @@ def test_a_refusal_of_the_model_keeps_the_owners_own_record_for_the_other_sessio
     assert _refuse(keys, refused, "model_not_served", device=device) == ("ok", None)
     own = own_record(keys, writer)
     until = _now(keys) + timedelta(seconds=300)
-    assert _refusals(keys, own) == [("model_not_served", device.id, until, None)]
+    assert _refusals(keys, own) == [("model_not_served", device.id, until, "1")]  # of this version alone
     assert _current(keys, refused)[:2] == (2, None)
     assert _again(keys, kept)[:3] == (1, "subscription", "own")
     assert _placed(keys, device)[1] == own_order(keys)

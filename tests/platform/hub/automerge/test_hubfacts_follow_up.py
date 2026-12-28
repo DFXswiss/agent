@@ -209,6 +209,67 @@ def test_a_cancelled_first_caller_does_not_cancel_the_read_others_joined() -> No
     assert app.calls == [f"/repos/{REPO}"]
 
 
+def test_a_read_whose_first_caller_was_cancelled_stays_the_one_in_flight() -> None:
+    """Review 2 of #3676: three builds ask for one file, and the first is cancelled. Red before: its end took the read
+    out of the ones in flight, so the third sent another request, and the second noted the time of that one for the
+    older answer it got."""
+    path, gate = f"/repos/{REPO}/contents/one.json", asyncio.Event()
+    calls: list[str] = []
+
+    async def rest(asked: str, _params: Any = None, **_named: Any) -> RestAnswer:
+        calls.append(asked)
+        await gate.wait()
+        return RestAnswer({"n": len(calls)})
+
+    app: Any = SimpleNamespace(rest=rest)
+    clock = Clock()
+    found, began = hubfacts.AppRead(app, clock), clock.now
+    second, third = hubfacts.Used(), hubfacts.Used()
+
+    async def build(used: hubfacts.Used) -> Any:
+        hubfacts.USED.set(used)  # each build is a task with a context of its own
+        return await found.get(path, {"ref": "develop"})
+
+    async def turns() -> None:
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    async def three() -> list[Any]:
+        first = asyncio.ensure_future(build(hubfacts.Used()))
+        await turns()
+        joined = asyncio.ensure_future(build(second))
+        await turns()
+        first.cancel()
+        await turns()
+        clock.now += timedelta(seconds=20)
+        last = asyncio.ensure_future(build(third))
+        await turns()
+        gate.set()
+        return list(await asyncio.gather(joined, last))
+
+    assert asyncio.run(three()) == [{"n": 1}, {"n": 1}]
+    assert calls == [path]
+    assert second.branches == third.branches == {"develop": began}
+    assert found.flying == {}
+
+
+def test_a_later_read_changes_nothing_of_what_an_older_answer_rests_on() -> None:
+    """The answer of the memory keeps its own time while the same address is asked anew (Review 2 of #3676)."""
+    path, clock = f"/repos/{REPO}/contents/one.json", Clock()
+    found = _read(FakeApp({path: {"n": 1}}), clock, None)
+
+    async def twice() -> None:
+        await found.get(path, {"ref": "develop"})
+        [(_asked, _answer, before)] = found.memo.values()
+        rests = before.asked
+        clock.now += timedelta(seconds=hubfacts.MEMO_S + 1)
+        await found.get(path, {"ref": "develop"})
+        [(_asked, _answer, after)] = found.memo.values()
+        assert (before.asked, after.asked) == (rests, clock.now)
+
+    asyncio.run(twice())
+
+
 def test_without_a_sha_path_or_a_cache_nothing_is_settled() -> None:
     app = FakeApp({FILES: [], f"/repos/{REPO}/compare/main...{HEAD}": {"files": []}})
     clock, cache = Clock(), KeptAnswers()

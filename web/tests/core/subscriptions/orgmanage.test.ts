@@ -1,7 +1,7 @@
 // U-WEB-credentials (ADR-1892, ADR-1882 as amended on 2026-12-27): an active admin manages the organization's
 // subscriptions of both providers in the browser. One request brings the one list and every record; each is opened here
 // and listed like an own one; a second login of one account names the first one. The name, the note and the login of
-// either provider's subscription change alike, an organization's under its key, the second provider's without a use; a
+// either provider's subscription change alike, an organization's under its key, with the mirror of a sealed use; a
 // concurrent write is read again once. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -172,7 +172,10 @@ describe("the organization's subscriptions of both providers", () => {
 describe('two logins of one account', () => {
   it('are told by the address and no two different accounts', () => {
     const of = (email?: string, account?: string) =>
-      accountOf({ ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) });
+      accountOf(
+        { ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) },
+        'openai',
+      );
     expect(sameAccount(of('A@example.com', 'one'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com', 'one'), of('a@example.com'))).toBe(true);
@@ -180,7 +183,12 @@ describe('two logins of one account', () => {
     // the members of a team share its account, each with a quota of their own
     expect(sameAccount(of('a@example.com', 'one'), of('b@example.com', 'one'))).toBe(false);
     expect(sameAccount(of(undefined, 'one'), of(undefined, 'one'))).toBe(false);
-    expect(accountOf(null)).toEqual({ email: null, account: null });
+    // a login of the first provider names no account and its token no address: the stored address alone tells
+    const first = { token: 't', email: 'Team@example.com', account_id: 'one' };
+    expect(accountOf(first, 'claude')).toEqual({ email: 'team@example.com', account: null });
+    for (const provider of ['claude', 'openai'] as const)
+      for (const nothing of [null, {}, { email: null }])
+        expect(accountOf(nothing, provider)).toEqual({ email: null, account: null });
   });
 });
 
@@ -193,7 +201,7 @@ describe('changing a managed subscription', () => {
     await renameManaged(w.t.context, second, ' Renamed ');
     await noteManaged(w.t.context, second, '');
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
-    // the second provider's record names no use, and stays the organization's under the same ID
+    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
       [P2, ['expected_version', 'record']],
       [P2, ['expected_version', 'record']],
@@ -202,6 +210,17 @@ describe('changing a managed subscription', () => {
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
+    // a sealed use is mirrored and stays with a logged-out record, of either program
+    const use = { pool: false, orgs: [w.t.org] };
+    await w.put(P3, programBody({ use }), { program: true });
+    await logoutManaged(w.t.context, { id: P3, owned });
+    expect(await w.opened(P3)).toEqual({ relogin: 'logged_out', use });
+    await w.put(B, body({ use }));
+    await renameManaged(w.t.context, { id: B, owned }, 'Used');
+    expect(w.hub.puts.slice(-2).map((put) => [put.id, put.body.use])).toEqual([
+      [P3, use],
+      [B, use],
+    ]);
     // the one the forms without an ID mean is managed alike; one that names no address keeps none
     await w.put(P1, programBody(), { program: true, primary: true });
     await logoutManaged(w.t.context, { id: P1, owned });
@@ -213,6 +232,7 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, { id: A, owned });
     expect(await w.opened(A)).not.toHaveProperty('token');
+    expect(w.hub.puts.filter((put) => put.id === A && 'use' in put.body)).toEqual([]);
   });
 
   it.each([
@@ -259,13 +279,36 @@ describe('changing a managed subscription', () => {
     expect(w.hub.rows.size).toBe(others);
   });
 
-  it("refuses a mailbox and a use for the second provider's, which has neither", async () => {
+  it("changes the use of a person's one of either provider, sealed and mirrored alike", async () => {
+    const w = await manageWorld();
+    await fill(w);
+    const further = '0190f000-0000-7000-8000-0000000000fb';
+    await w.put(further, programBody({ email: 'further@example.com' }), { program: true, own: true });
+    const nobody = { pool: false, orgs: [] };
+    const use = { pool: false, orgs: [w.t.org] };
+    // also the one a form without an ID means
+    for (const id of [SEAT, MINE, further]) {
+      await setSubscriptionUse(w.t.context, id, nobody, use);
+      expect((await w.opened(id)).use).toEqual(use);
+      await setSubscriptionUse(w.t.context, id, use, null);
+      expect(await w.opened(id)).not.toHaveProperty('use');
+    }
+    expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
+      [SEAT, use],
+      [SEAT, nobody],
+      [MINE, use],
+      [MINE, nobody],
+      [further, use],
+      [further, nobody],
+    ]);
+  });
+
+  it("refuses a mailbox for the second provider's", async () => {
     const w = await manageWorld();
     await fill(w);
     for (const change of [
       () => setSubscriptionMailbox(w.t.context, P2, null, w.t.org),
       () => setSubscriptionMailbox(w.t.context, MINE, null),
-      () => setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] }),
     ])
       await expect(change()).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(w.hub.puts).toEqual([]);
@@ -341,7 +384,7 @@ describe('a login that ended', () => {
     expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(STAYS);
     // this one is of the same account, which nobody can tell here
     await w.put(P3, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random(), ts: EARLIER });
-    const unknown = { refused: null, notCompared: [{ id: P3, code: 'decrypt_failed' }] };
+    const unknown = { refused: null, notCompared: [{ id: P3, provider: 'openai', code: 'decrypt_failed' }] };
     expect(await refuseSameAccount(w.t.context, w.t.org, P2)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(3);
   });
@@ -351,7 +394,7 @@ describe('a login that ended', () => {
     await w.put(P2, programBody({ email: 'two@example.com' }), { program: true, key: Secret.random() });
     await expect(refuseSameAccount(w.t.context, w.t.org, P2)).rejects.toMatchObject({ code: 'decrypt_failed' });
     // its own record is not in the list (removed meanwhile): the one that does not open here is still named
-    const unknown = { refused: null, notCompared: [{ id: P2, code: 'decrypt_failed' }] };
+    const unknown = { refused: null, notCompared: [{ id: P2, provider: 'openai', code: 'decrypt_failed' }] };
     for (const id of [P1, null]) expect(await refuseSameAccount(w.t.context, w.t.org, id)).toEqual(unknown);
     expect(w.hub.rows.size).toBe(1);
     for (const answer of [null, { subscriptions: 'x' }]) {

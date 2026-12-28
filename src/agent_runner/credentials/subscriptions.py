@@ -1,8 +1,8 @@
 """Subscription records by ID on the device (KOR-69, ADR-090 sections 1 and 2; 03-api.md section 6.1
 `/v1/device/subscriptions`; 04-crypto.md section 4.4; 02-data-model.md section 4 `subscription_cache`).
 
-A subscription is one `claude_subscription` record of a user, named by its record ID, sealed in the user's `cred`
-scope like every record of the user. Every record is an equal one: read, written, sealed again, measured and renewed by
+A subscription is one record of a user or an organization, named by its record ID, sealed in the owner's `cred`
+scope like every record of the owner. Every record is an equal one: read, written, sealed again, measured and renewed by
 its ID. The hub names one of them for the forms that name no ID (`own_order`, field `unnamed`).
 
 - `fetch(context, id)`: `GET /v1/device/subscriptions/{id}` -> `{owner_id, primary, record}` (`primary`: the forms
@@ -30,18 +30,19 @@ its ID. The hub names one of them for the forms that name no ID (`own_order`, fi
   the new body is sealed under the newest `CK` epoch this device holds (author this device) and stored with `PUT
   /v1/device/subscriptions/{id}` while answering `request_id` (none: the platform's own login on the device that
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
-  `cache.PUT_ATTEMPTS` times. A record of the second program the forms without an ID mean is written through that form,
-  which hubs of every level take (`UNNAMED`, `program_records.store_login`).
+  `cache.PUT_ATTEMPTS` times. A new record of an organization names it as its use (`new_fields`). A record of the second
+  program the forms without an ID mean is written through that form, which hubs of every level take (`UNNAMED`,
+  `program_records.store_login`).
 - `login_slot(...)`: the same for a login without an ID, which `cache.put` writes: what the record keeps stays, and one
   that does not open is not replaced.
 - `reseal(context, found)`: a subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
 
-**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24).** The
-`openai_subscription` records are kept here by record ID as well, by the same steps: every function takes the record
-`kind` (the first program's by default) and sees only rows of that kind, so no reader of one program ever meets a
-record of the other. What differs:
+**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24 and 2026-12-27).** The
+`openai_subscription` records of an organization and of a person are kept here by record ID as well, by the same steps:
+every function takes the record `kind` (the first program's by default) and sees only rows of that kind, so no reader of
+one program ever meets a record of the other. What differs:
 
 - The form without an ID (`own_order`) reads and writes the record it means as well (`cache.py`), which hubs of every
   level answer. A cached record that became the one it means, or no longer is, stays cached (`own_order.point`,
@@ -78,6 +79,7 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
+from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -89,7 +91,7 @@ LIST_TARGET = "/v1/device/subscriptions"
 STATE_TARGET = "/v1/device/state"
 NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
-BY_ID_API = 11
+BY_ID_API = 12
 """`subscriptions.api` from which the hub takes the readings, the renewals and the new seals of every record by its ID,
 also of the one the forms without an ID mean (`every`)."""
 UNNAMED = "unnamed"
@@ -182,6 +184,16 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
         (owner, kind),
     )
     return [_row(row) for row in await cur.fetchall()]
+
+
+async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> bool:
+    """The record `record_id` of `owner` is still cached at `version`: what was judged of that version is about the
+    login the record holds."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s",
+        (record_id, owner, version),
+    )
+    return await cur.fetchone() is not None
 
 
 async def _follow(conn: AsyncConnection[Any], found: Subscription, *, own: bool) -> None:
@@ -324,6 +336,18 @@ async def _served(context: Any, owner: str, kind: str) -> bool:
     return False
 
 
+def shared_rows(desired: Mapping[str, Any] | None, kind: str | None) -> list[Any] | None:
+    """The rows of `subscriptions.shared` of the desired state but those of the programs other than `kind` (None: the
+    first one): a row names its `kind` towards a runner that knows both, and one without it is the first program's. None
+    when the desired state has no such list."""
+    section = None if desired is None else desired.get("subscriptions")
+    rows = section.get("shared") if isinstance(section, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    wanted = kind or KIND
+    return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", KIND) == wanted]
+
+
 async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
     """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
     renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
@@ -338,7 +362,8 @@ async def sync_listed(
 ) -> tuple[dict[str, int], frozenset[str]] | None:
     """`sync_owner`, and what the list named (`_listed`); None when no list was read, or an empty one of a kind the hub
     does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
-    query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
+    first = kind == KIND
+    query = f"{LIST_TARGET}?owner_id={owner}" + ("" if first else f"&kind={kind}")
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, unnamed = _listed(owner, answer)
@@ -352,7 +377,7 @@ async def sync_listed(
             if item.id in listed and item.unnamed != (item.id in unnamed):
                 await _follow(conn, item, own=item.id in unnamed)
         held = {item.id: item.version for item in items}
-    if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
+    if not first and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
@@ -454,6 +479,19 @@ async def _put(
     )
 
 
+async def new_fields(context: Any, owner: str, kind: str) -> dict[str, object]:
+    """What the login of a new record seals besides the login itself: an organization's subscription of the first
+    program serves that organization alone (ADR-1882, amendment of 2026-12-27), named in the body, since a runner from
+    before that change refuses a record without a use. The hub mirrors it. Every runner opens an organization's record
+    of the second program without one, and a person's new record serves nobody else."""
+    if kind != KIND:
+        return {}
+    book = book_for(context)
+    async with session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    return {"use": {"pool": False, "orgs": [owner]}} if owner in book.acting_orgs() else {}
+
+
 async def store_login(
     context: Any,
     owner: str,
@@ -479,6 +517,8 @@ async def store_login(
             async with opened(context, current) as previous:
                 kept = keeping.kept_fields(previous, fields)
             version = current.version
+        else:
+            kept = await new_fields(context, owner, kind)
         body = {**kept, **fields}
         try:
             stored = await _put(

@@ -1,9 +1,0 @@
-{
-  "source": "src/agent_hub/models/limits.py",
-  "why": "Limits and replaced logins are judged with the kind of one program.",
-  "found": {
-    "kind": 1,
-    "built": 3,
-    "alias": 3
-  }
-}

@@ -6,13 +6,10 @@ its credentials are handled exactly like the first program's, so its quota is re
 of the same logins, `program_renewal.ProgramRenewer`) reads the usage endpoint `config.PROGRAM_USAGE_URL` for every
 record that is due - every `openai_subscription` record of an owner is measured alike, each by its ID:
 
-- **where**: only on a central executor (`agent_runner.central.role.acting` by the desired state; ADR-538 section 1:
-  the central executor runs on the hub host). On any other device - every device that provides VMs - the poller reads
-  nothing: it never opens the login, never fetches its record for a read and never asks the endpoint (rule E-62;
-  decision of 2026-12-22, variant B, ADR-1027: decision A of KONZEPT E-78 allows no further extension). The hub
-  refuses such a reading from any other device as well (`agent_hub.usage.binding.family_refused`). Without a central
-  executor nothing reads that quota and the hub keeps no quota limit of it; limits come from the provider's `429`
-  answers;
+- **where**: on the device the hub elected for the owner, as the first program's quota: a central executor wherever one
+  is eligible, else the owner's elected online device (`agent_hub.usage.polling`, one election for both programs). A hub
+  that takes the reading from every device it elects says so (`subscriptions.family_elected`, `here`); an older hub
+  refuses it from any device but a central executor, so towards it only a central executor reads;
 - **who**: the owners named in `quota_poll_owners` of the last desired state (the hub's one election of the device that
   measures and renews an owner's subscriptions, `agent_hub.usage.polling`), and of each every record this device
   caches: the one of `credentials.cache` (fetched from the hub at most once per `POLL_S` when it is not cached here)
@@ -36,12 +33,15 @@ record that is due - every `openai_subscription` record of an owner is measured 
   request only (`credentials.subscriptions.opened`); the token and the account are never logged, stored or put into an
   error or an item;
 - **result**: `200` with a valid document -> `parsers.program_windows` -> one outbox item `quota {owner_id, family:
-  "openai", subscription_id, windows, fetched_at}` (none when the document names no window); a refusal of the login -
-  `401`, or a `403` whose body is the endpoint's JSON error (`refused`) - -> `quota {owner_id, family,
+  "openai", subscription_id, account_ref, windows, fetched_at}` (none when the document names no window); a refusal of
+  the login - `401`, or a `403` whose body is the endpoint's JSON error (`refused`) - -> `quota {owner_id, family,
   subscription_id, unavailable: true, fetched_at}`; a `403` with any other body (a page of an edge in front of the
   endpoint, a challenge) says nothing about the login and is a failed read like a malformed document, another status
   or a transport error: logged (status or error type only) and read again after the interval (the first reading of a
   version earlier, above).
+- **whose account**: the reading names the login's account (`account_ref`, `quota.program_account.ref_of`: read from the
+  opened record, no request of its own) only towards a hub of `ACCOUNT_API`, as `quota.account` does for the first
+  program;
 - **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
@@ -68,6 +68,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
+from agent_runner.quota import program_account
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -83,6 +84,8 @@ FAMILY_API = 8
 `agent_hub.subscriptions.device_state`)."""
 RECORDS_API = 10
 """`subscriptions.api` from which the hub accepts `quota.family` together with the `subscription_id` of the record."""
+ACCOUNT_API = 11
+"""`subscriptions.api` from which the hub accepts `quota.family` together with `quota.account_ref`."""
 ACCOUNT_HEADER = "ChatGPT-Account-Id"
 """The header name the pinned client sends the account with (`codex_http_client::CHATGPT_ACCOUNT_ID_HEADER`); HTTP
 header names compare without case, so it is the gateway's `provision.ACCOUNT_HEADER`."""
@@ -201,6 +204,20 @@ def by_id(desired: Mapping[str, Any] | None) -> bool:
     return _level(desired) >= RECORDS_API
 
 
+def here(context: Any, desired: Mapping[str, Any] | None) -> bool:
+    """This device reads the quota the hub elects it for (module docstring, "where"): towards a hub that takes the
+    reading from every device it elects, else only as a central executor (`agent_runner.central.role.acting`)."""
+    found = None if desired is None else desired.get("subscriptions")
+    if isinstance(found, Mapping) and found.get("family_elected") is True:
+        return True
+    return role.acting(context, desired)
+
+
+def by_account(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes the account of a reading (`subscriptions.api >= ACCOUNT_API`, module docstring)."""
+    return _level(desired) >= ACCOUNT_API
+
+
 @dataclass(frozen=True, repr=False)
 class Login:
     """What one read sends: the access token and the account; memory only, never shown."""
@@ -231,6 +248,8 @@ class RecordState(OwnerState):
     tries are used up (no new ones until a reading settles)."""
     unopened: int | None = None
     """The version that did not open in the last read (logged once per version), None when it opened."""
+    ref: str | None = None
+    """The account of the login the last read sent (`program_account.ref_of`), None for one that names none."""
 
 
 @dataclass
@@ -242,10 +261,12 @@ class ProgramQuotaPoller:
     """Record ID -> its schedule."""
     named: bool = False
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
+    accounts: bool = False
+    """The hub takes the account of a reading (`by_account` of the last `tick`)."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
-    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
-    """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = here
+    """Whether this device reads the quota of the owners the desired state names it for (`here`);
     only then does the poller read (module docstring, "where")."""
     settle: Callable[[Subscription, float, int | None], Awaitable[Outcome]] | None = None
     """Takes every settled reading (module docstring, "need") and says what became of a refused one."""
@@ -270,7 +291,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named = by_id(desired)
+        self.named, self.accounts = by_id(desired), by_account(desired)
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
             del self.fetched[owner]
@@ -334,8 +355,9 @@ class ProgramQuotaPoller:
         again at the next tick, logged once per version) or is no login that can be read (no token or no account)."""
         try:
             async with subscriptions.opened(self.context, item) as body:
-                token = provision.owner_secret(KIND, body)
+                token = provision.login_secret(KIND, body)  # measured whoever's sessions it serves
                 account = provision.owner_account(KIND, body)
+                state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:
             if state.unopened != item.version:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
@@ -411,7 +433,9 @@ class ProgramQuotaPoller:
             self._again(item, state, now)
             return
         state.settled_at, state.failures = now, None
-        if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
+        if self.accounts and state.ref is not None:
+            reading["account_ref"] = state.ref
+        if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)
 
@@ -432,19 +456,24 @@ class ProgramQuotaPoller:
         state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at, state.failures = now, None
         self.line(f"program_quota_unavailable owner={item.owner} status={status} id={item.id}")
-        await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})
+        await self.enqueue(item, {**reading, "unavailable": True, "fetched_at": time_text(now)})
 
     async def _settled(self, item: Subscription, now: float, refusal: int | None) -> Outcome:
         """Hand a settled reading over (`settle`): what became of it."""
         return Outcome.SETTLED if self.settle is None else await self.settle(item, now, refusal)
 
-    async def enqueue(self, item: dict[str, Any]) -> bool:
-        """One `quota` outbox item; False without a sync runtime (not enrolled)."""
+    async def enqueue(self, item: Subscription, reading: dict[str, Any]) -> bool:
+        """One `quota` outbox item; False without a sync runtime (not enrolled). The hub counts it for the login the
+        record holds, or without a record ID (an older hub) for the one the owner holds: nothing is sent once another
+        login took the place of `item`, under its ID or another one."""
         sync = runtime(self.context)
         if sync is None:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
-            await sync.enqueue(conn, "quota", item)
+            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+                self.line(f"program_item_dropped owner={item.owner} id={item.id}")
+                return False
+            await sync.enqueue(conn, "quota", reading)
         sync.pusher.notify()
         return True
 

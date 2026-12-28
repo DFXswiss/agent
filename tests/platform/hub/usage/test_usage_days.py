@@ -253,8 +253,8 @@ class Use:
         return records
 
     def _record(self, owner: UUID, kind: str) -> UUID:
-        """A subscription of `owner`, one of the second program of the organization: a person holds one of that program
-        at most. `listed` alone says what each is to the caller."""
+        """A subscription of `owner`; the organization holds those of the second program. `listed` alone says what each
+        is to the caller."""
         held = kind == "openai_subscription"
         record = UUID(new_id())
         self.meter.execute(

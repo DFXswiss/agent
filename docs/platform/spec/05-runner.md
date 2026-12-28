@@ -3685,8 +3685,8 @@ The second agent program (`codex-app-server`, family `openai`) runs exactly like
 handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
 Where the session's VM takes the
 relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
-record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
-ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
+record for an order `own`, and for an order `shared` the `openai_subscription` record with exactly the ordered ID - an
+organization's, or a person's released one under its sealed use like one of the first program (ADR-1882 as amended on 2026-12-27) -, only while the executor holds its owner's credential key (else `unreadable`, never another record
 and never the owner's own); the executor's cache of the records follows the organization's change notice and list like that of every device that holds the organization's key
 (`credentials.program_records.reread` and `reread_regularly`, §10.2b "An organization's records by ID"),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
@@ -3928,9 +3928,9 @@ Otherwise the runner provisions the direct form:
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
-  One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
-  record a central executor that holds its credential key; the hub takes that renewal from no other device, ADR-1892
-  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95))
+  One renewing party: the device the hub names in `quota_poll_owners` renews the login, a person's as
+  an organization's (once a central executor is eligible for the owner only central executors are candidates, ADR-1892
+  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)),
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3939,16 +3939,24 @@ Otherwise the runner provisions the direct form:
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
+  A stored version of an owner the device no longer measures is still written, as the first program's (§10.6): the
+  hub takes it from the device that wrote the stored version (03-api.md §4.16, `renewal.may_renew`).
 - **Every subscription by its ID (ADR-1882 as amended on 2026-12-24 and 2026-12-27).**
   `runner.subscription_cache` keeps every subscription record of both programs, of persons and of organizations, by its ID; no record takes the place of another (`credentials.subscriptions`, `credentials.program_records`).
   `runner.own_order` names per owner and kind the record a form without an ID means, as the hub named it.
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   An own order that names no record means the one `own_order` names.
-  `program.login` for an organization takes `subscription_id`, `name` and `note`; for a person it takes `subscription_id` alone, the person's own stored record, and any other ID ends `upstream_error` before the program starts.
+  `program.login` takes `subscription_id`, `name` and `note`, for an organization and for the sender alike; the ID of another owner's record ends `upstream_error` before the program starts.
   Without `subscription_id` it writes the record a form without an ID means.
-  A login over a stored record, a person's too (PR-3381), keeps its `name`, `note` and `use`, and for the same account its `email`; a record the device cannot open is not replaced.
-  The device lists the records of both programs on its change notice, and the elected device renews each with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.subscription_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
-  Towards a hub below `subscriptions.api` 11 (`subscriptions.BY_ID_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
+  A login over a stored record, a person's too (PR-3381), keeps its `name`, `note`, `use` and `own_sessions`, and for the same account its `email`; a record the device cannot open is not replaced.
+  **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
+  Whether a person's record serves that person's own sessions says `own_sessions` (`model.provision.further`).
+  A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
+  A runner that does this for the second program announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
+  Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records of both programs on its change notice.
+  The elected device renews each with `PUT /v1/device/subscriptions/{id}`, its pending renewal in `runner.subscription_renewal`, one row per record.
+  It reports per record ID what each needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
+  Towards a hub below `subscriptions.api` 12 (`subscriptions.BY_ID_API`) the record a form without an ID means is renewed, measured and reported through the forms without an ID, because that hub refuses it by its ID; towards one below 9 an organization has that one record of the second program alone.
   The hub keeps one change notice per owner and kind, which the list and a read without an ID both clear.
   A list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records are read.
@@ -4039,9 +4047,11 @@ An entry under `models` opens no access: the second program's models are listed 
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`.
-  Only one device polls per owner (the online device
-  with the smallest ID among those that can open the credential; since ADR-538 step P2 among the central executors
-  that take the measurement only, for every owner one of them is eligible for, §10.6b); a record not cached on that device is fetched
+  Only one device polls per owner: among the online devices that can open the credential the one with the newest
+  runner, among equals the one with the smallest ID (ADR-1027 §2).
+  Since ADR-538 step P2 only the central executors that take the measurement are candidates, by the smallest ID, for
+  every owner one of them is eligible for (§10.6b).
+  A record not cached on that device is fetched
   from the hub after the desired state and the logs were refreshed (the owner may be ahead of the device's log copy;
   at most once per 900 s; `404` or a failed fetch skips the owner until then).
   For setup tokens the usage
@@ -4057,7 +4067,7 @@ An entry under `models` opens no access: the second program's models are listed 
   measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
   after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without
   `limited`.
-  Towards a hub below `subscriptions.api` 11 the record a form without an ID means is left to the poller above, whose reading that hub takes only without an ID; towards a newer one that poller reads nothing.
+  Towards a hub below `subscriptions.api` 12 the record a form without an ID means is left to the poller above, whose reading that hub takes only without an ID; towards a newer one that poller reads nothing.
   A record under an older `CK` epoch than the newest
   one the device holds is first re-sealed under it (`PUT /v1/device/subscriptions/{id}` without a request), so a
   rotation by a client that re-seals only one of the records leaves none unreadable.
@@ -4074,15 +4084,16 @@ An entry under `models` opens no access: the second program's models are listed 
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
-  while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
+  while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
   the hub says the measurement runs centrally: then a runner device hands each row to the central executor instead
   of writing it (§10.6b).
   Setup-token
   records are never renewed.
-  Towards a hub with `subscriptions.api` 11 or above every such record, a person's own login too, is renewed by its ID in these steps.
+  Towards a hub with `subscriptions.api` 12 or above every such record, a person's own login too, is renewed by its ID in these steps.
   Towards an older hub that names `subscriptions.primary_renewal`, the record a form without an ID means is renewed by the same steps through that form: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row by its ID in `runner.subscription_renewal` (`quota/subscription.py`).
   Through that form only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
+  A stored renewal is also written after the hub named another device for the owner, as the second program's; the provider is not asked again for it.
   Towards a hub that names neither it is not renewed.
   When that form means another record while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Without a waiting renewal the new record is cached under its own ID with the next list of its owner and the old one goes, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
@@ -4091,21 +4102,23 @@ An entry under `models` opens no access: the second program's models are listed 
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's logins, when it is the polling device of the owner, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the first program's subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
   every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
-  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
-  A device that is no central executor (`central.role.acting`), and so every device that provides VMs, never reads it: it opens no login for it, fetches no record for it and never asks the endpoint.
-  Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor, because decision A of KONZEPT E-78 allows no further extension of the open deviation of rule E-62 (condition 4); ADR-1027 §2.
-  Without a central executor nothing reads that quota and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
+  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
+  A device that is no central executor reads it only towards a hub that says `subscriptions.family_elected` (`program_quota.here`): an older hub refuses the reading from any device but a central executor, so towards it such a device opens no login for it, fetches no record for it and never asks the endpoint.
+  The hub elects the newest runner of the owner's online devices, so it comes before a runner that reads the first program alone (ADR-1027 §2).
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
   the rules of the schedule are the first program's, per record (900 s, `429`, 24 h after a refusal of the login unless a new login, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at, account_ref?}` without `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
+  `account_ref` names the account of the read login towards a hub with `subscriptions.api >= 11`, from the login's own account ID and address and without a request (`quota.program_account`);
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
-  The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+  After a `401` the login is renewed once before the refusal counts (§10.6a).
+  After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
+  The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4217,7 +4230,7 @@ from the usage endpoint's answer (`quota/need.py`):
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (a login the
   platform cannot enter by itself: every record of the second program, whose login is a code its owner, or
-  an admin of the organization, enters at the provider; and towards a hub below `subscriptions.api` 11 the
+  an admin of the organization, enters at the provider; and towards a hub below `subscriptions.api` 12 the
   record a form without an ID means).
   The owner's single mailbox signs in to a record that serves the owner's own sessions only when the record names its
   address, because it may belong to another account; without an own mailbox and without that address the blocker is
@@ -4249,7 +4262,7 @@ Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usag
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
 Every record of the first program is handled the same way.
 Every login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
-Towards a hub below `subscriptions.api` 11 only a central executor renews the record of the first program a form without an ID means, and only when the hub names `subscriptions.primary_renewal`; an ordinary runner reports it at its first `401`.
+Towards a hub below `subscriptions.api` 12 only a central executor renews the record of the first program a form without an ID means, and only when the hub names `subscriptions.primary_renewal`; an ordinary runner reports it at its first `401`.
 Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again because of a `401` before the regular reading 24 h later.
 A login whose access token ends earlier is still renewed 1800 s before that end.
 All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
@@ -4258,10 +4271,14 @@ The mark of a renewal holds for 24 h, as the one of a refusal: a login first rea
 A `401` renews only the version it was for: a login that replaced it, and that the device meets only when it fetches the record for the renewal, is read first.
 An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
 The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's login of the first program.
+An item names no version, and towards some hubs no record ID, so the hub counts it for the login it holds: the record and its version are compared once more when a reading or a need is stored for sending, for every login of both programs.
+A new login under the same record ID therefore never gets the need of the one before it; the marks of a reading go to the record and version that were read.
+A refresh token the provider calls dead (`invalid_grant`) is removed only from the record it was sent for: another record in its place keeps its tokens, also with the same refresh token, and is marked only for an answer of its own.
 A waiting renewal counts as written only when the record at the hub holds both its tokens: a provider may rotate the refresh token alone, and then the new one is merged into the record that was edited meanwhile.
 It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
 A document without windows ends no mark, for both programs.
-A failed own login is kept when it ends, not only with the next round.
+A failed own login is kept when it ends, not only with the next round; a write that fails is caught up by the next round.
+Its next try counts from the end of the failed one and is set once, so neither the next round nor a restart moves it.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
 A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
@@ -4673,7 +4690,7 @@ With `subscription_id` step 5 reads the current record (`GET /v1/device/subscrip
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`), whichever uses the record has.
 A login without `subscription_id` keeps the same fields and the `mailbox` of the record it writes (`credentials/kept.py`, `subscriptions.login_slot`), for both programs, a person and an organization.
 A current record that does not open is never replaced: the login ends `upstream_error` and the record stays as it is.
-Towards a hub below `subscriptions.api` 11, which refuses the record a form without an ID means, such a login is
+Towards a hub below `subscriptions.api` 12, which refuses the record a form without an ID means, such a login is
 `upstream_error`; an older runner refuses it for that record as well, so a client sends its login without an ID to a
 device that does not announce `model.own_records`, and only while the record holds nothing that runner would drop (ADR-1882, "Mixed versions").
 A malformed field ends `upstream_error` before the program starts.
@@ -6317,6 +6334,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
+  For a child of another agent program than the first one the answer also names `child_program {agent_program, program}` (03-api.md §8.3), which the runner keeps the same way until the device state lists the child (`model.orders.remember_program`, `sessions.desired.with_program`) and passes to the guest's start.
+  The runner announces that with the feature `child.program`; the hub leaves such a child on its parent's device only then (ADR-1027 §6).
   The runner judges a given `model_id` by its form only (the formal check, `params_invalid`); whether the model may
   run the hub decides alone at the registration - outside the task's pin `params_invalid`, without a pin outside the
   catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,

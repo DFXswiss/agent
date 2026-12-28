@@ -59,9 +59,8 @@ PROGRAM = "openai_subscription"
 
 
 def programs(keys: Keys, count: int, *, forged: bool = False) -> list[UUID]:
-    """`count` subscriptions of the second agent program the organization holds, the first one the one a
-    form without an ID means,
-    sealed and signed by its admin (`forged`: by a member who is none), each with a reading of its own; their IDs."""
+    """`count` subscriptions of the second agent program the organization holds, sealed and signed by its admin
+    (`forged`: by a member who is none), each with a reading of its own; their IDs."""
     scene = keys.bill.scene
     author = scene.reader if forged else scene.admin
     return [UUID(org_further(keys, author, float(number % 90), PROGRAM)) for number in range(count)]
@@ -85,12 +84,10 @@ def pin(keys: Keys, session: str) -> None:
     )
 
 
-def ended(keys: Keys, kind: str, record: UUID) -> None:
-    """The subscription is no more the organization's: its use is gone, or another holds it."""
-    if kind == PROGRAM:
-        keys.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", uuid7(), record)
-    else:
-        keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+def ended(keys: Keys, record: UUID) -> None:
+    """The subscription serves the organization no more: an empty use of either program is no row, as
+    `agent_hub.subscriptions.store.set_use` writes it."""
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
 
 
 def seed(keys: Keys, holders: list[str], count: int, *, ct_bytes: int = 2048, signer: Any = None) -> list[UUID]:

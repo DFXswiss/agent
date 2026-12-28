@@ -2,7 +2,7 @@
   "source": "web/src/core/subscriptions/subscriptions.ts",
   "why": "The client opens a person's records by a constant for each kind; a row without a provider is one of the first, and `PROVIDERS` is a table of names beside the registry.",
   "found": {
-    "provider": 3,
-    "value": 3
+    "provider": 2,
+    "value": 2
   }
 }

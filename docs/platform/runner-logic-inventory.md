@@ -6383,6 +6383,8 @@ covers that.
   - Items: MQ-47
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
+- Module: `src/agent_runner/quota/program_account.py`
+  - Items: none - names the account of a login from the login itself
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`

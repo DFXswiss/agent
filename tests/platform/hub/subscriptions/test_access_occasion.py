@@ -212,6 +212,31 @@ def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, 
     assert calls[1:] == [(writer.id, kind, None, False)]
 
 
+def test_a_new_name_keeps_the_account_the_last_upload_named(desk: Desk, calls: list[Call]) -> None:
+    """A write that left the login alone (`same_login`) names no account: the next upload of the account the one before
+    it named is still the same login and keeps the used-up marks (`accounts.login_kept`); one of another account ends
+    them."""
+    kind, writer = "openai_subscription", desk.scene.writer
+    first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+    key = str(first["header"]["id"])
+
+    def write(version: int, **said: Any) -> bool:
+        record = first
+        if version > 1:
+            record = desk.record(writer, kind, version=version, record_id=first["header"]["id"], body=PROGRAM_LOGIN)
+        sent = {"record": record, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        desk.hub.clock.advance(60)
+        return _marks_open(desk, key) == 1
+
+    write(1, account_ref="a" * 64)
+    _mark(desk, key)
+    assert write(2, same_login=True) is True
+    assert write(3, account_ref="a" * 64) is True
+    assert write(4, account_ref="b" * 64) is False
+
+
 @pytest.mark.parametrize(("kind", "expected"), [(KIND, 1), ("openai_subscription", 0)])
 def test_only_a_stored_second_login_can_be_the_same_login(desk: Desk, kind: str, expected: int) -> None:
     """`same_login` for another kind, or for a write that creates the record, is refused and stores nothing."""

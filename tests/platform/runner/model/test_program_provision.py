@@ -970,9 +970,10 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
             async def present(found: access.Stamp | None, program: str | None = second) -> bool:
                 return await access.record_present(found_env, found, program)
 
-            async def cached_row(record_id: str) -> None:
+            async def cached_row(record_id: str, of: str = kind) -> None:
+                """The record a read of the form without an ID brought, in place of the one before."""
                 async with env.pool.connection() as conn:
-                    await cache._store(conn, org, kind, 5, {"header": {"id": record_id, "version": 5}})
+                    await cache._take(conn, org, of, {"header": {"id": record_id, "version": 5, "kind": of}})
 
             await cached_row(ORG_RECORD)
             assert await present(stamp)
@@ -986,16 +987,12 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
             first = access.Stamp(access="subscription", owner_id=org, version=5, opened=OTHER_RECORD)
             assert not await present(first, None)
 
-            async def first_row(record_id: str) -> None:
-                async with env.pool.connection() as conn:
-                    await cache._store(conn, org, "claude_subscription", 5, {"header": {"id": record_id, "version": 5}})
-
-            await first_row(OTHER_RECORD)
+            await cached_row(OTHER_RECORD, "claude_subscription")
             assert await present(first, None)
             assert not await present(replace(first, opened=None), None)  # no opened record: never delivered
             assert await cache.purge(env.context, org, "claude_subscription")
             assert not await present(first, None)  # purged
-            await first_row(ORG_RECORD)
+            await cached_row(ORG_RECORD, "claude_subscription")
             assert not await present(first, None)  # another record cached after the purge, at the same version
             # the pool's entries, the relay and DFX access name no owner's record: their own rules decide
             assert await present(replace(first, operator=("a", (0, 0, 1, 0))), None)

@@ -29,10 +29,18 @@ Connection = psycopg.Connection[Any]
 MIGRATION = 20261227182400
 """The version of the migration `20261227182400_subscription_own_use` in `hub.schema_version`."""
 UNNAMED = "SELECT hub.subscription_unnamed(%s, %s)"
-OWN_RECORDS = (
-    "SELECT credential_id FROM hub.subscription_own_use WHERE owner_id = %s AND kind = %s ORDER BY since, credential_id"
+SERVES_OWNER = (
+    "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
 )
-"""The rule's order, read from the index `subscription_own_use_owner`."""
+"""SQL over a record `{c}` an organization owns: its use (`hub.subscription_use`) names that organization, as the rule
+of the releases reads it (`agent_hub.subscriptions.shared.released_in`); one probe of that table's primary key."""
+OWN_RECORDS = (
+    "SELECT o.credential_id FROM hub.subscription_own_use o JOIN hub.credential c ON c.id = o.credential_id"
+    " WHERE o.owner_id = %s AND o.kind = %s AND (c.owner_kind = 'user' OR " + SERVES_OWNER.format(c="c") + ")"
+    " ORDER BY o.since, o.credential_id"
+)
+"""The rule's order, read from the index `subscription_own_use_owner`; of an organization only the records whose use
+names it."""
 
 
 def unnamed(connection: Connection, owner: UUID | str, kind: str) -> UUID | None:

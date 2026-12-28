@@ -25,13 +25,13 @@
 //   `OWN_RECORDS`) refuses that for the record the forms without an ID mean, so there it is logged in without its ID
 //   while it holds nothing such a form would lose (`plainLogin`).
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
-//   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}`, for the first provider with the mirror of its
-//   sealed use; one retry after a concurrent write. The second provider's one a form without an ID means is written by
-//   its kind (`PUT /v1/me/credentials/{kind}`), which every hub takes, and says there when the edit left the login
-//   alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`, `noteSubscription`,
-//   `logoutSubscription` (drops the token) and `setSubscriptionUse` (only what the person changed, onto the use the
-//   record holds then) build on it. The owner's sealed consent to the own sessions (`own_sessions`) stays through every
-//   one of them (`keepOwn`).
+//   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
+//   (`mirrorOfUse`); one retry after a concurrent write. The second provider's one a form without an ID means is
+//   written by its kind (`PUT /v1/me/credentials/{kind}`), which every hub takes, as long as the edit is not about the
+//   use, which that route does not know; it says there when the edit left the login alone (`same_login`), so a new name
+//   or note never counts as a new login. `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the
+//   token) and `setSubscriptionUse` (only what the person changed, onto the use the record holds then) build on it.
+//   The owner's sealed consent to the own sessions (`own_sessions`) stays through every one of them (`keepOwn`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -68,7 +68,8 @@ import {
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { HOST_RE, IMAP_USER_RE, isSubscriptionRecord, MAX_ORGS } from './subscription-body';
+import { HOST_RE, IMAP_USER_RE, isSubscriptionRecord } from './subscription-body';
+import { MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -101,6 +102,7 @@ import {
 import { inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { type LoginMode, type ProgramLoginTarget, startProgramLogin } from './login';
 
+export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
 /** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
 export const LOGIN: Capability = 'subscription_login';
@@ -108,16 +110,11 @@ export const LOGIN: Capability = 'subscription_login';
 export const PARALLEL: Capability = 'subscription_parallel';
 /** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
 export const SCREEN: Capability = 'subscription_screen';
-export { isSubscriptionRecord, MAX_ORGS };
+export { isSubscriptionRecord };
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export interface SubscriptionUse {
-  readonly pool: boolean;
-  readonly orgs: readonly string[];
-}
 
 /** The subscription's own mailbox (`contracts/credentials/mailbox.json`, KOR-73). */
 export interface Mailbox {
@@ -298,10 +295,6 @@ export const listedProvider = (value: unknown): Program | null =>
 export const kindOfProvider = (provider: Program): SubscriptionKind =>
   SUBSCRIPTIONS.find((entry) => entry.family === provider)!.kind;
 
-/** Whether the contract of a provider's records names their use (`use`, `own_sessions`); a record without one serves
- *  its owner's own sessions. */
-export const hasUse = (provider: Program): boolean => provider === 'claude';
-
 /** Whether `body` passes the contract of its provider's records. */
 export const isBodyOf = (provider: Program, body: unknown): body is Record<string, unknown> =>
   provider === 'openai' ? isProgramSubscriptionBody(body) : isSubscriptionRecord(body);
@@ -403,9 +396,8 @@ export async function entryFrom(
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
-    // an organization's subscription serves its own sessions; beside the user's own ones a record of the second provider
-    // has no other use
-    use: org !== undefined || (base.ownSessions && !hasUse(opened.provider)) ? null : use,
+    // an organization's subscription serves its own sessions
+    use: org !== undefined ? null : use,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
   };
   return { item, body };
@@ -931,17 +923,34 @@ async function changeKeys(
   return { opening: owned.keys, latest: sealingKey(context.store, owned) };
 }
 
-/** The body fields that are no part of the login: its owner's name, note and use. */
-const OWNER_WORDS: readonly string[] = ['name', 'note', 'use'];
+/** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
+ *  empty use), an organization's without one keeps the mirror the hub holds. `own`: whether it then serves the user's
+ *  own sessions, left out as it is. */
+export function mirrorOfUse(
+  body: Readonly<Record<string, unknown>>,
+  org: string | undefined,
+  own?: boolean,
+): { readonly use?: SubscriptionUse & { readonly own?: boolean } } {
+  const said = own === undefined ? {} : { own };
+  if (isUse(body.use)) return { use: { ...body.use, ...said } };
+  return org === undefined ? { use: { pool: false, orgs: [], ...said } } : {};
+}
+
+/** The body fields that are no part of the login: its owner's name, note, use and consent to the own sessions. */
+const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'own_sessions'];
 
 /** The login of a body without its owner's words, to tell whether an edit left it alone. */
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
-  JSON.stringify(Object.entries(body).filter(([name]) => !OWNER_WORDS.includes(name)));
+  JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
 
-/** Applies `edit` and keeps the owner's sealed consent that the record serves the owner's own sessions (the twin of
- *  `_keep_own` of the agent tool): a body from before the field consents by holding none of `OWNER_WORDS`, so the field
- *  is written once an edit adds one of them. `own` sets it. An organization's record and the second provider's have no
- *  such consent. */
+/** The words whose absence is the consent of a body from before `own_sessions` (`further` of the runner's provision):
+ *  the first provider's holds none of the three, the second one's no use. */
+const CONSENTING: Readonly<Record<Program, readonly string[]>> = { claude: ['name', 'note', 'use'], openai: ['use'] };
+
+/** Applies `edit` and keeps the owner's sealed consent that the record serves the owner's own sessions, or that it does
+ *  not (the twin of `_keep_own` of the agent tool): a body from before the field says it by holding none of `CONSENTING`
+ *  or one, so the field is written once an edit changes that. `own` sets it. An organization's record has no such
+ *  consent. */
 function keepOwn(
   body: Record<string, unknown>,
   edit: Edit,
@@ -949,11 +958,17 @@ function keepOwn(
   own: boolean | undefined,
   org: string | undefined,
 ): void {
-  const worded = () => OWNER_WORDS.some((key) => Object.hasOwn(body, key));
-  const consented = org === undefined && hasUse(provider) && !Object.hasOwn(body, 'own_sessions') && !worded();
+  const consents = () => !CONSENTING[provider].some((key) => Object.hasOwn(body, key));
+  const before = org === undefined && !Object.hasOwn(body, 'own_sessions') ? consents() : null;
   edit(body, provider);
   if (own !== undefined) body.own_sessions = own;
-  else if (consented && worded()) body.own_sessions = true;
+  else if (before !== null && before !== consents()) body.own_sessions = before;
+}
+
+/** An edit that is about the use: written by the record's ID, with whether it serves the user's own sessions (`own`,
+ *  left out as it is). */
+interface UseEdit {
+  readonly own?: boolean;
 }
 
 async function changeOnce(
@@ -961,7 +976,7 @@ async function changeOnce(
   id: string,
   edit: Edit,
   org?: string,
-  own?: boolean,
+  uses?: UseEdit,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -972,7 +987,9 @@ async function changeOnce(
   // the record the forms without an ID mean, which every hub takes by its kind
   const unnamed = (answer as Record<string, unknown>).primary !== false;
   const body = { ...opened.body };
-  keepOwn(body, edit, provider, own, org);
+  keepOwn(body, edit, provider, uses?.own, org);
+  // an edit the provider's contract does not allow (a mailbox of the second one's login) is never sealed
+  if (!isBodyOf(provider, body)) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
   const header = newHeader({
@@ -985,14 +1002,14 @@ async function changeOnce(
     ts: formatTime(context.now()),
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
-  // the mirror of the sealed use, which the second provider's records do not have
-  const wanted = isUse(body.use) ? body.use : { pool: false, orgs: [] };
-  const use = hasUse(provider) ? { use: own === undefined ? wanted : { ...wanted, own } } : {};
-  const put = { record, expected_version: version, ...use };
+  const put = { record, expected_version: version };
   try {
-    if (org === undefined && provider === 'openai' && unnamed)
+    if (org === undefined && provider === 'openai' && unnamed && uses === undefined)
       await writeSecond(context, put, loginOf(body) === loginOf(opened.body));
-    else await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, { body: put });
+    else
+      await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
+        body: { ...put, ...mirrorOfUse(body, org, uses?.own) },
+      });
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
@@ -1001,17 +1018,17 @@ async function changeOnce(
 }
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an active admin of
- *  (ADR-1892: sealed under the organization's newest epoch, the user its author). `own` also sets whether the own
- *  record serves the user's own sessions, sealed and in the mirror of its use; left out it stays as it is. */
+ *  (ADR-1892: sealed under the organization's newest epoch, the user its author). `uses` marks an edit
+ *  of the use, which may also set whether the own record serves the user's own sessions, sealed and in the mirror. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
-  own?: boolean,
+  uses?: UseEdit,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org, own)) return;
-  if (!(await changeOnce(context, id, edit, org, own))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org, uses)) return;
+  if (!(await changeOnce(context, id, edit, org, uses))) refuse('version_conflict');
 }
 
 /** A change of the sealed body of a provider's subscription. */
@@ -1059,9 +1076,9 @@ export const loggedOut: Edit = (body, provider) => {
   if (email !== null) body.email = email;
 };
 
-/** Leaves of a login of the second provider only its name and note, logged out. */
+/** Leaves of a login of the second provider only its owner's words, logged out. */
 export function wordsOnly(body: Record<string, unknown>): void {
-  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
+  for (const key of Object.keys(body)) if (!OWNERS_WORDS.includes(key)) delete body[key];
   body.relogin = 'logged_out';
 }
 
@@ -1117,9 +1134,7 @@ export async function setSubscriptionUse(
   await changeSubscription(
     context,
     id,
-    (body, provider) => {
-      // a subscription of the second provider serves its owner's sessions alone
-      if (provider === 'openai') refuse('invalid_argument');
+    (body) => {
       const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
       const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
       if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
@@ -1134,7 +1149,7 @@ export async function setSubscriptionUse(
       if (written.pool || written.orgs.length > 0) body.use = written;
     },
     undefined,
-    own,
+    { ...(own !== undefined && { own }) },
   );
   return written;
 }

@@ -34,8 +34,6 @@ import { formatNumber } from '../../core/i18n';
 import {
   asksOwner,
   freeLevel,
-  loginPath,
-  onAccessPage,
   providerName,
   sharedOrg,
   type SubscriptionRow,
@@ -484,13 +482,12 @@ export function Account({
             )}
             {row.source === 'record' && (
               <Link
-                // the second provider's own login where it lives (`loginPath`), any other record on the page "Manage
-                // subscriptions" of the category (ADR-642)
-                to={onAccessPage(row) ? loginPath(row) : '/subscriptions/manage'}
+                // the page "Manage subscriptions" of the category (ADR-642)
+                to="/subscriptions/manage"
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(onAccessPage(row) ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t('subscriptions.manage')}
               </Link>
             )}
             {row.source === 'record' && row.byKind !== true && (

@@ -15,7 +15,7 @@
     },
     "subscription_id": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "the subscription the login fills (ADR-1882, amendments of 2026-12-24 and 2026-12-27): a stored one of the owner, or for an organization a new ID that creates another one; the same ID as the slot of the request (POST /v1/device-requests); absent: the record the forms without a record ID mean"
+      "description": "the subscription the login fills (ADR-1882, amendment of 2026-12-24), the organization's one or the sender's own (amendment of 2026-12-27): a stored one, or a new ID that creates another one; the same ID as the slot of the request (POST /v1/device-requests); absent: the record the forms without a record ID mean"
     },
     "name": {
       "type": "string",

@@ -73,7 +73,7 @@ export function CredentialsSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
-  // a link that asks for the login (`RENEW_PARAM`, the action of "My subscriptions" and the hub's notification): the
+  // a link that asks for the login (`RENEW_PARAM`, written before every subscription logged in by its ID): the
   // login of this section opens at once (state derived during render, as `?login=` of "My subscriptions"); the mark is
   // taken once and the section's anchor stays, so the page keeps the login in view
   const location = useLocation();

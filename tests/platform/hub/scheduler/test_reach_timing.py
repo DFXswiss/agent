@@ -422,7 +422,7 @@ def _admin_figures(
     figures = {
         "shared.withheld_sets": _slowest(lambda: shared.withheld_sets(connection, private, [tuple(union)])),
         "shared.released_in (private and its admin organizations)": _slowest(
-            lambda: shared.released_in(connection, [private, *union], None, private=private)
+            lambda: shared.released_in(connection, [private, *union], None, kinds=shared.KINDS, private=private)
         ),
         "shared.admin_orgs_by_device": _slowest(
             lambda: shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
@@ -487,7 +487,7 @@ def _pool_figures(
         "orgs.logs.platform_state": _slowest(lambda: platform_state(connection, root)),
         "reach._PLATFORM_DEVICES": _slowest(lambda: connection.execute(reach._PLATFORM_DEVICES, (devices,)).fetchall()),
         "shared.released_in (operator's pool)": _slowest(
-            lambda: shared.released_in(connection, [desk.org], state, private=desk.org)
+            lambda: shared.released_in(connection, [desk.org], state, kinds=shared.KINDS, private=desk.org)
         ),
         "reach.subscriptions (operator's pool)": _slowest(
             lambda: reach.subscriptions(connection, desk.org, writer, walk, devices, platform=state)

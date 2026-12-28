@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_runner import vm_size
@@ -172,6 +172,36 @@ def _program(value: object) -> Program | None:
         models_allowed=tuple(allowed),
         permitted_kinds=_names(data.get("permitted_kinds")),
         disabled_tools=_names(data.get("disabled_tools")),
+    )
+
+
+def named_program(value: object) -> tuple[str, Program] | None:
+    """`child_program` of a registration answer (`api/device-operations.response.json`): the program of a child this
+    device starts before a device state lists it, and the hub's decision for it, as the child's entry names them
+    (`agent_program`, `program`); None without one - the child runs the first program. `wire.ResponseInvalid`, a
+    ValueError, for any other form."""
+    if value is None:
+        return None
+    data = wire.obj(value, "sessions")
+    found = _program(data.get("program"))
+    if found is None or set(data) != {"agent_program", "program"}:
+        raise wire.ResponseInvalid("sessions")
+    return _text(data["agent_program"], "sessions", PROGRAMS), found
+
+
+def with_program(desired: Desired, named: tuple[str, Program] | None) -> Desired:
+    """The start of a child the hub does not list yet on the program its registration answer named (`child_program`):
+    the program's model is the hub's, a required one, exactly as the child's entry of the device state names it. None:
+    unchanged."""
+    if named is None:
+        return desired
+    program, decision = named
+    return replace(
+        desired,
+        agent_program=program,
+        program=decision,
+        model_id_pref=decision.model_id,
+        model_required=decision.model_id is not None,
     )
 
 

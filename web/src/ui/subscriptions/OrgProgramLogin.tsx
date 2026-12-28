@@ -1,13 +1,13 @@
-// The login of a subscription of the second provider on "Manage subscriptions" (ADR-1882 as amended on 2026-12-25 and
-// 2026-12-27), the twin of `SubscriptionLogin`: the user's own one (`target` without `org`) on a device of the user
-// that keeps what the record holds (`plainProgramLoginDevices`), an organization's by an active admin. Then the device
-// is chosen by itself among those that hold the organization's key (`orgLoginDevices`) and the `program.login` request
-// names the organization. Either names the record's ID, unless an older device takes none (`startRecordLogin`); then
-// the address and the code to confirm (`ProgramLoginRequest`).
-// The device stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount`
-// compares its account with the organization's others: a second login of one account is taken back and refused with the
-// title of the one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named
-// (`NotComparedNote`).
+// The login of a subscription of the second provider on "Manage subscriptions" and, one of the user, on the list
+// `/subscriptions/all` (ADR-1882 as amended on 2026-12-25 and 2026-12-27), the twin of `SubscriptionLogin`: the user's
+// own one (`target` without `org`) on a device of the user that keeps what the record holds
+// (`plainProgramLoginDevices`), an organization's by an active admin. Then the device is chosen by itself among those
+// that hold the organization's key (`orgLoginDevices`) and the `program.login` request names the organization. Either
+// names the record's ID, unless an older device takes none (`startRecordLogin`); then the address and the code to
+// confirm (`ProgramLoginRequest`). The device stores the record itself, the token never reaches this page. Once the
+// login ended, `refuseSameAccount` compares its account with the organization's others: a second login of one account
+// is taken back and refused with the title of the one that stays (ADR-1882, "One account, one record"), and the ones
+// that do not open here are named (`NotComparedNote`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProgramLoginTarget } from '../../core/credentials/login';
 import {
@@ -90,7 +90,7 @@ export function OrgProgramLogin({
   useEffect(() => {
     const wanted = first.current;
     if (phase.kind !== 'checking') return;
-    // a person holds one login of this provider, so there is nothing to compare
+    // the comparison is the organization's; a person's duplicate is the hub's to name (`account_ref`)
     if (wanted.org === undefined) return finished.current();
     let closed = false;
     refuseSameAccount(app.tasks, wanted.org, wanted.subscriptionId ?? null).then(

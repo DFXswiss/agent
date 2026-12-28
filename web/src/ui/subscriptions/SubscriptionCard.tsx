@@ -4,16 +4,16 @@
 // below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
 // needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
 // ones in its separated last group (log out, remove; remove asks for confirmation as before). Every own subscription
-// is changed here alike, also one that serves the own sessions, which is one of its uses; the second provider's own
-// login, one per person, also links to "Model access", where it is logged in too. No token is ever shown.
+// is changed here alike, also one that serves the own sessions, which is one of its uses. No token is
+// ever shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
 // automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
-// as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
-// me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
-// provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
+// as its active admin manages it: no "Use" (its use mirror says whom it serves, by default its organization; an admin
+// changes it with the agent tool) and "Move back to me"; an own one offers "Move to an organization" to an admin of one
+// (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
+// #3379 builds the second one's automatic login.
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   type Program,
   removeSubscription,
@@ -21,9 +21,10 @@ import {
   type SubscriptionStatus,
 } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
+import type { RequestsContext } from '../../core/requests/client';
 import { needsLogin, usesOf } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
-import { loginPath, onAccessPage, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -32,6 +33,7 @@ import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useFocusReturn } from './focusReturn';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
@@ -52,7 +54,7 @@ const edited = (value: string, seen: string): boolean => value !== seen && value
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
 function CardFailure({ code, what }: Failure) {
   const { t } = useI18n();
-  const reason = useRefusal()(code);
+  const reason = useRefusal()(code, what);
   const text = () => {
     if (typeof what === 'string') return t(`subscription-login.${what}-failed`, { reason });
     const labels = [
@@ -187,7 +189,7 @@ export function SubscriptionCard({
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
-  const { writes, failures, written, changed } = useWrites(id, owned?.org, onChanged);
+  const { writes, failures, changed } = useWrites(id, owned?.org, onChanged);
   useEffect(() => writes.show(item), [writes, item]);
   const [open, setOpen] = useState<Open>('none');
   const busy = open !== 'none';
@@ -217,7 +219,7 @@ export function SubscriptionCard({
   if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
-    const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
+    const labels = { name: item.name ?? '', note: item.note ?? '', ...writes.labels(item) };
     setSeen(labels);
     setName(labels.name);
     setNote(labels.note);
@@ -241,23 +243,25 @@ export function SubscriptionCard({
   // the form whose save runs or waits for its turn: it closes with that save, so nothing is typed there meanwhile, and
   // it sends no second one
   const [saving, setSaving] = useState<number | null>(null);
+  const holdFocus = useFocusReturn();
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
+    const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
     let unsaved: Partial<Labels> = {
       ...(edited(name, seen.name) && { name: name.trim() }),
       ...(edited(note, seen.note) && { note: note.trim() }),
     };
-    const save = async () => {
+    const save = async (context: RequestsContext) => {
       const { name: newName, note: newNote } = unsaved;
       if (newName !== undefined) {
-        await renameManaged(app.tasks, item, newName);
+        await renameManaged(context, item, newName);
         wrote({ name: newName }, shown());
         unsaved = newNote === undefined ? {} : { note: newNote };
       }
       if (newNote === undefined) return;
       try {
-        await noteManaged(app.tasks, item, newNote);
+        await noteManaged(context, item, newNote);
       } catch (error) {
         // the new name is written all the same, so the list is read again below the open form
         if (newName !== undefined) changed();
@@ -268,7 +272,16 @@ export function SubscriptionCard({
     setSaving(form);
     void run(
       () => unsaved,
-      () => writes.inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
+      async () => {
+        try {
+          await writes.inTurn(app.tasks, save);
+        } catch (error) {
+          returnFocus();
+          throw error;
+        } finally {
+          setSaving((now) => (now === form ? null : now));
+        }
+      },
       () => {
         // closes its own form alone, neither a later one nor another form opened meanwhile
         if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
@@ -286,8 +299,6 @@ export function SubscriptionCard({
   // unless it opened and only what it needs is not known (`needCode`)
   const changeable = item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
   const removable = item.status === 'unverifiable';
-  // its login stands on "Model access" too
-  const access = owned === undefined && onAccessPage(row);
   const asksLogin = needsLogin(item.status);
   const uses = owned === undefined ? usesOf(item) : [];
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
@@ -306,7 +317,7 @@ export function SubscriptionCard({
     () =>
       void run(
         () => 'logout',
-        () => logoutManaged(app.tasks, item),
+        () => writes.atOnce(app.tasks, (context) => logoutManaged(context, item)),
         () => setRevoke(true),
       ),
   );
@@ -367,18 +378,9 @@ export function SubscriptionCard({
             </div>
           </Disclosure>
         )}
-        {access && (
-          <Link
-            className="ml-auto inline-flex min-h-11 items-center text-blue-700 underline"
-            to={loginPath(row)}
-            data-testid="subcard.access"
-          >
-            {t('shell.page.access')}
-          </Link>
-        )}
         {open === 'none' && (changeable || removable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
-          <span className={`${access ? '' : 'ml-auto '}flex min-w-0`}>
+          <span className="ml-auto flex min-w-0">
             <ActionGroup
               // the one action a subscription that needs a login asks for; every other action is in the menu
               {...(changeable && asksLogin && { primary: login })}
@@ -387,11 +389,10 @@ export function SubscriptionCard({
                   ? [
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit'), edit),
-                      // no choice for an organization's subscription, which serves its own sessions, nor for a record
-                      // of the second provider that serves the user's own ones
+                      // no choice for an organization's subscription, which serves its own sessions
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
                       // the second provider's automatic login from a mailbox comes with #3379
-                      ...(item.provider === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
+                      ...(item.provider === 'claude' ? [action('mailbox', t('subscription-login.mailbox'))] : []),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0
@@ -501,7 +502,10 @@ export function SubscriptionCard({
             onClick={() =>
               void run(
                 () => 'remove',
-                () => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
+                () =>
+                  writes.atOnce(app.tasks, (context) =>
+                    removeSubscription(context, item.id, owned === undefined && item.provider === 'openai'),
+                  ),
               )
             }
             data-testid="subcard.remove.yes"

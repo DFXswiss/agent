@@ -426,7 +426,7 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # the own combination of a subagent (ADR-1882; ADR-1027 section 5): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):

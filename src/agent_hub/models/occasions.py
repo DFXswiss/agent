@@ -79,8 +79,8 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import ownuse
+from agent_hub.subscriptions.shared import KINDS as SUBSCRIPTION_KINDS
 from agent_hub.subscriptions.shared import admin_orgs_of, admin_private_of, released_in
 
 Connection = psycopg.Connection[Any]
@@ -249,7 +249,7 @@ def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> lis
     (`review`)."""
     orgs = [str(row[0]) for row in connection.execute(_WAITING_ORGS).fetchall()]
     platform = platform_state(connection, config.platform_root_key)
-    released = released_in(connection, _asked(connection, orgs, config), platform)
+    released = released_in(connection, _asked(connection, orgs, config), platform, kinds=SUBSCRIPTION_KINDS)
     served = {org for release in released if release.id == record for org in release.orgs()}
     return _sessions(connection, _WAITING_IN, _with_private(connection, served, config))
 
@@ -284,7 +284,7 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     if records:
         platform = platform_state(connection, config.platform_root_key)
         asked = _asked(connection, orgs, config)
-        released = released_in(connection, asked, platform)
+        released = released_in(connection, asked, platform, kinds=SUBSCRIPTION_KINDS)
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)

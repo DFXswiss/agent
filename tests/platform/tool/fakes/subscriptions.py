@@ -13,9 +13,8 @@
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record of either provider, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own record signed by the caller under the current `CK` epoch (`409 epoch_stale`), at
-  the stored version (`409 version_conflict`), with `use.own` (absent: as it is; `keep`); a `use` of the second
-  provider's record is `400 request_invalid`; a hub before that use refuses `use.own` so and the record without an ID
-  with `403 forbidden`;
+  the stored version (`409 version_conflict`), with `use.own` (absent: as it is; `keep`); a hub before that use
+  refuses `use.own` with `400 request_invalid` and the record without an ID with `403 forbidden`;
 - `DELETE /v1/subscriptions/{id}`: an own record, with the kind it removed, else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
@@ -52,6 +51,8 @@ from . import onelist
 
 KIND = onelist.FIRST_KIND
 SECOND_KIND = onelist.SECOND_KIND
+PROGRAM_KIND = SECOND_KIND
+KINDS = (KIND, SECOND_KIND)
 
 
 @dataclass
@@ -215,7 +216,7 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "created_at": changed,
             "updated_at": changed,
             "reading": reading,
-            "duplicate": None if kind_of(record) == SECOND_KIND else record["header"]["id"] in found.duplicates,
+            "duplicate": record["header"]["id"] in found.duplicates,
             "need": found.needs.get(record["header"]["id"]),
             "record": record,
         }
@@ -313,9 +314,10 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             found.conflicts -= 1
             return 409, {"error": "version_conflict", "detail": {"expected": 0}}
         row = own(user.id, record_id)
-        kind = KIND if row is None else str(row["record"]["header"]["kind"])
+        named = str((body if row is None else row)["record"]["header"]["kind"])
+        kind = named if named in KINDS and not found.older else KIND
         serves = body.get("use", {}).get("own")
-        if (kind != KIND and "use" in body) or (serves is not None and not found.knows_own_use):
+        if serves is not None and not found.knows_own_use:
             return 400, {"error": "request_invalid"}
         if row is not None and row["primary"] and not found.knows_own_use:
             return 403, {"error": "forbidden"}

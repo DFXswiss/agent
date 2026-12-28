@@ -655,8 +655,8 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     a device that reads the organization's credential key (`org_serving_device`; the hub lists every such device, as
     for `claude login` of the organization, ADR-1882 amendment of 2026-12-23), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
-    the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
+    program's family then runs on it before its owner's own record; its renewal and the
+    reading of its quota are the elected key holder's."""
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
     if args.request is None:
@@ -696,9 +696,9 @@ def run_program_login(
     lost: bool | None = None,
 ) -> dict[str, Any]:
     """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
-    subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
-    of an organization's new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only
-    one record. Without `record_id` nothing but the kind and the owner is sent, which every device takes.
+    subscription it is for, an organization's or the user's (`subscription_id` and the plaintext `slot`), with `words`
+    the name and note of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps
+    only one record. Without `record_id` nothing but the kind and the owner is sent, which every device takes.
 
     An older runner writes the record of a login without an ID anew. `lost` says that this loses something of the record
     (`subscriptions.loses`; None: it is read here). Then a user's own login goes only to a device that announced

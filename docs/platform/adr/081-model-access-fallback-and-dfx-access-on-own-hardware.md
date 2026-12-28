@@ -433,12 +433,16 @@ The hub never sees a token, so whoever holds one names its account:
   measurement that names the same account leaves it as it is; one that names another account replaces it as before.
   An upload replaces the stored naming of its record also when that naming's `seen_at` is ahead of the hub's time, so
   for an upload the newest naming above does not win.
-- **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
+- **Duplicate**: an own subscription (a record that serves its owner's own sessions, ADR-1882) whose account is named by another subscription record whose
   mirrored use lists an organization the owner is an active member of (amended by
   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one
   rule of list and placement; a record that rule does not release never serves the owner's sessions, so it makes
   nothing a duplicate).
   The operator's pool (`pool`) does not count.
+  Amended 2026-12-28, for both agent programs: the other record's naming counts only while it belongs to the record's current version (`seen_at` not before the version's time, or the first version).
+  A logged-out record keeps its use and its account's name and is measured no more, and the hub does not see the logout in the sealed record, so it had refused every own login of that account for good.
+  A device's renewal keeps the login and carries the naming on.
+  After any other write (a rename, a new login, a rotation, a move) the record counts again with the next measurement at least a minute later, normally within 15 minutes; an own login stored in between is recognised as a duplicate then.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing.
   The agent tool reads the profile before every
@@ -472,6 +476,9 @@ The hub never sees a token, so whoever holds one names its account:
   list` shows it with `remove` as its next step.
   Nothing is deleted by the platform: the owner removes the copy.
 - An own subscription of an account that is no organization's subscription is stored and used as before.
+- **Both programs** (amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), section "Amendment of 2026-12-27: both programs alike for a person"): the rule holds for a subscription of the second program alike, compared only with records of its own kind.
+  Its `account_ref` is made from the account ID and the address in the login, without a request.
+  The device state's `duplicates` still names owners of the first program's records only.
 
 ## Consequences
 - New runner tables `runner.access_limit`, `runner.model_pause`, `runner.dfx_key`; new hub

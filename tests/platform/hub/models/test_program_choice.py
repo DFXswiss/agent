@@ -1,0 +1,1104 @@
+"""U-HUB-models (ADR-1027 section 5, "One choice across both agent programs"): the program the hub chooses.
+
+A new task that names no combination, in a workgroup without an admin-set default, and a subagent that names no model,
+of a task whose program the hub chose, take the program of the best free access of both kinds
+(`agent_hub.agents.choice`). Every rule is proven for the subscriptions of both programs with the same test (`KINDS`):
+the kind under test plays one role, the other kind the other one. The scene's device runs both programs and holds the
+organization's credential key; the other device is offline unless a test says otherwise."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections import Counter
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.agents import choice, combinations, defaults, review2_fallback
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import (
+    ADMIN_PRIVATE,
+    CAPACITY_MOVE,
+    CHILD_PROGRAM,
+    MODEL_ACCESS_ORDER,
+    OWN_RECORDS,
+    PROGRAM_RECORDS,
+    PROGRAM_SESSIONS,
+    SUBAGENT_BESIDE,
+    SUBAGENT_RETRY,
+    TASK_MODEL,
+)
+from agent_hub.features import OFF
+from agent_hub.models import limits
+from agent_hub.models.access import SHARED
+from agent_hub.scheduler import settings
+from agent_hub.tasks import requests
+from agent_runner.github import a38_models
+from tests.platform.hub.models.support import Keys, own_record
+from tests.platform.hub.models.test_access import (
+    LATER,
+    T0,
+    _file,
+    _files,
+    _further,
+    _kind,
+    _private_org,
+    _read,
+    _settings,
+    org_further,
+)
+from tests.platform.hub.models.test_access import _sealed as _written
+from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.models.test_org_program_records import _further as _login
+from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.models.test_review2_fallback import _fallbacks
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX,
+    CODEX_RUNTIME,
+    FABLE,
+    ROOM,
+    _accepted,
+    _features,
+    _gates,
+    _record_of,
+)
+from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay
+from tests.platform.hub.models.test_session_types import _window
+from tests.platform.hub.operations import test_task_capture
+from tests.platform.hub.operations.test_task_todos import _repo
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.usage.support import window
+
+FIRST, SECOND = "claude_subscription", "openai_subscription"
+KINDS = (FIRST, SECOND)
+PROGRAM = {FIRST: "claude-code", SECOND: CODEX}
+KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
+OTHER = {FIRST: SECOND, SECOND: FIRST}
+MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
+RUNS = (
+    MODEL_ACCESS_ORDER,
+    TASK_MODEL,
+    CAPACITY_MOVE,
+    SUBAGENT_RETRY,
+    CODEX_RUNTIME,
+    PROGRAM_RECORDS,
+    CHILD_PROGRAM,
+)
+"""What a device of the current release announces that these rules read."""
+both = pytest.mark.parametrize("kind", KINDS)
+__all__ = ("_no_relay",)  # the fixture of the records' suite: no central relay serves a record here
+
+
+@pytest.fixture(autouse=True)
+def ready(keys: Keys) -> Iterator[None]:
+    settings.bind(keys.hub.config)
+    _features(keys, keys.device, *RUNS)
+    _desk(keys).online(keys.device, ROOM)
+    _desk(keys).offline(keys.issuer)
+    _holds_key(keys)
+    yield
+    settings.unbind()
+
+
+def _reading(keys: Keys, record: str, owner: str, used: float) -> None:
+    """A complete reading: the week unused, so the selection figure is the share left of the five hours."""
+    windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    _read(keys, record, owner, windows, keys.hub.clock())
+
+
+def _shared(keys: Keys, kind: str, used: float) -> str:
+    """A subscription of `kind` that serves the organization's sessions, `used` percent of its five hours used."""
+    if kind == FIRST:
+        return _further(keys, keys.bill.scene.reader.id, used, fetched=keys.hub.clock())
+    record = _login(keys)
+    _reading(keys, record, _desk(keys).org, used)
+    return record
+
+
+def _unverified(keys: Keys, kind: str) -> str:
+    """An unused subscription of `kind` the organization owns, which a stranger's key signed in its admin's name."""
+    return org_further(keys, keys.bill.scene.admin, 0, kind, forged=True)
+
+
+def _unnamed(keys: Keys, kind: str) -> str:
+    """An unused subscription of `kind` the organization owns, whose use names another organization."""
+    record = org_further(keys, keys.bill.scene.admin, 0, kind)
+    other = json.dumps([new_id()])
+    keys.execute("UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s", other, record)
+    return record
+
+
+def _released(keys: Keys, kind: str, used: float) -> str:
+    """A further subscription of `kind` another member released for the organization, signed by that member."""
+    owner = keys.bill.scene.reader.id
+    if kind == FIRST:
+        return _further(keys, owner, used, fetched=keys.hub.clock())
+    record, now = new_id(), keys.hub.clock()
+    header, ct, sig = _written(keys, record, owner, kind=kind)
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        record,
+        owner,
+        kind,
+        header,
+        ct,
+        sig,
+        now,
+        now,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record,
+        owner,
+        json.dumps([keys.org]),
+        T0,
+    )
+    _reading(keys, record, owner, used)
+    return record
+
+
+def _own(keys: Keys, kind: str, used: float) -> str:
+    """The creator's first own subscription of `kind`: the one a form without an ID means."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, kind)
+    record = own_record(keys, writer, kind.removesuffix("_subscription"))
+    _reading(keys, record, writer, used)
+    return record
+
+
+def _own_beside(keys: Keys, kind: str, used: float) -> str:
+    """One more subscription of `kind` that serves the creator's own sessions, beside the first (`_own`)."""
+    writer, record, now = keys.bill.scene.writer.id, new_id(), keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'user', %s, false)",
+        record,
+        writer,
+        kind,
+        b"ct",
+        bytes(64),
+        now,
+        now,
+    )
+    keys.execute(
+        # later than that of the first one, which the database set by its own clock
+        "INSERT INTO hub.subscription_own_use (credential_id, owner_id, kind, since)"
+        " VALUES (%s, %s, %s, now() + interval '1 second')",
+        record,
+        writer,
+        kind,
+    )
+    _reading(keys, record, writer, used)
+    return record
+
+
+def _lifted(keys: Keys, record: str) -> None:
+    """The limits of `record` end now."""
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", keys.hub.clock(), record)
+
+
+def _new(keys: Keys, **request: Any) -> tuple[str, str]:
+    """A new task of the writer that names no combination: `(task, main session)`."""
+    desk, writer, task = _desk(keys), keys.bill.scene.writer, new_id()
+    keys.hub.clock.advance(1)  # after every reading and placement before it: those count (`access.counted`)
+    body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **request}
+    response = writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    session = response.json()["session"]["session_id"]
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    return task, session
+
+
+def _decided(keys: Keys) -> tuple[str, str]:
+    """`(program, access kind)` the hub chooses for a new task of the writer now."""
+    scene, config = keys.bill.scene, keys.hub.config
+    now = keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, now)
+    with keys.hub.pool.connection() as connection:
+        found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    return found.program, found.kind
+
+
+def _pin(keys: Keys, task: str) -> tuple[Any, ...]:
+    """`(program, access kind, chosen by the hub)` the task keeps."""
+    [row] = keys.rows("SELECT agent_program, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s", task)
+    return tuple(row)
+
+
+def _subagent(keys: Keys, parent: str, **request: Any) -> dict[str, Any]:
+    """The answer of an accepted `subagent.request` of `parent`, whose child may ask for one itself."""
+    ops = keys.bill.meter.ops
+    response = ops.register({**ops.request(parent, "subagent.request"), **request})
+    assert response.status_code == 200, response.text
+    answer = dict(response.json())
+    assert answer["state"] == "accepted", answer
+    keys.bill.scene.sessions[answer["child_session_id"]] = keys.bill.scene.sessions[parent]
+    return answer
+
+
+def _runs(keys: Keys, session: str) -> tuple[Any, ...]:
+    """`(program of its own combination, its model, device)` of a session; None: the task's program."""
+    [row] = keys.rows(
+        "SELECT c.agent_program, c.model_id, s.device_id::text FROM hub.session s"
+        " LEFT JOIN hub.session_combination c ON c.session_id = s.id WHERE s.id = %s",
+        session,
+    )
+    return tuple(row)
+
+
+def _working(keys: Keys, session: str) -> str:
+    _desk(keys).walk(session, "vm_assigning", "prompt_delivering", "working")
+    return session
+
+
+# --- a new task ---
+
+
+@both
+def test_a_new_task_takes_the_program_of_the_best_free_subscription(keys: Keys, kind: str) -> None:
+    best = _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, best)
+
+
+@both
+@pytest.mark.parametrize("dfx", [False, True])
+@pytest.mark.parametrize("why", ["unverified", "unnamed"])
+def test_a_subscription_that_serves_nobody_alone_takes_no_part(keys: Keys, kind: str, dfx: bool, why: str) -> None:
+    """A record the hub's verdict does not verify, or whose use does not name the organization that owns it, serves no
+    session, so it decides neither the program nor the access kind: DFX access stays where the organization has nothing
+    else."""
+    if dfx:
+        _dfx(keys)
+        _features(keys, keys.device, *RUNS)
+    (_unverified if why == "unverified" else _unnamed)(keys, kind)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "platform" if dfx else "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("why", ["unverified", "unnamed"])
+def test_a_subscription_that_serves_nobody_never_wins_over_one_of_the_other_program(
+    keys: Keys, kind: str, why: str
+) -> None:
+    (_unverified if why == "unverified" else _unnamed)(keys, kind)
+    valid = _shared(keys, OTHER[kind], 90)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, valid)
+
+
+@both
+def test_a_subscription_another_member_released_counts_as_the_walk_reads_it(keys: Keys, kind: str) -> None:
+    """The walk of the access decision reads a member's released subscription of the first program and not yet one of
+    the second (`shared.walk_kinds`, ADR-1882 "Not built yet"): the choice counts the same, so no task takes a program
+    for a record its session never gets."""
+    released = _released(keys, kind, 10)
+    held = _shared(keys, OTHER[kind], 60)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, released if kind == FIRST else held)
+
+
+@pytest.mark.parametrize("why", ["valid", "unverified", "unnamed"])
+def test_a_login_of_an_admins_organization_takes_part_only_when_it_serves(keys: Keys, why: str) -> None:
+    """The second program's login of an organization the creator is an admin of serves their private organization
+    (ADR-1907) by the same verdict and the same use."""
+    scene = keys.bill.scene
+    promoted = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
+    keys.execute(promoted, keys.org, scene.writer.id)
+    private = _private_org(keys, keys.device)
+    _features(keys, keys.device, *RUNS, ADMIN_PRIVATE)
+    if why == "valid":
+        org_further(keys, scene.admin, 0, SECOND)
+    else:
+        (_unverified if why == "unverified" else _unnamed)(keys, SECOND)
+    [(wg,)] = keys.rows("SELECT default_wg FROM hub.org WHERE id = %s", private)
+    root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(private), wg, root, now, admin_on=True)
+    with keys.hub.pool.connection() as connection:
+        found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    assert (found.program, found.kind) == (PROGRAM[SECOND if why == "valid" else FIRST], "subscription")
+
+
+def test_equal_subscriptions_of_both_programs_share_the_tasks(keys: Keys) -> None:
+    """Placements count across both kinds: with equal figures each task goes to the one with fewer of them."""
+    records = {_shared(keys, kind, 10) for kind in KINDS}
+    pins, chosen = Counter[str](), Counter[str]()
+    for _ in range(6):
+        task, session = _new(keys)
+        pins[_pin(keys, task)[0]] += 1
+        chosen[_order(keys, session)[2]] += 1
+    assert pins == dict.fromkeys(PROGRAM.values(), 3)
+    assert chosen == dict.fromkeys(records, 3)
+
+
+@both
+@pytest.mark.parametrize("why", ["limit", "reading", "login", "deferred"])
+def test_a_subscription_that_cannot_serve_yields_to_the_other_program(keys: Keys, kind: str, why: str) -> None:
+    out = _shared(keys, kind, 100 if why == "reading" else 0)
+    if why == "limit":
+        _mark(keys, out)
+    elif why == "login":
+        _needs_login(keys, out)
+    elif why == "deferred":
+        _mark(keys, out, limits.DEFERRED)
+    _shared(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+@both
+def test_with_nothing_free_the_subscription_released_first_decides(keys: Keys, kind: str) -> None:
+    _mark(keys, _shared(keys, kind, 10), until=timedelta(hours=1))
+    _mark(keys, _shared(keys, OTHER[kind], 10), until=timedelta(hours=3))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("until", [None, timedelta(hours=1)])
+def test_a_tie_of_the_releases_goes_by_the_record_and_never_by_the_program(
+    keys: Keys, kind: str, until: timedelta | None
+) -> None:
+    """Released at the same time or at an unknown one: the smallest ID, whichever program it belongs to."""
+    records = {_shared(keys, found, 10): found for found in (kind, OTHER[kind])}
+    for record in records:
+        _mark(keys, record, until=until)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[records[min(records)]], "subscription", True)
+
+
+@both
+def test_an_unknown_release_comes_after_a_known_one_and_a_refused_one_never(keys: Keys, kind: str) -> None:
+    unknown = _shared(keys, kind, 10)
+    known = _shared(keys, OTHER[kind], 10)
+    _mark(keys, unknown, until=None)
+    _mark(keys, known, until=timedelta(hours=9))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    _lifted(keys, known)
+    _needs_login(keys, known)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+def test_without_any_access_the_task_runs_the_first_program(keys: Keys) -> None:
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("crossing", [False, True])
+def test_an_own_subscription_of_either_program_comes_first_by_the_same_rule(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    """Without the crossing the organization's never serve an owner who holds an own one; with it the better one of
+    the organization, of either program, wins only by a higher figure."""
+    _settings(keys, own_to_dfx=crossing)
+    _own(keys, kind, 50)
+    _shared(keys, OTHER[kind], 10)
+    task, session = _new(keys)
+    expected = OTHER[kind] if crossing else kind
+    assert _pin(keys, task) == (PROGRAM[expected], "subscription", True)
+    assert _order(keys, session)[1] == ("shared" if crossing else "own")
+
+
+@both
+def test_an_equal_subscription_of_the_organization_never_replaces_the_own_one(keys: Keys, kind: str) -> None:
+    _settings(keys, own_to_dfx=True)
+    _own(keys, kind, 50)
+    _shared(keys, OTHER[kind], 50)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[1] == "own"
+
+
+def test_two_own_subscriptions_share_the_tasks(keys: Keys) -> None:
+    for kind in KINDS:
+        _own(keys, kind, 10)
+    pins = Counter(_pin(keys, _new(keys)[0])[0] for _ in range(4))
+    assert pins == dict.fromkeys(PROGRAM.values(), 2)
+
+
+@both
+@pytest.mark.parametrize("opens", [True, False])
+def test_every_own_subscription_takes_part_where_a_device_opens_it_by_its_id(
+    keys: Keys, kind: str, opens: bool
+) -> None:
+    """No own subscription is a primary one (ADR-1882): the best of all of them decides. One beside the first counts
+    only while a device announced that it opens it by its ID (`model.own_records`)."""
+    _own(keys, kind, 90)
+    best = _own_beside(keys, kind, 10)
+    _own(keys, OTHER[kind], 50)
+    _features(keys, keys.device, *RUNS, *((OWN_RECORDS,) if opens else ()))
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind if opens else OTHER[kind]], "subscription", True)
+    if opens:
+        assert _order(keys, session)[:3] == ("subscription", "own", best)
+
+
+@both
+def test_an_own_subscription_that_needs_a_login_does_not_keep_the_organizations_away(keys: Keys, kind: str) -> None:
+    _needs_login(keys, _own(keys, kind, 0))
+    _shared(keys, OTHER[kind], 50)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("preference", ["auto", "api_key"])
+def test_an_own_api_key_of_either_program_counts_alike(keys: Keys, kind: str, preference: str) -> None:
+    _settings(keys, preference)
+    _shared(keys, OTHER[kind], 0)  # the organization's subscriptions come after an own key for `auto` too
+    _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "api_key", True)
+    assert _order(keys, session)[:2] == ("api_key", "own")
+    # with a key of the other program as well, the one with fewer live sessions
+    _record(keys, keys.bill.scene.writer.id, KEYS[OTHER[kind]])
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "api_key", True)
+
+
+@both
+def test_two_api_keys_without_a_session_go_by_the_record(keys: Keys, kind: str) -> None:
+    """The tie of the keys names no program: the smallest ID of the two records."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "api_key")
+    for found in (kind, OTHER[kind]):
+        _record(keys, writer, KEYS[found])
+    held = dict(keys.rows("SELECT id::text, kind FROM hub.credential WHERE owner_id = %s", writer))
+    [expected] = [found for found in KINDS if KEYS[found] == held[min(held)]]
+    assert _decided(keys) == (PROGRAM[expected], "api_key")
+
+
+def _holds(keys: Keys, kind: str, access: str) -> None:
+    """The creator holds an own access of the program of `kind`."""
+    if access == "subscription":
+        _own(keys, kind, 0)
+    else:
+        _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+
+
+def _sealed(keys: Keys) -> None:
+    """The creator is a member who has not consented: no device opens their records (`credentials.eligibility`)."""
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.writer.id)
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_an_own_access_no_device_opens_keeps_its_crossing_rule(
+    keys: Keys, kind: str, access: str, crossing: bool
+) -> None:
+    """It serves nothing, but without the crossing nothing of the organization takes its place (`access.walk`)."""
+    _settings(keys, own_to_dfx=crossing)
+    _shared(keys, OTHER[kind], 90)
+    _holds(keys, kind, access)
+    assert _decided(keys) == (PROGRAM[kind], access)
+    _sealed(keys)
+    assert _decided(keys) == ((PROGRAM[OTHER[kind]], "subscription") if crossing else (PROGRAM[kind], access))
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_an_own_access_no_device_opens_names_the_program_while_nothing_else_serves(
+    keys: Keys, kind: str, access: str
+) -> None:
+    """Also with the crossing: the task never keeps a program and kind the creator holds nothing for."""
+    _settings(keys, own_to_dfx=True)
+    _holds(keys, kind, access)
+    _sealed(keys)
+    assert _decided(keys) == (PROGRAM[kind], access)
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+@pytest.mark.parametrize("opened", [False, True])
+def test_an_own_access_never_leads_to_paid_dfx_access_without_the_crossing(
+    keys: Keys, kind: str, access: str, crossing: bool, opened: bool
+) -> None:
+    """The organization holds a live DFX key and no subscription serves: only an owner who allows the crossing and
+    whose own access no device opens takes DFX access."""
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    _settings(keys, own_to_dfx=crossing)
+    assert _decided(keys) == (PROGRAM[FIRST], "platform")  # nothing of their own
+    _holds(keys, kind, access)
+    if not opened:
+        _sealed(keys)
+    crosses = crossing and not opened
+    assert _decided(keys) == ((PROGRAM[FIRST], "platform") if crosses else (PROGRAM[kind], access))
+
+
+@both
+@pytest.mark.parametrize("crossing", [False, True])
+def test_a_task_of_the_first_program_alone_keeps_the_crossing_rule_of_both(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _own(keys, kind, 0)
+    config, scene = keys.hub.config, keys.bill.scene
+    wg, writer = UUID(scene.wg), UUID(scene.writer.id)
+    with keys.hub.pool.connection() as connection:
+        alone = frozenset({combinations.CLAUDE_CODE})
+        found = defaults.within(connection, wg, writer, config.platform_root_key, alone)[0]
+    expected = "platform" if crossing and kind == SECOND else "subscription"
+    assert (found.program, found.kind) == (PROGRAM[FIRST], expected)
+
+
+def test_a_task_of_the_first_program_without_an_access_of_it_names_what_is_missing(keys: Keys) -> None:
+    """The owner holds an access of the second program alone and does not allow the crossing: the pin of the first
+    program has no record, and the session says so (`unavailable.credential` in the web)."""
+    _own(keys, SECOND, 0)
+    task, session = _new(keys, model_id=MODEL[FIRST])
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", False)
+    missing = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session) == (None, None, None, missing)
+
+
+@both
+def test_an_own_access_a_device_opens_comes_before_one_none_opens(keys: Keys, kind: str) -> None:
+    """No device runs the program of the own subscription: the own key of the other program serves, no crossing."""
+    _holds(keys, SECOND, "subscription" if kind == SECOND else "api_key")
+    _holds(keys, FIRST, "api_key" if kind == SECOND else "subscription")
+    _features(keys, keys.device, *(name for name in RUNS if name != CODEX_RUNTIME))
+    assert _decided(keys) == (PROGRAM[FIRST], "api_key" if kind == SECOND else "subscription")
+
+
+@both
+def test_an_own_subscription_no_device_opens_bars_also_while_it_needs_a_login(keys: Keys, kind: str) -> None:
+    """The walk asks first whether a device opens the record (`access.own_step`): only then does the need count."""
+    _needs_login(keys, _own(keys, kind, 0))
+    _shared(keys, OTHER[kind], 50)
+    _sealed(keys)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+@both
+def test_an_own_subscription_that_cannot_serve_names_its_program_while_nothing_else_does(keys: Keys, kind: str) -> None:
+    _needs_login(keys, _own(keys, kind, 0))
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_without_any_device_the_own_accesses_of_both_programs_count(
+    keys: Keys, kind: str, access: str, crossing: bool
+) -> None:
+    _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _holds(keys, kind, access)
+    keys.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq WHERE wg_id = %s", keys.bill.scene.wg)
+    assert _decided(keys) == (PROGRAM[kind], access)
+
+
+@pytest.mark.parametrize("preference", ["platform", "api_key", "auto"])
+def test_dfx_access_and_a_missing_key_run_the_first_program(keys: Keys, preference: str) -> None:
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    _settings(keys, preference)
+    if preference != "auto":
+        _shared(keys, SECOND, 0)
+    task, _session = _new(keys)
+    kind = "platform" if preference == "auto" else preference
+    assert _pin(keys, task) == (PROGRAM[FIRST], kind, True)
+
+
+@pytest.mark.parametrize("missing", [(CODEX_RUNTIME,), (PROGRAM_RECORDS,), (CODEX_RUNTIME, PROGRAM_RECORDS)])
+def test_a_program_no_device_can_run_never_wins(keys: Keys, missing: tuple[str, ...]) -> None:
+    # the organization's first login needs no device that opens records by their IDs, only the runtime; one beside it
+    # needs both
+    first = _shared(keys, SECOND, 95)
+    _shared(keys, SECOND, 0)
+    _shared(keys, FIRST, 90)
+    _features(keys, keys.device, *(name for name in RUNS if name not in missing))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    _reading(keys, first, _desk(keys).org, 0)
+    task, _session = _new(keys)
+    expected = FIRST if CODEX_RUNTIME in missing else SECOND
+    assert _pin(keys, task) == (PROGRAM[expected], "subscription", True)
+    # the runtime of an offline device counts only while no device of the workgroup is online
+    _features(keys, keys.issuer, *RUNS)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[expected], "subscription", True)
+    _desk(keys).offline(keys.device)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[SECOND], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_window_takes_part_in_the_choice_where_a_device_has_the_programs_terminal(
+    keys: Keys, kind: str, terminal: bool
+) -> None:
+    """The freer subscription decides the program of a window as of every task; the second program counts for it only
+    while a device announced `program.sessions`."""
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    _features(keys, keys.device, *RUNS, *((PROGRAM_SESSIONS,) if terminal else ()))
+    keys.hub.clock.advance(1)  # after the readings, as `_new`
+    response = _window(keys)
+    assert response.status_code == 200, response.text
+    expected = kind if terminal else FIRST
+    assert _pin(keys, response.json()["task"]["task_id"]) == (PROGRAM[expected], "subscription", True)
+    # an ordinary task needs no terminal
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
+def test_a_device_whose_runner_refused_every_try_does_not_open_the_subscription(keys: Keys, kind: str) -> None:
+    out = _shared(keys, kind, 0)
+    now = _desk(keys).hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        new_id(),
+        out,
+        limits.RUNNER_REFUSED,
+        now,
+        _desk(keys).org,
+        new_id(),
+        keys.device.id,
+        now,
+    )
+    _shared(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("held", ["shared", "own", "key", "none"])
+def test_a_named_model_decides_the_program(keys: Keys, kind: str, held: str) -> None:
+    """The family of the request's model decides, also against a better subscription of the other program; the task is
+    then no choice of the hub, and the access kind follows what the creator holds for that program."""
+    _shared(keys, OTHER[kind], 0)
+    if held == "shared":
+        _shared(keys, kind, 90)
+    elif held == "own":
+        _own(keys, kind, 90)
+    elif held == "key":
+        _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+    task, _session = _new(keys, model_id=MODEL[kind])
+    assert _pin(keys, task) == (PROGRAM[kind], "api_key" if held == "key" else "subscription", False)
+
+
+def test_the_programs_a_model_leaves_and_its_access_kind(keys: Keys) -> None:
+    window_only = frozenset({combinations.CLAUDE_CODE})
+    assert choice.programs_for(None, None) == combinations.FULL_PROGRAMS
+    assert choice.programs_for(None, window_only) == window_only
+    assert choice.programs_for(MODEL[SECOND], None) == {CODEX}
+    assert choice.programs_for(MODEL[FIRST], None) == window_only
+    # a task that may not run the second program: the check of the model refuses it (`pinning.for_new_task`)
+    assert choice.programs_for(MODEL[SECOND], window_only) == window_only
+    scene = keys.bill.scene
+    asked = choice.Asked(UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), keys.hub.config.platform_root_key, T0)
+    with keys.hub.pool.connection() as connection:
+        for preference, expected in (("platform", "subscription"), ("api_key", "api_key")):
+            found = choice.decide(connection, dataclasses.replace(asked, kind=preference), frozenset({CODEX}))
+            assert (found.program, found.kind, found.by_hub) == (CODEX, expected, False)
+
+
+def test_a_combination_a_person_or_an_admin_named_is_no_choice_of_the_hub(keys: Keys) -> None:
+    for kind in KINDS:
+        _shared(keys, kind, 10)
+    named = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
+    task, _session = _new(keys, **named)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", False)
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (CODEX, "subscription", False)
+    with keys.hub.pool.connection() as connection:
+        wg, writer = UUID(keys.bill.scene.wg), UUID(keys.bill.scene.writer.id)
+        # a task that runs the first program alone: nothing was there to choose
+        root, alone = keys.hub.config.platform_root_key, frozenset({combinations.CLAUDE_CODE})
+        found = defaults.within(connection, wg, writer, root, alone)[0]
+    assert (found.program, found.by_hub) == (PROGRAM[FIRST], False)
+
+
+@pytest.mark.parametrize(("used", "winner"), [(10, FIRST), (95, SECOND)])
+def test_the_operators_pool_takes_part_by_its_figure_once_the_log_grants_it(
+    keys: Keys, used: float, winner: str
+) -> None:
+    """A subscription released for the operator's pool is one of the organization while the platform log grants it."""
+    _shared(keys, SECOND, 60)
+    reader = keys.bill.scene.reader.id
+    _further(keys, reader, used, fetched=keys.hub.clock(), orgs=[], pool=True)
+    assert _decided(keys) == (CODEX, "subscription")
+    _grant_operator_subscriptions(keys, reader)
+    assert _decided(keys) == (PROGRAM[winner], "subscription")
+
+
+def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
+    """A leftover snapshot of a platform device is read by nothing, also with the grant (ADR-538)."""
+    _shared(keys, SECOND, 60)
+    _kind(keys, keys.device, "platform")
+    _grant_operator_subscriptions(keys, keys.bill.scene.reader.id)
+    _files(keys, keys.device, _file("max-01", 10))
+    assert _decided(keys) == (CODEX, "subscription")
+
+
+# --- a task a session captures ---
+
+
+def _captured(keys: Keys) -> str:
+    """The task a session captures with `task.capture`."""
+    ops = keys.bill.meter.ops
+    _asking, session = ops.session()
+    keys.hub.clock.advance(1)  # after every reading and placement before it (`_new`)
+    return str(test_task_capture._capture(ops, session, f"hub/{new_id()}")[1])
+
+
+@both
+def test_a_task_a_session_captures_takes_part_like_every_new_task(keys: Keys, kind: str) -> None:
+    """No captured task is left without a program: it takes the best free subscription's, else the admin's default with
+    its model."""
+    _repo(keys.bill.meter.ops)
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    assert _pin(keys, _captured(keys)) == (PROGRAM[kind], "subscription", True)
+    family = "openai" if kind == SECOND else "claude"
+    default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
+    task = _captured(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
+    assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[kind],)]
+
+
+@both
+def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Keys, kind: str) -> None:
+    """The admin's default is checked as for `POST /v1/tasks` (`pinning.for_new_task`)."""
+    ops = keys.bill.meter.ops
+    _repo(ops)
+    family = "openai" if kind == SECOND else "claude"
+    default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = 'gone-model' WHERE wg_id = %s", keys.bill.scene.wg)
+    _asking, session = ops.session()
+    body = test_task_capture._body(ops, session, f"hub/{new_id()}")[0]
+    before = keys.rows("SELECT count(*) FROM hub.task")
+    response = ops.register(body)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/model_id"]})
+    assert keys.rows("SELECT count(*) FROM hub.task") == before
+
+
+def test_a_repeated_capture_gets_its_first_answer_whatever_the_default_says_since(keys: Keys) -> None:
+    """The hub holds the registration already: its repetition captures nothing anew, so nothing is chosen for it."""
+    ops = keys.bill.meter.ops
+    _repo(ops)
+    _asking, session = ops.session()
+    body, task = test_task_capture._body(ops, session, f"hub/{new_id()}")
+    assert ops.register(body).json()["state"] == "accepted"
+    kept = _pin(keys, task)
+    assert _put(keys, {**CODEX_LOGIN, "model_id": MODEL[SECOND]}).status_code == 200
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = 'gone-model' WHERE wg_id = %s", keys.bill.scene.wg)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    assert (response.json()["state"], response.json()["replayed"]) == ("accepted", True)
+    assert _pin(keys, task) == kept
+
+
+def test_while_the_switch_is_off_a_captured_task_is_not_pinned(keys: Keys) -> None:
+    root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        found = requests.combination(connection, UUID(new_id()), root_key=root, switches=OFF, now=now)
+        assert found == (None, None)
+        settings.unbind()
+        features = keys.hub.config.features
+        assert requests.combination(connection, UUID(new_id()), root_key=root, switches=features, now=now) == found
+
+
+# --- a subagent ---
+
+
+@both
+def test_a_subagent_that_names_no_model_takes_part_in_the_same_choice(keys: Keys, kind: str) -> None:
+    """At every depth: the child runs the other program while that has the better free subscription, on its parent's
+    device here, whose runner learns the child's program from the answer; one that names a model runs the task's."""
+    mine = _shared(keys, kind, 10)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    _working(keys, session)
+    _mark(keys, mine)
+    better = _shared(keys, OTHER[kind], 0)
+    answer = _subagent(keys, session)
+    child = answer["child_session_id"]
+    assert _runs(keys, child) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    assert _order(keys, child)[:3] == ("subscription", SHARED, better)
+    entry = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}[child]
+    if OTHER[kind] == SECOND:
+        assert answer["child_program"] == {"agent_program": CODEX, "program": entry["program"]}
+        assert answer["child_model"]["model_id"] == entry["program"]["model_id"]
+    else:
+        assert "child_program" not in answer  # the first program: the runner's own
+        assert entry.get("agent_program") in (None, PROGRAM[FIRST])
+    # a child of the child, by the task's choice as well
+    _working(keys, child)
+    assert _runs(keys, _subagent(keys, child)["child_session_id"])[0] == PROGRAM[OTHER[kind]]
+    # the model of the task's program is named: the task's program
+    named = _subagent(keys, session, child_model=MODEL[kind])
+    assert _runs(keys, named["child_session_id"])[0] is None
+
+
+@both
+def test_a_subagent_keeps_the_tasks_program_while_that_is_the_better_one_or_was_named(keys: Keys, kind: str) -> None:
+    _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    other = _shared(keys, OTHER[kind], 60)
+    assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
+    # nothing of the other program is free
+    _mark(keys, other)
+    assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
+    # a person named the program: its subagents keep it, whatever the other one has free
+    _lifted(keys, other)
+    _shared(keys, OTHER[kind], 0)
+    program, family = (CODEX, "openai") if kind == SECOND else (PROGRAM[FIRST], "claude")
+    _task, session = _new(keys, agent_program=program, provider_family=family, access_kind="subscription")
+    assert _runs(keys, _subagent(keys, _working(keys, session))["child_session_id"])[0] is None
+
+
+def test_a_subagent_of_a_task_on_dfx_access_never_chooses(keys: Keys) -> None:
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "platform", True)
+    _shared(keys, SECOND, 0)
+    assert _runs(keys, _subagent(keys, _working(keys, session))["child_session_id"])[0] is None
+
+
+@both
+@pytest.mark.parametrize("by_role", [False, True])
+def test_a_model_of_the_task_keeps_its_subagents_only_when_a_person_named_it(
+    keys: Keys, kind: str, by_role: bool
+) -> None:
+    """ADR-641 section 2: a task's chosen model is its subagents'; one the hub gave it by its role is a preference of
+    the task's own program and names nothing."""
+    mine = _shared(keys, kind, 10)
+    task, session = _new(keys)
+    _working(keys, session)
+    keys.execute("UPDATE hub.task SET model_id = %s, model_by_role = %s WHERE id = %s", MODEL[kind], by_role, task)
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
+    assert chosen == (PROGRAM[OTHER[kind]] if by_role else None)
+
+
+@both
+def test_a_subagent_of_a_test_workgroup_keeps_the_program_of_its_tasks_one_vm(keys: Keys, kind: str) -> None:
+    """ADR-112, ADR-3028: every session of the task shares one VM, and a VM holds the sessions of one program."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    scene = keys.bill.scene
+    keys.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+        scene.wg,
+        scene.writer.id,
+        keys.hub.clock(),
+    )
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
+
+
+@pytest.mark.parametrize("reads", [False, True])
+def test_a_child_of_the_second_program_stays_only_with_a_parent_whose_runner_starts_it(keys: Keys, reads: bool) -> None:
+    """ADR-1027 section 6: a runner before `child.program` would start the first program on the second one's order, so
+    the child of a second-program task goes to the other device, whose state names its program."""
+    _shared(keys, SECOND, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    if not reads:
+        _features(keys, keys.device, *(name for name in RUNS if name != CHILD_PROGRAM))
+        _features(keys, keys.issuer, *RUNS)
+        _desk(keys).online(keys.issuer, ROOM)
+    answer = _subagent(keys, session)
+    child = answer["child_session_id"]
+    assert _runs(keys, child) == (None, None, keys.device.id if reads else keys.issuer.id)
+    assert ("child_program" in answer, answer.get("child_elsewhere", False)) == (reads, not reads)
+    if reads:
+        entry = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}[child]
+        assert answer["child_program"] == {"agent_program": entry["agent_program"], "program": entry["program"]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "runs", "beside"),
+    [(FIRST, True, False), (FIRST, False, False), (FIRST, False, True), (SECOND, True, False)],
+)
+def test_the_next_attempt_of_a_chosen_subagent_keeps_its_program_while_a_device_runs_it(
+    keys: Keys, kind: str, runs: bool, beside: bool
+) -> None:
+    """A device that refuses the child for lack of room: its next attempt runs the same program on another device, or
+    on its parent's once that takes a child placed later (`subagent.beside`, ADR-2928); only where no such device could
+    ever run that program - every one runs the first - it is an ordinary child of the task."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child)[0] == PROGRAM[OTHER[kind]]
+    skipped = () if runs else (CODEX_RUNTIME,)
+    _features(keys, keys.issuer, *(name for name in RUNS if name not in skipped))
+    _desk(keys).online(keys.issuer, ROOM)
+    _features(keys, keys.device, *RUNS, *((SUBAGENT_BESIDE,) if beside else ()))
+    _desk(keys).walk(child, "vm_assigning")
+    _desk(keys).transition(child, "failed", "capacity_exhausted")
+    [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
+    program, model, _device = _runs(keys, attempt)
+    assert (program, model) == ((PROGRAM[OTHER[kind]] if runs or beside else None), None)
+
+
+@both
+def test_a_subagent_leaves_its_tasks_program_only_for_one_that_has_something_free(keys: Keys, kind: str) -> None:
+    """Neither program is a default: with no access left at all the subagent stays with its task's program."""
+    scene, config = keys.bill.scene, keys.hub.config
+    asked = choice.Asked(
+        UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
+    )
+    family = combinations.OPENAI if kind == SECOND else combinations.CLAUDE
+    found = combinations.find(PROGRAM[kind], family, "subscription")
+    assert found is not None
+    pinned = dataclasses.replace(found, by_hub=True)
+
+    def chosen() -> str | None:
+        with keys.hub.pool.connection() as connection:
+            other = choice.for_child(connection, asked, pinned)
+        return None if other is None else other.program
+
+    assert chosen() is None
+    record = _shared(keys, OTHER[kind], 10)
+    assert chosen() == PROGRAM[OTHER[kind]]
+    _mark(keys, record)
+    assert chosen() is None
+
+
+# --- the model and the Review 2 of a subagent ---
+
+
+def _elsewhere(keys: Keys) -> None:
+    """The other device runs both programs too: the reviewer of a first-program task starts there (ADR-1882)."""
+    _features(keys, keys.issuer, *RUNS)
+    _desk(keys).online(keys.issuer, ROOM)
+
+
+def _entry(keys: Keys, session: str) -> dict[str, Any]:
+    """The session's entry in the state of the device it runs on."""
+    on = keys.issuer if _runs(keys, session)[2] == keys.issuer.id else keys.device
+    return dict({item["session_id"]: item for item in keys.state(on)["sessions"]}[session])
+
+
+@both
+def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The requested model is the one of the answer, of the device state and of the record the merge gates count, for a
+    task of either program the hub chose."""
+    _accepted(monkeypatch, accepted=True)
+    _elsewhere(keys)
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    _working(keys, session)
+    answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
+    child = answer["child_session_id"]
+    # its own combination only beside a task of the other program
+    own, _model, device = _runs(keys, child)
+    assert own == (CODEX if kind == FIRST else None)
+    entry = _entry(keys, child)
+    assert (entry["agent_program"], entry["program"]["model_id"], entry["model_required"]) == (CODEX, ASTRA, True)
+    if "child_program" in answer:
+        assert answer["child_program"]["program"]["model_id"] == ASTRA
+        assert answer["child_model"] == {"model_id": ASTRA, "required": True}
+    ran_on = keys.issuer if device == keys.issuer.id else keys.device
+    desk, ops = _desk(keys), keys.bill.meter.ops
+    desk.walk(child, "vm_assigning", "prompt_delivering", device=ran_on)
+    desk.transition(child, "working", device=ran_on, model_access="subscription", model_id=ASTRA)
+    sessions = ops.fleet.client(ops.device).get(f"/v1/device/tasks/{task}").json()["sessions"]
+    ran = [item["model_id"] for item in sessions if item["session_id"] == child]
+    assert ran == [ASTRA]
+    assert a38_models.verdict(_record_of(ASTRA), ran)[0] == []
+    _gates(keys.state(keys.device), ASTRA)
+    assert _fallbacks(keys, task) == []
+
+
+@both
+@pytest.mark.parametrize("reason", ["credential", "quota", "start_failed"])
+def test_review_2_falls_back_for_a_task_of_either_program_by_the_same_reasons(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, reason: str
+) -> None:
+    """The reviewer runs the base's model on the first program and the task keeps why, so every gate counts it."""
+    _accepted(monkeypatch, accepted=True)
+    _elsewhere(keys)
+    _shared(keys, FIRST, 10)
+    family = "openai" if kind == SECOND else "claude"
+    named = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    login = None if reason == "credential" else _shared(keys, SECOND, 10)
+    task, session = _new(keys, **named)
+    _working(keys, session)
+    review = {"child_model": ASTRA, "child_profile": "review"}
+    if reason == "quota":
+        assert login is not None
+        _mark(keys, login)
+    elif reason == "start_failed":
+        failed = _subagent(keys, session, **review)["child_session_id"]
+        on = keys.issuer if _runs(keys, failed)[2] == keys.issuer.id else keys.device
+        _desk(keys).walk(failed, "vm_assigning", device=on)
+        _desk(keys).transition(failed, "failed", "sandbox_failed", device=on)
+    child = _subagent(keys, session, **review)["child_session_id"]
+    # the pin of a first-program task allows the base's model, beside the other program the reviewer has its own
+    assert _runs(keys, child)[:2] == ((PROGRAM[FIRST], FABLE) if kind == SECOND else (None, None))
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    entry = _entry(keys, child)
+    assert (entry["agent_program"], entry["model_id_pref"], entry["model_required"]) == (PROGRAM[FIRST], FABLE, True)
+    assert "program" not in entry
+    assert _order(keys, child)[:2] == ("subscription", SHARED)
+    assert _fallbacks(keys, task) == [(CODEX, ASTRA, FABLE, reason)]
+    with keys.hub.pool.connection() as connection:
+        assert review2_fallback.models_of_tasks(connection, [task]) == {task: FABLE}
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("key", [False, True])
+def test_a_reviewer_on_the_bases_model_runs_the_first_program_beside_a_task_of_the_second(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, accepted: bool, access: str, key: bool
+) -> None:
+    """The hub names the base's model where no reviewer can run the preferred one: the request then names it itself.
+    The reviewer keeps the access kind of its task while the owner holds an API key of the first program, and is never
+    on DFX access; any other model of the first program and any other subagent stay refused."""
+    _accepted(monkeypatch, accepted=accepted)
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    if key:
+        _record(keys, keys.bill.scene.writer.id, KEYS[FIRST])
+    _task, session = _new(keys, agent_program=CODEX, provider_family="openai", access_kind=access)
+    _working(keys, session)
+    child = _subagent(keys, session, child_model=FABLE, child_profile="review")["child_session_id"]
+    expected = "api_key" if key and access == "api_key" else "subscription"
+    assert keys.rows(
+        "SELECT agent_program, access_kind, model_id FROM hub.session_combination WHERE session_id = %s", child
+    ) == [(PROGRAM[FIRST], expected, FABLE)]
+    ops = keys.bill.meter.ops
+    for model, profile in ((MODEL[FIRST], "review"), (FABLE, "development")):
+        body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
+        answer = ops.register(body).json()
+        assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")

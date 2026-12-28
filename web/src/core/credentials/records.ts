@@ -59,6 +59,7 @@ import {
   type SubscriptionOrigin,
 } from './subscription-body';
 import { isTelegramBotBody } from './telegram-body';
+import { isContractUse, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -243,6 +244,10 @@ export interface ProgramSubscriptionBody {
   readonly name?: string;
   readonly note?: string;
   readonly email?: string;
+  /** Whom the subscription also serves, as in the first program's body (ADR-1882 as amended on 2026-12-27). */
+  readonly use?: SubscriptionUse;
+  /** Whether it serves its owner's own sessions (ADR-1882 as amended on 2026-12-27). */
+  readonly own_sessions?: boolean;
 }
 
 const PROGRAM_SUBSCRIPTION_KEYS = [
@@ -255,6 +260,8 @@ const PROGRAM_SUBSCRIPTION_KEYS = [
   'name',
   'note',
   'email',
+  'use',
+  'own_sessions',
 ];
 const LONG_TOKEN_RE = /^[!-~]{1,16384}$/;
 const ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -280,7 +287,9 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.relogin, (found) => found === 'renewal_refused' || found === 'logged_out') &&
   optional(value.name, isLabelText(64)) &&
   optional(value.note, isLabelText(500)) &&
-  optional(value.email, isEmail);
+  optional(value.email, isEmail) &&
+  optional(value.use, isContractUse) &&
+  optional(value.own_sessions, (found) => typeof found === 'boolean');
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given), or null when the contract
  *  does not allow it. */

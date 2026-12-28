@@ -37,8 +37,10 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    key keep it for the next tick, logged with the reason.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"` means the login is dead: the record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
-   again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
-   one or a network error is tried again after `RETRY_S`.
+   again"), but only while the current record still holds the refused refresh token and still is the same record. One
+   that took its place is left as it is, also with the same refresh token: it keeps an access token that may still
+   work, is read at the next tick and marked only for an answer of its own, which costs one more request at most. Any
+   other answer, a malformed one or a network error is tried again after `RETRY_S`.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
    renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
@@ -63,6 +65,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    `version_conflict` has another ID. Each asks the owner's list as in step 4; only when it no longer names the old
    record its row goes, and the new record is measured and renewed. A record that took the place of another one without
    a waiting row is another record under its own ID as well: it is cached with the next read, whatever its version.
+   A row whose owner the hub no longer names this device for is written as well (`every_unnamed`), as the second
+   program's.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -184,13 +188,19 @@ async def pending(context: Any, record_id: str | None = None, *, every: bool = T
 
 async def pending_unnamed(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the record a form without an ID means for `owner` (module docstring, step 7)."""
+    return next(iter(await every_unnamed(context, owner)), None)
+
+
+async def every_unnamed(context: Any, owner: str | None = None) -> list[Pending]:
+    """The not yet confirmed renewals of the records a form without an ID means, of every owner (of one owner), the
+    oldest first."""
+    query = f"{ROWS} AND {OWN}"
+    params: tuple[object, ...] = (subscriptions.KIND,)
+    if owner is not None:
+        query, params = query + " AND owner_id = %s", (*params, owner)
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(
-            f"{ROWS} AND owner_id = %s AND {OWN}",
-            (subscriptions.KIND, owner),
-        )
-        row = await cur.fetchone()
-    return None if row is None else Pending(str(row[0]), owner, int(row[2]), row[3], row[4], unnamed=True)
+        rows = await (await conn.execute(query + " ORDER BY created_at, id", params)).fetchall()
+    return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], unnamed=True) for row in rows]
 
 
 async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
@@ -434,10 +444,14 @@ class Renewer:
             body.clear()
 
     async def write(self, item: Pending, now: float) -> bool:
-        """Write a pending renewal unless a failed try is too recent; True when no row remains."""
+        """Write a pending renewal unless a failed try is too recent, also one that broke; True when no row remains."""
         if now < self.retry_at.get(item.id, float("-inf")):
             return False
-        return await self._flush(item, now)
+        try:
+            return await self._flush(item, now)
+        except Exception:
+            self._hold(item.id, now)
+            raise
 
     async def _flush(self, item: Pending, now: float) -> bool:
         if await flush(self.context, item):
@@ -533,7 +547,7 @@ class Renewer:
                 return False
             finally:
                 body.clear()
-            if found is None:
+            if found is None or found.id != current.id:  # another record in its place gets its own answer
                 return False
             current = self._form(found)
         return False

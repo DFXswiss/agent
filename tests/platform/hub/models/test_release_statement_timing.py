@@ -1,6 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the one release statement of the shared subscriptions
-(`shared.RELEASED`, ADR-788) answers within 100 ms for every single call at 1,000 released records - five
-organizations with 200 records each, the most one owner holds (`MAX_SUBSCRIPTIONS`) -, among `NOISE` other
+(`shared.RELEASED`, ADR-788) answers within 100 ms for every single call at 1,000 released records of each agent
+program - five organizations with 200 records of each, the most one owner holds of one (`MAX_SUBSCRIPTIONS`), asked
+for the first program as a decision asks and for both as a list does (ADR-1882) -, among `NOISE` other
 organizations with three members each and as many private ones in the membership table, asked for `ASKED` organizations
 at once (the five and others: the device state asks every organization a device is assigned in, `store.shared_for`, and
 the occasions every organization with a waiting session, `agent_hub.models.occasions`), the first call on a fresh
@@ -16,7 +17,9 @@ estimate, not a reading of production."""
 
 from __future__ import annotations
 
+import itertools
 import time
+from collections import Counter
 from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
@@ -34,6 +37,7 @@ from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
+FIRST, SECOND = shared.KINDS
 TRIES = 20
 ORGS = 5
 RELEASED = 200
@@ -133,6 +137,10 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[dict[int, list[str]], 
         for org in orgs:
             for number in range(RELEASED):
                 _further(keys, writer, float(number % 90), orgs=[org])
+        keys.execute("UPDATE hub.credential SET kind = %s WHERE NOT is_primary", SECOND)
+        for org in orgs:
+            for number in range(RELEASED):
+                _further(keys, writer, float(number % 90), orgs=[org])
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
             connection.execute("ANALYZE " + ", ".join(SEEDED))
@@ -141,7 +149,7 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[dict[int, list[str]], 
         asked = {size: sorted([*orgs, *others[: size - ORGS]]) for size in ASKED}
         before = {}
         for size, names in asked.items():
-            params = {"orgs": names, "pooled": False}
+            params = {"orgs": names, "pooled": False, "kinds": list(shared.KINDS)}
 
             def statement(connection: psycopg.Connection[Any], p: dict[str, Any] = params) -> object:
                 return connection.execute(shared.RELEASED, p)
@@ -167,24 +175,25 @@ def test_the_release_statement_answers_within_100_ms_at_a_thousand_records(
 ) -> None:
     asked, before = estate
     figures: dict[str, float] = {}
-    for size, names in asked.items():
+    for (size, names), kinds in itertools.product(asked.items(), ((FIRST,), (SECOND,), shared.KINDS)):
 
-        def rule(connection: psycopg.Connection[Any], n: list[str] = names) -> object:
-            return shared.released_in(connection, n, None)
+        def rule(connection: psycopg.Connection[Any], n: list[str] = names, k: tuple[str, ...] = kinds) -> object:
+            return shared.released_in(connection, n, None, kinds=k)
 
-        times = _calls(migrated_db, rule)
-        figures[f"released_in, {size} organizations, first call"] = times[0]
-        figures[f"released_in, {size} organizations, slowest of {TRIES}"] = max(times)
+        times, scene = _calls(migrated_db, rule), f"{size} organizations, {' and '.join(kinds)}"
+        figures[f"released_in, {scene}, first call"] = times[0]
+        figures[f"released_in, {scene}, slowest of {TRIES}"] = max(times)
         with _fresh(migrated_db) as connection:
             explaining = _Explaining(connection)
-            assert len(shared.released_in(cast(Any, explaining), names, None)) == ORGS * RELEASED
+            found = shared.released_in(cast(Any, explaining), names, None, kinds=kinds)
+        assert Counter(release.kind for release in found) == dict.fromkeys(kinds, ORGS * RELEASED)
         assert len(explaining.plans) == 1, explaining.plans
-        assert "JIT" not in explaining.plans[0], (size, explaining.plans[0])
+        assert "JIT" not in explaining.plans[0], (scene, explaining.plans[0])
     orgs = asked[ORGS]
     writer = UUID(keys.bill.scene.writer.id)
     with keys.hub.pool.connection() as connection:
         figures["store.shared_for (device in five organizations)"] = _slowest(
-            lambda: store.shared_for(connection, UUID(keys.device.id), orgs, None)
+            lambda: store.shared_for(connection, UUID(keys.device.id), orgs, None, kinds=shared.KINDS)
         )
         figures["usable_by (member of five organizations)"] = _slowest(
             lambda: shared.usable_by(connection, writer, None)

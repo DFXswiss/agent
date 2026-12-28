@@ -269,7 +269,7 @@ describe('the own subscriptions of both providers in one list', () => {
       provider: 'openai',
       ownSessions: true,
       plainLogin: true,
-      use: null,
+      use: { pool: false, orgs: [] },
       mailbox: null,
       name: null,
       note: null,

@@ -1346,18 +1346,17 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
     expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
-    // it serves the own sessions and is changed where it lives
+    // it serves the own sessions and is changed like every other one
     fireEvent.click(within(own).getByTestId('subscriptions.account.toggle'));
     expect(within(own).getByTestId('subscriptions.account.fact.use')).toHaveTextContent(/^own sessions$/);
     const manage = within(own).getByTestId('subscriptions.account.manage');
-    expect(manage).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
-    expect(manage).toHaveTextContent('Your login: under “Model access”');
+    expect(manage).toHaveAttribute('href', '/subscriptions/manage');
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
   });
 
-  it('asks for its login like the own subscription and leads to "Model access"', async () => {
+  it('asks for its login and opens it on the list, like every other one', async () => {
     const t = await programWorld({ state: 'exhausted', figure: figure(0, false) }, { need: refused }, [PROGRAM]);
     const { router } = mount(t, PAGES, '/subscriptions/all');
     await listed();
@@ -1369,13 +1368,11 @@ describe('My subscriptions: a subscription of the second provider', () => {
     );
     openMenu(PROGRAM);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
-    expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    // the mark that opens this login there at once (`credentials.test.tsx`)
-    expect(address(router)).toBe('/subscriptions/access?renew=openai');
+    expect(within(await screen.findByTestId('subscriptions.login')).getByTestId('orgprogram')).toBeVisible();
+    expect(address(router)).toBe('/subscriptions/all');
   });
 
-  it('opens its login on "Model access" from its notification', async () => {
-    // (the first provider's opens on the list: `subscriptions.test.tsx`)
+  it('opens its login on the list from its notification', async () => {
     const t = await world();
     t.client.on(LIST, () => ({
       subscriptions: [
@@ -1400,11 +1397,43 @@ describe('My subscriptions: a subscription of the second provider', () => {
         target: { kind: 'subscriptions', subscription: PROGRAM },
       } as never),
     );
-    expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    // the mark that opens this login there at once (`credentials.test.tsx`)
-    expect(address(router)).toBe('/subscriptions/access?renew=openai');
-    expect(router.state.location.hash).toBe('#settings-credentials');
+    expect(within(await screen.findByTestId('subscriptions.login')).getByTestId('orgprogram')).toBeVisible();
+    // the mark is taken once
+    expect(address(router)).toBe('/subscriptions/all');
   });
+
+  it.each([
+    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
+    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
+  ])(
+    'logs a further subscription of $provider in on the list, from its row and from its notification',
+    async ({ provider, kind, flow }) => {
+      const t = await world();
+      t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
+      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+      const record = await storedRecord(t, kind, login, { id: id(2) });
+      t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+      const figures = sub(id(2), {
+        provider,
+        measured_at: iso(FRESH),
+        state: 'exhausted',
+        figure: figure(0, false),
+      });
+      t.client.on(SUMMARY, () => asked(NOW, [id(2)], variant(NOW, [figures])));
+      await assertServedPair(t.client);
+      const { router } = mount(t, PAGES, '/subscriptions/all');
+      await listed();
+      fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
+      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
+      expect(await running()).toBeVisible();
+      // never "Model access", whose login names no record
+      expect(address(router)).toBe('/subscriptions/all');
+      cleanup();
+      const target = { kind: 'subscriptions', subscription: id(2) };
+      mount(t, PAGES, notificationTarget({ kind: 'subscription.attention', org_id: null, target } as never));
+      expect(await running()).toBeVisible();
+    },
+  );
 
   it('names it in German', async () => {
     const t = await programWorld({});

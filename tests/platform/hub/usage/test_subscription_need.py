@@ -176,7 +176,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         )  # fmt: skip
     else:
         owner, told_to, owner_kind = meter.scene.writer.id, meter.scene.writer, "user"
-    # a person holds one login of the second program so far
+    # the scene's person holds one login of the second program
     records = [new_id()] if (holder, kind) == ("person", "openai_subscription") else [new_id(), new_id()]
     # the mark follows the own use, which an organization's record of the first program never has
     first = None if (holder, kind) == ("organization", "claude_subscription") else records[0]

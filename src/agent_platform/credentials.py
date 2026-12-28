@@ -439,18 +439,38 @@ def _instructions(body: dict[str, Any]) -> bool:
 
 
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
-    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
+    ("token", "refresh_token", "account_id", "expires_at", "kind", "relogin")
+    + ("name", "note", "email", "use", "own_sessions")
 )
 PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
+MAX_ORGS = 50
+"""The most organizations the `use` of a subscription names (ADR-090 section 3)."""
+ORG_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LONG_TOKEN_RE = re.compile(r"[!-~]{1,16384}")
 ACCOUNT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def valid_use(value: object) -> bool:
+    """The sealed `use` of a subscription of either program (ADR-090 section 3): `pool` and at most `MAX_ORGS`
+    organizations, each at most once."""
+    if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
+        return False
+    orgs = value["orgs"]
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= MAX_ORGS
+        and all(isinstance(org, str) and ORG_ID_RE.fullmatch(org) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
 
 
 def valid_program_subscription(body: dict[str, Any]) -> bool:
     """A body of `contracts/credentials/openai_subscription.json`: the second agent program's login - a pasted token
     with its expiry when the login names one, or the program's device-code login (`kind` `oauth_login` with the
     refresh token and the account), and `relogin` once a renewal was refused or an admin logged it out (no token then);
-    `name`, `note` and `email` are its owner's own words for it (ADR-1882, amendment of 2026-12-24)."""
+    `name`, `note` and `email` are its owner's own words for it (ADR-1882, amendment of 2026-12-24), `use` which
+    sessions besides the owner's own may use it and `own_sessions` whether the owner's own may (amendments of
+    2026-12-27)."""
 
     def fits(name: str, check: Callable[[object], bool]) -> bool:
         return name not in body or check(body[name])
@@ -470,6 +490,8 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
         and fits("name", lambda value: words(value, 64))
         and fits("note", lambda value: words(value, 500))
         and fits("email", is_email)
+        and fits("use", valid_use)
+        and fits("own_sessions", lambda value: isinstance(value, bool))
     )
 
 

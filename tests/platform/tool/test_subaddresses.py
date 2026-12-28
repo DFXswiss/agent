@@ -402,6 +402,42 @@ def test_the_owner_stores_what_is_due_and_what_no_longer_opens_to_its_record(mon
         assert (item["org_id"], item["epoch"], _opened(account, record, item)) == (ORG, EPOCH, email)
 
 
+def test_every_further_program_login_with_work_is_stored_by_its_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3378, finding 5: beside the primary login every further one of the second program with work is
+    stored, whatever became of the primary one; one the overview does not name (it is gone) or that does not open is
+    `unreadable`, and one without work is not written. An address that is the record's stored one says so."""
+    ids = [f"0193002d-0000-7000-8000-0000000000e{number}" for number in range(5)]
+    good, moved, gone, closed, idle = ids
+    program = {"kind": "openai_subscription", "version": 3}
+    entries = [{**program, "id": record, "sealed": [], "due": [ORG]} for record in (PROGRAM, good)]
+    entries.append({**program, "id": moved, "sealed": [sealed("old@example.com", record=moved)], "due": []})
+    entries += [{**program, "id": record, "sealed": [], "due": [ORG]} for record in (gone, closed)]
+    entries.append({**program, "id": idle, "sealed": [], "due": []})
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    listed = {
+        "subscriptions": [
+            {"id": PROGRAM, "status": "unverifiable", "code": "decrypt_failed"},
+            {"id": good, "email": "good@example.com"},
+            {"id": moved, "email": "moved@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE},
+            {"id": closed, "status": "unverifiable", "code": "params_invalid"},
+            {"id": idle, "email": "idle@example.com"},
+        ]
+    }
+    monkeypatch.setattr(subscriptions, "overview", overview(listed, dict.fromkeys((good, moved, idle), 3)))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    named = {"provider": "openai", "orgs": [ORG]}
+    fallback = subaddresses.fallback_field(subaddresses.TOKEN_UNREADABLE)
+    assert found["written"] == [{"id": good, **named}, {"id": moved, **named, **fallback}]
+    assert found["skipped"] == [
+        {**skip(record, "unreadable"), "provider": "openai"} for record in (PROGRAM, gone, closed)
+    ]
+    writes = dict(puts(account))
+    assert set(writes) == {f"/v1/subscriptions/{record}/addresses" for record in (good, moved)}
+    for record, email in ((good, "good@example.com"), (moved, "moved@example.com")):
+        write = writes[f"/v1/subscriptions/{record}/addresses"]
+        assert (write["version"], write["sig"], _opened(account, record, write["addresses"][0])) == (3, SIG, email)
+
+
 def test_a_record_that_does_not_open_or_lacks_a_key_is_skipped_with_its_reason_and_next_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3,7 +3,9 @@
 Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub's summary, ADR-091 §3e);
 amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
-the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID;
+the note of ADR-703 - the list of "My subscriptions" gives the owner's ID of an organization share, this page none;
+amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c: both name every subscription by its
+e-mail address, never by its owner's member name;
 amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a calm landing page with a full list and a
 page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged;
 amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
@@ -189,7 +191,8 @@ although `hub.subscription_usage` keeps every row per session.
   The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
-  until 2026-12-27 another person's primary one stayed named by its owner), and say `none` with
+  until 2026-12-27 another person's primary one stayed named by its owner; amended by ADR-1892 §6c: each by its e-mail
+  address, never by its owner's member name), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup.
   `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in

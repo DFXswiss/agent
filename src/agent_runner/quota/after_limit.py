@@ -7,10 +7,10 @@ the next poll up to `POLL_S` later: a full window tells it until when the subscr
 brought forward - and nothing else happens here: no access is marked, no session is moved, no order is touched. The
 hub acts on the reading it is sent (`agent_hub.models.outbox.quota_read`).
 
-`observe(env, status, key, record)` is called by the `usage` journal handler for every record of a session on a
-subscription access (`key` of `model.limits.access_key`: `own:<owner_id>` - with `record`, the subscription the
-gateway was provisioned from, `own:<owner_id>/<record ID>` here - or `operator:sub-<record ID>`)
-except one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
+`observe(env, status, key)` is called by the `usage` journal handler for every record of a session on a subscription
+access (`key` of `key_of`) except one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is
+no limit of the provider). The key names the record the session's login was opened from: `operator:sub-<record ID>`,
+and `own:<owner_id>/<record ID>` for the owner's own one of the first program.
 
 - a successful record (`2xx`) ends the repeats for the access;
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
@@ -87,13 +87,22 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def observe(env: Any, status: object, key: str | None, record: str | None = None) -> None:
+def key_of(stamp: Any, key: str | None) -> str | None:
+    """The access key a session's `usage` record is observed under (module docstring): of the record its login was
+    opened from, which `stamp` (`model.access.Stamp`) names; `key` (`model.limits.access_key`) without one."""
+    record = None if stamp is None else stamp.record
+    if record is None:
+        return key
+    # `opened` names only the owner's own record of the first program; the `own:` key of another one says nothing
+    own = key is not None and key.startswith(limits.OWN) and stamp.opened is not None
+    return f"{key}/{record}" if own else limits.operator_key(FURTHER + record)
+
+
+def observe(env: Any, status: object, key: str | None) -> None:
     """One `usage` record of a session on the access `key` (module docstring)."""
     context = env.context
     if context is None or key is None or isinstance(status, bool) or not isinstance(status, int):
         return
-    if record is not None and key.startswith(limits.OWN):
-        key = f"{key}/{record}"
     if 200 <= status < 300:
         watch_for(context).pending.pop(key, None)
     elif status == LIMITED and key.startswith((limits.OWN, limits.OPERATOR)):

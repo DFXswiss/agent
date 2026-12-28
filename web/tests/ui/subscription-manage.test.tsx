@@ -216,18 +216,12 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // changed here like every other one; the second provider's one has the link to "Model access" beside its actions
+    // changed and logged in here like every other one
     expect(own.getByTestId('subcard.actions')).toBeVisible();
     if (refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
-    if (provider === 'claude') expect(own.queryByTestId('subcard.access')).toBeNull();
-    else {
-      expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
-      expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
-    }
     expect(document.body.innerHTML).not.toContain('not-real');
     // and so is another one
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
-    expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
   });
 
@@ -488,7 +482,7 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(await useOf(hub)).toBeUndefined();
   });
 
-  it("writes no use of the second provider's, also when its record changed, and keeps the choices", async () => {
+  it("writes the use of the second provider's onto its record as another device left it", async () => {
     const { t, hub } = await page('/subscriptions/manage', further('openai'));
     await counted(2);
     const card = choose(0, 'use');
@@ -497,16 +491,15 @@ describe('Manage subscriptions: while the list is read', () => {
     const login = { token: 'not-real', kind: 'oauth_login', name: 'Renamed', email: 'open@example.com' };
     await hub.add(id(0), login, { kind: 'openai_subscription' });
     fireEvent.click(card.getByTestId('subuse.save'));
-    expect(await card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'invalid_argument');
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
     expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
-    expect(hub.puts).toEqual([]);
-    expect(await hub.opened(id(0))).toEqual(login);
+    const use = { pool: false, orgs: [t.org] };
+    expect(hub.puts.map((put) => put.body.use)).toEqual([use]);
+    // the login named no use, so the owner's former answer about the own sessions is written down with the first one
+    expect(await hub.opened(id(0))).toEqual({ ...login, use, own_sessions: true });
   });
 
-  it.each([
-    { provider: 'claude', code: 'forbidden' },
-    { provider: 'openai', code: 'invalid_argument' },
-  ])('says on the card that a use was not saved after its form was closed ($provider)', async ({ provider, code }) => {
+  it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage', further(provider));
     await counted(2);
     const card = choose(0, 'use');
@@ -519,7 +512,7 @@ describe('Manage subscriptions: while the list is read', () => {
     fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     release();
     const failed = await card.findByTestId('subcard.failed');
-    expect(failed).toHaveAttribute('data-code', code);
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
     expect(failed).toHaveTextContent(/^The use was not saved: /);
     // the later form stays as it is, and the next save of the use takes the failure away
     expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
@@ -527,8 +520,7 @@ describe('Manage subscriptions: while the list is read', () => {
     choose(0, 'use');
     fireEvent.click(card.getByTestId('subuse.save'));
     expect(card.queryByTestId('subcard.failed')).toBeNull();
-    // of the second provider's the open form says it itself
-    expect(await card.findByTestId(provider === 'claude' ? 'subuse.saved' : 'subuse.failed')).toBeVisible();
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
     expect(card.queryByTestId('subcard.failed')).toBeNull();
   });
 

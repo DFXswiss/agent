@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/models/outbox.py",
-  "why": "The kind is put together from the family instead of being read from the registry.",
-  "found": {
-    "built": 1
-  }
-}

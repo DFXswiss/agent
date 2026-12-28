@@ -43,7 +43,7 @@ import { actor } from '../log/world';
 import { memberKey, sealedAddress } from '../../ui/addresses-world';
 import { D, GONE, orgWorld } from '../credentials/org-hub';
 import { A, B, C, SubHub } from '../credentials/sub-hub';
-import { credWorld, type CredWorld, seed } from '../credentials/world';
+import { credWorld, type CredWorld, seed, storedRecord } from '../credentials/world';
 
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e9';
 const PERSON_REC = '0190f000-0000-7000-8000-0000000000a1';
@@ -642,6 +642,51 @@ describe('the address of a subscription sealed in its record', () => {
     expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual([]);
     // and so does an answer that is no list
     expect(await syncOwnAddresses(t.context, { ...none, body: 'no' }, [], new Map(), () => true)).toEqual([]);
+  });
+
+  it("writes the owner's addresses of further logins of the second provider like the primary one's", async () => {
+    const t = await credWorld();
+    const good = '0190f000-0000-7000-8000-0000000000b1';
+    const gone = '0190f000-0000-7000-8000-0000000000b2';
+    const malformed = '0190f000-0000-7000-8000-0000000000b3';
+    const idle = '0190f000-0000-7000-8000-0000000000b4';
+    const stored = async (id: string, content: unknown) => {
+      const record = await storedRecord(t, 'openai_subscription', content, { id, version: 4 });
+      t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
+      return record;
+    };
+    const kept = await stored(good, { relogin: 'logged_out', email: 'second-gpt@example.com' });
+    await stored(malformed, { relogin: 'gone' });
+    await stored(idle, { relogin: 'logged_out', email: 'idle@example.com' });
+    t.client.on(`GET /v1/subscriptions/${gone}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    // the user holds no primary login: every one of them is a further record
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
+      throw new HubError('not_found', 404);
+    });
+    const ids = [good, gone, malformed, idle];
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: ids.map((id) => ({ ...listItem(id, 'openai'), primary: false })),
+      own_addresses: ids.map((id) => ({
+        id,
+        kind: 'openai_subscription',
+        version: 4,
+        sealed: [],
+        due: id === idle ? [] : [t.org],
+      })),
+    }));
+    const { key, epoch } = memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(good);
+    const list = await listSubscriptions(t.context);
+    const opened = new Map<string, { version: number; sig: string }>();
+    const rows = await openSubscriptions(t.context, list, opened);
+    const found = statuses(await syncOwnAddresses(t.context, list, rows, opened, () => true));
+    expect(found).toMatchObject({ [good]: 'written', [gone]: 'unreadable', [malformed]: 'unreadable' });
+    expect(hub.puts.map((put) => [put.id, put.version, put.sig])).toEqual([[good, 4, kept.sig]]);
+    const { sealed: text } = hub.puts[0]!.addresses[0]!;
+    expect(await openAddress(key, { orgId: t.org, epoch, recordId: good }, text)).toBe('second-gpt@example.com');
   });
 
   it("is written by an admin from the organization's one answer, never by reading a record one by one", async () => {

@@ -6,6 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §3 - a use that names an organization also serves the private organizations of its active admins (private, the admin its only active user member), without the owner naming them, while the switch `admin_private_accesses` is on; the runner admits it from its verified logs.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub chooses which subscription a session uses; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold - no other listed record -, and uses a record only after checking its sealed use.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §4 - the hub names the measuring device; the devices no longer elect one among themselves.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: both programs alike for a person"): §1 and §3 hold for `openai_subscription` records as well.
 Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §3 and §5 - the pool consists of shared subscriptions only; the token files ended and are no subscriptions any more.
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: every subscription is an equal record"): no subscription is a primary one; serving the owner's own sessions is a use of a record that several may have.
 Every sentence below about the primary record is replaced by that section.
@@ -120,7 +121,7 @@ Every sentence below about the primary record is replaced by that section.
   to know which devices to tell (amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §1: also which other
   users see the subscription, with its measured use and never its owner, because their sessions may use it; amended by
   [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an organization names its owner
-  to the members of that organization).
+  by ID to the members of that organization).
   A device that re-seals or logs in a record keeps its `use` (an eligible device can
   read the token anyway; trusting its `use` adds nothing).
   The desired state of a device lists `shared_subscriptions: [{subscription_id,

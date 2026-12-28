@@ -16,10 +16,12 @@ Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organi
 Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext and at most 100 records; more of either comes in parts.
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
+Amended on 2026-12-27 by the owner's order to treat both programs the same (section "Amendment of 2026-12-27: both programs alike for a person"): a person holds, lends and may not double subscriptions of the second program by the rules of the first one.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of either program is an equal one, named, measured, renewed, moved and shown by its ID, and serving its owner's own sessions is a use of it.
-Where an earlier section names a primary or a further record of a subscription, that section replaces it.
+Where another section names a primary or a further record of a subscription, that section replaces it.
 Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
+Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -425,7 +427,7 @@ It must work in production as it is now, without the relay.
    Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
 3. **Login, read, write and renewal.**
    An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
-   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
+   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request follows the rule of the organization's first-program subscriptions (`renewal.may_renew`): the elected device renews, and the device that wrote the stored version finishes a renewal it started before the election moved.
    A request authorizes exactly one owner (`requests.store.authorizes_write`): one that names the organization writes only the organization's record while its sender is an active admin, never the sender's own; one that names none writes only the sender's own.
    A `program.login` is bound to the record its first stored write named (`requests.store.bind_record`, `hub.request_binding`, before it `hub.device_request.credential_id`): a repeat of the write after a lost answer that names another record - the former owner's slot read empty after a move - is refused (`request_invalid`), so no second record of the login is ever created.
    A request without a binding may have written through the previous hub code, and that code serves a bound request's repeat without checking its binding, so no move of the login takes place while its former owner has any active `program.login`.
@@ -442,7 +444,7 @@ It must work in production as it is now, without the relay.
    The runner does not repeat that answer (`credentials.cache._transient` repeats only `hub_unreachable`, after 1, 2 and 4 s), so the login ends as failed and the person logs in again.
    A repeat of the same sealed write, with the same record ID, after a deletion can store that record again under the previous code, as before this change.
    The trigger reads the table by its primary key without a lock, inside an update that holds the request's row already; the hub of this change never sets the column, and no deletion changes.
-   The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
+   The family's quota is read by the device that measures the first program's subscriptions of the same owner, a person or an organization (`usage.polling.polls_for`, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
    It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
@@ -502,6 +504,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 1. The migration `20261224093007_org_program_subscriptions` widens two checks of `hub.credential`.
    - `credential_org_check`: an organization's `openai_subscription` record may be primary or not.
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
+     *Amended 2026-12-27 (section "Amendment of 2026-12-27: both programs alike for a person"): a person holds further ones as well.*
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program; an item of a primary record stays unmarked.
    The migration `20261224204425_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
@@ -666,7 +669,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    A record an admin removed is never created again by a login: neither by one that was open at the removal nor by a new one that names its ID (`records.removed`, the audit of the deletion).
    It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
 5. **The devices.**
-   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
+   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews each by the rules of the first program (`renewal.may_renew`); no record has a route of its own.
 6. **The bound.**
    `MAX_SUBSCRIPTIONS` holds for each program by itself (`records.held_subscriptions`), for a client, a login and a transfer; see the next section.
 
@@ -677,6 +680,7 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
 1. **The count.**
    `records.held_subscriptions` counts the records of one kind: every one of the first program, the further ones of the second; the primary record of the second program takes no place.
    A person's limit is unchanged: a person holds further records of the first program only.
+   *Amended 2026-12-27 (section "Amendment of 2026-12-27: both programs alike for a person"): the limit counts every record of a kind, the primary one included, for a person and an organization.*
 2. **The refusal.**
    One record beyond a limit is `size_exceeded` whose `detail.reason` names the program, `first_program_full` or `second_program_full` (`records.program_full`), since the other program may have places left.
    It answers an admin's client, a `program.login` for a new record before anybody signs in, a login that ends after the limit was reached, and a transfer.
@@ -758,11 +762,18 @@ Build it complete in one go: add, move, move back, list, delete for both program
    A person's own login of the second program moves to an organization whether that holds one or not: it becomes the primary record while there is none, else a further one with the same ID.
    What it becomes is judged at the write of the item (`orgowned`), under the lock of the organization, so two moves at once never make two primary records.
    The way back takes a further record as well as the primary one, only for the person who moved it there; a person holds one login of the kind, so a second one is refused with `exists`.
+   *Amended 2026-12-27 (section "Amendment of 2026-12-27: both programs alike for a person"): a second one becomes a further record of the person.*
    No new switch guards it: where `org_program_subscriptions` is off, a move that would create a further record is refused with `exists`, as before.
 2. **The check of point 8.**
    The client that opens both records compares them, since the hub cannot: the same address, ignoring case, and no two different accounts.
    The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
    A move of such a login is refused before any job (`same_account`).
+   *Amended 2026-12-28: a move by domain (`transfer --domain`) compares every match for both programs, also with the other matches, leaves the ones of a known account out and moves the others; a login of the first program names no account, so its address alone decides.*
+   *Amended 2026-12-28: a move of one subscription (`transfer --id`, `--program` and the web) compares it for both programs with the same refusal (`same_account`).
+   A record that names no address is not compared: it is named in `not_compared` with `no_address`, is never a duplicate and never stops a move.*
+   *A move compares only records that hold a login, as the check after a login does: a logged-out record on either side has no account to compare and uses no quota, also when it keeps an address.
+   So it is no duplicate, is not named in `not_compared`, moves itself, and never keeps a login of the same address from moving.*
+   *The hub refuses no transfer for a duplicate account, of neither program: it sees no address, and it knows an account only by the `account_ref` of an upload or a measurement, which a record may lack and which may still be the one of a replaced login.*
    A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
    When another record of the organization, written before this one, is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
    "Written before" is the time in the signed headers, which every renewal and every change of a name signs again.
@@ -777,6 +788,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    `subscriptions login`, `rename`, `note`, `logout` and `remove` take a record of either program by its ID, and `subscriptions org` lists both with name, note, state and need.
    `subscriptions transfer --id <subscription>` moves one own subscription of either program, and `--back --id` brings one back that the caller moved, whichever client moved it.
    `use` and `mailbox` refuse a record of the second program: its release is the ownership, and its login needs no mailbox.
+   *Amended 2026-12-27 (section "Amendment of 2026-12-27: both programs alike for a person"): `use` takes a record of either program.*
 4. **The web.**
    "Manage subscriptions" lists the subscriptions of one organization of both programs for its admins, with the same card and actions as the own ones, and adds one of either program (06-web.md section 8.2).
    "Move to an organization" and "Move back to me" do what the command does.
@@ -816,7 +828,7 @@ The session that runs this task took these decisions under the owner's order; th
   A measurement of the statements alone, outside the hub (PostgreSQL 16, 1 core, 2026-12-25, 422 records, eight turns, the slowest): the copy of 4 MiB took 15.1 ms and its commit 18.5, 8 MiB 78.8 and 18.1, 26 MiB 127.5 and 9.6; the removal of the former upload 1.2 ms at 4 MiB.
 - **The quota is read as the first program's is.**
   The elected device that holds the key reads it per record, because the order asks for equal handling and for the quota of each subscription, and the owner decision of 2026-12-23 asks for the same measurement.
-  This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.
+  This holds for the records of a person as well, by one election and one acceptance rule for both programs (`usage.polling.polls_for`), and replaces the rule of 2026-12-22 that only a central executor reads them.
   Both programs move to [KONZEPT E-95](../KONZEPT.md#e-95) together at gate 3.
 - **The precedence is the first program's.**
   The order says to follow the first program's rule where the two differ, and they do.
@@ -880,7 +892,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
 5. **No default provider** (added on 2026-12-27).
    Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
    Before, one of the first program named none, and each reader filled it in.
-6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared.
+6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: a login compares only the second program's, and since 2026-12-28 every move compares those of both.
 
 ### Not built
 
@@ -910,10 +922,11 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 ### Built: the measurement
 
 1. `quota.family` names its record with `subscription_id` (`subscriptions.api` 10); the hub keeps the reading, the history and the limits with exactly that record (`agent_hub.subscriptions.store.record_keys`, `history.record_program_reading`).
-2. The central executor measures every record of an owner by its ID with the schedule of the first program's further records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
+2. The device the hub elects for the owner measures every record of the owner by its ID with the schedule of the first program's further records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
 3. A login brings the first reading with it (`agent_runner.quota.after_login`), for both programs: the device the hub names for the owner reads as soon as it knows the record version.
    When its last desired state is older than the owner's first subscription, a central executor fetches the state first.
-4. Only a central executor reads the second program's quota, as decided on 2026-12-22 ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2); the first program is measured by one wherever one is eligible, so this is no difference that keeps a subscription unmeasured.
+4. The device the hub elects reads the quota of both programs, by one election and one acceptance rule ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
+   A central executor is elected wherever one is eligible, else an online device that already holds the owner's key.
 
 ### Built: the use of a subscription and the family of a session
 
@@ -933,26 +946,29 @@ What the mark meant became one of three things: an explicit use, a rule for form
 
 1. **The own use.**
    `hub.subscription_own_use` says which records serve their owner's own sessions; several of one owner may (`agent_hub.subscriptions.ownuse`).
-   A person gives and takes it for each `claude_subscription` (`use.own` of `PUT /v1/subscriptions/{id}`).
-   A login of the second program always has it, for a person and for an organization; an organization's `claude_subscription` serves by its release and never has it.
+   A person gives and takes it for each subscription of either program (`use.own` of `PUT /v1/subscriptions/{id}`); a login by the form without an ID that creates the record gives it.
+   An organization gives none: whom its records serve, itself included, says the use of the amendment "both programs alike for a person" (`ownuse.SERVES_OWNER`).
+   Its records of the second program have a row all the same, which decides nothing but their order and which one a form without an ID means.
    An own session runs on the usable own record with the highest selection figure and keeps it while it is free; its order names the record.
 2. **The use is sealed.**
    ADR-090 kept the mark unmovable so that a hub could not make a subscription serve sessions its owner did not choose.
    That protection stays without a mark: the owner's client seals the choice in the body (`own_sessions`), and the runner refuses an own order for a record whose body denies it (`agent_runner.model.provision`).
-   A body without the field allows it only while it has no name, note and use, which is what a login of before looks like; an edit that adds one of them seals the choice with it.
+   A body without the field allows it as before the field: one of the first program only while it has no name, note and use, which is what a login of before looks like; one of the second program, which could always carry a name and a note, only while it has no `use`.
+   An edit that adds the first of these fields or removes the last one seals the answer of before with it, in the agent tool and in the web.
+   An own login of the second program that names a `use` and has no `own_sessions` serves its owner's own sessions again once the owner says so (`subscriptions use --own`).
 3. **Uses that need exactly one record.**
    - An endpoint, a quota item, a login or an own order that names no record ID means the record that has held the own use longest, then the lowest ID (`hub.subscription_unnamed`).
      The contract field `primary` is true for exactly that record, because older clients and runners require the field.
    - A runner that does not announce `model.own_records` gets own orders only for that record.
    - `GET /v1/me/quotas` and `own` of `GET /v1/orgs/{org}/quotas` show one record's windows, that one.
    - A session runs on one record at a time.
-   - A person holds one login of the second program: a limit of the number, no mark of the record.
 4. **What the mark decided and nothing decides now.**
    Readings, observed limits, access limits and needs are kept by record ID; no record is tried first, must be in a rotation, stays out of the limit of 200, or keeps a table of its own on the runner.
    An organization that held 201 records keeps them all, and only a new one is refused.
 5. **Every record has the same actions.**
    Reading, writing, renaming, noting, logging in and out, moving and removing go by the ID, for both programs, persons and organizations; the refusal `forbidden` with the reason `primary` is gone.
-   A move ends the use the former owner gave the record; a login of the second program gets it at its new owner.
+   A move ends the use for the former owner's own sessions, in the hub and in the sealed body (`own_sessions`); a login of the second program gets it at an organization, and at a person who has no other one with it.
+   The item of a transfer never names it (`use.own` is refused there).
 6. **The hub's migration** `20261227182400_subscription_own_use` loses no login, reading or use.
    Every marked record gets the use dated from its creation, readings, observed limits and open limits kept by owner are copied to the record, and no sealed record, version or order of a session is written.
    The hub repeats that copy at its start for what the previous hub code wrote meanwhile, and `hub.subscription_adoption` keeps up to when: each row is looked at once, so a later start neither brings an ended reading or limit back nor replaces a newer one.
@@ -963,14 +979,14 @@ What the mark meant became one of three things: an explicit use, a rule for form
    Runner migrations are forward only; a runner of the release before does not find such a renewal, so a rollback of a runner waits until its renewals are confirmed.
 8. **The tool and the web** show and change the own use beside the others and know no primary subscription.
 9. **A login that names no record changes the login alone.**
-   The record it writes may hold what its owner set, as every record may, so every writer without an ID keeps these fields: `name`, `note`, `use`, `own_sessions` and the own `mailbox` with its password for the first program; `name`, `note` and `use` for the second, and the address as long as the account is the same.
+   The record it writes may hold what its owner set, as every record may, so every writer without an ID keeps these fields: `name`, `note`, `use`, `own_sessions` and the own `mailbox` with its password for the first program; `name`, `note`, `use` and `own_sessions` for the second, and the address as long as the account is the same.
    That holds for a login on a device (`agent_runner.credentials.kept`), `claude connect`, `claude sync`, `claude watch`, `claude setup-token` and `credentials set-subscription` of the tool, and the pasted token of the web.
    When the current record does not open - its key is missing or it is not valid -, nothing is written: the login is refused, because replacing it would lose the fields without a word.
    The way out is the owner's: remove the record, then log in.
 
 ### Mixed versions
 
-- `subscriptions.api` 11 says that the hub takes every subscription by its ID; towards an older hub the runner uses the forms without an ID for the record they mean.
+- `subscriptions.api` 12 says that the hub takes every subscription by its ID; towards an older hub the runner uses the forms without an ID for the record they mean.
 - An older runner refuses a login by ID of that record.
   So the tool and the web start it without an ID when the chosen device does not announce `model.own_records` and the record holds nothing a login without an ID would lose on an older device: name, note, use, mailbox and `own_sessions` for the first program; name, note and, with an `account_id`, the address for the second.
   Otherwise the login of the first program is refused there until the device is updated, and a person's login of the second program is not sent (`device_outdated`).
@@ -982,7 +998,8 @@ What the mark meant became one of three things: an explicit use, a rule for form
   Only a device that does not announce `model.program_records` gets it without the ID, under the same conditions as a person's; point 5 of the amendment of 2026-12-25 ("The plain login") holds for such a device alone.
 - The hub does not refuse such a login: it cannot read the sealed body, so it would also refuse the people whose record holds none of these fields.
   The check therefore stands in both clients (`agent_platform.subscriptions.loses_unnamed`, `loginLoses` in `web/src/core/credentials/records.ts`), and a client from before this change does not make it: with an older device its login still loses the fields until client or device is updated.
-- A person's `program.login` may name the person's own record since this change; the hub stores one only for a device that announces `model.own_records` (`409 peer_outdated`), and the runner refuses the ID of another owner's record.
+- A person's `program.login` by an ID goes only to a device that announces `model.program_personal`; one that names the record a form without an ID means goes to a device that announces `model.program_records` (`409 peer_outdated` otherwise).
+  The runner refuses the ID of another owner's record.
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.
@@ -997,13 +1014,14 @@ A person's own login of the second provider was in the figures alone, with the s
 
 1. **One list.**
    `GET /v1/me/subscriptions` and `GET /v1/orgs/{org}/subscriptions` answer with `list=one` every subscription of the owner in one array, newest change first, each with the same fields (`agent_hub.subscriptions.onelist`, `contracts/changes/PR-3381.md`).
-   A value a provider cannot have is null in the same field: `fable_state`, because the second provider has no such week, and `duplicate`, because the hub keeps no account of its records yet.
+   A value a provider cannot have is null in the same field: `fable_state`, because the second provider has no such week.
+   `duplicate` is judged for both kinds since #3378.
 2. **No subscription, no row.**
    The organization's KAS login stands in `kas`; the sealed records of both kinds come in one array with `records=sealed`.
 3. **The figures.**
    With `list=one` the summary names a caller's own record `record`, whatever its provider: `source` says what the record is to the caller.
 4. **The routes by ID** serve a person's own record of the second provider too: its read, its limits, its addresses and its removal.
-   The hub takes its write by ID as well; the agent tool and the web write the one a form without an ID means through `/v1/me/credentials/openai_subscription`, which every hub takes and where the write says that the login is the stored one (point 9).
+   The hub takes its write by ID as well; the agent tool and the web write an edit that names whom the record serves by its ID, and every other edit of the one a form without an ID means through `/v1/me/credentials/openai_subscription`, which every hub takes and where the write says that the login is the stored one (point 9).
 5. **Older clients and older hubs.**
    Without the parameter every answer is as before, field by field.
    A hub from before refuses the parameter; the agent tool (`agent_platform.sublist`) and the web (`core/subscriptions/onelist.ts`) ask once more without it and map the answer of before, each in one module.
@@ -1029,6 +1047,7 @@ A person's own login of the second provider was in the figures alone, with the s
    The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, as it states the mirror of a sealed use.
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
+   A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
 
 ### Built: the need of every login
 
@@ -1045,9 +1064,9 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names no need, and takes no record out of service.
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
-   A person's own login of the first program with a refresh token is renewed by the same rule: by its ID towards a hub with `subscriptions.api` 11 or above, as every record, and through the form without an ID towards an older hub that names `subscriptions.primary_renewal`.
+   A person's own login of the first program with a refresh token is renewed by the same rule: by its ID towards a hub with `subscriptions.api` 12 or above, as every record, and through the form without an ID towards an older hub that names `subscriptions.primary_renewal`.
    Through the form without an ID only a central executor makes it ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner reports such a login at its first `401`, as before.
-   A device that is no central executor any more still writes the renewal it stored, because the row is the only copy of the new refresh token.
+   A device that is no central executor any more, or that the hub no longer names for the owner, still writes the renewal it stored, because the row is the only copy of the new refresh token.
    Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's logins by their ID, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change a login of the first program with an ID reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
@@ -1064,8 +1083,64 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 
 - The next release clears the stored mark `is_primary` of both kinds, drops the triggers and the functions that keep it for the previous hub code with `hub.subscription_adoption`, and tightens the checks (migration B).
   It cannot be part of this change, because the hub of the release before runs on the same schema during a rollout and finds a record by the mark.
-- A person holds one record of the second provider, without a `use` and without the check for a duplicate: #3378 builds the further records, the sharing and that check.
 - The second provider's automatic login with a mailbox of its own, and its login commands, are #3379; until then `mailbox` refuses its records, which is no lasting difference.
+
+## Amendment of 2026-12-27: both programs alike for a person
+
+### Owner order (2026-12-27)
+
+A subscription of the first and one of the second program are treated the same in every part of the platform: no path, right, limit, state, text or figure for one and not for the other.
+A technical difference of the providers is hidden behind the same commands, routes and states.
+The order supersedes every older sentence that states a difference; this section carries it out for the number of a person's records, for sharing and for duplicate accounts.
+
+### Defect
+
+- A person held one record of the second program; the store, the routes by ID, the device's write, the login by an ID and the move back refused a second one.
+- A record of the second program could not name whom it serves: the hub refused `use`, the release rule read the first program's records alone, and a statement of its own released an organization's records by their owner.
+- The hub refused a duplicate account (`account_ref`) for the first program only.
+
+### Decision
+
+1. **The number.**
+   A person holds up to 200 records of each program (`records.MAX_SUBSCRIPTIONS`), and an organization too.
+   The limit counts every record; an organization that held 201 keeps them and creates no more.
+   A new record a person writes by its ID serves the person's own sessions only when the write says so (`use.own`), and a removed one is not created again by a login (`records.removed`, by the history row of its deletion, whoever owned the record then).
+   This holds for both programs: until this change a login of the first program that was open at the removal stored the record again.
+   The elected device renews, seals again and reports the need of every record of a person as of an organization (`agent_runner.quota.program_renewal`), towards a hub of `subscriptions.api` 11.
+2. **One release rule.**
+   `shared.released_in` reads the records of both programs in one statement from the mirror `hub.subscription_use`; every caller names the kinds it asks for (`kinds`), and every release names its kind.
+   So a session is never offered a record of the other provider, and a caller that forgets the question does not run.
+3. **An organization's new record serves its organization.**
+   For the second program the triggers `credential_org_use_insert` and `credential_org_use_move` write that mirror when a record becomes an organization's without one, so no path of the hub, an older one included, can forget it; every runner opens such a record without a use.
+   A runner from before this change refuses a further record of the first program whose body names no use, so a mirror nobody sealed would order sessions on it that such a runner cannot serve.
+   The agent tool, the web and the login of a new record therefore seal the use that names the organization into it (`orgsubs._seal_use`, `transfer.ts` `servedBy`, `subscriptions.new_fields`), and the hub mirrors what they sealed; it mirrors a login only from a runner with `model.program_personal`.
+   An older client or runner seals none, and its record stays measured only until an admin names a use, as before.
+   A use that names the organization alone is the organization's: the clients take it out again when the record goes back to a person.
+   The migration `20261227160000_subscription_org_use` writes it for the stored records of the second program, which served their organization before.
+   A stored record of the first program without a mirror stays measured only, as its admin chose.
+4. **The runner's own check is the same.**
+   `model.operator` judges the sealed use of both programs: a body without `use` serves its owner alone, an empty use nobody, and a person's record another owner's session only while the hub lists it and the use names the organization.
+   The relay judges alike (`relay.resolver`).
+   The capability `model.program_personal` says that a runner does so; the hub lists a person's released second-program records and sends a login by an ID of a person only to such a device.
+5. **One account, one record, at the hub.**
+   `account_ref` works for both programs, at the upload and at the measurement (`subscriptions.accounts`), and is compared only with records of the same kind.
+   For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
+   Both stand in the login itself, so it costs no request at the provider.
+   The comparison of the clients stays for the earlier message and for a login that names no account or address.
+6. **A move carries the use.**
+   The item of a transfer names the mirror of the sealed use (`use`).
+   An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
+
+### What stays different, and why
+
+- The switch `org_program_subscriptions` still guards the creation of an organization's further records; a person's need no switch.
+
+### Not built yet
+
+- Which record a session is given: the walk of the decision, the picker, the defaults and the reach ask the rule for the first program and read an organization's records of the second one by their owner and its mirror.
+  So the state of an organization as a whole ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6) and its figure ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) count of the second program only the records the organization holds (`shared.Release.orderable`).
+  The readers named here have to ask `released_in` with `kinds=("openai_subscription",)` for a session of the second program and order a person's released record only to a device with `model.program_personal`.
+- The check of a stored login (`credential.check`) for the second program.
 
 ## What remains before the preferred model applies
 
@@ -1080,6 +1155,21 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-27: Review 2 of a task of the second program
+
+Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5 the hub gives ordinary tasks the second program, so a task's own program may be the one of the preferred Review 2 model.
+
+- A subagent of a task of the second program runs the model its request names, else the one of its owner's setting for subagents, else its task's, as in the first program; a model the family does not list is passed over, and without any the family's default applies.
+  The registration answer (`child_program`, `child_model`) and the device state name the same model.
+- A reviewer of the preferred model of such a task is an ordinary child on the task's combination: it needs no own one and may stay beside its parent.
+- It falls back to the base's `review2_model` for the reasons `credential`, `quota` and `start_failed`, judged for the access kind its task keeps.
+  `no_device` cannot hold: the program runs where its task does.
+- The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
+  Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
+- Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
+- The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
+  When it gets none, it fails, and the parent's next request falls back with `start_failed`.
 
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 
@@ -1100,6 +1190,8 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
+  The answer names it since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`, runner feature `child.program`): an ordinary child of a task of the second program and a child whose program the hub chose stay beside their parent on such a runner.
+  The rule above holds for the reviewer alone until the owner lifts it.
 
 ## Amendment of 2026-12-22: the runner judges no subagent's model
 
@@ -1133,7 +1225,7 @@ A task that had finished its reviews was idle or ended, so its pull request stoo
 
 This builds on the amendments "the runner passes the reviewer request on to the hub" and "the reviewer never starts on its parent's device".
 
-- Found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
+- Closed by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`) - found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
 - The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
   It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
   It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.

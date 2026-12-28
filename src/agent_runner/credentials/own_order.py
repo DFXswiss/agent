@@ -3,7 +3,7 @@
 
 Every subscription of both agent programs is one row of `runner.subscription_cache` by its record ID
 (`subscriptions.py`); none is a primary one. Two forms name an owner and a kind and no record: the endpoints
-`/v1/device/credentials/{owner}/{kind}`, and an order of the source `own` of a hub before `subscriptions.api` 11.
+`/v1/device/credentials/{owner}/{kind}`, and an order of the source `own` of a hub before `subscriptions.api` 12.
 `runner.own_order` keeps which record they mean, as the hub answered last. `cache.py` reads and writes the
 subscription kinds through this module alone, so its rules - verification, no rollback, purges - hold for them as for
 every other kind.

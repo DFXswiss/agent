@@ -421,7 +421,7 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
     # a `401` within a minute of the record's write may still be the token its renewal revoked: no fact about it
     _wait(keys, 120)
     changed = "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = %s"
-    keys.execute(changed, _now(keys), writer.id, SUBSCRIPTION)
+    keys.execute(changed, _now(keys), writer.id, program.kind)
     _wait(keys, 30)
     assert _observe(keys, session, "401") == "none"
     # later it blocks the record, and the session keeps its order: nothing else is allowed, and taking its access

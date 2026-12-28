@@ -119,8 +119,9 @@ def test_every_subscription_that_served_a_session_names_its_provider(meter: Mete
         _record(meter, reader, primary=True, kind=second): ("openai", True, reader.id),  # the latest use
         _record(meter, writer, primary=True, kind=first): ("claude", True, writer.id),
         _second(meter, org, primary=False, organization=True, kind=first): ("claude", False, org),
-        _second(meter, org, primary=False, organization=True, kind=second): ("openai", False, org),
+        # the first one an organization holds is the one a form without an ID means
         _second(meter, org, primary=True, organization=True, kind=second): ("openai", False, org),
+        _second(meter, org, primary=False, organization=True, kind=second): ("openai", False, org),
         # the admin's now, the organization's at the use
         _record(meter, admin, primary=True, kind=first): ("claude", False, org),
         _record(meter, admin, primary=True, kind=second): ("openai", False, org),

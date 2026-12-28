@@ -43,7 +43,7 @@ from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys, own_record
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child import _closed
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
     BOUND,
@@ -124,7 +124,7 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)

@@ -16,10 +16,11 @@ from agent_platform import credentials, credkey
 from agent_platform.account import Account
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.wrap import unwrap_key
+from agent_runner.quota import program_account
 from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, pair_user
@@ -64,6 +65,19 @@ FULL_PROGRAM = {
 }
 """A subscription of each program with every field its contract names but `relogin`."""
 FULL = {"claude_subscription": FULL_SUBSCRIPTION, "openai_subscription": FULL_PROGRAM}
+
+
+def _token(claims: Any) -> str:
+    """A token with these claims, as the second program's login gives one; nothing verifies its signature."""
+    return f"h.{b64u_encode(json.dumps(claims).encode())}.s"
+
+
+NAMING_TOKEN = _token(
+    {
+        program_account.PROFILE_CLAIM: {"email": "seat@example.com"},
+        program_account.AUTH_CLAIM: {"chatgpt_account_id": "test-account-1"},
+    }
+)
 
 
 def seal(
@@ -243,6 +257,49 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     for text in (*stored().values(), json.dumps(after)):
         assert REFUSED_TOKEN not in text
         assert REFUSED_KEY not in text
+
+
+@pytest.mark.parametrize("token", [None, STORED_TOKEN])
+def test_a_pasted_login_names_its_account(tool: Tool, hub: HubFake, account: User, token: str | None) -> None:
+    """The hub refuses a login of the second program whose account a subscription of the user's organization holds, as
+    it does for the first program; a token that names no account is stored without one (`account_ref`)."""
+    pasted = NAMING_TOKEN if token is None else token
+    ref = program_account.ref_of({"token": pasted})
+    assert (ref is None) is (token is not None)
+    argv = ("credentials", "set-subscription", "--family", "openai")
+    assert tool.run(*argv, stdin=pasted)[0] == 0
+    assert hub.account_refs[(account.id, "openai_subscription")] == ref
+    if ref is not None:
+        before = hub.credentials[(account.id, "openai_subscription")]
+        hub.org_accounts.add(ref)
+        refused = tool.run(*argv, stdin=pasted)[1]
+        assert refused["error"] == "subscription_duplicate_account"
+        assert hub.credentials[(account.id, "openai_subscription")] == before
+
+
+def test_an_older_hub_stores_the_pasted_login_without_its_account(tool: Tool, hub: HubFake, account: User) -> None:
+    """A hub from before 2026-12-27 takes `account_ref` for the first program alone (`params_invalid`)."""
+    sent: list[Any] = []
+
+    def older(body: Any, _request: Any) -> tuple[int, Any] | None:
+        sent.append(body)
+        return (400, {"error": "params_invalid"}) if "account_ref" in body else None
+
+    hub.hooks[("PUT", "/v1/me/credentials/openai_subscription")] = older
+    argv = ("credentials", "set-subscription", "--family", "openai")
+    assert tool.run(*argv, stdin=NAMING_TOKEN)[0] == 0
+    assert ["account_ref" in body for body in sent] == [True, False]
+    assert (account.id, "openai_subscription") in hub.credentials
+    # any other refusal is passed on after one request
+    sent.clear()
+
+    def refusing(body: Any, _request: Any) -> tuple[int, Any]:
+        sent.append(body)
+        return 403, {"error": "forbidden"}
+
+    hub.hooks[("PUT", "/v1/me/credentials/openai_subscription")] = refusing
+    assert tool.run(*argv, stdin=NAMING_TOKEN)[1]["hub_error"] == "forbidden"
+    assert len(sent) == 1
 
 
 def test_rotation_owed() -> None:

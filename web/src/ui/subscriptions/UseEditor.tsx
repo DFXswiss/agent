@@ -14,6 +14,7 @@ import { useI18n } from '../i18n';
 import { useDirectory } from '../screens/tasks/hooks';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
+import { useFocusReturn } from './focusReturn';
 import { OrgChecks } from './OrgChecks';
 import { failureCode, useRefusal } from './refusal';
 import type { Writes } from './writes';
@@ -139,22 +140,27 @@ export function UseEditor({
       shown.current = false;
     };
   }, []);
+  const holdFocus = useFocusReturn();
   const save = async () => {
+    const returnFocus = holdFocus();
     setState({ kind: 'saving' });
     writes.start();
     try {
       const wanted = shared ? { pool, orgs: chosen } : null;
       // the own sessions are named only when they change, so a save of the sharing leaves them as they are
       const changedOwn = ownSessions === seenOwn ? undefined : ownSessions;
-      start(await writes.inTurn(() => setSubscriptionUse(app.tasks, id, seen, wanted, changedOwn)));
+      start(await writes.inTurn(app.tasks, (context) => setSubscriptionUse(context, id, seen, wanted, changedOwn)));
       setSeenOwn(ownSessions);
       setState({ kind: 'saved' });
+      returnFocus();
       onSaved();
     } catch (error) {
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
-      if (!(error instanceof UseChanged)) return;
-      start(error.use);
+      returnFocus();
+      if (error instanceof UseChanged) start(error.use);
+      // too many with what another device added: the choices stay, and the form opens with the current use next time
+      else if (failureCode(error) !== 'invalid_argument') return;
       onSaved();
     }
   };
@@ -211,7 +217,7 @@ export function UseEditor({
       )}
       {state.kind === 'error' && (
         <p role="alert" data-testid="subuse.failed" data-code={state.code}>
-          {t('subscription-login.save-failed', { reason: reason(state.code) })}
+          {t('subscription-login.save-failed', { reason: reason(state.code, 'use') })}
         </p>
       )}
     </fieldset>

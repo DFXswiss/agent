@@ -1,9 +1,9 @@
-"""An organization's subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24).
+"""The subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24 and 2026-12-27).
 
-An organization holds several `openai_subscription` records, each an equal one. This device keeps every one by its ID in
-`runner.subscription_cache` (`subscriptions.py`), as the first program's subscriptions. One of them is the record the
-endpoints without an ID mean (`own_order`), "the unnamed one" below. No record takes the place of another, and a caller
-that names a record ID gets exactly that record:
+An organization and a person alike hold several `openai_subscription` records, each an equal one. This device keeps
+every one by its ID in `runner.subscription_cache` (`subscriptions.py`), as the first program's subscriptions. One of
+them is the record the endpoints without an ID mean (`own_order`), "the unnamed one" below. No record takes the place of
+another, and a caller that names a record ID gets exactly that record:
 
 - `opened(context, org, kind, record_id)`: `(header, body)` of exactly the record `record_id` of the organization, for
   one use. A cached record is opened from the cache; else the unnamed one
@@ -12,14 +12,19 @@ that names a record ID gets exactly that record:
   else is `CredentialUnavailable`: `missing` when the organization holds no record and the hub does not know the ID,
   else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
   refused `unreadable` and the hub decides again. Never another record.
+- `person(context, owner, record_id)`: the opened body of a person's record another person's session may be
+  ordered on, from the cache or read once by its ID; the caller checks the release and the sealed use
+  (`model.ordered`, `relay.resolver`). Never one of another owner than `owner`.
 - `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
-- `sync(context, owner, desired)`: the organization's records follow the hub's list (`subscriptions.sync_owner`)
-  on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
-  person, who holds one record of it.
+- `sync(context, owner, desired)`: the owner's records follow the hub's list (`subscriptions.sync_owner`) on its change
+  notice; nothing towards a hub that does not list them (`API` for an organization, `PERSONAL_API` for a person).
 - `reread(context, owner, desired)`: what a change notice of an owner re-reads (the hint `credentials` and the reconcile
   step `credentials`). The hub keeps one notice per owner and kind, which the list clears. A list that failed, or a hub
   whose level this device does not know yet (`desired` None), leaves the notice, and the next reconcile reads it again -
   as the first program's list. A hub below `API` lists no records of the kind: there the unnamed one is read.
+  For a person the list comes first as well; a list that failed, or one not asked because this device has no state of
+  the hub yet, notes the owner for the next round (`cache.unread`), since the read of the unnamed one clears the same
+  notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
   owner (`cache.unread`) until a round read everything.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
@@ -50,15 +55,17 @@ KIND = subscriptions.PROGRAM_KIND
 API = 9
 """`subscriptions.api` from which the hub lists an organization's records of the second program by ID, answers and takes
 each by its ID and keeps the need of each (`agent_hub.subscriptions.device_state.API`)."""
+PERSONAL_API = 11
+"""`subscriptions.api` from which a person may hold several records of the second program at the hub, listed by ID."""
 
 Opened = tuple[dict[str, Any], dict[str, Any]]
 
 
-def api(desired: Mapping[str, Any] | None) -> bool:
-    """The hub announces `subscriptions.api >= API` in its device state."""
+def api(desired: Mapping[str, Any] | None, level: int = API) -> bool:
+    """The hub announces `subscriptions.api >= level` in its device state."""
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(version, int) and not isinstance(version, bool) and version >= API
+    return isinstance(version, int) and not isinstance(version, bool) and version >= level
 
 
 async def is_org(context: Any, owner: str) -> bool:
@@ -79,8 +86,8 @@ async def holding(context: Any) -> list[str]:
 
 
 async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> bool:
-    """The organization's records as the hub lists them (module docstring); False when nothing was read."""
-    if not api(desired) or not await is_org(context, owner):
+    """The owner's records as the hub lists them (module docstring); False when nothing was read."""
+    if not api(desired) or not (api(desired, PERSONAL_API) or await is_org(context, owner)):
         return False
     return await subscriptions.sync_owner(context, owner, KIND)
 
@@ -89,9 +96,14 @@ async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) ->
     """Re-read every record of an owner whose change the hub noticed (module docstring)."""
     if desired is not None:
         cache.unread(context).discard(owner)  # a read of this round that fails notes the owner again
+    org = await is_org(context, owner)
+    if not org and desired is None:
+        cache.unread(context).add(owner)  # the level of the hub is unknown: the list is asked with the next round
+    elif not org and api(desired, PERSONAL_API):
+        await sync(context, owner, desired)
     await identities.refresh(context, owner)
     await subscriptions.sync_owner(context, owner)
-    if desired is None or not await is_org(context, owner):
+    if desired is None or not org:
         return
     if api(desired):
         await sync(context, owner, desired)
@@ -134,6 +146,23 @@ async def _unnamed(context: Any, org: str, kind: str, record_id: str) -> Opened 
 async def _by_id(context: Any, found: subscriptions.Subscription) -> Opened:
     async with subscriptions.opened(context, found) as body:
         return cast(dict[str, Any], found.record["header"]), dict(body)
+
+
+async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[str, Any]]:
+    """`(version, body)` of the record `record_id` of the person `owner` (module docstring); else
+    `CredentialUnavailable`: `missing` when the hub does not know it or it is another owner's, `invalid` when it does
+    not open or the hub gave none."""
+    async with session(context.pool) as conn:
+        found = await subscriptions.cached(conn, record_id, KIND)
+    if found is None:
+        try:
+            found = await subscriptions.fetch(context, record_id, KIND)
+        except (RecordRefused, HubRefusal, HubTransportError):
+            raise CredentialUnavailable("invalid") from None
+    if found is None or found.owner != owner:
+        raise CredentialUnavailable("missing")
+    async with subscriptions.opened(context, found) as body:
+        return found.version, dict(body)
 
 
 async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:

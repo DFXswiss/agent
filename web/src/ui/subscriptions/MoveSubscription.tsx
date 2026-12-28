@@ -2,8 +2,8 @@
 // an organization" for an own one (`MoveToOrg`: which organization, what changes, then the move) and "Move back to me"
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
-// A login of the second provider that could not be compared with some of the organization's records names them after
-// the move (`NotComparedNote`), until the user closes that.
+// A login that could not be compared with some of the organization's records of its provider names them after the move
+// (`NotComparedNote`), until the user closes that.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
@@ -158,7 +158,7 @@ export function MoveBack({
       text={t('subscription-login.move.back.confirm')}
       label={t('subscription-login.move.back')}
       ready
-      // a person holds one login of the second provider, so there is nothing to compare
+      // the hub compares the accounts of a person's subscriptions of either provider alike (`account_ref`)
       work={() => moveBack(app.tasks, org, target.provider, target.id).then(() => [])}
       onMoved={onMoved}
       onClose={onClose}

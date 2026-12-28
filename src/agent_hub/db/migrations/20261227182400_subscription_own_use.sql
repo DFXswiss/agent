@@ -1,6 +1,7 @@
 -- 20261227182400_subscription_own_use: no subscription is a primary one; what a record serves is a use of it (ADR-1882, ADR-1892)
 -- requires: 20261224093007_org_program_subscriptions
 -- requires: 20261227125214_credential_update_history
+-- requires: 20261227160000_subscription_org_use
 --
 -- Owner decision of 2026-12-27: the notion of a primary subscription does not exist. Every subscription record of either
 -- program, of a person or of an organization, is an equal record named by its own ID. What the mark
@@ -8,7 +9,9 @@
 --
 -- - `hub.subscription_own_use`: a row says that the record serves its owner's own sessions. Several records of one owner
 --   may have it. Where a form names an owner and no record, the record that has held the use longest is meant (then the
---   lowest ID): `hub.subscription_unnamed()` is that one rule.
+--   lowest ID): `hub.subscription_unnamed()` is that one rule. Whom else a record serves stays its use mirror
+--   `hub.subscription_use`, which this migration neither reads nor writes; `credential_primary_check` admits a record of
+--   either program without the mark since 20261227160000_subscription_org_use.
 -- - `hub.subscription_limit`: the newest limit a measuring device observed, by record (`hub.quota_limit` kept it by owner).
 -- - the newest reading of every record is a row of `hub.subscription_quota`, and its limits of `hub.access_limit` stand
 --   under its ID; the keys `own:<owner>` and `own:<family>:<owner>` are written no more.
@@ -78,14 +81,6 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION hub.subscription_meant(uuid, text, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.subscription_meant(uuid, text, timestamptz) TO {writer};
-
--- a person's record of the second program may now be stored without the mark, as every other subscription record; every
--- stored row passes, since the check only admits more
-ALTER TABLE hub.credential
-  DROP CONSTRAINT credential_primary_check,
-  ADD CONSTRAINT credential_primary_check CHECK (
-    is_primary OR kind IN ('github', 'claude_subscription', 'openai_subscription', 'mailbox', 'personal_rules')
-  );
 
 -- an order of the source `own` names its record; the orders stored without one stay and mean the record of the rule
 ALTER TABLE hub.session_access

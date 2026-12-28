@@ -337,7 +337,7 @@ run, so the owner decided how they meet:
   ._role_model` runs after `_pin_for_new_task`).
 - **(b) An orchestrator session runs the first and the second agent program** - exactly like a captured task, an analysis, a window and the hosted orchestrator (ADR-1027 section 13; amended by pull request #3390).
   The computed profile `task_orchestrator` narrows the platform tools and the program's own tools of either program, and its subagents are sessions of the task's program.
-  `POST /v1/tasks` with `orchestrator` (named or the organization's preselection) and the third `agent_program` is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives it the first program.
+  `POST /v1/tasks` with `orchestrator` (named or the organization's preselection) and the third `agent_program` is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives it the creator's current access chosen among the first and the second program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5).
   `PUT /v1/tasks/{task}/handling` makes no task pinned to the third program an orchestrator task (`409 combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session).
   `session` and `todo` work with any program.
 - **(c) A model the hub chooses fits the task's combination.**

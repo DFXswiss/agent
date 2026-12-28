@@ -8,13 +8,14 @@ an unanswered one is asked for again until the endpoint answered or 900 s passed
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_runner.model import limits
+from agent_runner.model import access, limits
 from agent_runner.quota import after_limit, program_quota, tasks
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.subscription import OwnerState, SubscriptionPoller
@@ -173,9 +174,10 @@ class Fake:
     """A poller that takes every access named in `known`."""
 
     def __init__(self, *known: str, settled: float = float("-inf")) -> None:
-        self.known = self.records = set(known)
+        self.known = set(known)
         self.asked: list[tuple[str, float]] = []
         self.at = settled
+        self.records: dict[str, OwnerState] = {name: OwnerState() for name in known}
 
     def hasten(self, name: str, now: float) -> bool:
         self.asked.append((name, now))
@@ -220,8 +222,8 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         assert (own.asked, shared.asked) == ([(ALICE, 1000.0)], [(RECORD, 1000.0)])
         assert made.ran == [1000.0, 1000.0]  # a token file is no subscription: nothing measures it
         # an own subscription this device measures by its ID is read by it, any other by its owner
-        after_limit.observe(env, 429, KEY_OWN, RECORD)
-        after_limit.observe(env, 429, KEY_OWN, "another")
+        after_limit.observe(env, 429, f"{KEY_OWN}/{RECORD}")
+        after_limit.observe(env, 429, f"{KEY_OWN}/another")
         await after_limit.settle(context)
         assert (own.asked[1:], shared.asked[1:]) == ([(ALICE, 1000.0)], [(RECORD, 1000.0)])
         assert set(after_limit.watch_for(context).pending) == {
@@ -231,7 +233,7 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
             limits.operator_key("sub-" + RECORD),
             TOKEN_FILE,
         }
-        after_limit.observe(env, 200, KEY_OWN, RECORD)  # a success ends the repeats of its record alone
+        after_limit.observe(env, 200, f"{KEY_OWN}/{RECORD}")  # a success ends the repeats of its record alone
         assert f"{KEY_OWN}/{RECORD}" not in after_limit.watch_for(context).pending
         assert f"{KEY_OWN}/another" in after_limit.watch_for(context).pending
         # no fact about a subscription access: nothing is asked
@@ -258,6 +260,42 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         await after_limit.measure(idle, KEY_A)
         assert after_limit.watch_for(idle).pending == {}
         after_limit.recheck(idle, 5.0)
+
+    asyncio.run(main())
+
+
+def test_a_429_is_read_for_the_record_the_sessions_login_was_opened_from(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp of a direct login names its record, of either program, a person's own or an organization's: that one is
+    read. A session no provisioning is known of is read under its access key."""
+    seen: list[tuple[object, str | None]] = []
+    monkeypatch.setattr(after_limit, "observe", lambda _env, status, key: seen.append((status, key)))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, OWN)
+        await limited(found, sid)
+        own = f"{KEY_OWN}/{await own_record(found)}"
+        stamps = access.provisions(found.context).stamps
+        # a login of the second program: its stamp names no record of the owner's first one
+        stamps[sid] = dataclasses.replace(stamps[sid], record=RECORD, opened=None)
+        await limited(found, sid)
+        del stamps[sid]
+        await limited(found, sid)
+        assert seen == [(429, own), (429, limits.operator_key("sub-" + RECORD)), (429, KEY_OWN)]
+
+    run(store_dsn, body)
+
+
+def test_a_429_of_the_second_program_is_read_by_its_own_poller() -> None:
+    async def main() -> None:
+        context = bare()
+        own, shared, program = Fake(ALICE), Fake(), Fake(RECORD)
+        made = fake_round(context, own=own, further=shared, program=program)
+        after_limit.observe(SimpleNamespace(context=context), 429, limits.operator_key("sub-" + RECORD))
+        await after_limit.settle(context)
+        assert (own.asked, shared.asked, program.asked) == ([], [], [(RECORD, 1000.0)])
+        assert made.ran == [1000.0]
 
     asyncio.run(main())
 

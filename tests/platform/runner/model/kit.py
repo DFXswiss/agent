@@ -88,9 +88,19 @@ def own_secrets(program: str | None) -> tuple[str, ...]:
     return (API_KEY, TOKEN) if program is None else (OPENAI_KEY, OPENAI_TOKEN, OPENAI_REFRESH)
 
 
-def store_record(env: Env, kind: str, body: Mapping[str, Any], *, version: int = 1, owner: str = ALICE) -> None:
-    """The owner's credential record at the hub (sealed under `CK` epoch 1 by the owner)."""
-    env.hub.records[(owner, kind)] = make_record(dict(body), kind=kind, version=version, owner=owner)
+def store_record(
+    env: Env,
+    kind: str,
+    body: Mapping[str, Any],
+    *,
+    version: int = 1,
+    owner: str = ALICE,
+    record_id: str | None = None,
+) -> None:
+    """The owner's credential record at the hub (sealed under `CK` epoch 1 by the owner): another one without
+    `record_id`."""
+    record = make_record(dict(body), kind=kind, version=version, owner=owner, record_id=record_id)
+    env.hub.records[(owner, kind)] = record
 
 
 @asynccontextmanager

@@ -253,7 +253,7 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
     each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
     one millisecond later, all within the last minute). With this change each push also writes the record's sample
     (`history.record_family_reading`); the base keeps none. The polling device is a central executor that takes the
-    measurement, the only device that reports that quota (decision of 2026-12-22, variant B, #2072): its runner
+    measurement: its runner
     announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
     writer = meter.scene.writer.id

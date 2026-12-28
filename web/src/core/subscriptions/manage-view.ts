@@ -2,7 +2,7 @@
 // ADR-090) as a calm page (ADR-796): which ones need their owner first (a login, then the ones the page could not
 // verify), the counts the page opens with, and the use of a subscription in one word. Only presentation: status and
 // use are what the loader read.
-import { hasUse, type Subscription, type SubscriptionStatus } from '../credentials/subscriptions';
+import { type Subscription, type SubscriptionStatus } from '../credentials/subscriptions';
 
 /** A subscription whose owner has to log it in: it holds no token, or the provider no longer reads it. */
 export const needsLogin = (status: SubscriptionStatus): boolean =>
@@ -44,12 +44,9 @@ export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>
 export type UseKind = 'own' | 'shared' | 'measure';
 export const USE_KINDS: readonly UseKind[] = ['own', 'shared', 'measure'];
 
-/** The uses of a subscription, one or both; none where the page cannot read them (a record that does not open). The own
- *  login of the second provider holds no use: it serves the own sessions. */
-export function usesOf(item: Pick<Subscription, 'ownSessions' | 'use' | 'provider'>): readonly UseKind[] {
-  if (item.use === null) {
-    return item.provider !== null && !hasUse(item.provider) && item.ownSessions ? ['own'] : [];
-  }
+/** The uses of a subscription, one or both; none where the page cannot read them (a record that does not open). */
+export function usesOf(item: Pick<Subscription, 'ownSessions' | 'use'>): readonly UseKind[] {
+  if (item.use === null) return [];
   const found: UseKind[] = [
     ...(item.ownSessions ? (['own'] as const) : []),
     ...(item.use.pool || item.use.orgs.length > 0 ? (['shared'] as const) : []),

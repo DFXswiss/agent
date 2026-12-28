@@ -314,8 +314,8 @@ def _item(studio: Studio, person: Any, job: str, record: Json, expected: int) ->
 
 def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
     return studio.rows(
-        "SELECT owner_id::text, owner_kind, hub.subscription_unnamed(owner_id, kind) = id, version FROM hub.credential"
-        " WHERE id = %s",
+        "SELECT owner_id::text, owner_kind, hub.subscription_unnamed(owner_id, kind) IS NOT DISTINCT FROM id, version"
+        " FROM hub.credential WHERE id = %s",
         record_id,
     )
 
@@ -486,8 +486,8 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
-    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
-    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one and
+    answers nothing; a member gets the organization's record of the second program."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
     studio = Studio(desk)

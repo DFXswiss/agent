@@ -12,8 +12,6 @@ import {
   need,
   needStatus,
   ownerAsks,
-  RENEW_PARAM,
-  startLoginPath,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
@@ -143,18 +141,9 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status
     expect(rows.filter(ownerAsks(['b', 'c', 'gone'])).map((found) => found.key)).toEqual(['b', 'c']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    // every record's login by its ID on the list, whatever it is used for
-    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
-    // every login of the second provider stands on "Model access"
-    expect(loginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
-      '/subscriptions/access#settings-credentials',
-    );
-    // a click that starts a login opens that one at once there ("Log in again"); every other way is
-    // `loginPath`
-    expect(startLoginPath({ key: 'p', source: 'record', provider: 'openai' })).toBe(
-      `/subscriptions/access?${RENEW_PARAM}=openai#settings-credentials`,
-    );
-    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude' })).toBe('/subscriptions/all?login=a%20b');
+    // every record's login by its ID on the list, whatever it is used for and of whatever provider: the login of "Model
+    // access" fills the one a form without an ID means
+    expect(loginPath({ key: 'a b' })).toBe('/subscriptions/all?login=a%20b');
   });
 });
 

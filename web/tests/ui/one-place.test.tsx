@@ -299,7 +299,7 @@ const ROWS: Readonly<Record<string, string>> = {
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
   // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
   // (ADR-796 section 13)
-  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+  SubscriptionLineRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -698,11 +698,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/settings/sections/model-quotas/index.tsx',
     // the way back of the refusals and limits of one subscription
     'src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx',
-    // the login of a row, on the list itself (`loginPath`)
-    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
-    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
-    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -722,16 +717,14 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // "Add subscription" of the list
     'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // "Manage" of a row without figures (an older hub's)
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
   ],
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
-    // the subscription of the own sessions of either provider on "Manage subscriptions"
-    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
@@ -1359,7 +1352,7 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',
     module: 'src/ui/screens/repos/RepoScreen.tsx',
-    own: 'the page of one repository: its facts and its first ten pull requests',
+    own: 'the page of one repository: its facts and its first five pull requests',
   },
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',
@@ -1395,7 +1388,6 @@ const code = (text: string): string =>
  *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
-  startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',

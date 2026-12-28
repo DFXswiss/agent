@@ -6,11 +6,10 @@
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
+import { isContractUse } from './use';
 
-export const MAX_ORGS = 50;
 export const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 export const IMAP_USER_RE = /^[ -~]{1,256}$/;
-const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
 const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -62,17 +61,6 @@ const isContractMailbox = (value: unknown): boolean =>
   matches(IMAP_USER_RE)(value.imap_user) &&
   isText(1, 1024)(value.imap_password) &&
   isAddress(value.email);
-
-/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
- *  `uniqueItems`). */
-const isContractUse = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 2 &&
-  typeof value.pool === 'boolean' &&
-  Array.isArray(value.orgs) &&
-  value.orgs.length <= MAX_ORGS &&
-  value.orgs.every(matches(UUID7_RE)) &&
-  new Set(value.orgs).size === value.orgs.length;
 
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */

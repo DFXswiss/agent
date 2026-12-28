@@ -144,9 +144,10 @@ class Value:
             self.scene.admin.id,
         )
 
-    def record(self, kind: str, created: datetime, owner: Actor | None = None) -> str:
+    def record(self, kind: str, created: datetime, owner: Actor | None = None, *, own: bool = True) -> str:
         """A subscription record of `kind`, created at `created`, in a form both kinds have: one of the organization
-        (counted by the ownership), or one that serves the own sessions of `owner` (counted while it served)."""
+        (counted by the ownership), or one that serves the own sessions of `owner` (counted while it served), without
+        `own` one of `owner` that does not (counted by its use)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
@@ -159,7 +160,7 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
-            owner is not None,
+            owner is not None and own,
         )
         return record
 

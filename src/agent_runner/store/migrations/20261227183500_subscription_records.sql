@@ -12,7 +12,7 @@
 -- not confirmed; `runner.credential_cache` keeps the records of the other kinds.
 --
 -- `runner.own_order` names the record a form without an ID means for an owner and kind (`/v1/device/credentials`, an
--- order of the source `own` that names none): the forms a hub before `subscriptions.api` 11 has.
+-- order of the source `own` that names none): the forms a hub before `subscriptions.api` 12 has.
 --
 -- Nothing is lost. A cached record is a copy of the hub's: of two copies of one record the newer version stays. A renewal
 -- is the only copy of a refresh token the provider has rotated: its sealed bytes and its `created_at` move as they are,

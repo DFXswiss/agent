@@ -6,13 +6,7 @@
 import { Link } from 'react-router-dom';
 import { searchMatches } from '../../core/calm/query';
 import { alphabetical, rowAction } from '../../core/subscriptions/overview-view';
-import {
-  loginPath,
-  onAccessPage,
-  ownerAsks,
-  providerName,
-  type SubscriptionRow,
-} from '../../core/subscriptions/subscriptions';
+import { ownerAsks, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/sublimits';
 import '../../core/i18n/lazy/calm';
@@ -91,12 +85,8 @@ export function UnfiguredRow({ item }: RowProps<UnfiguredItem>) {
         )}
         {row.source === 'record' && (
           <span className="flex min-w-0 flex-wrap gap-x-4">
-            <Link
-              to={onAccessPage(row) ? loginPath(row) : '/subscriptions/manage'}
-              className={LINK}
-              data-testid="subscriptions.unfigured.manage"
-            >
-              {t(onAccessPage(row) ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+            <Link to="/subscriptions/manage" className={LINK} data-testid="subscriptions.unfigured.manage">
+              {t('subscriptions.manage')}
             </Link>
             {row.byKind !== true && (
               <Link

@@ -195,6 +195,7 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         record = hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE)
         logins = Logins(unattended.HUMAN_CHECK, unattended.HUMAN_CHECK, unattended.RENEWED)
         polls = poller(env, double, logins)
+        polls.clock = lambda: 0.0  # a login takes no time
         double.queue(USAGE_PATH, 401, {"error": {"type": "authentication_error"}})
         await polls.tick(DESIRED, NOW)
         # the token has ended: the platform logs it in itself (nobody asked yet), the login starts at once
@@ -210,10 +211,11 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         )
         assert f"own_login_failed id={record} blocker=human_check" in env.log()
         assert [(entry[0], entry[1]) for entry in need.unmeasurable(env.context)] == [(record, NOW)]
-        # not tried again before its time; then once more - still the check, the owner stays asked
-        retry = NOW + 30 + RETRY_S[unattended.HUMAN_CHECK]
+        # not tried again before its time, counted from the end of the failed login; then once more - still the check,
+        # the owner stays asked
+        retry = NOW + RETRY_S[unattended.HUMAN_CHECK]
         await polls.tick(DESIRED, retry - 1)
-        assert logins.asked == [record]
+        assert (logins.asked, polls.logins) == ([record], {})
         await polls.tick(DESIRED, retry)
         await settled(polls)
         assert logins.asked == [record, record]

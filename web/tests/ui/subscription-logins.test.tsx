@@ -422,8 +422,6 @@ describe('SubscriptionCard', () => {
         .map((entry) => entry.dataset.action),
     ).toEqual(['login', 'edit', 'use', 'mailbox', 'logout', 'remove']);
     fireEvent.keyDown(within(own).getByRole('menu'), { key: 'Escape' });
-    // changed here, not on "Model access"
-    expect(within(own).queryByTestId('subcard.access')).toBeNull();
     // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
     const broken = await screen.findByTestId(`subcard.${other}`);
     expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(

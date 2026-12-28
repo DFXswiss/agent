@@ -52,9 +52,10 @@ forbidden`, which the outbox acknowledges as `rejected` and audits as `outbox.re
   (`store.store_limit`; a newer observation replaces an older one, never the reverse). A report without it that was
   fetched after the stored limit was observed releases it: its `until` becomes the fetch time unless it lies earlier,
   and the time of the limit stays visible.
-- **`account_ref`** (HOT-39, ADR-081 section 8), only with windows: the account behind the measured token
-  (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
-  the next measurement. A measurement of the account an upload named already leaves that naming as it is
+- **`account_ref`** (HOT-39, ADR-081 section 8), of either program, only with windows: the account behind the measured
+  token
+  (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate subscription is recognised at the
+  next measurement. A measurement of the account an upload named already leaves that naming as it is
   (`accounts.NAME`).
 - **`need`** (2026-12-01, 05-runner.md section 10.6a): what the subscription needs before it can be measured again. It
   is kept, or a report without it clears it (`agent_hub.subscriptions.need.store`; a new blocker notifies the owner
@@ -73,10 +74,9 @@ belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
 the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
-While it is on, only a central executor that takes the measurement reads that quota (decision of 2026-12-22, variant B,
-ADR-1027; `agent_hub.usage.polling.reads_family`): such an item from any other device is `403 forbidden` like a report
-of a device that does not poll the owner (`agent_hub.usage.binding.family_refused`, the one predicate this handler and
-`quota_read` share) - nothing stored, no sample written, no limit ended and no decision left.
+While it is on, the item is taken from the owner's polling device alone, as every `quota` item
+(`agent_hub.usage.polling.polls_for`, one election for both programs); from any other device it is `403 forbidden` -
+nothing stored, no sample written, no limit ended and no decision left.
 """
 
 from __future__ import annotations
@@ -94,11 +94,12 @@ from agent_hub.credentials.records import subscription_kind
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import accounts, history, need, ownuse
 from agent_hub.subscriptions.store import Observed, store_family_reading, store_limit, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
+from agent_hub.usage.polling import polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -246,12 +247,9 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the reading of a subscription when this device polls its owner (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = binding.measuring(item)  # kept on the item context: `quota_read` of the same item reads it no more
-    if binding.family_refused(body.family, item.device, central):
-        raise HubError("forbidden")  # the second program's quota: a central executor only, nothing read for it
+    central = binding.measuring(item)
     kinds = subscription_kinds(binding.features())
-    elected = polls_for if body.family is None else reads_family
-    if not elected(
+    if not polls_for(
         item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
     ):
         raise HubError("forbidden")
@@ -267,15 +265,19 @@ def _windows(body: QuotaBody) -> list[dict[str, Any]] | None:
 
 
 def _store_family(item: ItemContext, body: QuotaBody, family: str) -> None:
-    """The reading of a login of a further program's `family` and its sample (module docstring)."""
+    """The reading of a login of a further program's `family`, the account behind its token and its sample (module
+    docstring)."""
     owner = UUID(body.owner_id)
     record = None if body.subscription_id is None else UUID(body.subscription_id)
+    fetched, kind = moment(body.fetched_at), BY_FAMILY[family].kind
+    if body.account_ref is not None:
+        accounts.measured(item.connection, owner, record, body.account_ref, fetched, kind=kind)
     store_family_reading(
         item.connection,
         owner=owner,
         family=family,
         windows=_windows(body),
-        fetched_at=moment(body.fetched_at),
+        fetched_at=fetched,
         device=item.device,
         record=record,
     )

@@ -261,9 +261,10 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         for identity in stored
     }
     kinds = {identity.id: identity.kind for identity in stored}
-    # the caller's own subscription of a further agent program serves the caller's sessions without a release
-    for record in family_records(connection, caller):
-        own[record.identity.id], kinds[record.identity.id] = WORKSPACE, record.identity.kind
+    # the caller's own subscriptions of a further agent program: in `workspace` by the same uses as those of the first
+    for identity in (record.identity for record in family_records(connection, caller)):
+        own[identity.id] = WORKSPACE if identity.own_use or identity.id in released else VIEW
+        kinds[identity.id] = identity.kind
     shared = {}
     for item in usable_by(connection, caller, platform):
         shared[item.id] = item.workspace()

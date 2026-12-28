@@ -37,6 +37,10 @@ The next attempt of a reviewer a device refused for lack of capacity is judged a
 device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
 `credential`, as a request at that moment would.
 
+**A task of the preferred model's own program** falls back for the same reasons: its reviewer is an ordinary child of
+the task on the preferred model while its access is usable, and on a fallback a child of the first program with its own
+combination (`Fallback.combination`). `no_device` never holds for it: the program runs where its task does.
+
 A fallback counts: every gate that judges the model of a Review 2 - the merge executor's and auto-merge's facts
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
 coordinator, the guard of open pull requests and the merge obligations - accepts a Review 2 of the base's
@@ -70,7 +74,9 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscriptions.ownuse import SERVES_OWNER
 
 Connection = psycopg.Connection[Any]
 
@@ -109,32 +115,38 @@ class Fallback:
     preferred: str
     program: str
     reason: str
+    combination: Combination | None = None
+    """The reviewer's own combination, of the first program, for a task that runs the preferred model's program itself:
+    the task's pin does not allow the base's model. None for a first-program task, whose own pin does."""
 
 
 START_FAILED_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
+    "SELECT EXISTS (SELECT 1 FROM hub.session s LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted'"
+    " AND COALESCE(sc.agent_program, c.agent_program) = %s AND s.requested_model = %s"
     " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
     " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
-of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
-room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose start the hub
-ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key of
-`hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
+of the window by the index `session_task` (task, creation) that asked for the preferred model, each probing its own and
+its task's combination by their primary keys: a reviewer of a first-program task has its own one
+(`agent_hub.agents.review_child.pin`), one of a task of the program runs the task's. One a
+device had no room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose
+start the hub ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key
+of `hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
 review (module docstring)."""
 
 
-def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
-    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
-    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
-    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
+def start_failed(connection: Connection, task: UUID, program: str, model: str, now: datetime) -> bool:
+    """Whether a reviewer of `program` on `model` for `task` failed before it worked within `start_window`, for
+    another reason than a device without room or without a VM for it (`START_FAILED_SQL`)."""
+    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program, model)).fetchone()
     return bool(row is not None and row[0])
 
 
-def _limited(held: Iterable[Any], model: str) -> bool:
+def _limited(held: Iterable[Any], model: str | None) -> bool:
     """One of the limits `held` of a subscription makes it unusable for a new session on `model` (`judged`): a
     deferral as well, which holds for new placements (`access.KEPT`)."""
     from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
@@ -156,7 +168,7 @@ class Judged:
     """Every one of them is refused by its provider or needs a login: no access of its holder at all."""
 
 
-def judged(connection: Connection, records: Sequence[UUID], *, model: str, now: datetime) -> Judged:
+def judged(connection: Connection, records: Sequence[UUID], *, model: str | None, now: datetime) -> Judged:
     """The records `records` of one holder, the task owner's own ones or the verified ones of an organization (ADR-1882,
     `review_child._verified`), for a new session on `model` by the access decision's rule (`agent_hub.models.access`):
     each by the limits the hub keeps of it that hold now (`_limited`) and its newest reading with a used-up window
@@ -247,7 +259,8 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
 
 
 NO_ACCESS = (
-    " NOT EXISTS (SELECT 1 FROM hub.subscription_own_use o WHERE o.owner_id = t.org_id AND o.kind = %(org_kind)s)"
+    " NOT EXISTS (SELECT 1 FROM hub.subscription_own_use o JOIN hub.credential c ON c.id = o.credential_id"
+    " WHERE o.owner_id = t.org_id AND o.kind = %(org_kind)s AND " + SERVES_OWNER.format(c="c") + ")"
     " AND NOT EXISTS (SELECT 1 FROM hub.subscription_own_use o WHERE o.owner_id = t.owner_id AND o.kind = %(org_kind)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
     " AND c.kind = ANY(%(key_kinds)s::text[]) AND c.is_primary)"
@@ -255,12 +268,12 @@ NO_ACCESS = (
 """A task `t` whose organization and whose owner hold no subscription of the family for their own sessions, and whose
 owner holds no API key of it (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
 `review_child._access`, read live. Each is one probe of an index (`subscription_own_use_owner`,
-`credential_owner_primary`). Every record of the organization counts: any runner opens the first of them
-(`agent_hub.subscriptions.ownuse.unnamed`). So does one the hub's verdict does not verify; the request, which asks the
-verdict (`review_child._verified`), then falls back with `credential`."""
+`credential_owner_primary`), an organization's record with one more of its use, which must name the organization
+(`agent_hub.subscriptions.ownuse.SERVES_OWNER`). Every record of the organization counts: any runner opens the first of
+them. So does one the hub's verdict does not verify; the request, which asks the verdict (`review_child._verified`),
+then falls back with `credential`."""
 NO_ACCESS_OF_TASKS = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[]) AND" + NO_ACCESS
-"""The tasks of a set without an access of the family (`NO_ACCESS`): each task by its primary key, then at most three
-index probes."""
+"""The tasks of a set without an access of the family (`NO_ACCESS`): each task by its primary key, then its probes."""
 NO_ACCESS_OF_PULLS = (
     "SELECT DISTINCT ct.repo_id, ct.number FROM hub.core_pull_task ct"
     " JOIN unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS k(repo_id, number)"
@@ -268,7 +281,7 @@ NO_ACCESS_OF_PULLS = (
     " JOIN hub.task t ON t.id = ct.task_id WHERE" + NO_ACCESS
 )
 """The pull requests of a set one of whose tasks is without an access of the family (`NO_ACCESS`): the links of each
-over the index `core_pull_task_pull`, each linked task by its primary key, then at most three index probes per task."""
+over the index `core_pull_task_pull`, each linked task by its primary key, then the probes of `NO_ACCESS`."""
 
 
 def _in_effect() -> list[tuple[str, str, str]]:
@@ -326,7 +339,9 @@ def _access_joins(index: int) -> tuple[str, str]:
     own, key = f"cs{index}", f"ck{index}"
     joins = (
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.subscription_own_use o"
-        f" WHERE o.owner_id IN (t.org_id, t.owner_id) AND o.kind = %(org_kind_{index})s LIMIT 1) {own} ON true"
+        f" JOIN hub.credential c ON c.id = o.credential_id"
+        f" WHERE o.owner_id IN (t.org_id, t.owner_id) AND o.kind = %(org_kind_{index})s"
+        f" AND (c.owner_kind = 'user' OR {SERVES_OWNER.format(c='c')}) LIMIT 1) {own} ON true"
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
         f" AND c.kind = ANY(%(key_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {key} ON true"
     )

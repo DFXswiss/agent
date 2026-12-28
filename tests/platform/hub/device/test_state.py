@@ -89,7 +89,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
     # `admin_private_accesses` (on in the tests' feature file)
     "subscriptions": {
-        "api": 11,
+        "api": 12,
         "shared": [],
         "duplicates": [],
         "admin_private": True,
@@ -147,6 +147,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         ],
     },
 }
+EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
 
 
 PLATFORM_DECISIONS: dict[str, Any] = {

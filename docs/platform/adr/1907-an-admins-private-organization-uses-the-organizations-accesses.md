@@ -32,7 +32,8 @@ The runner's and the relay's check of such an order against their own verified l
 
 ## The organization's own subscription of the second program
 
-The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key, and any further ones beside it.
+The organization's own subscription of the second program (ADR-1882 as amended) is every `openai_subscription` record it holds under its credential key; none of them is a primary one (owner decision of 2026-12-27).
+Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-27: both programs alike for a person"): each of them serves by the mirror of its use, which names the organization unless an admin chose otherwise.
 On a device that announced `model.program_records` a session of P takes every record of P and of every X as a session of X does, all of them in one ranking (`access._program_reads`, `shared.ADMIN_RECORDS`); they count toward the volume bound of section 7a.
 It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
 Its readers are the decision's step `agent_hub.models.access.candidates` over `_program_reads` (`own_records`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
@@ -88,7 +89,7 @@ They read the session's own organization; for a session of P they also read the 
 - The placement of a new session of P asks the decision's reading for every candidate device at once (#2397, `agent_hub.scheduler.reach.subscriptions` with `private`): `shared.admin_orgs_by_device` is `ADMIN_ORGS` with the same `ON_DEVICE` (`shared.on_device`) over all candidates in one statement.
   The volume bound of section 7a is counted once over the union of the devices' sets (`shared.withheld_sets`, fail closed: the count grows with the organizations it is over, so a union within the bound holds each device's set within it, and above it every device keeps only P's own accesses, as the reads of the served records over that union fail closed anyway).
   Before, one count per distinct set grew with the candidates (Review 2 of #2397 at 008f614).
-  On a device whose runner opens the records of the second program by their ID (`model.program_records`, ADR-1882), a task pinned to its subscription also counts the other records of P and of each X served there (`shared.ORG_PROGRAM`, `shared.admin_records`), the records the decision may take there.
+  On a device whose runner opens the records of the second program by their ID (`model.program_records`, ADR-1882), a task pinned to its subscription also counts the other records of P and of each X served there (`ownuse.own_records`, `shared.admin_records`), the records the decision may take there.
   Each candidate then opens what the decision there may take: the releases of P and of the X served on that device, or for the second program's subscription P's own record, the records of those X and the owner's own one.
   A candidate that opens none is not taken while another usable candidate opens one (`agent_hub.scheduler.reach.lacking`); without such a candidate the candidates stay as they are.
   So a session of P whose owner holds no own subscription is no longer placed on a device of P only, where its decision finds none of X's accesses (`combination_unavailable`, detail `credential`).
@@ -146,7 +147,8 @@ They read the session's own organization; for a session of P they also read the 
   It is a check against a dishonest hub under ADR-820 section 3 point 3 and stays on the device (the section "The device keeps its admission check" above; inventory item AP-01, verdict `stays`).
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
-- The organization's own subscription of the second program has no sealed use: the session's runner opens P's record first, exactly as before.
+- The organization's own subscription of the second program may hold a sealed use since 2026-12-27; without one it serves its organization.
+  The session's runner opens P's record first, exactly as before.
   Only when that does not serve the ordered record, it opens the record of each X of `admin_orgs` by its own verified logs, with X's credential key and only when its cached record is exactly the ordered one (`agent_runner.model.ordered._program_org`, `_served_opened`); else `unreadable` or `missing`, as before.
   The central relay does the same where it opens such a record (`ExecutorResolver._ordered_shared`).
 - The field is named only while the switch is on; without it (also from an older hub) the runner and the relay check exactly as before.
@@ -173,7 +175,7 @@ They read the session's own organization; for a session of P they also read the 
 - Every other session, and every session while the switch is off, keeps the former statement and parameters (`UPSERT`, `tokens.RECORD`).
 - So the record's figures, quota estimates and limits count the use exactly as one by a session of X, and P's own figures and its session billing (KOR-31) stay P's: no parallel structure.
 - `hub.token_usage` names it `shared` for P (`agent_hub.subscriptions.tokens`, the same organizations).
-- A use of X's subscription of the second program is accounted as a use by a session of X: it is no `claude_subscription`, so neither keeps a row of it in `hub.subscription_usage`, and both keep their limits and readings under the record's ID (`agent_hub.models.outbox.quota_read`).
+- A use of X's subscription of the second program is accounted as a use by a session of X: it is no `claude_subscription`, so neither keeps a row of it in `hub.subscription_usage` (it has one since 2026-12-27, ADR-1882), and both keep their limits and readings under the record's ID (`agent_hub.models.outbox.quota_read`).
 - While the switch is off, or once the admin role is gone, such an item is dropped from `hub.subscription_usage` as before.
 
 ### 6. What X's people read of such a use
@@ -256,7 +258,7 @@ They read the session's own organization; for a session of P they also read the 
 - The hub enforces the measured volume itself: a private organization P whose candidates exceed `shared.ADMIN_PRIVATE_LIMIT` (180, the largest volume at which a served P was measured, listed with its reason in `tests/platform/fixed_limits.json`) is withheld, and then gets only its own accesses, as while the switch is off.
   With the bound in place 179, 181, 1,000 and 3,000 candidates were measured as well.
 - Its candidates are those of the counting statement of the Consequences over exactly the organizations a reading retained for P (`shared.CANDIDATES`), each record once.
-  They are the further subscriptions the rule of `shared.released_in` releases for P and those organizations, every record whose use releases the operator's pool, and the organizations' own records of the second program.
+  They are the subscriptions of both programs the rule of `shared.released_in` releases for P and those organizations, the organizations' own records included, and every record whose use releases the operator's pool.
   It counts at least as many as the reading of the same organizations serves.
 - One verdict decides it (`shared.withheld`), and every reading of the rule that serves applies it to the organizations it returns.
   `admin_orgs` with a device: the decision (`access.admin_served`), for both programs.
@@ -274,14 +276,14 @@ They read the session's own organization; for a session of P they also read the 
   A session runs on one program, so a decision serves the records of one such statement; the model picker, which shows both programs, reads each from a snapshot within the bound.
 - The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization and exact organization set (`Pass.shared`), so a reading that retained other organizations counts again.
   It is made only while the switch is on and the rule names an organization for P.
-  Each of its three branches (the named releases, the pool's records, the records of the second program) returns at most 181 records with a `LIMIT` of its own, each use's record probed by the primary key of `hub.credential`, so the rows whose duplicates its `UNION` removes stay at most 543, whatever the volume.
+  Each of its two branches (the named releases, the pool's records) returns at most 181 records with a `LIMIT` of its own, each use's record probed by the primary key of `hub.credential`, so the rows whose duplicates its `UNION` removes stay at most 362, whatever the volume.
+  Until 2026-12-27 a third branch read the organizations' records of the second program, which had no mirror.
   The count is capped at 181 and is exact up to it: if a branch is cut at 181, it alone reaches the cap; otherwise every branch returned all its records, so the complete union is counted, a record of two branches once.
   It runs without JIT compilation and with its plan held to the indexes (`shared.pinned`, `PINNED`: the sequential scans are off for its statement only and allowed again before its transaction or savepoint ends).
-  The named releases are read through the GIN index `subscription_use_orgs`, the pool's records through the partial index `subscription_use_pool` of the uses in the pool (hub migration `20261223182610_subscription_use_pool`), the records of the second program through `credential_owner_primary`.
+  The named releases are read through the GIN index `subscription_use_orgs`, the pool's records through the partial index `subscription_use_pool` of the uses in the pool (hub migration `20261223182610_subscription_use_pool`).
   A branch's `LIMIT` counts the records that pass its conditions, not the rows it reads.
   The named releases: the bitmap collects every entry naming a served organization, and their rows are read until 181 of them pass the membership condition; a stale release, whose owner is no active member of the organization it names, is read, its record probed and its membership checked, and counts nothing, so stale releases are read without a bound.
   The pool's records: only the uses in the pool are read, until 181 of them are further records; no other use is read, however many there are.
-  The records of the second program are at most one per served organization.
   Measured on a one-core work VM with PostgreSQL 16, the statement's `EXPLAIN ANALYZE`: among 20,000 and 100,000 uses of an organization none of the served ones is, with 3 or 400 of them in the pool, the pool branch read 3 and 181 entries of `subscription_use_pool` and the named branch 52 entries of `subscription_use_orgs`, and the count executed in 0.79 to 1.05 ms.
   Without the pinned plan the planner scanned the whole table in both branches (it estimated 57% of the uses in the pool where 3 were), and with JIT compilation, which took 108 to 116 ms, the count took 108 to 124 ms; without JIT alone it took 1.7 and 8.5 ms at 20,000 and 100,000 uses.
   At 1,000 and 3,000 candidates the count read 181 records in its named branch and executed in 0.62 and 0.66 ms (0.54 ms at 179), measured on f07034e.
@@ -327,7 +329,7 @@ They read the session's own organization; for a session of P they also read the 
   Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`.
   The read-only statement below shows an environment's largest private organizations by the same definition as `shared.CANDIDATES`, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
   It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any reading counts, which counts only the organizations it retained (section 7a).
-  It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`shared.ADMIN_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
+  It counts the records of both programs; a session reads those of its own program, so the sum is an upper bound for either kind of session.
   A row above 180 names a private organization the bound withholds wherever its readings retain all of those organizations; option C (#1963) is the repair that lets such a volume be served.
 
 ```sql
@@ -347,16 +349,13 @@ WITH pairs AS (
   SELECT s.private_org, c.id
   FROM served s
   JOIN hub.subscription_use u ON u.orgs ? s.org::text OR u.pool
-  JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary
+  JOIN hub.credential c ON c.id = u.credential_id AND c.kind IN ('claude_subscription', 'openai_subscription')
+    AND NOT (c.is_primary AND c.owner_kind = 'user')
   WHERE u.pool OR c.owner_id = s.org OR EXISTS (
     SELECT 1 FROM hub.org_member m WHERE m.principal_id = c.owner_id AND m.org_id = s.org AND m.removed_seq IS NULL)
-), program AS (
-  SELECT s.private_org, c.id
-  FROM served s
-  JOIN hub.credential c ON c.owner_id = s.org AND c.kind = 'openai_subscription' AND c.owner_kind = 'org'
 )
 SELECT private_org, count(DISTINCT id) AS candidates
-FROM (SELECT * FROM released UNION ALL SELECT * FROM program) found
+FROM released
 GROUP BY private_org
 ORDER BY candidates DESC
 LIMIT 5;

@@ -236,9 +236,9 @@ the unique partial index `subscription_transfer_item_credential_last` (the migra
 `20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
 record is never read."""
 PROGRAM_KINDS = records.ORG_PROGRAM_KINDS
-"""The kinds of the second agent program's logins (ADR-1882 amendment of 2026-12-23), of which a person holds one and an
-organization any number; moved without a new login like the subscriptions of the first program - one record, so never
-two live copies of one login."""
+"""The kinds of the second agent program's logins (ADR-1882 amendment of 2026-12-23), of which a person and an
+organization hold any number up to the limit; moved without a new login like the subscriptions of the first program -
+one record, so never two live copies of one login."""
 MOVABLE = (KIND, *sorted(PROGRAM_KINDS))
 """Every subscription moves, whatever it serves at its owner."""
 _OWNERS = (
@@ -260,10 +260,9 @@ class Moved:
 
 
 def _takes_another(direction: str, create: bool) -> None:
-    """The new owner holds a login of a kind of `PROGRAM_KINDS` already: `409 conflict` with the reason `exists` for a
-    person, who holds one login of the kind alone, and for an organization while `create`, the switch
-    `org_program_subscriptions`, is off."""
-    if direction != TO_ORG or not create:
+    """The new owner holds a login of a kind of `PROGRAM_KINDS` already: `409 conflict` with the reason `exists` for an
+    organization while `create`, the switch `org_program_subscriptions`, is off."""
+    if direction == TO_ORG and not create:
         raise HubError("conflict", detail={"reason": "exists"})
 
 
@@ -272,8 +271,8 @@ def _item_owners(
 ) -> list[Moved]:
     """Every record of a new job, in at most three statements for up to `MAX_ITEMS` records (ADR-1191);
     `request_invalid` (pointer `/subscriptions`) when one of them is a record the caller may not move in that
-    direction, `409 conflict` with the reason `exists` when the new owner takes no other login of a moved kind of
-    `PROGRAM_KINDS` (`_takes_another`), also when a job names two of them for one person."""
+    direction, `409 conflict` with the reason `exists` when an organization takes no other login of a moved kind of
+    `PROGRAM_KINDS` (`_takes_another`)."""
     found = {
         UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), str(row[3]))
         for row in connection.execute(_OWNERS, ([str(item) for item in wanted], list(MOVABLE)))
@@ -452,8 +451,8 @@ def start_transfer(
     # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
     # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
     _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
-    # the new owner holds at most `MAX_SUBSCRIPTIONS` subscriptions of a program: its own and those of its pending items
-    # (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24), every record alike
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` subscriptions of a program: its own, those of its pending items
+    # and those of this job (ADR-1892), each program by itself (ADR-1882, the owner decision of 2026-12-24)
     target = owners[0].target
     for kind in sorted({item.kind for item in owners}):  # one program each, at most two
         moving = sum(1 for item in owners if item.kind == kind)
@@ -669,7 +668,9 @@ def put_item(
             record_id,
         ),
     )
-    if kind in PROGRAM_KINDS:
+    if kind in PROGRAM_KINDS and (target_kind == records.ORG or ownuse.unnamed(connection, target, kind) is None):
+        # an organization's takes its place in the rule of the forms without an ID; a person's serves the own sessions
+        # while no other one does, as before the move
         ownuse.give(connection, record_id, now)
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)

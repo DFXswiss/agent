@@ -1951,7 +1951,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-                " VALUES (%s, %s, false, %s, %s)",
+                " VALUES (%s, %s, false, %s, %s)"
+                " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
                 (self.org_subscription, org, Jsonb([org]), now),
             ),
             (

@@ -7,9 +7,8 @@ to `hub.subscription_usage` under the subscription, the five-minute slot of its 
 receive time; the receive time without one), the person and the session. The person is the item's `triggered_by` when
 that person wrote a prompt of the session's task (`agent_hub.billing.outbox.attributed`, as for the charges), else
 the session's owner. The row is kept only when the record is a subscription that may serve the session: a
-record that serves the own sessions of the session's owner (`agent_hub.subscriptions.ownuse`), a subscription of a
-further agent program the session's owner or the session's organization holds (ADR-1882: such a record serves its
-owner's sessions without a use mirror) or a further record whose use mirror names the session's organization or the pool
+record of either program that serves the own sessions of the session's owner (`agent_hub.subscriptions.ownuse`) or a
+record whose use mirror names the session's organization or the pool
 (ADR-090 section 3) - or, for a session of an admin's private organization while the switch `admin_private_accesses` is
 on, an organization its owner is an active admin of by the rule alone (`shared.admin_orgs` with `devices` false, without
 the device conditions of the placement, ADR-1907 section 5: the row keeps the record, so its limits and figures count
@@ -39,7 +38,7 @@ from agent_hub.billing.outbox import attributed, measured
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, session_facts
 from agent_hub.outbox.bodies import UsageBody
 from agent_hub.subscriptions import tokens
-from agent_hub.subscriptions.shared import OWN_RECORD, PROGRAM_KIND, SERVING_KIND, admin_orgs
+from agent_hub.subscriptions.shared import OWN_RECORD, SERVING_KIND, admin_orgs
 
 SLOT = timedelta(minutes=5)
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -51,15 +50,15 @@ _UPSERT = (
     " %(requests)s, %(input_tokens)s, %(output_tokens)s, %(cache_read_tokens)s, %(cache_write_tokens)s"
     " FROM hub.credential c JOIN hub.session s ON s.id = %(session)s"
     f" WHERE c.id = %(subscription)s AND {SERVING_KIND} AND ({OWN_RECORD.format(owner='s.owner_id')}"
-    f" OR ({PROGRAM_KIND} AND {{held}}) OR EXISTS (SELECT 1 FROM hub.subscription_use u"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_use u"
     " WHERE u.credential_id = c.id AND (u.pool OR {named})))"
     f" ON CONFLICT (credential_id, slot, user_id, session_id) DO UPDATE SET {_ADD}"
 )
-UPSERT = _UPSERT.format(held="c.owner_id = s.org_id", named="u.orgs ? s.org_id::text")
-"""The row of every session's use: the session's organization holds the record, or the record's use names it."""
-UPSERT_SERVED = _UPSERT.format(held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])", named="u.orgs ?| %(orgs)s::text[]")
+UPSERT = _UPSERT.format(named="u.orgs ? s.org_id::text")
+"""The row of every session's use: the record's use names the session's organization."""
+UPSERT_SERVED = _UPSERT.format(named="u.orgs ?| %(orgs)s::text[]")
 """The row of the use of a session of an admin's private organization while the switch `admin_private_accesses` is on
-(ADR-1907): one of `orgs` holds the record or is named by its use: the session's organization and the
+(ADR-1907): one of `orgs` is named by its use: the session's organization and the
 organizations of the rule alone (`shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and
 every session while the switch is off, keeps `UPSERT`."""
 
