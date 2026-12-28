@@ -230,7 +230,9 @@ def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(
     with outbox.hub.pool.connection() as connection:
 
         def on(session: str, device: str) -> list[tuple[Any, ...]]:
-            return connection.execute(handlers_metrics.PLACED_ON, {"session": session, "device": device}).fetchall()
+            asked = {"session": session, "device": device}
+            rows: list[tuple[Any, ...]] = connection.execute(handlers_metrics.PLACED_ON, asked).fetchall()
+            return rows
 
         def of(sessions: list[str], device: str) -> list[str]:
             asked = {"sessions": sessions, "device": device}
