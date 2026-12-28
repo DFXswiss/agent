@@ -1,4 +1,0 @@
-29a2875a,0,0,new,GET /v1/orgs/{org}/person-acts
-29a2875a,0,0,new,POST /v1/device/requests/{id}/person-act
-29a2875a,0,0,new,POST /v1/orgs/{org}/person-acts
-29a2875a,0,0,new,PUT /v1/me/github-account

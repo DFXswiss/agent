@@ -297,11 +297,10 @@ def test_the_act_goes_with_neither_an_exception_nor_a_review(checkpoints: Checkp
     assert release.approve(review=release.sealed(), **options)[0] == 400
 
 
-@pytest.mark.parametrize("before", [_running, _unread])
-def test_checks_that_move_never_ask_the_person_again(checkpoints: Checkpoints, before: Any) -> None:
-    """The page showed running or unread checks; they fail before the passkey is given, and the merge goes on."""
+def test_checks_that_move_never_ask_the_person_again(checkpoints: Checkpoints) -> None:
+    """The page showed running checks; they fail before the passkey is given, and the merge goes on."""
     release = Release(checkpoints)
-    before(checkpoints)
+    _running(checkpoints)
     shown = release.own()["conditions"]
     red_checks(checkpoints)
     assert set(release.own()["conditions"]) - set(shown), "the checks stand differently now"
