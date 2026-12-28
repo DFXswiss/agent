@@ -118,7 +118,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T64 | A milestone counts pull requests of a hidden repository, or its state depends on one | state and figures are those of the reader's reach (below) |
 | T65 | An entry on the whiteboard of the organization names it | sealed free text people wrote: **cannot be closed** by a filter (below) |
 | T66 | An admin asks for the mapping of a GitHub owner and learns from the refusal that another organization has it | always accepted as "not confirmed"; only the platform operator sees the conflict (below) |
-| T73 | A task query by `overview` or `situation` tells the state of a hidden pull request | the attention rests on the repositories assigned to the task's workgroup (below) |
+| T73 | Tasks queried, listed or counted by `overview`, `situation` or `work_state` tell a hidden pull request's state | the attention rests on the repositories assigned to the task's workgroup (below) |
 
 - **T31:** a figure is stored per set of repositories, so a number that counts a removed repository is never sent (section 2.17 of the specification).
   A withheld figure says that some membership or assignment of the organization changed in the last seconds, and not which one.
@@ -129,7 +129,9 @@ All of these are closed by RA-07 unless another package is named; until then the
 - **T49:** whether a session can query the hub's own log today could not be verified.
 - **T65:** sessions get the rule not to name such a repository there.
 - **T66:** section 5.7 of the specification describes the request and its confirmation.
-- **T73:** both fields come from the stored attention of a task, which today counts every linked pull request (`src/agent_hub/tasks/query_fields.py`).
+- **T73:** `overview` and `situation` are fields of the task query (`src/agent_hub/tasks/query_fields.py`).
+  With `work_state` they are also parameters of the task lists and counters (`src/agent_hub/tasks/routes.py`).
+  All three come from the stored attention of a task, which today counts every linked pull request.
   Whoever filters by "waits for its merge" learns the state although no field of the answer shows it.
   From RA-07 on task lists, boards, backlog, saved filters, counts and automation rules read an attention without that pull request, and a value from before a removal counts as none (section 2.14 of the specification).
   Severity until then: low, because it names no repository and the reader already reads the task.
