@@ -114,7 +114,7 @@ def test_a_default_one_access_kind_refuses_fails_the_rule(monkeypatch: pytest.Mo
     assert released["first_program_defaults"]["opus"] == "claude-opus-5-6"
     first = json.loads(json.dumps(released))
     first["access"]["subscription"]["allowed"].remove("claude-opus-5-6")
-    with pytest.raises(CatalogInvalid, match="first_program_defaults.opus"):
+    with pytest.raises(CatalogInvalid, match=r"first_program_defaults\.opus"):
         parse_model_catalog(first)
     monkeypatch.setitem(programs.FAMILY_DEFAULTS, "openai", "gpt-5.2-codex")
     assert not programs.default_runs_everywhere("openai", frozenset({"subscription", "api_key"}))

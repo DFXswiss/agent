@@ -49,6 +49,9 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 8. It walks from the new head back along the first parent to the reviewed head.
    Each commit is a merge of the base branch, or it has one parent and changes nothing but CSV files that are plain data files before and after it (`Reads.only_lists`).
    The file entries of both sides of that commit show it, so a changed mode counts also when a later commit takes it back.
+   Every answer of GitHub has to name what it was asked for: a commit itself and its parents, a comparison both its ends, an entry its commit, a text its blob.
+   The files of such a commit have to be the same in GitHub's answer for the commit and in its comparison with the parent.
+   An answer for another commit, or two that contradict each other, prove nothing (`unreadable`).
 9. Every merge on that way is judged by itself, against its own two parents and their merge base (`_merged`, `agent_hub.pulls.own_change`).
    The two ends alone prove nothing: a conflict of the first merge would then excuse a later edit of the same file.
    - Two parents with more than one merge base prove nothing, because Git merges those first, into texts no commit holds.
@@ -62,6 +65,10 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
      Newer versions of Git compare a moved change once more; where that decides, both ways have to conflict.
      Where it is not told, the head gets a new review.
      It has to be a plain data file too.
+   - A repository can name another merge for its files in `.gitattributes`, such as `*.md merge=union`, and Git then merges what its default merge leaves in conflict.
+     So no such file, in the directory of the Markdown file or above it, at any of the four commits, may name one for it (`merged_by_default`).
+     Any word on `merge` or `binary` and every attribute the files define themselves counts, unless the ending of the pattern rules the file out.
+     Where one side removed the file, no attribute settles the conflict, so none is read.
    - A rename only one side of the comparison names is read as one removed and one added file.
      So a program that is moved over a Markdown file in conflict counts as a removed program.
    - When the base branch has the file no more, GitHub's comparison of the merge base with the merged commit has to name it removed, not renamed, and that answer has to be whole.
@@ -69,6 +76,7 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 10. The proof is stored as `lists` when a CSV file or a Markdown conflict was left out, else as `patch`; no column and no value is new.
     The stored merge bases are the old one of the first merge and the new one of the last.
 11. `scripts/review_carry_proof.py` gives the same answer in a clone, from the same module.
+    It takes every path as that very name, counts the files before it loads a patch, and loads none of a CSV file that is a plain data file.
 
 ### CSV files that decide something
 
@@ -82,15 +90,18 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 ## Consequences
 
 - A pull request whose heavy runs passed enters their rows and needs only its light checks again.
+- In a repository whose `.gitattributes` names another merge for Markdown files, a conflict in one gets a new review.
+  What a person sets in a clone alone, such as a merge driver in `.git/info/attributes` or an option of `git merge`, stands in no commit, so neither the hub nor the script sees it.
 - Text in a Markdown file that was in conflict reaches the base branch without a review, also a document that states a rule.
 - Some conflicts the hub cannot prove get a new review.
-  They are the few where the versions of Git differ, a file whose comparison costs more than 5 million steps, and a part Git itself compares only by estimates.
+  They are the few where the versions of Git differ, a file whose comparison costs more than 5 million steps or that has more than 200,000 lines, and a part Git itself compares only by estimates.
+  All files and merges of one comparison share 50 million steps; what is not told within them is not proved.
   So do a Markdown file one side renamed while the other removed or renamed it, one the base branch renamed, and one over 5 MiB.
   So does a Markdown file in conflict that the pull request renamed, when its resolved text is so different that Git and GitHub name no rename any more.
   So does a new Markdown file that is in conflict only because the base branch renamed its directory: its texts hold no conflict.
 - The reduced review of ADR-3099 reads merges alone, so a conflict in code that is resolved after a commit of only CSV files gets the full review.
 - Repositories whose reviews are comments keep their rules (`docs/a38.md`, "Reduced review of a later head").
-- A commit of only CSV files costs two more reads of GitHub, one of its files and one of their modes per 50 files.
+- A commit of only CSV files costs two more reads of GitHub, its files and its comparison with the parent, and one more per 50 files for their modes.
 - A head with several merges costs the reads of a comparison once per merge.
 - An edit by hand in a merge gets a new review also when a later merge took it back; until 2026-12-28 only the two ends were compared.
 
@@ -98,4 +109,5 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1
 
 - **Keep judging the rows of a CSV file**: the same rows may be changed by a commit, so the judgement would protect nothing.
 - **Compare only the two ends of a line of merges**: an edit of a Markdown file in a later merge or commit then hides behind an earlier conflict in the same file.
+- **Take the attributes as Git does, pattern by pattern**: the hub has no Git, and a pattern read wrongly would excuse an edit; a word too many costs a review.
 - **Accept every Markdown file once one file of the merge was in conflict**: an unrelated text could be rewritten in the merge commit without a review.

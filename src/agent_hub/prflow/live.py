@@ -686,11 +686,15 @@ def requests_of(write: Write) -> int:
 def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
     """The pending row may still be written: a status while it is the newest planned one of its head (`NEWEST`), a write
     decided on the assessment while the assessment allows it (`RECHECK`), any other write always. None without an
-    assessment of exactly the head: the assessor answered none or another head, or failed."""
+    assessment of exactly the head: the assessor answered none or another head, or failed. The second start after a
+    time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one planned while the
+    hub led is stale once the setting of the workgroup went off or the pull request lost its responsible task."""
     kind, detail = str(row[4]), dict(row[6])
     if kind == "status":
         newest = connection.execute(NEWEST, (pull.repo_id, pull.view.number, row[3], row[0])).fetchone()
         return newest is not None and newest[0] == row[5]
+    if restarts(kind, detail) and not pull.leads:
+        return False
     check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
         return True

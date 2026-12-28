@@ -10,9 +10,10 @@
   the default's access kind, exactly as a request naming that combination would get it (`of_model`, for both programs
   alike). A combination that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all
   three fields or none), a model no row of its family with that access kind runs the pointer `/model_id`; a
-  combination whose use waits for the owner (`combinations.OPEN`) `409 combination_unavailable` with the reason `owner_decision_open`. Every session type runs the first and the second
-  agent program (`combinations.FULL_PROGRAMS`): an ordinary task, a captured one, an analysis, a task handled by an
-  orchestrator session, a window of the agent tool (`start`, KONZEPT E-56, ADR-544: both programs have a terminal) and
+  combination whose use waits for the owner (`combinations.OPEN`) `409 combination_unavailable` with the reason
+  `owner_decision_open`. Every session type runs the first and the second agent program
+  (`combinations.FULL_PROGRAMS`): an ordinary task, a captured one, an analysis, a task handled by an orchestrator
+  session, a window of the agent tool (`start`, KONZEPT E-56, ADR-544: both programs have a terminal) and
   the hosted orchestrator (ADR-320). All of them but an ordinary task do not run the third program: naming it is refused
   at `/agent_program` - for a window, which that program gives no terminal, `409 combination_unavailable` with the
   reason `terminal_window` -, and a workgroup default of the third program gives them the creator's current access

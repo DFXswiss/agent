@@ -72,7 +72,7 @@ def test_on_and_off_together_are_refused(tool: Tool, hub: HubFake, account: User
 @pytest.mark.parametrize(
     "wg", ["x", "", "01234567-89ab-4def-8123-456789abcdef", "0193F5A2-7C3B-7D4E-8F5A-6B7C8D9E0F1A"]
 )
-def test_an_invalid_id_is_refused_before_any_request(tool: Tool, hub: HubFake, wg: str) -> None:
+def test_an_invalid_id_is_refused_before_any_request(tool: Tool, hub: HubFake, account: User, wg: str) -> None:
     for extra in ((), ("--on",), ("--off",)):
         seen = len(hub.requests)
         code, refused = tool.run("wg", "hub-leads", "--wg", wg, *extra)
