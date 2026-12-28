@@ -3,10 +3,13 @@ pull request is the same at two of its heads. Every difference it does not know 
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from agent_hub.pulls import lists, own_change
 from agent_hub.pulls.own_change import Difference, Entries, Entry, File
+from tests.platform.hub.pulls.github_double import blob_id
 
 CODE = "@@ -1,3 +1,3 @@ def one():\n a\n-b\n+c\n d"
 
@@ -202,6 +205,70 @@ def test_every_hunk_of_a_patch_needs_its_place() -> None:
     assert not own_change.placed(two, once, twice)
     assert not own_change.placed(code("@@ -0,0 +1 @@\n+new"), "text", "text")  # it names no line of the base
     assert not own_change.placed(code(None), once, once)
+
+
+TWO = CODE + "\n@@ -9,2 +9,3 @@\n x\n+new\n y"
+LAST = "@@ -1,2 +1,2 @@\n a\n-b"
+NONE = "\\ No newline at end of file"
+ACCENT = "\N{LATIN SMALL LETTER E WITH ACUTE}"
+
+
+@pytest.mark.parametrize(
+    ("patch", "base", "head"),
+    [
+        (CODE, "a\nb\nd\n", "a\nc\nd\n"),
+        (TWO, "a\nb\nd\nx\ny\n", "a\nc\nd\nx\nnew\ny\n"),
+        (TWO + "\n" + NONE, "a\nb\nd\nx\ny", "a\nc\nd\nx\nnew\ny"),
+        (f"{LAST}\n+c", "a\nb\n", "a\nc\n"),
+        (f"{LAST}\n{NONE}\n+c\n{NONE}", "a\nb", "a\nc"),
+        (f"{LAST}\n{NONE}\n+b", "a\nb", "a\nb\n"),
+        (f"{LAST}\n+b\n{NONE}", "a\nb\n", "a\nb"),
+        (f"{LAST}\r\n+c {ACCENT}\r", "a\nb\r\n", f"a\nc {ACCENT}\r\n"),
+        (LAST, "a\nb\n", "a\n"),
+    ],
+    ids=["one", "two", "context end", "last line", "no end", "end added", "end removed", "carriage return", "removed"],
+)
+def test_a_patch_is_certain_only_while_it_makes_the_blob_of_both_heads(patch: str, base: str, head: str) -> None:
+    def certain(patch: str, old: str | None, new: str | None) -> bool:
+        """The base branch added a line at the top."""
+        before, after = f"one\n{base}", f"top\none\n{base}"
+        found = places(blob_id(before), old and blob_id(old), blob_id(after), new and blob_id(new))
+        return own_change.certain(code(patch), before, after, found)
+
+    old, new = f"one\n{head}", f"top\none\n{head}"
+    assert certain(patch, old, new)
+    assert certain(patch + "\n", old, new)  # as Git prints it
+    for wrong in ((old + "more", new), (old, new + "more"), (None, new), (old, None)):
+        assert not certain(patch, *wrong)
+
+
+FIRST, SECOND = "@@ -2,2 +2,3 @@\n a\n+x\n b", "@@ -9,2 +10,3 @@\n d\n+y\n e"
+
+
+@pytest.mark.parametrize(
+    ("whole", "wrong", "base", "head"),
+    [
+        (f"{FIRST}\n{NONE}", FIRST, "a\nb", "a\nx\nb"),
+        (f"{FIRST}\n{SECOND}", f"{SECOND}\n{FIRST}", "a\nb\nd\ne\n", "a\nx\nb\nd\ny\ne\n"),
+    ],
+    ids=["cut before the mark of the missing line feed", "hunks in another order"],
+)
+def test_a_patch_that_cannot_be_applied_is_not_certain(whole: str, wrong: str, base: str, head: str) -> None:
+    """Each hunk has its one place (`placed`), but not as a whole line or not after the hunk before it."""
+    before, after = f"one\n{base}", f"top\none\n{base}"
+    found = places(blob_id(before), blob_id(f"one\n{head}"), blob_id(after), blob_id(f"top\none\n{head}"))
+    assert own_change.certain(code(whole), before, after, found)
+    assert own_change.placed(code(wrong), before, after)
+    assert not own_change.certain(code(wrong), before, after, found)
+
+
+def test_a_patch_is_certain_in_a_repository_of_longer_blob_ids() -> None:
+    def longer(text: str) -> str:
+        return hashlib.sha256(b"blob %d\0" % len(text) + text.encode()).hexdigest()
+
+    base, head = "a\nb\nd\n", "a\nc\nd\n"
+    assert own_change.certain(code(), base, base, places(None, longer(head), None, longer(head)))
+    assert not own_change.certain(code(), base, base, places(None, longer(head), None, longer(base)))
 
 
 @pytest.mark.parametrize("name", ["src/a.py", "docs/any/list.csv"])

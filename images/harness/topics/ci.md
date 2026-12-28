@@ -26,7 +26,7 @@
   It starts none for a head branch in a fork, where that file names none, or where the platform runs the light checks
   itself; those and all other checks run on their own triggers.
 <!-- switch end -->
-- A run held for the approval of a fork's pull request waits for the repository; name it as a point for a person.
+- A run held for the approval of a fork's pull request waits for the repository: name it in your answer.
 
 ## Wait and read
 

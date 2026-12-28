@@ -243,27 +243,32 @@
               {
                 "free_percent": null,
                 "key": "0193002d-0000-7000-8000-0000000000a5",
-                "left": "unverifiable"
+                "left": "unverifiable",
+                "provider": "claude"
               },
               {
                 "free_percent": 40.0,
                 "key": "0193002d-0000-7000-8000-0000000000a3",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 0.0,
                 "key": "0193002d-0000-7000-8000-0000000000a2",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 12.0,
                 "key": "0193002d-0000-7000-8000-0000000000a1",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 0.0,
                 "key": "operator:seat-b",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
             "total": 5,
@@ -289,27 +294,32 @@
           {
             "free_percent": null,
             "key": "0193002d-0000-7000-8000-0000000000a5",
-            "left": "unverifiable"
+            "left": "unverifiable",
+            "provider": "claude"
           },
           {
             "free_percent": 40.0,
             "key": "0193002d-0000-7000-8000-0000000000a3",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 0.0,
             "key": "0193002d-0000-7000-8000-0000000000a2",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 12.0,
             "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 0.0,
             "key": "operator:seat-b",
-            "left": null
+            "left": null,
+            "provider": "claude"
           }
         ],
         "total": 5,
@@ -343,12 +353,14 @@
               {
                 "free_percent": 70.0,
                 "key": "0193002d-0000-7000-8000-0000000000a6",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 33.5,
                 "key": "0193002d-0000-7000-8000-0000000000a4",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
             "total": 2,
@@ -374,12 +386,14 @@
           {
             "free_percent": 70.0,
             "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 33.5,
             "key": "0193002d-0000-7000-8000-0000000000a4",
-            "left": null
+            "left": null,
+            "provider": "claude"
           }
         ],
         "total": 2,
@@ -877,27 +891,32 @@
               {
                 "free_percent": null,
                 "key": "0193002d-0000-7000-8000-0000000000a5",
-                "left": "unverifiable"
+                "left": "unverifiable",
+                "provider": "claude"
               },
               {
                 "free_percent": 40.0,
                 "key": "0193002d-0000-7000-8000-0000000000a3",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 0.0,
                 "key": "0193002d-0000-7000-8000-0000000000a2",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 42.0,
                 "key": "0193002d-0000-7000-8000-0000000000a1",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 0.0,
                 "key": "operator:seat-b",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
             "total": 5,
@@ -923,27 +942,32 @@
           {
             "free_percent": null,
             "key": "0193002d-0000-7000-8000-0000000000a5",
-            "left": "unverifiable"
+            "left": "unverifiable",
+            "provider": "claude"
           },
           {
             "free_percent": 40.0,
             "key": "0193002d-0000-7000-8000-0000000000a3",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 0.0,
             "key": "0193002d-0000-7000-8000-0000000000a2",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 42.0,
             "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 0.0,
             "key": "operator:seat-b",
-            "left": null
+            "left": null,
+            "provider": "claude"
           }
         ],
         "total": 5,
@@ -977,12 +1001,14 @@
               {
                 "free_percent": 70.0,
                 "key": "0193002d-0000-7000-8000-0000000000a6",
-                "left": null
+                "left": null,
+                "provider": "claude"
               },
               {
                 "free_percent": 33.5,
                 "key": "0193002d-0000-7000-8000-0000000000a4",
-                "left": null
+                "left": null,
+                "provider": "claude"
               }
             ],
             "total": 2,
@@ -1008,12 +1034,14 @@
           {
             "free_percent": 70.0,
             "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": null
+            "left": null,
+            "provider": "claude"
           },
           {
             "free_percent": 33.5,
             "key": "0193002d-0000-7000-8000-0000000000a4",
-            "left": null
+            "left": null,
+            "provider": "claude"
           }
         ],
         "total": 2,

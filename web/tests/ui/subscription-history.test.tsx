@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { formatTime } from '../../src/core/encoding/time';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';

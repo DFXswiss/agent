@@ -1,0 +1,238 @@
+"""A resting main session that never takes its job is replaced (ADR-3370; `agent_hub.coordinator.store.wake`).
+
+The device of a resting session takes a job within seconds, resumes the session where it is suspended, and reports the
+delivery. A session that rests for `machine.TAKE_WAIT` beside its undelivered job does not come back by itself: before
+ADR-3370 the hub told its device once more and then waited without an end, because the session never counted as gone.
+`replaced` ends it and starts the task's next main session, as the watchdog does for a person's prompt no session takes
+(`agent_hub.failover.watchdog`, "A prompt that is never delivered").
+
+No session is replaced that
+
+- does something, or whose task has a running session or a pending operation: its result wakes the session;
+- has been resting for less than the bound, counted from the end of its newest turn (`_RESTED`), so a resume that fails
+  again and again does not restart it: a device that is away only briefly keeps its session, and one that is away
+  for longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
+- could not take the job for `DELIVERY_BOUND` without a break (`Order.able_since`, `able`). The time starts again
+  after everything that kept the job from it: a model-quota wait, a credit or budget stop (`_holds`), a runner below the
+  minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
+  `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
+  (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, or none saw the outage, so the hub cannot tell
+  whether the session could take the job. So a session always gets this time to take the job in place, also when
+  the order is hours old. A resume keeps the time (`resuming`), so one that fails again and again does not restart it;
+- rests on a device that is offline or connected less than `DELIVERY_BOUND` ago: a runner that restarts fetches the job
+  by itself soon after its connection. A connection that keeps breaking while the passes watch it holds the session no
+  longer than `outdated.GRACE` and `DELIVERY_BOUND` after `able_since` (`_steady`), so no job rests without an end;
+- could not be started again: the placement is decided first, on another device the failover may move the session to
+  (never from an organization's own device to a DFX device, ADR-087 section 3), else on the same one (`_in_place`);
+  without one the session stays, its device is told again and the next pass decides anew.
+
+There is never a second session beside it: the caller holds the task's prompt lock, the audit lock and the task's row,
+every live session of the task is locked here, and the old one is `stopped` in the same transaction. Its device gets
+the hint `reconcile`, stops it and uploads its last checkpoint; a late report of the old session about the job is
+answered `404`, because it is no longer the task's newest one (`agent_hub.notices.coordinator.outcome`). The new session
+continues the conversation from the checkpoint and takes over the prompts the old one did not deliver
+(`prompts.OPEN_PULL_REASON`)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.supervision.rules import DELIVERY_BOUND
+
+if TYPE_CHECKING:
+    from agent_hub.coordinator.machine import Order
+    from agent_hub.scheduler.core import Decision
+
+Connection = psycopg.Connection[Any]
+_RESTED = (
+    "SELECT min(t.received_at) FROM hub.session_transition t WHERE t.session_id = %(session)s"
+    " AND t.state IN ('idle', 'suspended') AND t.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
+    " WHERE w.session_id = %(session)s AND w.state = 'working'), 0)"
+)
+"""When the session came to rest after its newest turn, or first when it never had one (the table's primary key)."""
+_CONTACT = (
+    "SELECT p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, COALESCE(p.disconnected_at, p.last_heartbeat_at),"
+    " p.connected_at FROM hub.device_presence p WHERE p.device_id = %s"
+)
+"""Whether the device is online, its last contact and when it connected."""
+SEEN_STEP = timedelta(minutes=5)
+"""How far `Order.able_seen` may lag behind a device that stays online: every change of the job is a write of the mode's
+row, which the hub keeps in its history."""
+
+
+def _holds(connection: Connection, task: TaskRow, session: UUID, now: datetime) -> bool:
+    """The session holds its prompts on purpose (module docstring): its model-quota wait, by the watchdog's rule, or a
+    credit or budget stop while the credit or the day's budget is really used up. The reason of the stop alone is no
+    hold: it stays on a resting session after the stop is over."""
+    from agent_hub.billing import credit  # noqa: PLC0415 - as in `replaced`
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `replaced`
+    from agent_hub.usage import binding, budget  # noqa: PLC0415 - as in `replaced`
+
+    waits, reason = cast(
+        tuple[bool, str | None],
+        connection.execute(
+            f"SELECT {watchdog.HOLDS_SQL}, s.state_reason FROM hub.session s WHERE s.id = %s", ([], session)
+        ).fetchone(),
+    )
+    if waits:
+        return True
+    if reason in ("credit_exhausted", "model_quota_exhausted"):
+        return credit.exhausted(connection, task.org_id, now)
+    limit = binding.budget_limit() if reason == "budget_exceeded" else None
+    return limit is not None and not budget.available(connection, task.org_id, now, limit)
+
+
+def _updating(connection: Connection, device: UUID, now: datetime, online_seconds: int) -> bool:
+    """The device is online below the minimum runner version, and for less than `outdated.GRACE` (module docstring)."""
+    from agent_hub.failover import outdated  # noqa: PLC0415 - as in `replaced`
+
+    below = str(device) in outdated.devices(connection, now, online_seconds)
+    return below and str(device) not in outdated.devices(connection, now, online_seconds, moving=True)
+
+
+def _due(connection: Connection, main: tuple[Any, ...], ordered: datetime, bound: timedelta) -> datetime | None:
+    """When the resting session `main` has rested for `bound` beside the job ordered at `ordered`; None while it does
+    not rest."""
+    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+
+    session, state, device, _changed = main
+    if state not in store.TURN_ENDED or device is None:
+        return None
+    [rested] = cast(tuple[datetime | None], connection.execute(_RESTED, {"session": session}).fetchone())
+    return None if rested is None else max(ordered, rested) + bound
+
+
+def able(
+    connection: Connection,
+    task: TaskRow,
+    main: tuple[Any, ...],
+    order: Order,
+    now: datetime,
+    *,
+    bound: timedelta,
+    online_seconds: int,
+) -> Order:
+    """The job after this pass (module docstring), with `Order.able_since`: since when the resting session `main` could
+    have taken it without a break, at most `DELIVERY_BOUND` before the end of `bound`; None while something keeps the
+    job from it. `Order.able_seen` is the newest contact of the device a pass saw meanwhile, at most `SEEN_STEP` behind
+    while it stays online: more than `DELIVERY_BOUND` after it the time starts again. A shorter outage changes nothing:
+    it starts no time and ends none; nor does a resume."""
+    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
+
+    session, state, device, _changed = main
+    if state == "resuming":
+        return order
+    unable = replace(order, able_since=None, able_seen=None)
+    due = _due(connection, main, order.at, bound)
+    if due is None or now <= due - DELIVERY_BOUND:
+        return unable
+    if (
+        store.operating(connection, task.id)
+        or store.helpers_of(connection, task.id)[0] is not None
+        or _holds(connection, task, session, now)
+        or _updating(connection, device, now, online_seconds)
+    ):
+        return unable
+    row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
+    if row is None or (not row[0] and row[1] <= now - DELIVERY_BOUND):
+        return unable
+    if order.able_seen is None or now - order.able_seen > DELIVERY_BOUND:
+        return replace(order, able_since=now, able_seen=now) if row[0] else unable
+    # the last contact of a broken connection exactly, so the length of its outage is right
+    contact = now if row[0] else store.in_ms(row[1])
+    newer = contact >= order.able_seen + SEEN_STEP if row[0] else contact > order.able_seen
+    return replace(order, able_seen=contact) if newer else order
+
+
+def _steady(connection: Connection, device: UUID, since: datetime, now: datetime, online_seconds: int) -> bool:
+    """The device has been connected for `DELIVERY_BOUND`, or its connection has kept breaking for so long after
+    `since` (`Order.able_since`) that it holds the session no more (module docstring). The passes watched the device
+    all that time: `able` starts `since` again after a gap."""
+    from agent_hub.failover import outdated  # noqa: PLC0415 - as in `replaced`
+    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
+
+    if now > since + outdated.GRACE + DELIVERY_BOUND:
+        return True
+    row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
+    return row is not None and bool(row[0] and row[2] <= now - DELIVERY_BOUND)
+
+
+def _in_place(connection: Connection, task: TaskRow, device: UUID, now: datetime, online_seconds: int) -> Decision:
+    """The scheduler's decision (`load.decide`) with the session's own device as the only candidate: another device is
+    `sweep.target`'s to name, which keeps an organization's own work on its own devices."""
+    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `replaced`
+
+    pin = load.task_pin(connection, task.id)
+    found = load.for_model(
+        connection,
+        load.inputs(
+            connection, task.wg_id, now, online_seconds, pin=pin, owner=task.owner_id, task=task.id, reserved_now=False
+        ),
+        load.task_model(connection, task.id),
+    )
+    own = [item for item in found.candidates if item.device_id == str(device)]
+    keyed = load.with_monitor_keys(connection, own, task.wg_id, task.id)
+    return load.choose_reaching(
+        connection,
+        load.refreshed(connection, keyed),
+        task.wg_id,
+        task.owner_id,
+        task=task.id,
+        now=now,
+        preferred=found.preferred,
+    )
+
+
+def replaced(
+    connection: Connection,
+    task: TaskRow,
+    main: tuple[Any, ...],
+    order: Order,
+    now: datetime,
+    *,
+    bound: timedelta,
+    online_seconds: int,
+    effects: Effects,
+) -> UUID | None:
+    """The main session started in place of the resting one `main` (`store.Newest`) that did not take the job `order`
+    within `bound`, though it could for `DELIVERY_BOUND` (`order.able_since`, this pass's); None while it stays (module
+    docstring)."""
+    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+    from agent_hub.failover import sweep  # noqa: PLC0415 - the failover area imports the scheduler and the sessions
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - it imports the coordinator
+    from agent_hub.scheduler.core import Placement  # noqa: PLC0415 - as above
+    from agent_hub.sessions import prompts, recovery  # noqa: PLC0415 - as above
+
+    session, _state, device, _changed = main
+    since, due = order.able_since, _due(connection, main, order.at, bound)
+    if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
+        return None
+    if not _steady(connection, device, since, now, online_seconds):
+        return None
+    live = sweep._live(connection, task.id)  # locked; None while another writer holds one of them
+    if live is None or any(item.state not in store.QUIET for item in live):
+        return None
+    kind, owner = cast(
+        tuple[str, UUID | None],
+        connection.execute("SELECT kind, owner_org FROM hub.device WHERE id = %s", (device,)).fetchone(),
+    )
+    source = sweep.Failed(str(device), kind, None if owner is None else str(owner), now)
+    decision: Decision | None = sweep.target(connection, task, source, now, online_seconds)
+    decision = decision or _in_place(connection, task, device, now, online_seconds)
+    if not isinstance(decision, Placement):
+        return None
+    there = [item for item in live if item.device_id == str(device)]
+    for item in there:
+        sweep.end(connection, task, item, now, effects, reason=recovery.STALLED)
+    sweep.end_operations(connection, [item.id for item in there], now, effects)
+    prompts.carry_over(connection, task, session, now, effects, by_device=False, create=False)
+    effects.hint(str(device), sweep.RECONCILE_HINT, {})
+    return openpulls.start_main(connection, task, now, online_seconds, effects, decided=decision)

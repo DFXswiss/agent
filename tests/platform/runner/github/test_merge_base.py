@@ -215,12 +215,9 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
-        # ADR-084, KOR-48, ADR-2911: deleting uncommitted work waits for the written approval of a person; that a
-        # step was closed is none, since every writer of the workgroup may close it
-        agreed = "only after the person of an open step for it (person.request, reason reserved_approval) approved it"
-        assert agreed in message
-        assert "in an entry never edited (updated_at equals created_at)" in message
-        assert "a closed step alone is no approval" in message
+        # ADR-084 as amended by #3282: a session first pushes what it did not write or still needs, and asks nobody
+        assert "also changes not named here" in message
+        assert "person" not in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer

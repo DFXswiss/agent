@@ -44,7 +44,8 @@ export async function ordered(
     const wait = ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!;
     if (turn === ORDER_ASKS || Date.now() + wait > end || !live()) return unavailable();
     await pause(wait);
-    if (!live()) return unavailable();
+    // a pause may end late, as in a tab in the background
+    if (Date.now() > end || !live()) return unavailable();
     body = await context.client.request('GET', named(order));
   }
 }

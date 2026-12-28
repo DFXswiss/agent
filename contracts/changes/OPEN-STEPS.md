@@ -3,6 +3,7 @@
 ADR-027 section 3.
 Additive, except that two operation types and one deny reason are no longer carried out.
 Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-steps-for-a-person.md), the successor of ADR-2194; it has no feature switch.
+Changed by `contracts/changes/NO-HANDOVER.md` (#3282): `person.request` of a session is refused as well; the list and its route stay.
 
 ## Operations
 - `human.question` and `human.approval` stay in the contract and are refused: the hub answers a main session's `rejected` with `question_needs_reason` (check H4a), a subagent's `denied` with `rights_denied` as before (check H4).

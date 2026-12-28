@@ -18,7 +18,7 @@ import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { HOUR_MS } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';

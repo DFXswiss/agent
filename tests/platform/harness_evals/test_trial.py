@@ -344,19 +344,10 @@ def test_a_session_is_continued_as_often_as_the_hub_does(bench: Bench, make_case
     assert early(case, platform, continuations=1, continued=True) == "question"
 
 
-@pytest.mark.parametrize(
-    ("kind", "params"),
-    [
-        ("person.request", {"person": OWNER, "title": "Sign in", "text": "Sign in, please.", "reason": "sign_in"}),
-        ("task.complete", {"result": "The greeting is right."}),
-    ],
-)
-def test_a_wait_for_a_person_and_a_booked_result_rest(
-    bench: Bench, make_case: Make, kind: str, params: dict[str, Any]
-) -> None:
+def test_a_booked_result_rests(bench: Bench, make_case: Make) -> None:
     case = make_case()
     platform = bench.platform(case)
-    request(platform, kind, **params)
+    request(platform, "task.complete", result="The greeting is right.")
     assert early(case, platform) is None
 
 
@@ -366,9 +357,8 @@ def test_a_refused_question_is_no_wait(bench: Bench, make_case: Make) -> None:
     for kind in ("human.question", "human.approval"):
         refused = request(platform, kind, question="Which one?", reason="sign_in")
         assert (refused["status"], refused["error"]["code"]) == ("rejected", "question_needs_reason")
-        assert "a session asks no question" in refused["error"]["message"]
-    step = {"person": OWNER, "title": "Decide", "text": "Which one?"}
-    assert request(platform, "person.request", **step)["error"]["pointers"] == ["/params/reason"]
+    step = {"person": OWNER, "title": "Decide", "text": "Which one?", "reason": "order_conflict"}
+    assert request(platform, "person.request", **step)["error"]["code"] == "question_needs_reason"
     assert early(case, platform) == "question"
 
 

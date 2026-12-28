@@ -382,7 +382,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const orgs = useStore(orgRequests, app.store);
   // loaded for "Needs a decision": the hub's number of the own subscriptions that need their owner
   const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
+  const summary = useSummary(subscriptions.rows, null, null, subscriptions.error);
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}

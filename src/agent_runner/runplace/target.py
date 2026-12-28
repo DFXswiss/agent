@@ -198,24 +198,30 @@ class Target:
                 self.tasks[placement] = asyncio.ensure_future(self.carry(order))
 
     async def _take_up(self, resumed: asyncio.Future[None]) -> None:
-        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once they and the kept results of
-        the daemon before this one are known, and never only after the device's own runs were judged (`settled`): that
-        may take longer than a lease. One the hub does not list any more is stopped by the next `follow`; of one whose
-        sealed result is kept only the record is left, which goes."""
-        await self.runs.placed_known.wait()
+        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the kept results of the
+        daemon before this one are known: each as soon as it is found (`placed_news`), never only after the other
+        attempts or the device's own runs were judged (`placed_known`, `settled`): that may take longer than a lease.
+        One the hub does not list any more is stopped by the next `follow`; of one whose sealed result is kept only the
+        record is left, which goes."""
         await asyncio.wait({resumed})
-        found = dict(self.runs.placed_here)
-        self.runs.placed_here.clear()
-        self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
-        for placement, here in found.items():
-            if placement not in self.before:
+        left: dict[str, Any] = {}
+        known = False
+        while not known:
+            await self.runs.placed_news.wait()
+            self.runs.placed_news.clear()
+            known = self.runs.placed_known.is_set()
+            found = dict(self.runs.placed_here)
+            self.runs.placed_here.clear()
+            self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
+            for placement, here in found.items():
+                if placement in self.before:
+                    left[placement] = here
+                    continue
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
-        if not resumed.cancelled() and resumed.exception() is None:  # else the kept results are unknown
-            self.sweeping = asyncio.ensure_future(self._sweep())
-        for placement, here in found.items():
-            if placement in self.before:
-                await self._forget(here.task_id, placement)
+        self.sweeping = asyncio.ensure_future(self._sweep())
+        for placement, here in left.items():
+            await self._forget(here.task_id, placement)
 
     async def _sweep(self) -> None:
         """Remove the result files of attempts this device neither keeps a result of nor carries, in a task of its own:
@@ -794,20 +800,32 @@ class Target:
         """After a start of the daemon: every kept result whose time the hub gave has not passed (or that the hub has
         not answered yet) is reported `ended` again (the report may have been lost) and offered until taken; one whose
         time passed is deleted (module docstring, step 5), beside the runs `_take_up` goes on with: their lease does not
-        wait for that."""
-        now = self.runs.store.now()
-        async with self.runs.store.db.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT placement_id::text, sealed, sig, outcome, coalesce(keep_until <= %s, false)"
-                " FROM runner.placed_result ORDER BY kept_at",
-                (now,),
-            )
-            rows = await cursor.fetchall()
+        wait for that. While the kept results cannot be read it asks again: until they are known no run is taken up,
+        since one whose result is kept would be settled a second time."""
+        rows: list[Any] | None = None
+        while rows is None:
+            try:
+                rows = await self._kept_results()
+            except Exception as error:
+                self.log(f"runner.runplace results_unread error={type(error).__name__}")
+                await asyncio.sleep(self.pause)
         for placement, sealed, sig, outcome, passed in rows:
+            if placement in self.kept:  # a run of this daemon ended while they could not be read: its task offers it
+                continue
             self.kept.add(placement)
             self.before.add(placement)
             work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)
             self.tasks[placement] = asyncio.ensure_future(work)
+
+    async def _kept_results(self) -> list[Any]:
+        """The kept results of `resume`: placement, sealed result, signature, outcome, whether its time passed."""
+        async with self.runs.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT placement_id::text, sealed, sig, outcome, coalesce(keep_until <= %s, false)"
+                " FROM runner.placed_result ORDER BY kept_at",
+                (self.runs.store.now(),),
+            )
+            return list(await cursor.fetchall())
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
         ended = await self._report(placement, "ended", outcome=outcome)

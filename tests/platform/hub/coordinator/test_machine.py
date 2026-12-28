@@ -214,7 +214,9 @@ def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
         True,
         True,
     )
-    assert step(older, overdue, timedelta(hours=3)) == overdue  # overdue once; the job stays the same
+    assert step(older, overdue, timedelta(minutes=45)) == overdue  # nothing new until the next telling (ADR-3370)
+    later = step(older, overdue, timedelta(hours=3)).order
+    assert later == replace(overdue.order, told=2)  # told again after 45 and 105 minutes; the job stays the same
     assert State.of(overdue.json(NOW)) == overdue
     woken = replace(overdue, order=replace(overdue.order, woken=UUID(int=9)))
     assert State.of(woken.json(NOW)) == woken
@@ -519,11 +521,12 @@ def test_agent_checks_use_the_budget_once_even_with_a_retry_candidate() -> None:
     assert (fix.order.kind, fix.reran) == ("fix_checks", ())
     prompt = texts.text(fix.order, repo, 7)
     assert "github.get_job_logs" in prompt
-    assert "open step with person.request and the reason reserved_approval" in prompt
+    assert "person.request" not in prompt
     assert "github.rerun" not in prompt
     queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
     assert "Do not re-run this check" in queued
-    assert "open step with person.request" in queued
+    assert "Name the failed run and its cause in your answer." in queued
+    assert "person.request" not in queued
     assert "github.rerun" not in queued
     # Other repositories still use the standard one-retry rule.
     other = step(replace(red, repo="DFXswiss/app"), State())
@@ -1552,12 +1555,9 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
-    # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, an open step (ADR-2911)
-    assert "discard: true, which drops them for good, only after the person of an open step for it" in listed
-    assert "in an entry never edited (updated_at equals created_at)" in listed
-    assert "a closed step alone is no approval" in listed
-    assert "person.request, reason reserved_approval" in texts.PREPARED_CALL
-    assert "human." not in texts.PREPARED_CALL
+    # ADR-084 as amended by #3282: a session saves everything before it drops the directory, and asks nobody for it
+    assert "discard: true replaces the whole directory for good, also changes the refusal does not name" in listed
+    assert "person" not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed
     assert texts.PREPARED_COMMIT in listed
     for refusal in ("workspace_dirty", "merge_unsupported", "conflicts_unresolved", "merge_pending", "merge_outdated"):
@@ -1575,6 +1575,7 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     plain = texts.text(_order("conflict"), REPO, 7)
     assert all(line in plain for line in texts.CONFLICT_STEPS)
     assert "the hub's read" not in plain
+    assert "merge_unsupported (a fork head)" in texts.CONFLICT_STEPS[0]  # the refusal of the call, before the push
 
 
 @pytest.mark.parametrize(
@@ -1597,7 +1598,9 @@ def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict
     assert "neither wait nor discard anything" in job
     assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
     assert "which never merges, closes or force-pushes the pull request" in job
-    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert "A subagent started for this merge ends its turn here with the pushed SHA as its answer" in job
+    scope = "you resolved" if values else "the merge changed"  # the plain job names no files
+    assert f"Run the targeted tests of the files {scope} and repair" in job
     assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
     assert "before any test: the base moves while a test run waits" in job
     assert job.index("push to the same branch") < job.index("Run the targeted tests")
@@ -2326,7 +2329,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
 
 def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody() -> None:
     """ADR-2911: the job `ask` names why the coordinator stopped; the session repairs the cause itself, another way when
-    the same cause comes again (ADR-3364), and only what a right of a person holds becomes an open step."""
+    the same cause comes again (ADR-3364), and one it cannot remove is one sentence of its answer and nobody's step."""
     reasons = {
         "rounds": "it took 10 rounds of fixes",
         "no_verdict": "review run 1 gave no valid result for this head after 2 starts",
@@ -2339,7 +2342,9 @@ def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody()
         assert "Ask nothing and decide yourself how it goes on" in text
         # a base that is already current gives no merge to commit: an empty commit makes the new head
         assert "when it answers up_to_date, commit with allow_empty: true instead and push" in text
-        assert "record an open step with person.request" in text
+        assert "take another way, not the same one again" in text
+        assert "Ask nobody and hand nothing over." in text
+        assert "person.request" not in text
         assert "human." not in text
     assert set(reasons) == set(machine.REASONS)
 
@@ -2756,7 +2761,7 @@ def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
     no Review 2 of that head - also without the hub leading and without the light checks on push."""
     for more in ({}, {"leads": True, "light": ("platform-pr-check.yml",)}, {"records": True}):
         rows = facts(ci=machine.ROWS_OPEN, rows_open=True, **more)
-        first = step(rows, State(quick=True, step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
+        first = step(rows, State(step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
         assert first.order is not None
         assert first.order.kind == "review_1", more
         found = replace(rows, review1=Review(machine.DEFECTS, 101, NOW))
@@ -2819,7 +2824,7 @@ def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None
 def test_no_review_2_is_ordered_in_a_running_turn_before_green_light_checks() -> None:
     turn = facts(leads=True, records=True, turn_ended=False, review1=clean(1), ci="pending")
     turn = replace(turn, wait=(machine.CHECKS_PENDING, None, ()))
-    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW, quick=True)
+    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW)
     waits = step(turn, begun)
     assert (waits.step, waits.order) == ("review_1", None)
     assert cast(machine.Order, step(replace(turn, ci="success"), begun).order).kind == "review_2"

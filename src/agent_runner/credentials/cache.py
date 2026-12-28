@@ -368,7 +368,7 @@ async def verify_record(context: Any, owner: str, kind: str, record: object) -> 
     return header, key
 
 
-async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
+async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None) -> dict[str, Any] | None:
     """Fetch, verify and cache one record; None after a `404` (purged). Hub refusals other than `404` and transport
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
@@ -378,10 +378,11 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     one was moved away or deleted and this device missed its `404` (a move of the organization's login back and another
     login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
-    Telegram bridge replaces its record itself, `replace`). The fetches of one record run one after
-    the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one lock), so the
-    answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under it as well, its
-    listeners run after it."""
+    Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
+    owner's list proved that the hub holds that record no more (`quota.renewal`, step 7). The fetches of one record
+    run one after the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one
+    lock), so the answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under
+    it as well, its listeners run after it."""
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
@@ -394,7 +395,7 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
             purged = await _delete(context, owner, kind)
         else:
             record = cast(dict[str, Any], answer.get("record"))
-            await _fetched(context, sync, owner, kind, record)
+            await _fetched(context, sync, owner, kind, record, gone=gone)
     if record is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
@@ -403,7 +404,9 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     return record
 
 
-async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> None:
+async def _fetched(
+    context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any], *, gone: str | None
+) -> None:
     """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused."""
     try:
         header, _key = await verify_record(context, owner, kind, record)
@@ -415,7 +418,7 @@ async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, recor
                 (owner, kind),
             )
             current = await cur.fetchone()
-            if current is not None and current[1] != header["id"] and kind in ORG_KINDS:
+            if current is not None and current[1] != header["id"] and (kind in ORG_KINDS or current[1] == gone):
                 await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
                 _line(context, f"record_changed owner={owner} kind={kind} version={version}")
             elif current is not None and int(current[0]) > version:

@@ -70,11 +70,11 @@ SUBAGENT_NEXT = (
 """What a subagent does after a refusal for a right it lacks (ADR-2194 decision 2.3, #2310): it reports to its main
 agent, which decides; it asks no person."""
 MAIN_NEXT = (
-    "do the work that needs none of it first, then record an open step for the person with person.request and the"
-    " reason missing_access"
+    "do the work that needs none of it, then say in your answer in one sentence what you did not do and why; ask"
+    " nobody and look for no way around it"
 )
-"""What a main session does after a refusal for a right it lacks (ADR-2911): its independent work first, then an open
-step with the reason `missing_access`."""
+"""What a main session does after a refusal for a right it lacks (ADR-2911): its independent work, then a
+plain report; it hands nothing to a person."""
 
 
 def refused_next(depth: int) -> str:
@@ -86,8 +86,7 @@ def refused_next(depth: int) -> str:
 REACH_SENTENCE = (
     "This session's rights profile reads only its own {reach}. A subagent does the work that needs none of it, then"
     " reports this refusal and the work it completed to the session that started it and asks no person; a main session"
-    " does the work that needs none of it first, then records an open step for the person with person.request and the"
-    " reason missing_access."
+    " does the work that needs none of it, then says in its answer in one sentence what it did not do and why."
 )
 """The refusal of a read beyond the profile's reach. The reads that refuse it (`ReadScope.outside_reach`,
 `profiles.check.read_refusal`) know no depth of the session, so the sentence names both (#2310)."""

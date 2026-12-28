@@ -4,7 +4,8 @@ Status: Proposed (2026-12-23, the owner's order of the same day).
 Amended on 2026-12-23 by pull request #2310 (the findings of Review 2 of #2194): section "Amendment of 2026-12-23 (#2310)".
 Amended on 2026-12-23 by pull request #2335 (the findings of the first and the second review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
 Amended on 2026-12-24 by pull request #2454 (the owner's order of 2026-12-24 on German answer verbs in a request): section "Amendment of 2026-12-24 (#2454)".
-Superseded in part by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): decision 3 and the section "Question gate" - a session asks no question for any reason, and what only a person can do is an open step (`person.request`).
+Superseded in part by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): decision 3 and the section "Question gate" - a session asks no question for any reason, and since 2026-12-27 (#3282) it hands nothing to a person either: `person.request` is refused like a question.
+The early-stop rule (version 5) takes no line `Open for a person: ...` out any more, and neither a question nor an open step is a legitimate wait.
 The principle, the goals and the section "Early stop" stay, and so does the switch `work_through`.
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (a question of a session names one reason of a closed list where the switch `work_through` is on) and [ADR-098](098-working-modes.md) section 3 (the refusals `mode_not_instructed` and `mode_needs` no longer send the session to ask).
 It extends the principle of [ADR-989](989-orchestrator-decides-obvious-choices-itself.md), which the hosted orchestrator follows since 2026-12-11, to every session.

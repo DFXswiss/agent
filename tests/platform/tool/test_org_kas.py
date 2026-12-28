@@ -55,6 +55,7 @@ from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.log.wraps import cred_readers
 
+from .fakes import onelist
 from .fakes.kas import PASSWORD, KasFake
 from .fakes.kas import account as mail_account
 from .test_identities import COMPANY
@@ -93,6 +94,9 @@ def refused(code: str, **detail: object) -> PlatformError:
 
 class Hub:
     """The routes the commands call, with the records as the hub keeps them (module docstring)."""
+
+    older = False
+    """A hub before the one list of both providers (PR-3381): it refuses `list=one`."""
 
     def __init__(self, builder: v.LogBuilder) -> None:
         self.builder = builder
@@ -175,8 +179,20 @@ class Hub:
         self.builder.add("role", "alice", subject=v.pid(label), role="member")
         self.log = verify_log(self.builder.entries, v.sig_pk("alice"))
 
-    def call(self, caller: Person, method: str, path: str, body: Any = None) -> Json:  # noqa: PLR0911, PLR0912
-        self.calls.append((caller.label, method, path))
+    def call(self, caller: Person, method: str, path: str, body: Any = None) -> Json:
+        """The answer in the form the request asks for (`fakes.onelist`); `calls` names the paths without `list=one`."""
+        plain, one = onelist.asked(path)
+        if one and self.older:
+            raise onelist.refusal()
+        self.calls.append((caller.label, method, plain))
+        answer = self._answer(caller, method, plain, body)
+        if not one:
+            return answer
+        if plain == "/v1/me/subscriptions":
+            return onelist.mine(answer, [], caller.user_id)
+        return onelist.of_org(answer, self.org, sealed=plain.endswith("?records=sealed"))
+
+    def _answer(self, caller: Person, method: str, path: str, body: Any) -> Json:  # noqa: PLR0911, PLR0912
         base = f"/v1/orgs/{self.org}"
         if (method, path) == ("GET", "/v1/config"):
             return {"features": dict(self.features)}
@@ -210,6 +226,8 @@ class Hub:
             if caller.user_id not in self.own:
                 raise refused("not_found")
             return {"record": self.own[caller.user_id]}
+        if (method, path) == ("GET", "/v1/me/credentials/openai_subscription"):
+            raise refused("not_found")  # nobody here holds an own login of the second provider
         if (method, path) == ("PUT", "/v1/me/credentials/kas"):
             if self.on:
                 raise refused("forbidden", reason="org_owned")
@@ -807,7 +825,9 @@ def test_the_default_is_chosen_among_the_organizations_the_user_joined_itself(ad
 # --- the rotation ---
 
 
-def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub, form: str) -> None:
+    hub.older = form == "older-hub"
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice)
     assert carol.user_id in hub.keys[1][1]  # epoch 1 was wrapped for both admins
@@ -822,7 +842,7 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
     assert carol.user_id in hub.keys[1][1]
     assert carol.org_cred_keys(hub.org) == {}
     listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
-    assert listed["program_subscriptions"] == []  # the KAS login is no subscription
+    assert (listed["subscriptions"], listed["providers"]) == ([], {})  # the KAS login is no subscription
     # ID and version only: no command is named, since `show-kas` is refused while the switch is off
     assert listed["kas"] == {"id": hub.org_record["header"]["id"], "version": 2}
 
@@ -860,7 +880,7 @@ def test_a_malformed_list_of_open_checks_is_refused_like_every_malformed_answer(
 
     def malformed(caller: Person, method: str, path: str, body: Any = None) -> Json:
         answer = answered(caller, method, path, body)
-        return {**answer, "unchecked": unchecked} if path.endswith("?records=sealed") else answer
+        return {**answer, "unchecked": unchecked} if "records=sealed" in path else answer
 
     monkeypatch.setattr(hub, "call", malformed)
     with pytest.raises(PlatformError) as refusal:
@@ -2383,6 +2403,7 @@ def test_an_organizations_subscription_that_is_gone_or_does_not_open_is_listed_s
     assert gone not in rows  # removed between the list and its read
     assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
     assert answer["unverifiable"] == [broken]
+    assert answer["unverifiable_subscriptions"] == [{"id": broken, "provider": "claude"}]
 
 
 # --- the tool's error branches of the organization's KAS login ---
