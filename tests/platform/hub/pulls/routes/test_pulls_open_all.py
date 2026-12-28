@@ -566,12 +566,13 @@ def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives
             "state": json.dumps({"step": "start", "others": {f"{coordinated.HANDED}1:invented": back}}),
         },
     )
-    desk.fleet.rows("UPDATE hub.core_pull SET responsible_task = %s WHERE number = 6 RETURNING id", other)
     row = {"org_id": seed.org, "repo_id": world["app"], "number": 6, "role": "created", "source": "operation"}
     for task, step in ((other, "hand_back"), (other, "hand_back"), (world["led"], "not_seen")):
         seed.insert(
             "core_pull_task", {**row, "id": seed.id(), "operation_id": seed.id(), "task_id": task, "at": seed.now}
         )
+        # after the link: the database works the responsible task out again with every new one
+        desk.fleet.rows("UPDATE hub.core_pull SET responsible_task = %s WHERE number = 6 RETURNING id", other)
         assert works(desk)[6]["step"] == step
 
 

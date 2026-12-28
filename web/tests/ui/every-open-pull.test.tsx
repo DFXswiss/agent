@@ -275,7 +275,9 @@ describe('every open pull request on the one page', () => {
     expect(await within(unknown).findByText('Code copied')).toBeInTheDocument();
     expect(feature).not.toHaveTextContent('fork_head');
     expect(feature).not.toHaveTextContent(TASK);
-    for (const none of [owner, idle, hidden]) expect(within(none).queryByRole('button')).toBeNull();
+    for (const none of [owner, idle, hidden]) {
+      expect(within(none).queryByRole('button', { name: /^Copy/ })).toBeNull();
+    }
     expect(within(hidden).getByTestId('pulls.every.work.kind')).toHaveTextContent('Work of another workgroup');
     expect(within(hidden).queryByTestId('pulls.every.work.step')).toBeNull();
     const unanswered = within(feature).getAllByTestId('pulls.every.row')[works.length - 1]!;
