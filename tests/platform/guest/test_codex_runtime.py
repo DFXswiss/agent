@@ -171,6 +171,26 @@ def test_the_catalog_is_named_only_with_a_path_and_holds_the_sessions_model_with
     assert "PLATFORM_SESSION_TOKEN" not in codex_runtime.catalog_text("m")
 
 
+def test_every_model_of_the_family_reaches_the_pinned_program_through_the_same_catalog_entry() -> None:
+    """The pinned version's bundled catalog names neither the family's default nor the Astra model: each runs through
+    the one entry the guest writes for the model the hub names (`catalog_text`), so the default needs no entry of its
+    own and differs from every other model of the family only in its slug (ADR-1027 amendment of 2026-12-28)."""
+    from agent_hub.agents import programs  # noqa: PLC0415
+
+    default = programs.FAMILY_DEFAULTS["openai"]
+    assert default == "gpt-6.2-sol"
+
+    def entry(model: str) -> dict[str, Any]:
+        [found] = json.loads(codex_runtime.catalog_text(model))["models"]
+        return cast(dict[str, Any], found)
+
+    shaped = {name: value for name, value in entry(default).items() if name not in ("slug", "display_name")}
+    for item in programs.FAMILY_MODELS["openai"]:
+        found = entry(item.model_id)
+        assert found["slug"] == found["display_name"] == item.model_id
+        assert {name: value for name, value in found.items() if name not in ("slug", "display_name")} == shaped
+
+
 def test_no_side_model_of_the_programs_own_catalog_is_configured() -> None:
     """The program's reviewers run a side model of its own catalog: they are off, and a review runs the session's
     model, so every model request names a model of the family's list (the gateway refuses any other)."""

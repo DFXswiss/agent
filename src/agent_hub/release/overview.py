@@ -22,6 +22,8 @@ section 12).
   releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
   approval is offered that the executor then refuses for them. The missing approving review is no reason here
   (`exception.refusal`): the approval gives it, and the executor waits for it (`release.review`).
+- **As on GitHub** (`own`, `admit_own`, ADR-3726): what the asking person may do with their own account whatever
+  `lock` says - merge the open release, or order the rollout of one merged on GitHub -, and what they pass over.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.merging import freeze
 from agent_hub.merging.github_writer import SHA
 from agent_hub.orgs import rights
+from agent_hub.personacts import release as personal
+from agent_hub.personacts.store import Judged, Scope
 from agent_hub.pulls import etag_figures
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, named
@@ -157,6 +161,31 @@ def admit(
     return exception.admit(found, release.head, given, admin=_admin(connection, org, user))
 
 
+def _shown(row: tuple[Any, ...] | None, now: datetime) -> personal.Shown:
+    """The row of `STATE` as the person's own act is judged by."""
+    if row is None:
+        return personal.Shown(open=False, fresh=False, computed=False, current=False)
+    return personal.Shown(
+        open=(row[1], row[2], row[3]) == ("open", BRANCH, HEAD_BRANCH),
+        fresh=row[8] is not None and row[8] >= now - facts.MAX_AGE and row[5] == row[4],
+        computed=row[7] is not None,
+        current=_current(row),
+    )
+
+
+def admit_own(
+    connection: Connection, scope: Scope, wg: UUID, release: Release, given: personal.Given, *, merged: str | None
+) -> personal.Admitted:
+    """The person's own act an approval of `release` carries, judged as the page shows it (`own`); `merged` the merge
+    commit of a release that was merged on GitHub."""
+    judged = Judged(None, (personal.ON_GITHUB,))
+    if merged is None:
+        found = exception.read(connection, scope.org, release.pull, scope.now, wg)
+        shown = _shown(_state(connection, scope.org, release.pull), scope.now)
+        judged = personal.conditions(connection, scope.org, shown, found)
+    return personal.admit(connection, scope, judged, given, merged=merged, wg=wg)
+
+
 def _exception(
     connection: Connection, org: UUID, user: UUID, found: exception.Found | None, lock: str | None
 ) -> dict[str, Any] | None:
@@ -200,21 +229,23 @@ def _brings(connection: Connection, row: tuple[Any, ...], ask: parts.Asked | Non
 
 def _confirmed(
     connection: Connection,
-    org: UUID,
-    user: UUID,
+    scope: Scope,
+    number: int,
     row: tuple[Any, ...],
     found: exception.Found | None,
     *,
-    now: datetime,
+    wg: UUID,
 ) -> dict[str, Any]:
     """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
-    whether the person may give one, and the lock. The same judgement as `admit`, over every check."""
-    lock = _held(connection, org, row, found, now) or exception.refusal(found)
+    whether the person may give one, the lock, and the person's own act. The same judgement as `admit` and
+    `admit_own`, over every check."""
+    lock = _held(connection, scope.org, row, found, scope.now) or exception.refusal(found)
     return {
         "checks_state": exception.UNREAD if found is None else found.state,
         "open": [] if found is None else list(found.names),
-        "exception": _exception(connection, org, user, found, lock),
+        "exception": _exception(connection, scope.org, scope.person, found, lock),
         "lock": lock,
+        "own": personal.own(connection, scope, number, _shown(row, scope.now), found, wg=wg),
     }
 
 
@@ -289,7 +320,7 @@ def view(
     if ask is not None and ask.part not in (None, parts.CHECKS):
         return {**pair, **_page(connection, row, ask)}
     found = exception.read(connection, org, number, now, wg)
-    confirmed = _confirmed(connection, org, user, row, found, now=now)
+    confirmed = _confirmed(connection, Scope(user, org, now), number, row, found, wg=wg)
     if ask is not None and ask.part is not None:
         return {**pair, **_checks_page(found, ask), **confirmed}
     unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))

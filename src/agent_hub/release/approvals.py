@@ -69,6 +69,14 @@ that approved already adds none - its new gesture is kept in the append-only `hu
 nothing counts, with the exception given with it -, and a new merge request is ordered in the place of the refused one
 (`review`, "Again after a failure"), so nobody waits for another proposal of the device.
 
+**As the person may on GitHub** (`act`, ADR-3726, section 16; `agent_hub.personacts.release`): a person whose own
+account may merge the release pull request needs no grant (step 2) and passes the freeze and what the page locks over
+by name (step 5, `overview.admit_own`); the release's text, its device, its facts and the passkey stay as they are.
+The completing approval releases the sealed `github.person_act`, and the person's account writes the merge. Without a
+request it is the approval of a release that was merged on GitHub: step 6 asks for that merge at exactly the text's
+head (`release.merged_as`), and the merge request is `merged` from the start, so the rollout follows as after every
+other release.
+
 Every write is one `pr.release_approval` audit row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
@@ -98,6 +106,8 @@ from agent_hub.deploy import sshsig
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
 from agent_hub.orgs import rights
+from agent_hub.personacts import release as personal
+from agent_hub.personacts.store import Scope
 from agent_hub.release import exception, facts, gate, overview, review, targets
 from agent_hub.release.text import BRANCH, REPO, Release, parse
 from agent_hub.requests.store import RequestRow
@@ -155,6 +165,12 @@ class Approval:
     (`exception.admit`); None without an exception."""
     review: dict[str, Any] | None = None
     """The sealed `github.release_review` of the approving person (`review.release`), None without one."""
+    act: personal.Given | None = None
+    """The person's own act on GitHub (module docstring), never beside `exception` or `review`."""
+
+    @property
+    def rollout(self) -> bool:
+        return self.act is not None and self.act.rollout
 
 
 @dataclass(frozen=True)
@@ -187,11 +203,13 @@ def _audit(connection: Connection, row: tuple[Any, ...], event: str, *, user: UU
     )
 
 
-def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
-    if not ids:
-        return {}
-    rows = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = ANY(%s)", (ids,)).fetchall()
-    return {cast(UUID, row[0]): requests.view(row) for row in rows}
+_MERGES = f"SELECT {requests.COLUMNS}, person_act IS NOT NULL FROM hub.merge_request WHERE id = ANY(%s)"
+
+
+def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, tuple[dict[str, Any], bool]]:
+    """The merge requests, each with whether the approving person's own account merges, or merged, the release."""
+    rows = connection.execute(_MERGES, (ids,)).fetchall() if ids else []
+    return {cast(UUID, row[0]): (requests.view(row[:-1]), bool(row[-1])) for row in rows}
 
 
 def _counts(fingerprint: str, active: bool) -> bool:
@@ -246,7 +264,7 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
     reviews = review.views(connection, [row[0] for row in rows if row[7] is not None], now)
     views = []
     for row in rows:
-        merge = None if row[7] is None else merges.get(row[7])
+        merge, own = merges.get(row[7], (None, False))
         views.append(
             {
                 "request_id": row[1],
@@ -259,6 +277,7 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
                 "state": row[5],
                 "reason": _reason(row, merge, lapsed[row[0]]),
                 "merge_request": merge,
+                "own_act": own,
                 "github_approval": reviews.get(row[0]),
             }
         )
@@ -439,30 +458,86 @@ def _insert_request(
 
 
 def _order(
-    connection: Connection, row: tuple[Any, ...], release: Release, *, grant: UUID, user: UUID, now: datetime
+    connection: Connection,
+    row: tuple[Any, ...],
+    release: Release,
+    *,
+    grant: UUID | None,
+    scope: Scope,
+    admitted: personal.Admitted | None,
+    request: RequestRow | None,
 ) -> tuple[Any, ...]:
     """The merge order of the approval that completes the count (module docstring), in the caller's transaction;
     an order given again is keyed by the refused merge request it follows."""
     key = release.request_id[:48] if row[7] is None else cast(UUID, row[7]).hex
-    merge = requests.insert_release(
-        connection,
-        org=cast(UUID, row[2]),
-        wg=cast(UUID, row[3]),
-        repo=REPO,
-        number=release.pull,
-        base=BRANCH,
-        head=release.head,
-        actor=user,
-        grant=grant,
-        key=f"release-{key}",
-        now=now,
-    )
+    if admitted is not None:
+        merge = personal.order(
+            connection,
+            scope,
+            release,
+            admitted,
+            wg=cast(UUID, row[3]),
+            slot=cast(UUID, row[0]),
+            key=f"release-{key}",
+            request=None if request is None else request.id,
+        )
+    else:
+        merge = requests.insert_release(
+            connection,
+            org=scope.org,
+            wg=cast(UUID, row[3]),
+            repo=REPO,
+            number=release.pull,
+            base=BRANCH,
+            head=release.head,
+            actor=scope.person,
+            grant=grant,
+            key=f"release-{key}",
+            now=scope.now,
+        )
     done = connection.execute(
         "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, updated_at = %s WHERE id = %s"
         f" RETURNING {_COLUMNS}",
-        (merge[0], now, row[0]),
+        (merge[0], scope.now, row[0]),
     ).fetchone()
     return cast(tuple[Any, ...], done)
+
+
+def _merged_there(connection: Connection, org: UUID, release: Release, now: datetime) -> tuple[str | None, str | None]:
+    """Steps 5 and 6 of a rollout: the merge commit GitHub made of the text's release, or why there is none."""
+    if now >= release.not_after:
+        return None, "expired"
+    sha, reason = personal.merged_as(connection, org, release.pull, release)
+    return sha, reason or None
+
+
+def _admitted(
+    connection: Connection, scope: Scope, wg: UUID, release: Release, body: Approval, *, merged: str | None
+) -> tuple[exception.Excepted | None, personal.Admitted | None]:
+    """Step 5 after the facts: the exception of the approval, or the person's own act."""
+    if body.act is not None:
+        return None, overview.admit_own(connection, scope, wg, release, body.act, merged=merged)
+    if freeze.frozen(connection, scope.org):
+        raise HubError("conflict", detail={"reason": "frozen"})
+    given = overview.admit(connection, scope.org, wg, release, body.exception, user=scope.person, now=scope.now)
+    return given, None
+
+
+def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | None) -> bool:
+    """The approval orders again after a refused merge (`review.renews`); the rollout of a merge made on GitHub
+    follows every order that ended without a merge."""
+    if row is None or row[7] is None:
+        return False
+    return review.renews(connection, row[7]) or (merged is not None and personal.ended(connection, row[7]))
+
+
+def _release(connection: Connection, scope: Scope, body: Approval, *, slot: UUID, root_key: bytes) -> RequestRow | None:
+    """The device request the ordering approval releases to the central executor, None without one."""
+    if body.act is not None and body.act.request is not None:
+        return personal.request(connection, scope, body.act.request, slot=slot, root_key=root_key)
+    if body.review is None:
+        return None
+    return review.release(connection, scope.person, body.review, scope.now, slot=slot, root_key=root_key)
 
 
 def approve(
@@ -485,7 +560,7 @@ def approve(
     release = parse(body.text)
     org = cast(UUID, rights.wg_org(connection, wg))
     grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
-    if grant is None:
+    if grant is None and body.act is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
     _, repeated = _repeat(connection, _READ_BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
     if repeated is not None:  # before any lock: a row lock alone would make the transaction write
@@ -497,19 +572,22 @@ def approve(
     if row is not None and row[5] == "void":
         raise HubError("conflict", detail={"reason": "request_void"})
     _proposal(connection, wg, body, release)
-    moved = _moved(connection, org, release, row, now)
+    merged, moved = (
+        _merged_there(connection, org, release, now)
+        if body.rollout
+        else (None, _moved(connection, org, release, row, now))
+    )
     if moved is not None:
         if row is not None and moved in VOIDING:
             _void(connection, row, moved, user=user, now=now)
         return Approved(refusal=HubError("conflict", detail={"reason": moved}))
-    if freeze.frozen(connection, org):
-        raise HubError("conflict", detail={"reason": "frozen"})
-    excepted = overview.admit(connection, org, wg, release, body.exception, user=user, now=now)
+    scope = Scope(user, org, now)
+    excepted, admitted = _admitted(connection, scope, wg, release, body, merged=merged)
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    renews = row is not None and row[7] is not None and review.renews(connection, row[7])
+    renews = _renews(connection, row, merged)
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
@@ -518,11 +596,7 @@ def approve(
     count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
     # the device request before the first audit row, as every other path locks them (`review`, module docstring)
-    released = (
-        None
-        if body.review is None or not orders
-        else review.release(connection, user, body.review, now, slot=row[0], root_key=root_key)
-    )
+    released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
     gesture = (
         UUID(uuid7(int(now.timestamp() * 1000))),
         row[0],
@@ -549,8 +623,8 @@ def approve(
     )
     _audit(connection, row, "approved", user=user, now=now, count=count)
     if orders:
-        row = _order(connection, row, release, grant=grant, user=user, now=now)
-        if released is not None:
+        row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
+        if released is not None and body.review is not None:
             review.keep(connection, row, released, now)
         _audit(connection, row, "ordered", user=user, now=now, count=count)
     return Approved(_views(connection, [row], now)[0], released=released)

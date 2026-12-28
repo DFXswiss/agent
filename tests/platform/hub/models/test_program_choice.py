@@ -84,7 +84,7 @@ PROGRAM = {FIRST: "claude-code", SECOND: CODEX}
 KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
 OTHER = {FIRST: SECOND, SECOND: FIRST}
 FAMILY = {FIRST: combinations.CLAUDE, SECOND: combinations.OPENAI}
-MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
+MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-6.3-astra"}
 NO_ROLE = "another-model"
 """A role model no program allows: an organization without a setting gives its tasks the first program's default one."""
 RUNS = (
@@ -649,7 +649,8 @@ def test_a_repeated_request_keeps_the_model_of_the_default_it_was_created_with(k
     request without it."""
     family = "openai" if kind == SECOND else "claude"
     default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
-    other = {SECOND: ASTRA, FIRST: FABLE}[kind]
+    # another model the subscription runs than the one the default named first (`MODEL`)
+    other = {SECOND: "gpt-6.2-sol", FIRST: FABLE}[kind]
     assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
     writer, desk = keys.bill.scene.writer, _desk(keys)
     bodies: list[dict[str, Any]] = []

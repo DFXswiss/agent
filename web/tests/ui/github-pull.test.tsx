@@ -25,8 +25,10 @@ import {
 import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
+import { limited, releaseOverview } from '../core/deploy/targets-hub';
 import { idOf } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
+import { actsPage, actsRoute, right } from '../core/personacts/acts-hub';
 import { pullAnswer } from '../core/records/fixtures';
 import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -270,6 +272,30 @@ describe('the reviews of a release', () => {
     expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
     expect(screen.getByTestId('deeplink.none')).toBeInTheDocument();
     expect(t.client.calls.every((call) => call.target.startsWith('/v1/'))).toBe(true);
+  });
+
+  it('bring the release to a person without a grant whom GitHub lets merge it', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    oneRead(t, []);
+    const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    const none = { grants: [], cut: false, can_manage: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
+    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right() };
+    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) =>
+      limited(
+        releaseOverview({ pull: EXAMPLE.number, own }),
+        Number(new URLSearchParams(target.split('?')[1]).get('limit')),
+      ),
+    );
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
+    expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org);
   });
 
   it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {

@@ -2375,6 +2375,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    For a declared repository the hub's facts build runs the same gate (`agent_hub.automerge.rules.gate`), a head it
    holds has `checks` `failure` in the kept facts, and the executor's assessment refuses it on every path; a device's
    `merge_gate` gates only its own pre-check of `github.merge` (ADR-1905).
+   It holds no merge a person makes through their own GitHub account ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
    `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read.

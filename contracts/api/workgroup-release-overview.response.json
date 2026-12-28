@@ -325,6 +325,49 @@
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
+    },
+    "own": {
+      "type": "object",
+      "properties": {
+        "act": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "rollout"
+          ]
+        },
+        "refusal": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conditions": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2112
+          }
+        },
+        "right": {
+          "$ref": "objects.json#/$defs/github_right"
+        }
+      },
+      "required": [
+        "act",
+        "refusal",
+        "conditions",
+        "right"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-3726: what the asking person may do with the release as they may on GitHub, whatever lock says - merge the open release with their own account, or order the rollout of one merged on GitHub -, why not (refusal), and every condition they pass over with it"
     }
   },
   "required": [
@@ -355,7 +398,8 @@
         "switches_total": {},
         "checks_total": {},
         "checks_not_passed": {},
-        "open_total": {}
+        "open_total": {},
+        "own": {}
       },
       "required": [
         "pulls",
@@ -456,7 +500,8 @@
         "exception": {},
         "lock": {},
         "total": {},
-        "next_before": {}
+        "next_before": {},
+        "own": {}
       },
       "required": [
         "part",
