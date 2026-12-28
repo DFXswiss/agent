@@ -19,8 +19,8 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.merging import executor
+from agent_hub.personacts import offers, settle, store
 from agent_hub.personacts import release as personal
-from agent_hub.personacts import settle, store
 from agent_hub.personacts.store import KIND
 from agent_hub.release import gate, overview
 from agent_hub.release.text import parse
@@ -192,6 +192,30 @@ def test_every_lock_of_the_page_is_a_condition_the_person_passes(checkpoints: Ch
     request = release.ordered(*own["conditions"])
     answer = release.may(request)[1]
     assert (answer["state"], answer["act"]["head_sha"], answer["act"]["method"]) == ("write", HEAD, "merge")
+
+
+def test_every_release_gets_its_offer_however_many_are_live(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: each pass took the same first releases, and the ones behind the limit never got an offer."""
+    release = Release(checkpoints)
+    monkeypatch.setattr(offers, "RELEASES", 1)
+    for number, age in ((NUMBER + 1, timedelta()), (NUMBER + 2, timedelta(days=9)), (NUMBER + 3, timedelta(days=9))):
+        release.desk.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+            " SELECT %s, org_id, repo_id, %s, title, author, draft, 'closed', base, head, head_sha, created_at, %s,"
+            " class, counted, merge_ready, release, read_at, written_by FROM hub.core_pull WHERE number = %s",
+            uuid4(),
+            number,
+            release.hub.clock() - age,
+            NUMBER,
+        )
+    stored = "SELECT number FROM hub.release_own ORDER BY number"
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 3,)]
+    worked_out(release.hub)
+    assert release.desk.rows(stored) == [(NUMBER,), (NUMBER + 1,), (NUMBER + 2,), (NUMBER + 3,)]
 
 
 def test_the_release_is_merged_by_the_person_and_the_merge_executor_never_writes(checkpoints: Checkpoints) -> None:

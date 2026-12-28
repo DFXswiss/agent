@@ -1633,8 +1633,8 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     connection.execute(SESSION, (*SESSION_FEATURES, unknown)).fetchone()
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
     own_duplicate(connection, unknown)
-    listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-"}
-    listed["kinds"] = sorted(shared_rule.KINDS)
+    kinds = sorted(shared_rule.KINDS)  # the parameters `candidate_rows.read` sends, each in the same type
+    listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-", "kinds": kinds}
     connection.execute(candidate_rows.READ, listed, binary=True).fetchall()
     needing_login(connection, [unknown])
     limits.active_sent(connection, keys, now)()

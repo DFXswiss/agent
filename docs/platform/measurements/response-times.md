@@ -16,6 +16,7 @@ This page says what a row means where the row alone does not tell it; a note hol
 ## A fed log of the hub
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.
+- The hub writes a duration with one decimal, so a request of 100.04 ms reads `ms=100.0 budget=over`; the script honours the flag and enters 100.01 ms, over the bound.
 - `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over 100 ms; the first feed creates it.
   A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
 - A feed says something only about the requests in its window, so the window covers 24 hours, a whole day with its peak.
@@ -28,15 +29,19 @@ This page says what a row means where the row alone does not tell it; a note hol
 ## A row of the volume scenes
 
 - `python scripts/measure_response_time.py --volume` runs the scenes of `tests/platform/hub/volume` as one measuring run and enters each route they answered with the slowest of its requests, like a fed log (ADR-3753 takes over what #3763 took out of those tests).
+  Its standard output gives each route's slowest request with the time of the route's newest one, so feeding it again with `--keep-production` enters the same row.
 - Its rows are measured at a volume like production's for the tables the scenes fill; every request a scene sends counts, those of its seed included, and a production value over 100 ms stays unless the scene was slower.
 - A statement over 100 ms runs inside its request, so the request's row is over the bound as well.
 - A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
+  That holds for a step of `workitems.follow` over 100 ms whose statements each stayed within it too (`Steps.over`, pinned by `tests/platform/hub/volume/test_measured_whole.py`).
+- A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run changes that file.
+- `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production, so a later measurement on a small database never replaces it and the row turns too old instead, which is due again at volume.
 - Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 
 ## A slow value of production stays
 
 [production-values.csv](production-values.csv) holds the values over 100 ms that were measured in production.
-A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are.
+A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
 While the row is ignored it holds no release back, however old it is; when the ignore ends, it counts again.
 
 ## A single fast request of 2026-12-27 proves nothing

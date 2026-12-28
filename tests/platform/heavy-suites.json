@@ -377,14 +377,6 @@
       ]
     },
     {
-      "name": "hub/automerge: decided and handover reports",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/automerge/test_decided_report*",
-        "tests/platform/hub/automerge/test_handover_report*"
-      ]
-    },
-    {
       "name": "hub/automerge: decisions of the hub",
       "kind": "platform",
       "paths": [
@@ -584,28 +576,6 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/credentials/"
-      ]
-    },
-    {
-      "name": "hub/credentials: device login occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_occupancy_device*"
-      ]
-    },
-    {
-      "name": "hub/credentials: own login occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_occupancy_my*"
-      ]
-    },
-    {
-      "name": "hub/credentials: program login",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/credentials/test_program_login*",
-        "tests/platform/hub/credentials/test_own_login*"
       ]
     },
     {
@@ -1007,13 +977,6 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/scheduler/"
-      ]
-    },
-    {
-      "name": "hub/scheduler: occupancy",
-      "kind": "platform",
-      "paths": [
-        "tests/platform/hub/scheduler/test_occupancy*"
       ]
     },
     {

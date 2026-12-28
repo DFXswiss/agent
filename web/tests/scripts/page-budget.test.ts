@@ -98,4 +98,20 @@ describe('the page budget', () => {
       'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=-',
     );
   });
+
+  it('keeps a time just over each bound over it: nothing is rounded before the list judges it', () => {
+    const at = new Date('2026-12-28T16:00:00.123Z');
+    const read = [{ name: '/v1/a', hubMs: 50.4 }];
+    expect(pageTimeLine(at, 'volume', 'route:/community', 100.4, read)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/community visit=100.4 hub=50.4',
+    );
+    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 400.4, read)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=400.4 hub=50.4',
+    );
+    expect(overruns(100.4, read, PAGE_BUDGET_MS, HUB_BUDGET_MS)).toEqual([
+      'in-app visit 100.4 ms > 100 ms',
+      '/v1/a 50.4 ms at the hub > 50 ms',
+    ]);
+    expect(overruns(100, [{ name: '/v1/a', hubMs: 50 }], PAGE_BUDGET_MS, HUB_BUDGET_MS)).toEqual([]);
+  });
 });

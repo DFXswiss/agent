@@ -542,7 +542,8 @@ Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hu
 | `hub.ci_start` | `(repository_id, number)` | RA-06 |
 | `hub.merge_operation`, `hub.workflow_run_request`, `hub.orchestrator_lead` | `(repository_id)` | RA-06 |
 | `hub.core_merge_rule` | `UNIQUE (org_id, repository_id, base) WHERE repository_id IS NOT NULL` | RA-06 |
-| `hub.pull_record_pull` | `UNIQUE (org_id, repository_id, number) WHERE repository_id IS NOT NULL` | RA-06 |
+| `hub.pull_record_pull` | `UNIQUE (org_id, repository_id, number) WHERE repository_id IS NOT NULL AND superseded_by IS NULL` | RA-06 |
+| `hub.pull_record` | the unique indexes of bound records (below) | column RA-01, indexes RA-06 |
 | `hub.release_request`, `hub.release_fact`, `hub.release_overview`, `hub.release_exception` | `(repository_id)` | RA-06 |
 | `hub.person_act` | `(repository_id, number, created_at DESC, id DESC)` | RA-06 |
 | `hub.audit` | `(org_id, repository_id, seq DESC) WHERE repository_id IS NOT NULL` | RA-07; new rows only |
@@ -582,6 +583,7 @@ Everything else is **ambiguous**:
   - It grants nothing, for good.
   - What it restricts stays: an `off` and the restrictive parts of a merge rule go on holding for every repository that bears or bore the name.
     An admin can always lift that: for a merge rule by setting the rule of the repository and base anew after the answer, for an `off` by naming the repository with R28 and changing the setting there.
+    Setting it anew writes a row of its own that is bound to the repository, and never the ambiguous one, which goes on holding for every other candidate (below).
   - A record, a task link or a link without an `off` counts for no repository any more.
     A pull request that is still open then needs a new review or a new link, and the page says so before the admin answers.
   - A later R28 that names a repository replaces the answer.
@@ -600,8 +602,43 @@ Everything else is **ambiguous**:
 | `answered_at` | time | `timestamptz` | NOT NULL | none | |
 | `replaced_at` | time | `timestamptz` | NULL | none | a later R28 named a repository |
 
-A row holds while `replaced_at` is NULL; the same answer again after that clears it.
+An answer applies only while the row it names has `repository_id` NULL; every statement that reads it checks both.
+R28 sets `replaced_at` in the transaction that names the repository; from then on the row is `resolved`, and "none of these" is refused for it.
 History: `hub.keep_row('org','org_id','kind,key','','','')`.
+
+**The key of `hub.core_merge_rule`** is `(org_id, repo, base)` today, so a rule set anew would overwrite the ambiguous row for every candidate.
+
+- With its column the table gets a key of its own, `id`, `uuid`, NOT NULL, filled for the existing rows; its history goes by `id`.
+  Beside it stand `UNIQUE (org_id, repository_id, base) WHERE repository_id IS NOT NULL` and `UNIQUE (org_id, repo, base) WHERE repository_id IS NULL`.
+- From then on `PUT /v1/orgs/{org}/merge-rules` changes the bound row of the repository and base or makes it, and never touches an ambiguous one.
+- Until RA-06 the rules are read by name as today: the bound row of the name, and the ambiguous one only where there is none.
+  From RA-06 on `(org_id, repository_id, base)` decides, together with the restrictive parts of ambiguous rows.
+
+**A review that replaces a settled one.**
+Today `hub.pull_record` holds one review per pull request, head and run (`pull_record_review`, and `pull_record_outside_review` outside the core repositories).
+A second one is found by `REVIEW_RECORDED` or dropped by `ON CONFLICT … DO NOTHING` (`src/agent_hub/records/store.py`), so a record settled with "none of these" would keep its replacement out for good.
+From RA-06 on only bound reviews take a place:
+
+- **Core repositories:** `UNIQUE (repository_id, number, head_sha, run) WHERE kind = 'review' AND repository_id IS NOT NULL AND superseded_by IS NULL` takes the place of `pull_record_review`.
+- **Outside them** a review hangs on its row of `hub.pull_record_pull`, which gets `repository_id`; its reviews follow it, and R27 and R28 name that row, kind `record`.
+  - Its key `(org_id, repo, number)` becomes `UNIQUE (org_id, repo, number) WHERE repository_id IS NULL`, beside the one by `repository_id` above, which also asks for `superseded_by IS NULL`.
+  - A new record finds or makes the bound row by `(org_id, repository_id, number)`, so it has another `pull_id` than the settled one, and `UNIQUE (pull_id, head_sha, run)` stays as it is.
+- The insert names exactly the columns and the condition of its index as conflict target, and the lookups for a duplicate and for the counts of a head use the same condition.
+  So an ambiguous or settled review is never found as a duplicate, and a second bound one is refused as today.
+- The indexes of the other kinds with a key of repository, number and head (`carried_review`, `closing`, `release`, `local_ci`) and `hub.pull_record_comparison` change in the same way.
+- "None of these" for a record also releases the live rows of `hub.review_claim` without `repository_id` of its workgroup, head and run, so a review comment is no repetition of it either.
+
+**A later R28 for a review that was replaced meanwhile.**
+`hub.pull_record` and `hub.pull_record_pull` get `superseded_by`, a reference to a row of the same table, `uuid`, NULL, default none (RA-05).
+
+- R28 locks the row of the pull request, as every new record does, and handles the rows of a request in the order of their time and ID, whatever order the request has.
+- Is the place free, the row gets `repository_id` and counts from then on.
+- Is it taken, the row gets `repository_id` and `superseded_by`, and the review that holds the place goes on deciding.
+  The later one is never dropped or changed, and the answer names it.
+- Until RA-06 the reviews are read and counted by the keys of today, and R28 only fills the two columns.
+  Before RA-06 makes the new indexes, its migration applies the same rule to bound reviews that share a place through two list entries: the older one keeps it.
+- A superseded review grants nothing, but its merge blockers still count for its head, because what restricts keeps restricting; a new head ends that.
+- For a superseded row of `hub.pull_record_pull` this holds for each of its reviews: one whose head and run are free at the bound row moves there, any other one is superseded.
 
 **`hub.core_repo.repository_id`** says which repository a list entry means now, and nothing about older rows.
 
@@ -1719,7 +1756,9 @@ No transaction holds locks of two workgroups, and none works on more than one wo
      It activates only when `rules_version` is the present one **and** every repository assigned to the workgroup has an effective rule row with `computed` equal to `generation`.
      Otherwise nothing is activated: the job computes the rules of this workgroup's repositories again, in batches, and then tries again.
      R4, R5 and R18 to this workgroup take the advisory lock for requests too, so none commits in between.
-     One to another workgroup may; it makes the rules of that repository incomplete, and section 2.10 covers that from its commit on.
+     One to another workgroup may, also between this check and the commit of `done`: both numbers are equal at the final check, not necessarily at the commit.
+     Nothing is locked against that, because it needs no order.
+     The later assignment makes the rules of that repository incomplete from its own commit on, and until they are computed again every merge there also asks the current constraints of all contributing workgroups (section 2.10).
      From the commit of `done` on the hub decides for this workgroup.
 
    Until `done` the assignments decide nothing and today's place decides, so a half-assigned workgroup is never enforced and nobody is interrupted.
@@ -1818,7 +1857,9 @@ Its first use after the cutover is held and can be released in one step.
 - **Test of a late assignment:** after the batch of rules of a repository, R4 and R18 each assign it to another workgroup that protects one more branch, and once to one whose constraints are disputed.
   This happens before the batch of assignments, between it and `done`, at the same time as `done` in both orders, and after the `done` of either workgroup while a third is not `done`.
   - No merge into that branch passes from the commit of the assignment on, for no workgroup, before and after the rules are computed again; with disputed constraints no merge of the hub in the repository passes.
-  - No workgroup becomes `done` with `computed` below `generation` in one of its repositories.
+  - No workgroup becomes `done` when the final check finds `computed` below `generation` in one of its repositories.
+  - R4 assigns a repository of the workgroup to a stricter one, and commits after the final check and before the commit of `done`: neither waits for the other, and `done` holds.
+    From the commit of R4 on every merge there needs the constraints of the stricter workgroup too, before and after the rules are computed again.
   - The batches of the cutover alone never make a rule row incomplete, and a removal by R5 weakens no value.
   - An assignment after the last `done` changes no rule.
 - **Test of the waiting:** a workgroup whose freeze always fails, and one whose `done` always finds the audit lock taken, stop no other workgroup; the admins get one notification for each, and both go on once the cause is gone.
@@ -2103,8 +2144,11 @@ Deployed before RA-05.
   - a grant decides by `repository_id`, also after a rename;
   - an ambiguous grant, order or request lets nothing be merged, and the `off` of an ambiguous link holds the pull requests of its number in every repository that bore the name;
   - an ambiguous merge rule `review1` lets no pull request merge before Review 2 in any repository that bore the name, while `both`, `release_gate` and `repair_ignores` true of an ambiguous rule hold in each of them;
-  - both hold in the same way after "none of these", until an admin sets the rule of a repository and base anew; that ends it for this repository alone;
+  - both hold in the same way after "none of these", until an admin sets the rule of a repository and base anew; that ends it for this repository alone, and the ambiguous row is unchanged and still holds for a second candidate;
   - a record or task link settled with "none of these" counts for no repository: a pull request still open is not merged on that review, and a new review and a new link count as always;
+  - each of these in a core repository and outside: a new review at the same head and run as the settled one is stored and decides; the same one submitted twice, also at the same time, is stored once and the second is refused as a duplicate;
+  - a later R28 that names the repository of the replaced review leaves the new one deciding, marks the old one as superseded and counts its merge blockers; without a new one the old one counts again;
+    two old reviews of one place in one request give the same result in either order, and R28 at the same time as a new review leaves exactly one of them in the place;
   - auto-merge follows the rule of the repository, and an `off` set at any place, before or after a link was made, is in the new and in the old table;
   - after the migration a later link of a pull request with an `off` is made without an error, with the same `conditions`, `set_by` and `set_at`;
     the same when its tag was named before the link, when both are written at the same time, and when `repository_id` is filled only afterwards;
