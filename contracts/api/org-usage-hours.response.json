@@ -174,7 +174,7 @@
     },
     "category": {
       "type": "object",
-      "description": "the tokens of one access kind in the span and per hour: pool (the operator's subscriptions and token files), shared (a member's subscription shared with the organization), own_subscription, own_key (an own API key), platform (the platform's model access), unknown (an older runner)",
+      "description": "the tokens of one access kind in the span and per hour: pool (the operator's subscriptions; before 2026-12-27 also token files), shared (a member's subscription shared with the organization), own_subscription, own_key (an own API key), platform (the platform's model access), unknown (an older runner)",
       "properties": {
         "category": {
           "type": "string",

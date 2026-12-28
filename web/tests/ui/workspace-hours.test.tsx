@@ -154,7 +154,7 @@ describe('the token use per hour of the workspace', () => {
       /the tokens of every session of this workspace, on any subscription or access/,
     );
     expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
-      /“Who used how much” counts subscriptions only, in every workspace: API keys, the DFX model access and token files appear only here/,
+      /“Who used how much” counts subscriptions only, in every workspace: API keys and the DFX model access appear only here, as does earlier use of a device's token file/,
     );
     cleanup();
   });

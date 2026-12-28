@@ -2,28 +2,20 @@
 // turns the root-signed switch `open_platform_access` with `agent-hub platform set-policy`: while it is off, a new team
 // organization's task waits `platform_access_required` and the user with the platform role `operator` gets one
 // `operator.request`; while it is on, the admin's `agent-platform task create` assigns the platform device itself and
-// the task runs at once with the platform model access (`auto`, no credential of its own). The operator's subscription
-// pool of a runner serves an organization from the moment `grant-operator-subscriptions` is in the verified platform
-// log and stops after the revocation - without a runner restart. A person with an explicit own-access preference and
-// no credential: the start fails `model_access_unavailable`, the chat shows the card that starts the connection, and
-// after the API key is stored the task continues by itself. A push to `main` goes through when the workgroup lists no
-// protected branch (GitHub double); once it lists `main` a commit there is refused `branch_protected`. A switch entry
-// not signed by the root is refused (`log_signature`) and the runner keeps the verified log. A private organization
-// without a platform invitation stays refused (`platform_invite_required`) also with `open_platform_invites` on. With
-// billing active and credit 0 the task waits `credit_exhausted` and the operator is asked. Runs on T1.
+// the task runs at once with the platform model access (`auto`, no credential of its own). The operator's subscriptions
+// are released for an organization with `grant-operator-subscriptions` in the verified platform log, which the
+// organization's members see, and revoked there again; a token file on a device is no subscription (ADR-538). A person
+// with an explicit own-access preference and no credential: the start fails `model_access_unavailable`, the chat
+// shows the card that starts the connection, and after the API key is stored the task continues by itself. A push to
+// `main` goes through when the workgroup lists no protected branch (GitHub double); once it lists `main` a commit there
+// is refused `branch_protected`. A switch entry not signed by the root is refused (`log_signature`) and the runner keeps
+// the verified log. A private organization without a platform invitation stays refused (`platform_invite_required`) also
+// with `open_platform_invites` on. With billing active and credit 0 the task waits `credit_exhausted` and the operator is
+// asked. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import {
-  anonymousBudget,
-  closingChecks,
-  COST,
-  enrollRunner,
-  expectDevice,
-  navigate,
-  removeRunner,
-  spawnRunner,
-} from '../fixtures/identity.ts';
+import { anonymousBudget, closingChecks, COST, navigate } from '../fixtures/identity.ts';
 import { expectNoPlaintext, runnerStore } from '../fixtures/guest.ts';
 import { agentTool } from '../fixtures/agent-tool.ts';
 import {
@@ -75,9 +67,6 @@ const TEAM_SUB = 'Pool kz59-team-sub-p3z6';
 const PROMPT = {
   off: 'E2E59-OFF kz59-prompt-off-q4a7: hello',
   open: 'E2E59-OPEN kz59-prompt-open-r5b8: hello',
-  before: 'E2E59-SUB-BEFORE kz59-prompt-before-s6c9: hello',
-  granted: 'E2E59-SUB-GRANTED kz59-prompt-granted-t7d1: hello',
-  revoked: 'E2E59-SUB-REVOKED kz59-prompt-revoked-u8e2: hello',
   own: 'E2E59-OWN kz59-prompt-own-v9f3: hello',
   push: 'E2E59-PUSH kz59-prompt-push-w1g4: write the notes and push them to main',
   protectedMain: 'E2E59-PROTECTED kz59-prompt-protected-x2h5: change the notes on main',
@@ -89,17 +78,11 @@ const CANARIES = [
   'kz59-team-sub-p3z6',
   'kz59-prompt-off-q4a7',
   'kz59-prompt-open-r5b8',
-  'kz59-prompt-before-s6c9',
-  'kz59-prompt-granted-t7d1',
-  'kz59-prompt-revoked-u8e2',
   'kz59-prompt-own-v9f3',
   'kz59-prompt-push-w1g4',
   'kz59-prompt-protected-x2h5',
   'kz59-prompt-credit-y3j6',
   'kz59-open-a3f7',
-  'kz59-before-b4g8',
-  'kz59-granted-c5h9',
-  'kz59-revoked-d6j1',
   'kz59-own-e7k2',
   'kz59-pushed-f8m3',
   'kz59-protected-g9n4',
@@ -237,7 +220,6 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(HELLO)]));
   const device = await platformDevice(orchestrator);
   await poolReady(orchestrator, 1);
-  let spawned: string | null = null;
   const closeLater: [string, string][] = [];
   try {
     // Both switches start off (an explicit entry: the request rule's answer is any later switch entry).
@@ -306,61 +288,27 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
     });
     await agentTool(orchestrator, 'founder', ['task', 'close', '--task', openTask.task_id as string]);
 
-    // 2. The operator's subscriptions: a further platform device with a pool; the list lives in the platform log and
-    // takes effect without a restart of that runner (grant, then revocation).
-    spawned = (await spawnRunner(orchestrator, { pool_size: 1, memory_reserve_mib: 0, operator_subscriptions: true }))
-      .name;
-    const pooled = await enrollRunner(orchestrator, spawned, (await invite(orchestrator, 'device')).code, true);
-    expect(await operator(orchestrator, ['certify-pending', '--device', pooled])).toContain(`certified ${pooled}`);
-    await expectDevice(orchestrator, pooled, { state: 'active', online: true });
-    await poolReady(orchestrator, 1);
+    // 2. The operator's subscriptions: the platform log releases them for an organization and revokes that again; the
+    // operator's command and the organization's members see both.
     const sub = await agentTool(orchestrator, 'founder', ['org', 'create', '--name', TEAM_SUB]);
     const subOrg = sub.org_id as string;
-    const subWg = sub.default_wg as string;
-    expect(
-      await agentTool(orchestrator, 'founder', ['device', 'assign', '--org', subOrg, '--device', pooled]),
-    ).toMatchObject({ org_id: subOrg, device_id: pooled });
-    const runSub = async (prompt: string, answer: string): Promise<Placed> => {
-      const created = await agentTool(
-        orchestrator,
-        'founder',
-        ['task', 'create', '--no-coordinator', '--wg', subWg, '--text', prompt],
-        120_000,
-      );
-      expect(created.assigned_device).toBeNull(); // the organization's device is assigned already
-      const task = created.task_id as string;
-      await followUntil(orchestrator, 'founder', task, answer);
-      const placed = (await latestSession(orchestrator, task))!;
-      await agentTool(orchestrator, 'founder', ['task', 'close', '--task', task]);
-      return placed;
-    };
-    await runnerCaughtUp(orchestrator, spawned);
-    expect(await runSub(PROMPT.before, 'kz59-before-b4g8')).toMatchObject({
-      device_id: pooled,
-      model_access: 'platform',
-    });
+    const released = `org ${subOrg} operator subscriptions granted`;
+    expect(await operator(orchestrator, ['settings'])).not.toContain(released);
     expect(await operator(orchestrator, ['grant-operator-subscriptions', '--org', subOrg])).toMatch(
       /^appended org_operator_subscriptions \(seq \d+\)$/m,
     );
-    expect(await operator(orchestrator, ['settings'])).toContain(`org ${subOrg} operator subscriptions granted`);
+    expect(await operator(orchestrator, ['settings'])).toContain(released);
     expect(await agentTool(orchestrator, 'founder', ['platform', 'settings'])).toMatchObject({
       operator_subscriptions: [subOrg],
-    });
-    await runnerCaughtUp(orchestrator, spawned);
-    expect(await runSub(PROMPT.granted, 'kz59-granted-c5h9')).toMatchObject({
-      device_id: pooled,
-      model_access: 'subscription',
     });
     expect(await operator(orchestrator, ['grant-operator-subscriptions', '--org', subOrg, '--revoke'])).toMatch(
       /^appended org_operator_subscriptions \(seq \d+\)$/m,
     );
-    await runnerCaughtUp(orchestrator, spawned);
-    expect(await runSub(PROMPT.revoked, 'kz59-revoked-d6j1')).toMatchObject({
-      device_id: pooled,
-      model_access: 'platform',
+    expect(await operator(orchestrator, ['settings'])).not.toContain(released);
+    expect(await agentTool(orchestrator, 'founder', ['platform', 'settings'])).toMatchObject({
+      operator_subscriptions: [],
     });
-    await removeRunner(orchestrator, spawned);
-    spawned = null;
+    await runnerCaughtUp(orchestrator, 'runner-1');
 
     // 3. A person with an explicit own-access preference and no credential: the start fails at once, the chat shows
     // the card that starts the connection, and the stored API key lets the task continue by itself.
@@ -484,7 +432,6 @@ test('@E2E-61 @needs-vm no approval as a precondition: switches, operator subscr
   } finally {
     for (const [home, task] of closeLater)
       await agentTool(orchestrator, home, ['task', 'close', '--task', task]).catch(() => undefined);
-    if (spawned !== null) await removeRunner(orchestrator, spawned).catch(() => undefined);
     // later specs expect team organizations without platform access and only inviters inviting
     await setPolicy(orchestrator, OPEN_ACCESS, false).catch(() => undefined);
     await setPolicy(orchestrator, OPEN_INVITES, false).catch(() => undefined);

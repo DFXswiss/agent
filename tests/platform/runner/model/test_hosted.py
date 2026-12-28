@@ -22,7 +22,7 @@ from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.profiles import state as profiles
 
 from ..sessions.kit import ORG, OWNER, desired, session_id
-from .fallback_kit import FKit, on_file
+from .fallback_kit import ENTRY_A, LISTED, FKit, on_entry
 from .kit import TOKEN
 from .test_operator import token
 from .test_orders import case, give, secret
@@ -30,6 +30,8 @@ from .test_orders import case, give, secret
 POOL_ORG = "01930001-0000-7000-8000-00000000f001"
 OTHER_ORG = "01930001-0000-7000-8000-00000000f000"
 ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
+SERVED = {"api": orders.API, "shared": [{**row, "orgs": [POOL_ORG]} for row in LISTED], "duplicates": []}
+"""`subscriptions` of the device state: the shared subscriptions of the kit, released for `POOL_ORG` only."""
 
 
 def log_of(*, private: bool, members: dict[str, str]) -> Any:
@@ -45,8 +47,8 @@ def log_of(*, private: bool, members: dict[str, str]) -> Any:
 @dataclass
 class Book:
     """The verified logs this device acts in (`orgs.book.OrgBook.log`, `acting_orgs`): the owner's private
-    organization (the session's), an organization of the owner the operator's files serve and another one the owner
-    belongs to."""
+    organization (the session's), an organization of the owner the shared subscriptions serve and another one the
+    owner belongs to."""
 
     logs: dict[str, Any] = field(
         default_factory=lambda: {
@@ -64,17 +66,25 @@ class Book:
 
 
 async def setup(found: FKit, profile: dict[str, Any] | None = ORCHESTRATOR) -> Book:
-    """The daemon's book; the operator's files serve `POOL_ORG` only; the hub lists the session's profile."""
+    """The daemon's book; the shared subscriptions serve `POOL_ORG` only, by the hub's list and by their sealed use;
+    the hub lists the session's profile."""
     book = Book()
     setattr(found.context, BOOK, book)
-    found.pool.orgs = frozenset({POOL_ORG})
+    found.pool.sealed_for = frozenset({POOL_ORG})
     section = {"api": 1, "sessions": {session_id(1): profile}, "workgroups": {}}
     async with found.env.pool.connection() as conn:
         await profiles.store(conn, {profiles.SECTION: section})
     return book
 
 
-def test_the_hosted_orchestrator_is_served_on_the_ordered_file_of_its_owners_organization(
+def ordered_seat(found: FKit) -> Any:
+    """Session 1 ordered onto the shared subscription `a`, which the hub releases for `POOL_ORG` only."""
+    item = give(found, 1, on_entry("a"))
+    found.set_desired({**(found.kit.session_env.desired or {}), "subscriptions": SERVED})
+    return item
+
+
+def test_the_hosted_orchestrator_is_served_on_the_ordered_subscription_of_its_owners_organization(
     store_dsn: str, tmp_path: Path
 ) -> None:
     async def body(found: FKit) -> None:
@@ -82,18 +92,18 @@ def test_the_hosted_orchestrator_is_served_on_the_ordered_file_of_its_owners_org
         await setup(found)
         # the organizations a subscription may serve it for: its own and those of its owner
         assert await hosted.of_desired(env, desired()) == {ORG, POOL_ORG, OTHER_ORG}
-        # the hub ordered a token file: the files serve an organization of the owner, so the check lets it pass
-        report = await found.start(1, **vars(give(found, 1, on_file("a"))))
+        # the hub ordered a shared subscription that serves an organization of the owner, so the check lets it pass
+        report = await found.start(1, **vars(ordered_seat(found)))
         assert report.started, found.log()
         sid = session_id(1)
         await found.state(sid, "working")
-        assert found.pool.bindings == {sid: "a"}
+        assert found.pool.bindings == {sid: ENTRY_A}
         assert [secret(body) for _sid, body in found.credentials()] == [token(1)]
         stored = await found.stored(sid)
         assert await hosted.of_session(found.context, stored) == {ORG, POOL_ORG, OTHER_ORG}
         # the renewal keeps it on its entry: it is judged for the owner's organizations, not as "not served"
         await gateways.refresh(env, stored)
-        assert "operator_access_revoked" not in found.log()
+        assert "shared_release_ended" not in found.log()
         assert await found.kit.of_kind("access_refused") == []
         # the owner's own subscription, there all along, was never taken: the runner chose nothing
         assert all(secret(body) != TOKEN for _sid, body in found.credentials())
@@ -101,7 +111,7 @@ def test_the_hosted_orchestrator_is_served_on_the_ordered_file_of_its_owners_org
     case(store_dsn, tmp_path, body)
 
 
-def test_any_other_session_is_refused_a_file_that_does_not_serve_its_organization(
+def test_any_other_session_is_refused_a_subscription_that_does_not_serve_its_organization(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ordered, "NEXT_S", 0.0)
@@ -110,8 +120,8 @@ def test_any_other_session_is_refused_a_file_that_does_not_serve_its_organizatio
         env = found.kit.session_env
         await setup(found, profile=None)
         assert await hosted.of_desired(env, desired()) == {ORG}
-        # the same order for a session that is no hosted orchestrator: the files do not serve its organization
-        report = await found.start(1, **vars(give(found, 1, on_file("a"))))
+        # the same order for a session that is no hosted orchestrator: it does not serve its organization
+        report = await found.start(1, **vars(ordered_seat(found)))
         assert not report.started
         assert await found.kit.of_kind("access_refused") == [
             {"session_id": session_id(1), "seq": 1, "reason": orders.NOT_RELEASED}

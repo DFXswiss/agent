@@ -380,7 +380,7 @@
     "model.fallback.platform": "label",
     "model.fallback.platform.hint": "warning",
     "model.model.none": "state",
-    "model.org.operator.empty": "empty",
+    "model.org.operator.granted": "state",
     "model.org.operator.not-granted": "state",
     "model.platform-note": "state",
     "model.saved": "state",

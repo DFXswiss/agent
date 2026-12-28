@@ -609,15 +609,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the question of the agent above its answer form (`Actions`), and alone for a reader of the task below the head ' +
       'of the task page, who may not answer - the same component and the same record, never both on one page',
   },
-  // a row of "The organization's subscriptions" in "Model access and quotas"
-  Subscription: {
-    modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
-    reason:
-      'the pool of operator subscriptions the active organization may draw on, for every member; the list ' +
-      '`/subscriptions/all` holds the token files only for a holder of the role `operator`, as the subscriptions they ' +
-      "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
-      'have no record ID)',
-  },
 };
 
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, the

@@ -69,16 +69,15 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   how far `hub_time` lies outside the round trip of the signed request (`round_trip_skew`): the hub stamps it before
   it builds the desired state, so the time it builds and sends the answer is no skew.
 - `textfile`: ok when the textfile directory is writable or the sink is off; fail `textfile_unwritable`.
-- `operator_subscriptions` (KOR-23, ADR-052): ok `off` when `OPERATOR_SUBSCRIPTION_DIR` is not set; otherwise the
-  directory is scanned like the daemon does (`model.operator.Pool`): ok `usable` with the number of usable token files
-  when every `*.token` file is usable; warn `files_ignored` (value: the number of usable files) when some are
-  ignored (rights, owner, symbolic link, format), warn `none_usable` (value: the number of ignored files) when none
-  is usable and warn `dir_unusable` (value: the reason) when the directory cannot be used. No token, file name or
-  organization is shown.
+- `operator_subscriptions` (ADR-538): ok `off` without the former settings of the operator's token files
+  (`config.TOKEN_FILE_NAMES`); warn `token_files_ignored` when one is still set - a token file is no subscription and
+  no access any more, and the daemon reads none - with what replaces the files as the value
+  (`config.TOKEN_FILES_REPLACED`: a further subscription with `use: pool`, runbooks/operator-subscriptions.md). No
+  directory is read and no file is deleted; no organization is shown.
 - `operator_github` (KOR-27, ADR-053): ok `off` without the setting, ok `usable` when the operator's GitHub token
   file passes the checks of every connect (`github.operator`), else warn with the reason (`missing`, `directory`,
   `not_regular`, `owner`, `mode`, `unreadable`, `format`): connects of approved users fail until it is fixed, the
-  daemon runs on (as for `operator_subscriptions`); `value` is `OPERATOR_GITHUB_ORG` when set (KOR-47). Never the
+  daemon runs on; `value` is `OPERATOR_GITHUB_ORG` when set (KOR-47). Never the
   token, the account or the approved users.
 - `test_mode`: ok for `AGENT_RUNNER_TEST_MODE=0`; warn `test_mode_on` (production MUST run with 0).
 - `workvm_volume` (HOT-25): ok `off` without work VM slots, ok `self` in self mode (no slot accounts), ok `mounted`
@@ -147,7 +146,14 @@ from psycopg import sql
 from agent_runner import config as runner_config
 from agent_runner import files
 from agent_runner.central import role
-from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config, check_platform
+from agent_runner.config import (
+    DEFAULT_LOGIN_ARGV,
+    PREFIX,
+    TOKEN_FILE_NAMES,
+    TOKEN_FILES_REPLACED,
+    Config,
+    check_platform,
+)
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -159,7 +165,6 @@ from agent_runner.identity import Identity
 from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.profile import BROWSERS_DIR, extra_installed
 from agent_runner.login.relay import LoginFailed, login_env, resolve, resolved
-from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.orgs.book import PLATFORM_STOP as PLATFORM_STOPPED
 from agent_runner.store import pool as store_pool
 from agent_runner.store.cluster import AUTH_METHOD
@@ -205,8 +210,6 @@ CREDENTIAL_SETTINGS = (
     "DFX_KEY_MAX_PER_ORG",
     "DFX_KEY_MAX_KEYS",
     "DFX_KEY_MAX_USD_PER_DAY",
-    "OPERATOR_SUBSCRIPTION_DIR",
-    "OPERATOR_SUBSCRIPTION_ORGS",
     "OPERATOR_GITHUB_TOKEN_FILE",
     "OPERATOR_GITHUB_USERS",
     "OPERATOR_GITHUB_ORG",
@@ -831,19 +834,9 @@ def check_textfile(directory: Path | None) -> Check:
 
 
 def check_operator_subscriptions(config: Config) -> Check:
-    settings = configured(config)
-    if settings is None:
+    if not set(config.ignored) & set(TOKEN_FILE_NAMES):
         return Check(OPERATOR_SUBSCRIPTIONS, OK, "off")
-    pool = Pool(directory=settings[0], orgs=settings[1])
-    pool.scan()
-    if pool.problem is not None:
-        return Check(OPERATOR_SUBSCRIPTIONS, WARN, "dir_unusable", pool.problem)
-    states = pool.summary().states
-    if states[USABLE] == 0:
-        return Check(OPERATOR_SUBSCRIPTIONS, WARN, "none_usable", states[IGNORED])
-    if states[IGNORED]:
-        return Check(OPERATOR_SUBSCRIPTIONS, WARN, "files_ignored", states[USABLE])
-    return Check(OPERATOR_SUBSCRIPTIONS, OK, "usable", states[USABLE])
+    return Check(OPERATOR_SUBSCRIPTIONS, WARN, "token_files_ignored", TOKEN_FILES_REPLACED)
 
 
 def check_operator_github(config: Config) -> Check:

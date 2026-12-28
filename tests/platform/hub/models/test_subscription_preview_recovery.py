@@ -10,7 +10,7 @@ without an action (refused by the provider, or not usable without any known end)
 
 `case()` builds that page from fixed fixtures: 74 subscriptions of "DFX Workspace" - usable ones with 5-hour and weekly
 windows, ones whose reset passed already, one without a reset, weeks per model (Fable, Opus), used-up ones with a
-release, ones the provider refused, one limited without an end, a token file whose release passed, unmeasured and
+release, ones the provider refused, one limited without an end, one whose release passed, unmeasured and
 unreadable ones - and 10 of "View only". Each fixture states from first principles how its figure develops (`Expect`);
 the preview of the hub must equal the mean of those figures at every point, for the 7 days of the milestones, the chart
 of 24 hours and of 30 days, with the switch "Fable" off and on. The rules one by one are in
@@ -18,10 +18,8 @@ of 24 hours and of 30 days, with the switch "Fable" off and on. The rules one by
 
 from __future__ import annotations
 
-import dataclasses
 import itertools
 from dataclasses import dataclass
-from typing import Any
 
 import pytest
 
@@ -35,7 +33,6 @@ H = 60 * MINUTE
 D = 24 * H
 LINES = [(WORKSPACE, "claude"), (VIEW, "claude")]
 WORKSPACE_LINE = 0
-ID_DEFERRED = "0193002d-0000-7000-8000-0000000000d1"
 
 
 Planned = tuple[tuple[str, float, int], ...]
@@ -65,7 +62,7 @@ def figure(expected: Plan, at: int) -> float | None:
     if not frees:
         return None
     five = frees.pop("five_hour", None)
-    # the week, the week of Fable (a cap inside the week) or a token file's fullest window: the tightest binds
+    # the week or the week of Fable (a cap inside the week): the tightest binds
     week = min(frees.values()) if frees else None
     product = 100.0
     for free in (five, week):
@@ -96,27 +93,8 @@ def record(
         reading=Reading(read, unreadable, windows) if measured else None,
         usage=usage,
         fable_usage=fable or usage,
-        fable_windows=None,
-        name=None,
-        entry=None,
         blocked=blocked,
     )
-
-
-def file_entry(label: str, state: str, used: float, resets: int, **fields: Any) -> dict[str, Any]:
-    found: dict[str, Any] = {
-        "label": label,
-        "state": state,
-        "readable": True,
-        "used_percent": used,
-        "resets_at": summary.when(resets),
-        "limited_at": None,
-        "until": None,
-        "fetched_at": summary.when(NOW - 2 * H),
-        "fable": {"used_percent": used, "resets_at": summary.when(resets), "release": None},
-    }
-    found.update(fields)
-    return found
 
 
 Case = list[tuple[Row, Expect]]
@@ -180,9 +158,10 @@ def case() -> Case:
     # 1 limited without a known end and no window used up: nothing foreseeable ends it
     windows = (Window("five_hour", 20, NOW + H), Window("seven_day", 30, NOW + 2 * D))
     add(record("l0", windows, state="exhausted"), None)
-    # 1 token file its device still calls used up although its release passed an hour ago
-    passed = summary.file_row(file_entry("seat-passed", "exhausted", 100, NOW - H, until=summary.when(NOW - H)))
-    add(passed, (NOW + summary.SETTLE_MS, ((summary.FULLEST, 100, NOW - H),)))
+    # 1 still used up although its release passed an hour ago
+    windows = (Window("seven_day", 100, NOW - H),)
+    passed = record("o0", windows, state="exhausted", release=NOW - H)
+    add(passed, (NOW + summary.SETTLE_MS, planned(windows)))
     # 3 not measured and 2 unreadable ("needs action": a login): in no figure, as on the page
     for index in range(3):
         add(record(f"u{index}", (), state="exhausted", measured=False), None)
@@ -310,29 +289,6 @@ def test_a_window_without_a_reset_whose_latest_reset_passed_is_free_again_just_a
     assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
 
 
-@pytest.mark.parametrize(
-    "entry",
-    [
-        file_entry("seat-ignored", "ignored", 30, NOW + 2 * H),
-        file_entry("seat-deferred-open", "deferred", 30, NOW + 2 * H),
-    ],
-    ids=["ignored", "deferred-without-end"],
-)
-def test_a_token_file_in_another_state_without_an_end_is_held_without_a_known_end(entry: dict[str, Any]) -> None:
-    """A readable token file whose state is neither usable nor used up (`ignored`, or `deferred` without an end): the
-    page counts it 0 %, and nothing foreseeable ends that state - held (`unknown_release`), never refused (`blocked`)
-    and never recovering by its window's reset."""
-    row = summary.file_row(entry)
-    assert row.usage is not None
-    assert (row.usage.state, row.blocked, row.deferred_until) == ("other", False, None)
-    assert summary.outlook(row, NOW) == summary.Outlook(
-        summary.HELD_UNKNOWN, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
-    )
-    line = summary.preview([row], LINES[:1], NOW)["lines"][0]
-    assert line["held"] == [{"reason": "unknown_release", "count": 1, "subscriptions": [row.key]}]
-    assert _course(row) == ([NOW, NOW + 1, NOW + summary.PREVIEW_MS], [0.0, None, None])
-
-
 def test_a_used_up_week_per_model_holds_nothing_of_the_whole_subscription() -> None:
     """Used up without a release, its only window at 100 % a week per model (no counted window, ADR-081 section 2):
     that week limits its model only, so it does not end what holds the subscription - held (`unknown_release`), not
@@ -378,11 +334,10 @@ def test_the_moments_of_a_subscription_lie_in_now_exclusive_to_the_end_inclusive
 
 
 @pytest.mark.parametrize("ended", [NOW - MINUTE, NOW], ids=["passed", "exactly-now"])
-def test_a_deferral_that_already_ended_counts_just_after_now(ended: int) -> None:
-    row = summary.file_row(file_entry("seat-late", "deferred", 30, NOW + 2 * H, until=summary.when(ended)))
-    assert summary.outlook(row, NOW) == summary.Outlook(
-        None, NOW + summary.SETTLE_MS, (Window(summary.FULLEST, 30, NOW + 2 * H),)
-    )
+def test_a_release_that_already_passed_counts_just_after_now(ended: int) -> None:
+    windows = (Window("five_hour", 30, NOW + 2 * H),)
+    row = record("d0", windows, state="exhausted", release=ended)
+    assert summary.outlook(row, NOW) == summary.Outlook(None, NOW + summary.SETTLE_MS, windows)
     assert _course(row) == (
         [NOW, NOW + summary.SETTLE_MS, NOW + 2 * H, NOW + summary.PREVIEW_MS],
         [0.0, pytest.approx(70.0), 100.0, 100.0],
@@ -411,112 +366,31 @@ def test_a_used_up_subscription_without_a_release_waits_for_the_last_of_its_used
     assert _course(row) == ([NOW, NOW + 2 * D, NOW + summary.PREVIEW_MS], [0.0, 100.0, 100.0])
 
 
-def test_a_token_file_the_hub_defers_is_usable_again_when_the_deferral_ends() -> None:
-    until = NOW + 4 * MINUTE
-    row = summary.file_row(file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(until)))
+def test_a_subscription_the_hub_defers_is_usable_again_when_the_deferral_ends() -> None:
+    """The hub's deferral makes a subscription not usable until its end, whatever its windows have left."""
+    until, windows = NOW + 4 * MINUTE, (Window("five_hour", 30, NOW + 2 * H),)
+    row = record("d1", windows, state="exhausted", release=until)
     assert _single(row, NOW) == 0.0
     assert _single(row, until - 1) == 0.0
     assert _single(row, until) == pytest.approx(70.0)
     assert _single(row, NOW + 2 * H) == pytest.approx(100.0)
     assert summary.moments_of(row, NOW) == {until, NOW + 2 * H}
-    # blocked: refused, a new reading is needed - named apart
-    blocked = summary.file_row(file_entry("seat-blocked", "blocked", 30, NOW + 2 * H))
-    assert summary.outlook(blocked, NOW) == summary.Outlook(
-        summary.HELD_BLOCKED, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
-    )
-
-
-def _named_like(entry: dict[str, Any], *, blocked: bool = False) -> Row:
-    """A record without a reading of its own named like the token file of `entry` (`blocked`: the hub blocks the record
-    itself), as `subscription_rows` lists it."""
-    unread = record(ID_DEFERRED, (), measured=False, blocked=blocked)
-    named = dataclasses.replace(unread, name=summary.name_key(entry["label"]), usage=None, fable_usage=None)
-    [row] = summary.subscription_rows([named], [entry])
-    assert (row.key, row.source, row.name, row.entry) == (ID_DEFERRED, "record", named.name, None)
-    return row
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(NOW + 4 * MINUTE)),
-        file_entry("seat-blocked", "blocked", 30, NOW + 2 * H),
-        file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D)),
-        file_entry("seat-usable", "usable", 40, NOW + 2 * H),
-    ],
-    ids=lambda entry: entry["state"],
-)
-def test_a_record_named_like_a_token_file_takes_every_field_the_file_has_from_its_entry(entry: dict[str, Any]) -> None:
-    """Every field of the file's row from its entry is the record's too (a field added later and not taken over by
-    `subscription_rows` fails here); the record keeps its own key, source, category, verdict, name and no entry."""
-    row, file = _named_like(entry), summary.file_row(entry)
-    for field in dataclasses.fields(Row):
-        if field.name not in ("key", "source", "category", "verdict", "name", "entry"):
-            assert getattr(row, field.name) == getattr(file, field.name), field.name
 
 
 @pytest.mark.parametrize("fable", [False, True])
-def test_a_record_named_like_a_refused_token_file_is_held(fable: bool) -> None:
-    """A token file in the state `blocked` (its device's read was refused): the record named like it is refused too."""
-    row = _named_like(file_entry("seat-blocked", "blocked", 30, NOW + 2 * H))
-    assert row.blocked
-    found = summary.outlook(summary.for_fable([row], fable)[0], NOW)
-    assert found is not None
-    assert found.held == summary.HELD_BLOCKED
-
-
-@pytest.mark.parametrize("fable", [False, True])
-@pytest.mark.parametrize(
-    "entry",
-    [
-        file_entry("seat-usable", "usable", 40, NOW + 2 * H),
-        file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D)),
-    ],
-    ids=lambda entry: entry["state"],
-)
-def test_a_refused_record_named_like_a_token_file_that_is_not_refused_stays_held(
-    entry: dict[str, Any], fable: bool
-) -> None:
-    """The hub's own block of the record (`Row.blocked` from `hub.access_limit`) stays when the record takes the reading
-    and the state of a token file that is not refused (the other half of `subscription_rows`' rule) - also when the
-    file is usable: the block counts before the state (`outlook`)."""
-    row = _named_like(entry, blocked=True)
-    assert row.blocked
-    assert row.usage is not None
-    assert row.usage.state == entry["state"]
-    shown = summary.for_fable([row], fable)
-    found = summary.outlook(shown[0], NOW)
-    assert found is not None
-    assert found.held == summary.HELD_BLOCKED
+@pytest.mark.parametrize(("state", "release"), [("usable", None), ("exhausted", NOW + D)], ids=["usable", "exhausted"])
+def test_a_refused_subscription_is_held_whatever_its_state(state: str, release: int | None, fable: bool) -> None:
+    """The hub's block of the record (`Row.blocked` from `hub.access_limit`) counts before the state (`outlook`), also
+    while the record's reading and state say it is usable; without the block it recovers."""
+    windows = (Window("five_hour", 40, NOW + 2 * H),)
+    refused = record("n0", windows, state=state, release=release, blocked=True)
+    shown = summary.for_fable([refused], fable)
+    assert summary.outlook(shown[0], NOW) == summary.Outlook(summary.HELD_BLOCKED, None, windows)
     held = summary.preview(shown, LINES[:1], NOW)["lines"][0]["held"]
-    assert held == [{"reason": "blocked", "count": 1, "subscriptions": [ID_DEFERRED]}]
-    # without the block it recovers
-    unblocked = summary.outlook(summary.for_fable([_named_like(entry)], fable)[0], NOW)
-    assert unblocked is not None
-    assert unblocked.held is None
-
-
-@pytest.mark.parametrize("fable", [False, True])
-def test_a_record_named_like_a_deferred_token_file_recovers_when_the_deferral_ends(fable: bool) -> None:
-    """A record without a reading of its own takes the reading, the states and the deferral of the token file named
-    like it (`subscription_rows`) - never the file's entry, which the answer shows for a token file only."""
-    until = NOW + 4 * MINUTE
-    entry = file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(until))
-    row = _named_like(entry)
-    shown = summary.for_fable([row], fable)
-    assert summary.outlook(shown[0], NOW) == summary.Outlook(None, until, (Window(summary.FULLEST, 30, NOW + 2 * H),))
-    found = summary.preview(shown, LINES[:1], NOW)
-    line = found["lines"][0]
-    assert [summary.ms_text(at) for at in found["x"]] == [NOW, until, NOW + 2 * H, NOW + summary.PREVIEW_MS]
-    assert line["values"] == [0.0, pytest.approx(70.0), 100.0, 100.0]
-    assert line["held"] == []
-
-
-def test_a_used_up_token_file_without_a_release_recovers_at_the_reset_of_its_window() -> None:
-    row = summary.file_row(file_entry("seat-unknown", "exhausted", 100, NOW + 3 * D))
-    assert row.usage == Usage("exhausted", summary.FULLEST, None)
-    assert _single(row, NOW + 3 * D - 1) == 0.0
-    assert _single(row, NOW + 3 * D) == pytest.approx(100.0)
+    assert held == [{"reason": "blocked", "count": 1, "subscriptions": ["n0"]}]
+    open_again = record("n0", windows, state=state, release=release)
+    unblocked = summary.outlook(summary.for_fable([open_again], fable)[0], NOW)
+    assert unblocked == summary.Outlook(None, release, windows)
 
 
 def test_a_used_up_subscription_without_a_counted_window_leaves_the_line_at_its_release() -> None:

@@ -49,7 +49,7 @@ import { AttentionGroup } from './AttentionGroup';
 import { DeployApprovalList, DeployApprovalsLink } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
 import { Overview, tileHint, tileScope, useAcross } from './Overview';
-import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { PAGE, PageHead } from '../../calm/Page';
 import { OpenStepList, OpenStepsPage, STEPS_SHOW } from './OpenSteps';
@@ -381,8 +381,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
   const orgs = useStore(orgRequests, app.store);
   // loaded for "Needs a decision": the hub's number of the own subscriptions that need their owner
-  const subscriptions = useSubscriptions();
-  const summary = useSummary(subscriptions.rows, null, null, subscriptions.error);
+  const summary = useSummary(null);
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}

@@ -28,18 +28,18 @@
   question to a person follow a write that did not happen as they follow one that did not help - but not a start
   `prflow.dispatch` carries out (`_marked`): one that surely never left the hub (`stale`, `UNSENT`, or never run within
   `LIVE_WINDOW`) was not carried out and is lost (`plan.Done.lost`), so the next one is planned, and so is one GitHub's
-  rate limit refused, a few times (`LIMITED`, `_lost_limited`). `dispatched_at` and
-  `rerun_at` are those times of the newest `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered`
-  only of the view's open cycle (the intent's detail `cycle`, `0` for an intent without one); the statuses count as
-  recorded, so a write that failed is not planned again for the same head - but a `live` one that never reached GitHub,
-  recorded `stale` or expired unrun, is not what the head carries, so its explanation is planned again. While the newest
-  one that may have reached GitHub is repeated (`_lost_again`), what the head shows is unknown (`status_unknown`), so an
-  earlier explanation that is wanted again is written again. `transitions`
-  counts every recorded `ready` and `draft_hold` of the head (the attempt of the next one), but `last_transition` is the
-  newest that holds: a `shadow` one, or a `live` one that was claimed - whatever GitHub answered, but a failure that
-  passes by itself, which is repeated a few times (`_lost_again`) - or has not run and can still run within
-  `LIVE_WINDOW`; a `live` one that never reached GitHub, recorded `stale` or expired unrun, releases the transition, so
-  the planner records the next attempt under a new key.
+  rate limit refused, a few times (`LIMITED`, `_lost_limited`; a budget of its own, `plan.Done.rate_refused`).
+  `dispatched_at` and `rerun_at` are those times of the newest `ci_dispatch`/`ci_recover` and `ci_rerun`, the
+  dispatches and `recovered` only of the view's open cycle (the intent's detail `cycle`, `0` for an intent without
+  one); the statuses count as recorded, so a write that failed is not planned again for the same head - but a
+  `live` one that never reached GitHub, recorded `stale` or expired unrun, is not what the head carries, so its
+  explanation is planned again. While the newest one that may have reached GitHub is repeated (`_lost_again`), what
+  the head shows is unknown (`status_unknown`), so an earlier explanation that is wanted again is written again.
+  `transitions` counts every recorded `ready` and `draft_hold` of the head (the attempt of the next one), but
+  `last_transition` is the newest that holds: a `shadow` one, or a `live` one that was claimed - whatever GitHub
+  answered, but a failure that passes by itself, which is repeated a few times (`_lost_again`) - or has not run and can
+  still run within `LIVE_WINDOW`; a `live` one that never reached GitHub, recorded `stale` or expired unrun, releases
+  the transition, so the planner records the next attempt under a new key.
   `transition_shown`: the reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view
   is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent
   (`hub.core_pull_change`), so a held head a bot or app takes out of draft is held back again. `light_seen`: the reader
@@ -62,7 +62,7 @@ a request waits for (ADR-1191 section 3). The rows hold metadata only (the migra
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -312,27 +312,28 @@ def _lost_again(rows: Sequence[Any]) -> frozenset[str]:
     return frozenset(lost)
 
 
-def _lost_limited(rows: Sequence[Any]) -> frozenset[str]:
+def _lost_limited(rows: Sequence[Any]) -> dict[str, int]:
     """The keys of the marked starts among the rows of `_DONE`, oldest first, that GitHub's rate limit refused and that
-    are repeated: the first `LIMITED_TRIES` of each head, open cycle and reason, a dispatch and its recovery counted
-    together; every later one is spent like any other refusal."""
+    are repeated, each with its number in the budget: the first `LIMITED_TRIES` of each head, open cycle and reason, a
+    dispatch and its recovery counted together; every later one is spent like any other refusal."""
     tried: dict[tuple[str, str, str], int] = {}
-    lost: set[str] = set()
+    lost: dict[str, int] = {}
     for row in rows:
         if not (_marked(row) and row[10]):
             continue
         place = (str(row[2]), str(row[3].get("cycle", "0")), str(row[3].get("reason", "")))
         tried[place] = tried.get(place, 0) + 1
         if tried[place] <= LIMITED_TRIES:
-            lost.add(str(row[0]))
-    return frozenset(lost)
+            lost[str(row[0])] = tried[place]
+    return lost
 
 
-def _waits(rows: Sequence[Any], again: frozenset[str]) -> dict[tuple[str, str], datetime]:
+def _waits(rows: Sequence[Any], again: frozenset[str], limited: Mapping[str, int]) -> dict[tuple[str, str], datetime]:
     """`plan.Done.waits` of the rows of `_DONE`, oldest first: for each head and kind whose newest write of
     `prflow.live` never left the hub or is repeated (`again`), how long the next one waits after it
     (`plan.unsent_wait`); a start `prflow.dispatch` carries out (`_marked`) under a name of its own
-    (`plan.wait_name`)."""
+    (`plan.wait_name`). After one the rate limit refused (`_lost_limited`) the wait is at least that of its number in
+    the budget: a start of another kind or outcome before it does not begin the waits anew."""
     failed: dict[tuple[str, str], int] = {}
     found: dict[tuple[str, str], datetime] = {}
     for row in rows:
@@ -341,7 +342,7 @@ def _waits(rows: Sequence[Any], again: frozenset[str]) -> dict[tuple[str, str], 
         place = (str(row[2]), wait_name(str(row[1]), marked=_marked(row)))
         if row[8] or str(row[0]) in again:
             failed[place] = failed.get(place, 0) + 1
-            found[place] = row[5] + unsent_wait(failed[place])
+            found[place] = row[5] + unsent_wait(max(failed[place], limited.get(str(row[0]), 0)))
         else:
             failed.pop(place, None)
             found.pop(place, None)
@@ -383,7 +384,8 @@ def read_done(
     # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
     # its newest statuses and transitions
     rows = connection.execute(_DONE, params).fetchall()[::-1]
-    again = _lost_limited(rows) | (_lost_again(rows) if live else frozenset())
+    limited = _lost_limited(rows)
+    again = frozenset(limited) | (_lost_again(rows) if live else frozenset())
     rows = [(*row[:6], False, *row[7:]) if str(row[0]) in again else row for row in rows]
     keys = frozenset(str(row[0]) for row in rows)
     every = [row for row in rows if row[2] == view.head_sha]
@@ -425,7 +427,8 @@ def read_done(
         live=live,
         lost=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and not row[6]),
         unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
-        waits=_waits(rows if live else [row for row in rows if _marked(row)], again),
+        rate_refused=frozenset(limited),
+        waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         status_unsent=sum(1 for row in statuses if live and row[8]),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )

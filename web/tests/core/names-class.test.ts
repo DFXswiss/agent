@@ -37,7 +37,6 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       'none',
       'unverifiable',
       'unloaded',
-      'file',
       'gone',
     ].map((reason) => [
       `subscriptions.address.missing.${reason}`,
