@@ -109,7 +109,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, light, machine, texts, untaken
+from . import basemerge, light, light_begun, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -656,12 +656,14 @@ class Touches:
             if not touch.mid:
                 self._own.setdefault(touch.session, []).append(touch)
         self._subagents = subagents
+        self._mains = [touch for touch in self._all if touch.session not in subagents]
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
         until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
-        to a pull request when the subagent was created, any other one on nothing the hub knows as a head
-        (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None): `every` then asks what a review
+        to a pull request when the subagent was created - one without the profile on the job that asked for it
+        (`_asked`) -, any other one on nothing the hub knows as a head (`ELSEWHERE`), since only a push makes it one.
+        Else the hub cannot tell (None): `every` then asks what a review
         read. Nor can it where a write that decides may be missing (`cut`): for a review created until then, and for
         what the main session did last before it."""
         own = _last(self._own.get(session, []), at)
@@ -672,6 +674,8 @@ class Touches:
             return ELSEWHERE
         if self._from is not None and (subagent is None or subagent.at <= self._from):
             return None
+        if subagent is not None and not subagent.reviews:
+            return cast(Touch, self._asked(subagent)).pull
         newest = _last(self._all, at if subagent is None else subagent.at)
         if newest is None or not newest.job or (newest.mid and newest.session == session):
             return None  # a job handed into a turn of `session` itself turned it to nothing
@@ -698,12 +702,16 @@ class Touches:
 
     def reviews(self, session: UUID) -> bool:
         """Whether the subagent `session` is a review: its profile is `review`, or it wrote no head and was created
-        when the task's newest turn was a review job that names no profile (`Touch.plain`)."""
+        when the task was asked for a review by a job that names no profile (`_asked`)."""
         subagent = self._subagents[session]
-        if subagent.reviews:
-            return True
-        newest = _last(self._all, subagent.at)
-        return newest is not None and newest.plain and session not in self._own
+        return subagent.reviews or (session not in self._own and self._asked(subagent) is not None)
+
+    def _asked(self, subagent: Subagent) -> Touch | None:
+        """The review job that names no profile (`Touch.plain`) and was the main session's newest turn to a pull request
+        when `subagent` was created, None without one. What another subagent wrote in between is not that session's
+        turn: the job is still the one it starts a subagent for."""
+        newest = _last(self._mains, subagent.at)
+        return newest if newest is not None and newest.plain else None
 
 
 def _at(touch: Touch) -> datetime:
@@ -1148,7 +1156,11 @@ def _facts_of(
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
     first = found.review1
-    if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
+    if found.leads and (
+        light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at)
+        # ADR-3419: a status of the controller alone is no start, it may wait or have stopped
+        or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
+    ):
         found = replace(found, light_absent=True)
     return found, device
 
@@ -1198,7 +1210,8 @@ def light_absent(
 ) -> bool:
     """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
-    delivered statuses, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
+    delivered statuses, whatever else lies on the head; one that is there but shows no begun check is judged by
+    `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
     required workflow has no run (`light_missing`), unless their build could not read the runs
     (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
     (`Delivered.light_missing`). There the hub
@@ -1580,7 +1593,7 @@ def wake(
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
     the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else with the time
-    since when the resting one could take it (`Order.able_since`)."""
+    since when the resting one could take it (`untaken.able`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
 
@@ -1601,17 +1614,16 @@ def wake(
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
-        able = untaken.able_since(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
-        if able != order.able_since:
-            order = replace(order, able_since=able)
-            state = replace(state, order=order)
+        able = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+        if able != order:
+            order, state = able, replace(state, order=able)
         session = untaken.replaced(
             connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
         )
     if session is None:
         return state
     starts = order.starts + (order.woken is not None)
-    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None))
+    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None, able_seen=None))
 
 
 Kept = dict[str, dict[str, Any]]

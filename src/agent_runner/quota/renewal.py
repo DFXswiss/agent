@@ -60,7 +60,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
    old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
-   is measured and renewed.
+   is measured and renewed. A row whose owner the hub no longer names this device for is written as well
+   (`pending_primaries`), as the second program's.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -183,6 +184,18 @@ async def pending_primary(context: Any, owner: str) -> Pending | None:
         )
         row = await cur.fetchone()
     return None if row is None else Pending(str(row[0]), owner, int(row[1]), row[2], row[3], primary=True)
+
+
+async def pending_primaries(context: Any) -> list[Pending]:
+    """The not yet confirmed renewals of the primary records of every owner, the oldest first."""
+    async with store_session(context.pool) as conn:
+        cur = await conn.execute(
+            "SELECT record->'header'->>'id', owner_id::text, base_version, base_record, record"
+            " FROM runner.credential_renewal WHERE kind = %s ORDER BY created_at, owner_id",
+            (subscriptions.KIND,),
+        )
+        rows = await cur.fetchall()
+    return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4], primary=True) for row in rows]
 
 
 async def _keep(context: Any, item: Pending, *, forced: bool = False, instead_of: int | None = None) -> None:

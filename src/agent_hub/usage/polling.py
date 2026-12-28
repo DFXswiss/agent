@@ -34,9 +34,11 @@ The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outb
 subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
 
 **One election for both programs** (ADR-1027 section 2, ADR-1882): the device elected for an owner reads the quota of
-every subscription of the owner, of the first and of the second program (`quota.family`), and renews them. No program
-has an election, a candidate or a refusal of its own; without an eligible central executor both share the election
-among the online devices and leave it together (KONZEPT part D, "E-95").
+every subscription of the owner, of the first and of the second program (`quota.family`), and renews them. One login is
+excepted: a person's primary full login of `claude_subscription` is renewed only by a central executor (ADR-1882,
+"Built: the need of every login"; 05-runner.md section 10.6), so an elected runner device only reads it. No program has
+an election, a candidate or a refusal of its own; without an eligible central executor both share the election among the
+online devices and leave it together (KONZEPT part D, "E-95").
 
 **The newest runner first**: without an eligible central executor the online device with the newest runner
 (`hub.device.runner_version`, an unknown version last) polls, among equals the one with the smallest ID, for every owner

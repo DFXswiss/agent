@@ -322,9 +322,9 @@ def test_the_measuring_device_renews_no_second_programs_login_the_owner_does_not
 def test_a_device_that_wrote_the_stored_login_but_no_longer_measures_is_refused(
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
-    """Unlike the first program's further subscriptions, the second program's renewal without a request has no
-    exception for the author of the stored version: once the measurement moved to the central executor, the device
-    that renewed the login before is refused, and the executor the real election names renews it."""
+    """The author of the stored version finishes its renewal after the election moved, for the logins of both programs
+    (`renewal.may_renew`), but not on a platform device once a central executor measures the owner: the device that
+    renewed the login before is refused then, and the executor the real election names renews it."""
     lower, executor = pair  # sorted by ID, both online: the lower one measures until the executor is named
     writer = desk.scene.writer
     stored = program_login(desk, writer)

@@ -659,6 +659,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
+   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
    With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
    That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
    Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
@@ -668,6 +669,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
    an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a device that holds that key and renewed and measured by the device the hub elects, a central executor once one is eligible ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
+   *Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
    *Amended a second time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
@@ -713,6 +715,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    The owner adds, checks, renews and removes both records on the same
    page and with the same commands as the first program's records; the session context and the task page name the
    access as for the first program.
+   *Amended 2026-12-27 by ADR-1882: the own subscription of this family is also a row of "Manage subscriptions" and of `subscriptions list`, managed there by its ID like every other one.*
 5. **Security exceptions kept** (each holds for the second program although the rest is identical):
    1. *Attack-suite gate per pinned binary.*
       Every pinned version of the program passes its own run of the attack suite

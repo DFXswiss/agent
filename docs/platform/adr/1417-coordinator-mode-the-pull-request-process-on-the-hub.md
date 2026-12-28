@@ -116,6 +116,7 @@ The steps, in the order of today's process:
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
 - Step: `asked`
   - The hub: the job `ask` once; the machine then waits for a new head (which starts the rounds from zero) or for the person to switch the mode off and on.
+    Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, the job comes again when nobody works on it.
 - Step: `closed`
   - The hub: the pull request is merged or closed; reopened, the machine starts over.
 
@@ -589,6 +590,7 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
   On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
 - Work the hub can tie to no pull request holds no first job of a head ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); it only keeps a job a session has from counting as ended.
   A push that runs is such work until it ended, because its parameters do not say which pull request it writes.
+  Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the repeat of a delivered job waits for the task's other work too, until 15 minutes after its end and at most `CHECKS_WAIT` after the delivery.
 - Only a review counts as a running review (`Work.busy_since`): a helper that writes the head holds its Review 1 (`Work.writing`, at most `AUTHOR_WAIT`), but no Review 2.
 - A review run that ended without a result is judged by the state changes on its own pull request (`Work.quiet_since`): those of its subagents, and those of the main session while it works on that pull request.
 - While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.

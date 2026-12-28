@@ -1152,7 +1152,7 @@ def test_the_renewer_takes_the_readings_where_the_poller_reads(store_dsn: str, e
         if elected:
             state["subscriptions"]["family_elected"] = True
         await found.tick(state, NOW)
-        assert found.measures is elected
+        assert found.measures == (program_renewal.READING_API if elected else 0)
 
     run(store_dsn, body)
 

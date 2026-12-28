@@ -377,6 +377,48 @@ async def waiting_rows(scene: Scene) -> int:
     return len(await scene.env.rows("SELECT 1 FROM runner.credential_renewal"))
 
 
+@ROLE
+@pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
+def test_a_renewal_that_waits_is_written_after_the_hub_named_another_device(
+    store_dsn: str, kind: str, central: bool
+) -> None:
+    """Only what is stored is written, at its own time and to a hub that takes it; the provider is not asked again."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        refuse_one_write(scene)
+        await scene.tick(NOW)
+        assert (await waiting_rows(scene), provider.asked) == (1, 1)
+        reads, level = list(provider.reads), scene.api
+        scene.named, scene.central = False, central
+        await scene.tick(NOW + 1)
+        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        scene.takes, scene.api = False, 6
+        await scene.tick(NOW + RETRY_S)
+        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        scene.takes, scene.api = True, level
+        await scene.tick(NOW + RETRY_S)
+        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (0, "access-1")
+        assert (provider.reads, provider.asked) == (reads, 1)
+
+    run(store_dsn, kind, ALICE, body)
+
+
+def test_a_waiting_renewal_that_breaks_does_not_stop_the_poller(store_dsn: str) -> None:
+    async def broken(item: Any, now: float) -> bool:
+        raise RuntimeError("broken row")
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        refuse_one_write(scene)
+        await scene.tick(NOW)
+        scene.named = False
+        scene.first.renewals().write = broken  # type: ignore[method-assign]
+        await scene.tick(NOW + RETRY_S)
+        assert (await waiting_rows(scene), provider.asked) == (1, 1)
+        assert f"renewal_write_failed owner={ALICE} error=RuntimeError" in scene.env.log()
+
+    run(store_dsn, PRIMARY, ALICE, body)
+
+
 @pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
 def test_a_login_stored_at_a_lower_version_is_renewed_although_a_renewal_waited(store_dsn: str, kind: str) -> None:
     async def body(scene: Scene, provider: Provider) -> None:

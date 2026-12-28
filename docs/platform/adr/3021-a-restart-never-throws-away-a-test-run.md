@@ -71,6 +71,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    A kept attempt no target takes up has its VM deleted by the end of its lifetime as well (ADR-1849).
    A run cut off before its command began ends `error` (`start_failed`) with a sentence that names the restart, also when the job was noted but never began.
    The end of its output is kept with the record as in point 5, for a VM that does not answer after the restart.
+   A kept file that cannot be read is tried again for two seconds before the run is given up, here and in point 5.
 
 ## Rejected
 

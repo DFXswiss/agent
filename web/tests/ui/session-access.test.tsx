@@ -13,7 +13,7 @@ import consumption from '../../src/core/i18n/lazy/consumption.en.json';
 import { setPhase } from '../../src/core/store/slices/session';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { SessionAccess } from '../../src/ui/screens/session/SessionAccess';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
