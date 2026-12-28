@@ -1,6 +1,7 @@
 """ADR-1191: the statements of a push of `usage` items. The handlers of one item - the usage area's base handler and
-the extensions of billing, models and subscriptions - read the session row once (`agent_hub.outbox.base.session_facts`),
-the pushing device's row is read once per push (`PushContext.device_row`), and the `session` frames are built once per
+the extensions of billing, models and subscriptions - share the session row and its access, both read once per push for
+all of its sessions (`agent_hub.outbox.usagereads`), the pushing device's row is read once per push
+(`PushContext.device_row`), and the `session` frames are built once per
 push after its answer, for every session of it at once, on the notification worker
 (`agent_hub.usage.outbox.frame_later`)."""
 
@@ -14,6 +15,7 @@ import pytest
 
 from agent_hub.device import row as device_row
 from agent_hub.http import timing
+from agent_hub.models import limits
 from agent_hub.notifications import signals as worker
 from agent_hub.outbox import base
 from agent_hub.sessions import rows
@@ -25,9 +27,10 @@ from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import frames
 
 ROUTE = "/v1/device/outbox"
-PER_ITEM = 5
-"""The statements one more `usage` item adds to a push: its savepoint's two, its session row and its access. Its rows
-are written once per push and key (`test_push_end.py`); 8 while each item wrote its own four, 17 before #2517."""
+PER_ITEM = 1
+"""The statements one more `usage` item adds to a push: the move of the savepoint. Its session row and access are read
+once per push, its rows written once per push and key (`test_push_end.py`); 4 while each item read both and had a
+savepoint of its own, 8 while each wrote its own rows too, 17 before #2517."""
 
 
 class Statements:
@@ -82,8 +85,9 @@ def test_a_usage_item_adds_a_fixed_few_statements_and_the_frames_are_read_once(
         assert counted(outbox, statements, *[outbox.usage(next(seq), sessions[i % 3]) for i in range(size)]) == {
             "ok": size
         }
-        # the session row once per item for all four handlers, the device's row at most once per push
-        assert statements.count(base.SESSION_FACTS) == size
+        # the rows of the sessions and their accesses once per push, the device's row at most once
+        assert statements.count(base.SESSION_FACTS) == 1
+        assert statements.count(limits.PLACED) == 1
         assert statements.count(device_row.READ) <= 1
         # the frames once per push, for every session of it
         assert statements.count(rows.USAGE_OF) == 1

@@ -115,12 +115,13 @@ WORD_UPSERT = (
 """A device's words on its budgets (`hub.github_budget_word`), one statement for a report whose budgets are all named
 once (`_words_kept`, ADR-1191: one per budget before, a dozen round trips of a report of production). One device can
 carry two reporters of the same budget - the CI controller and its runner's daemon both report the App installation
-under the runner's device - so a word replaces the row only as GitHub's own word moves: a word of
-a later window (a later `reset`) replaces it, within the same window the limit and remaining of the word with the most used stay together (`view.limit_and_remaining`: what was used only
-grows in a window, also when an App installation's limit changes, so an older word of the other reporter never
-replaces a newer one; of equally used words the one GitHub gave later, since a 304 counts nothing and the first word
-after a raise shows the used of the last one before it; while the limit stays this is the lower remaining, and the new
-limit is never paired with the old limit's remaining), and a word of an earlier window changes no figure.
+under the runner's device - so a word replaces the row only as GitHub's own word moves: a word of a later window (a
+later `reset`) replaces it, within the same window the limit and remaining of the word with the most used stay together
+(`view.limit_and_remaining`: what was used only grows in a window, also when an App installation's limit changes, so an
+older word of the other reporter never replaces a newer one; of equally used words the one GitHub gave later, since a
+304 counts nothing and the first word after a raise shows the used of the last one before it; while the limit stays this
+is the lower remaining, and the new limit is never paired with the old limit's remaining), and a word of an earlier
+window changes no figure.
 `received_at` always moves: the device is alive. GitHub keeps two overlapping windows of one budget (observed, not
 documented by GitHub), both count the same calls, and the one that binds is the one with the most used: the row keeps
 the later window, and the hour takes a word of the earlier window while it is live and shows more used from the kept

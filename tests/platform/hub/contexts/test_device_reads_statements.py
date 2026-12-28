@@ -3,9 +3,10 @@ orders and a monitor's check and run.
 
 In production the slowest of these calls spent most of their time outside the database (V-PR2976, V-PR3023), in the one
 process all requests share. Every statement waits for the server and then for that process's interpreter, so the number
-of statements is what a route itself decides of that time: the device's view in one, its facts in the others, and no
-`BEGIN`, isolation level and `COMMIT` around them (`contexts.routes._device_read`). The tests count them from the hub's
-own figures; the time of the routes is judged by the measurement of the response times alone (ADR-3753)."""
+of statements is what a route itself decides of that time: its facts first, the device's view in one statement last, and
+no `BEGIN`, isolation level and `COMMIT` around them (`contexts.routes._device_facts`). A device whose access ended gets
+nothing written after that, since the view is newer than the facts. The tests count the statements from the hub's own
+figures; the time of the routes is judged by the measurement of the response times alone (ADR-3753)."""
 
 from __future__ import annotations
 
@@ -15,9 +16,12 @@ from typing import Any
 
 import pytest
 
+from agent_hub.contexts import routes
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import access
 from agent_hub.http import timing
+from agent_hub.orgs import logs
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by name, as pytest finds them here
     CoreOrg,
@@ -91,11 +95,11 @@ READS = {
     "contexts/{object}/chunks/{index}": (chunk, 2),
     "pr-links/{wg}/{epoch}/{tag}": (pr_link, 2),
     "core-repos": (core_repos, 2),
-    "fix-orders": (fix_orders, 3),
+    "fix-orders": (fix_orders, 1),
     "monitor/check/{version}": (monitor_check, 2),
 }
-"""Per route its scene and the most statements of its own work per call: the device's view, then the facts; the fix
-orders read the pull requests of their orders in one more. A monitor's run: `monitorops/test_routes.py`."""
+"""Per route its scene and the most statements of its own work per call: the facts, then the device's view, which the
+fix orders read only when there is an order. A monitor's run: `monitorops/test_routes.py`."""
 
 
 def work_of(route: str, call: Callable[[], None], monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -131,9 +135,54 @@ def test_a_read_of_a_device_is_its_view_and_its_facts(
     assert 0 < len(work) <= most * CALLS, work
 
 
+@pytest.mark.parametrize("route", [route for route in READS if route != "fix-orders"])
+def test_the_view_that_admits_the_facts_is_read_after_them(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    core_org: CoreOrg,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    path, right = READS[route][0](checkpoints, ops, core_org)
+    ran: list[str] = []
+    done = timing.statement_done
+
+    def noted(query: Any, seconds: float, **options: Any) -> None:
+        done(query, seconds, **options)
+        owner = timing.CURRENT.get()
+        if owner is not None and owner.route.endswith(route):
+            ran.append(str(query))
+
+    monkeypatch.setattr(timing, "statement_done", noted)
+    assert right(checkpoints.client().get(path).json())
+    assert ran[-1] == logs.MEMBER_ORGS_AT_HEAD
+    assert logs.MEMBER_ORGS_AT_HEAD not in ran[:-1]
+
+
+def test_a_repository_listed_while_the_view_is_read_is_not_named(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    core_org: CoreOrg,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What is written once the device's access is read - which may have ended by then - never reaches the device."""
+    path, _right = core_repos(checkpoints, ops, core_org)
+    read = access.device_view_read
+
+    def late(*args: Any) -> Any:
+        repo(ops, "example-org/late")
+        return read(*args)
+
+    client = checkpoints.client()
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, "device_view_read", late)
+        assert "example-org/late" not in client.get(path).json()["repositories"]
+    assert "example-org/late" in client.get(path).json()["repositories"]
+
+
 def test_a_read_outside_the_devices_workgroups_names_nothing(checkpoints: Checkpoints, ops: Ops) -> None:  # noqa: F811
-    """The right is a condition of the one statement: a checkpoint, its chunk and a check of a workgroup the device is
-    not assigned to answer as ones that do not exist, and so does an index the checkpoint does not have."""
+    """The device's view decides on the workgroup the facts name: a checkpoint, its chunk and a check of a workgroup the
+    device is not assigned to answer as ones that do not exist, and so does an index the checkpoint does not have."""
     client, scene = checkpoints.client(), checkpoints.scene
     task, session = checkpoints.outbox.session()
     saved = checkpoints.saved(task, session)
@@ -141,9 +190,7 @@ def test_a_read_outside_the_devices_workgroups_names_nothing(checkpoints: Checkp
     assert [client.get(path).status_code for path in (*paths, _check(ops, task, session))] == [200, 200, 200]
     assert client.get(f"/v1/device/contexts/{saved.object_id}/chunks/2").status_code == 404
     assert client.get(f"/v1/device/contexts/{new_id()}/chunks/0").status_code == 404
-    ops.desk.execute(
-        "UPDATE hub.context_object SET wg_id = %s WHERE id = %s", scene.draft.default_wg, saved.object_id
-    )
+    ops.desk.execute("UPDATE hub.context_object SET wg_id = %s WHERE id = %s", scene.draft.default_wg, saved.object_id)
     outside = _check(ops, *scene.start_session(wg=scene.draft.default_wg))
     for path in (*paths, outside):
         found = client.get(path)

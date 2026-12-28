@@ -330,23 +330,39 @@ async def _device_read[T](
     context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T], *, whole: bool = False
 ) -> T:
     """`work(connection, view, device)` of a device's read - of the pull request records (core-pulls, core-reviews), its
-    conflict watch (pr-watch), a checkpoint and its chunks, a link, the core repositories, its fix orders and a
-    monitor's check and run - in one worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`,
+    conflict watch (pr-watch) - in one worker thread, each statement on its own (autocommit), ADR-1191: no `BEGIN`,
     isolation level and `COMMIT` around statements that each read one consistent snapshot - the view in one statement
-    (`access.device_view_read`), then the work's own. All but two read their facts in one statement; the conflict watch
-    adds to the links of its first statement what its later ones find for each of them (the auto-merge state, a running
-    fix) and the waiting notices, and the fix orders add the pull request of each order, each true at its own moment,
-    as the device's next read finds it. Three round trips fewer than `_device_work`, each of which waited for the
-    database and then for the process's interpreter again under the hub's load; and since a work only reads and changes
-    no setting of the session, the connection goes back without the reset and its thread (`pool.single`). `whole`:
-    every answer is received in one call (`db.whole.whole_results`), for a work whose statements answer many rows or a
-    wide one."""
+    (`access.device_view_read`), then the work's own. The record routes read their facts in one statement; the conflict
+    watch adds to the links of its first statement what its later ones find for each of them (the auto-merge state, a
+    running fix) and the waiting notices, each true at its own moment, as the device's next read finds it. Three round
+    trips fewer than `_device_work`, each of which waited for the database and then for the process's interpreter again
+    under the hub's load; and since a work only reads and changes no setting of the session, the connection goes back
+    without the reset and its thread (`pool.single`). `whole`: every answer is received in one call
+    (`db.whole.whole_results`), for a work whose statements answer many rows or a wide one."""
+    return await _device_facts(
+        context, principal, lambda connection, view, device: work(connection, view(), device), whole=whole
+    )
+
+
+async def _device_facts[T](
+    context: HubContext,
+    principal: Any,
+    work: Callable[[Any, Callable[[], DeviceView], UUID], T],
+    *,
+    whole: bool = False,
+) -> T:
+    """`_device_read` for a work that reads its facts first and the device's view last, by the call it gets as `view`:
+    a checkpoint and its chunks, a link, the core repositories, the device's fix orders and a monitor's check and run
+    (ADR-1191). The view is newer than the facts it admits, so a device whose access ended gets nothing that was
+    written after that, as under the one snapshot of `_device_work`: read the other way round, its access could end
+    between the two statements and the facts be newer than it. The fix orders read the pull request of their orders in
+    a statement more, each true at its own moment."""
     device = device_id(principal)
     root = context.config.platform_root_key
 
     def run() -> T:
         with single(context.pool) as connection, whole_results(connection) if whole else nullcontext():
-            return work(connection, device_view_read(connection, device, root), device)
+            return work(connection, lambda: device_view_read(connection, device, root), device)
 
     return await asyncio.to_thread(run)
 
@@ -414,7 +430,7 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
 @router.get("/v1/device/contexts/{object}", auth="device", right="device:wg", read_resource="device.context")
 async def get_object(context: Context, principal: ActiveDevice, object: str) -> dict[str, Any]:
     object_id = path_id(object)
-    return await _device_read(
+    return await _device_facts(
         context, principal, lambda connection, view, _device: store.get_object(connection, view, object_id)
     )
 
@@ -427,7 +443,7 @@ async def get_object(context: Context, principal: ActiveDevice, object: str) -> 
 )
 async def get_chunk(context: Context, principal: ActiveDevice, object: str, index: str) -> dict[str, Any]:
     object_id, number = path_id(object), _number(index, INDEX_RE)
-    return await _device_read(
+    return await _device_facts(
         context,
         principal,
         lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
@@ -464,7 +480,7 @@ async def get_device_pr_link(
     context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
 ) -> dict[str, Any]:
     wg_id, number, found = _link_path(wg, epoch, tag)
-    return await _device_read(
+    return await _device_facts(
         context,
         principal,
         lambda connection, view, _device: store.device_pr_link(connection, view, wg_id, number, found),
@@ -992,7 +1008,7 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
     it in `hub.installation_reach`), all from the database."""
     core_org, every = context.config.core_repos_org, outside.on(context.config.features)
     now = context.clock()
-    return await _device_read(
+    return await _device_facts(
         context,
         principal,
         lambda connection, view, _device: tasks.device_list(connection, view, core_org, now, all_repositories=every),

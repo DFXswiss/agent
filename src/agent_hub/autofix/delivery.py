@@ -25,6 +25,7 @@ feature `auto_fix_conflicts`).
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -59,17 +60,21 @@ def prompt_id(order_id: UUID, session_id: UUID) -> UUID:
     return UUID(int=value)
 
 
-def fix_orders(connection: store.Connection, view: DeviceView, device: UUID) -> dict[str, Any]:
-    """`{orders}` of `GET /v1/device/fix-orders` (module docstring)."""
+def fix_orders(connection: store.Connection, view: Callable[[], DeviceView], device: UUID) -> dict[str, Any]:
+    """`{orders}` of `GET /v1/device/fix-orders` (module docstring). The device's view is read after the orders and
+    pull requests it admits (`contexts.routes._device_facts`), and only when there is one."""
     state = port.bound()
     rows = connection.execute(OPEN_OF_DEVICE, (device,)).fetchall()
-    found = [(store.Order(*row[:19]), cast(UUID, row[19])) for row in rows if view.reads_wg(str(row[20]))]
-    known = {} if state is None else state.pulls(connection, [order.pull_id for order, _session in found])
+    found = [(store.Order(*row[:19]), cast(UUID, row[19]), str(row[20])) for row in rows]
+    known = {} if state is None else state.pulls(connection, [order.pull_id for order, _session, _wg in found])
+    if not known:
+        return {"orders": []}
+    seen = view()
     answer = []
-    for order, session in found:
+    for order, session, wg in found:
         pull = known.get(order.pull_id)
-        if pull is None:
-            continue  # nothing bound, or the central state lost the pull request: nothing to hand
+        if pull is None or not seen.reads_wg(wg):
+            continue  # the central state lost the pull request, or the workgroup is none of the device's
         answer.append(
             {
                 "id": str(order.id),

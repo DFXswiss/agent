@@ -132,10 +132,10 @@ async def put_check(context: Context, principal: ActiveDevice, task: str, body: 
     read_resource="device.monitor.check",
 )
 async def get_check(context: Context, principal: ActiveDevice, task: str, version: str) -> dict[str, Any]:
-    from agent_hub.contexts.routes import _device_read  # noqa: PLC0415 - the contexts routes import the features
+    from agent_hub.contexts.routes import _device_facts  # noqa: PLC0415 - the contexts routes import the features
 
     task_id, number = path_id(task), version_of(version)
-    found = await _device_read(
+    found = await _device_facts(
         context,
         principal,
         lambda connection, view, _device: store.check(connection, view, task_id, number),
@@ -151,10 +151,10 @@ async def get_check(context: Context, principal: ActiveDevice, task: str, versio
     read_resource="device.monitor.run",
 )
 async def get_run(context: Context, principal: ActiveDevice, task: str, run: str) -> dict[str, Any]:
-    from agent_hub.contexts.routes import _device_read  # noqa: PLC0415 - the contexts routes import the features
+    from agent_hub.contexts.routes import _device_facts  # noqa: PLC0415 - the contexts routes import the features
 
     task_id, run_id = path_id(task), path_id(run)
-    found = await _device_read(
+    found = await _device_facts(
         context,
         principal,
         lambda connection, view, _device: store.run(connection, view, task_id, run_id),

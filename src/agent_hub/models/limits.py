@@ -829,23 +829,50 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
     return made
 
 
-_PLACED = (
-    "SELECT a.seq, s.org_id, s.device_id, "
+PLACED = (
+    "SELECT a.session_id, a.seq, s.org_id, s.device_id, "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id JOIN hub.device d ON d.id = s.device_id"
     + PROGRAM_JOIN
-    + " WHERE a.session_id = %s AND a.applied"
+    + " WHERE a.session_id = ANY(%s::uuid[]) AND a.applied"
 )
+"""The access each of some sessions runs on (`placed_sent`), found by the primary key of their orders."""
+Placed = tuple[int, UUID, UUID, str | None]
+"""The order's `seq`, the organization, the device and the access key of a session's carried out order."""
+Placements = Mapping[UUID, Placed | None]
+"""The access per session as read before (`placed_sent`), None for a session without a carried out order."""
+
+
+def placed_sent(connection: Connection, sessions: Sequence[UUID]) -> Callable[[], dict[UUID, Placed | None]]:
+    """Read the access of every one of `sessions` in one statement, its answer taken by the returned call: for a
+    statement that goes out in a pipeline (ADR-1191)."""
+    asked = connection.execute(PLACED, (list(sessions),))
+
+    def read() -> dict[UUID, Placed | None]:
+        found: dict[UUID, Placed | None] = dict.fromkeys(sessions)
+        found.update((session, (seq, org, device, key)) for session, seq, org, device, key in asked.fetchall())
+        return found
+
+    return read
+
+
+def _placed(connection: Connection, session: UUID, placements: Placements | None) -> Placed | None:
+    """The access the session runs on: from `placements` when it names the session, else read now."""
+    if placements is None or session not in placements:
+        placements = placed_sent(connection, [session])()
+    return placements[session]
+
+
 _OPEN_STREAK = (
     "SELECT 1 FROM hub.access_observation o WHERE o.access_key = %(key)s AND o.status = '429'"
     " AND o.effect IN ('deferred', 'counted') AND o.at > %(since)s" + _OPEN + " LIMIT 1"
 )
 
 
-def success(connection: Connection, session: UUID, now: datetime) -> bool:
+def success(connection: Connection, session: UUID, now: datetime, placements: Placements | None = None) -> bool:
     """An answered request of a session: it ends the open streak of the access the session runs on (module
-    docstring); True when there was one."""
-    row = connection.execute(_PLACED, (session,)).fetchone()
+    docstring); True when there was one. `placements`: the accesses the caller read already (`_placed`)."""
+    row = _placed(connection, session, placements)
     if row is None or row[3] is None:
         return False
     seq, org, device, key = row
@@ -1023,15 +1050,24 @@ def _proven(
     return True
 
 
-def worked(connection: Connection, session: UUID, at: datetime, record: str | None, *, now: datetime) -> str | None:
+def worked(
+    connection: Connection,
+    session: UUID,
+    at: datetime,
+    record: str | None,
+    *,
+    now: datetime,
+    placements: Placements | None = None,
+) -> str | None:
     """An answered request of a session made at `at` on the record `record` (the item's `subscription_id`; None: the
     access the session runs on now), received at the hub's time `now`, ends the blocks of that record of the
     organization that its current version shows wrong and are not confirmed, or else its probation (module
     docstring, "A record that works again", "Bounded flapping") - only while the session's order in effect at `at`
-    named the record and was carried out. The access key whose blocks or probation ended, None when nothing did."""
+    named the record and was carried out. The access key whose blocks or probation ended, None when nothing did.
+    `placements`: the accesses the caller read already (`_placed`)."""
     key = record
     if key is None:
-        row = connection.execute(_PLACED, (session,)).fetchone()
+        row = _placed(connection, session, placements)
         key = None if row is None else row[3]
     if key is None or not RECORD_RE.fullmatch(key):
         return None

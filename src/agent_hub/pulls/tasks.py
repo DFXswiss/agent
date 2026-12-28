@@ -54,7 +54,7 @@ and writes no task link (ADR-1137 section 8).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
@@ -103,7 +103,12 @@ the installation reaches while that answer is fresh (null otherwise)."""
 
 
 def device_list(
-    connection: Connection, view: DeviceView, core_org: str | None, now: datetime, *, all_repositories: bool = False
+    connection: Connection,
+    view: Callable[[], DeviceView],
+    core_org: str | None,
+    now: datetime,
+    *,
+    all_repositories: bool = False,
 ) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
@@ -119,14 +124,17 @@ def device_list(
     `all_repositories` (switch `pull_records_all_repositories` with `pull_records`, `agent_hub.records.outside`): the
     answer adds `all_repositories: true` for every device, so the device names `pull {repo, number, head_sha}` also for
     the creation of and the push to a pull request outside that list; without it the field is absent, as an older hub
-    answers."""
+    answers. The device's view is read after the lists it admits (`contexts.routes._device_facts`)."""
     extra: dict[str, Any] = {"all_repositories": True} if all_repositories else {}
-    org = None if core_org is None else view.org(core_org)
-    if org is None or not org.wgs:
-        return {"org_id": None, "repositories": [], **extra}
+    nothing = {"org_id": None, "repositories": [], **extra}
+    if core_org is None:
+        return nothing
     since = now - timedelta(seconds=INSTALLED_FRESH_S)
     # one row always: two scalar subqueries
     listed, kept = cast(tuple[Any, Any], connection.execute(DEVICE_LIST, (core_org, core_org, since)).fetchone())
+    org = view().org(core_org)
+    if org is None or not org.wgs:
+        return nothing
     core = [str(name) for name in listed]
     installed: list[str] = [] if kept is None else [str(name) for name in kept]
     reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)

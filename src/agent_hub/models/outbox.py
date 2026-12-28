@@ -355,11 +355,13 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
     if body.delta.output_tokens <= 0:
         return
     session = UUID(body.session_id)
-    limits.success(item.connection, session, item.now)
+    placed = item.push.placed  # read once per push for all of its sessions (`agent_hub.outbox.usagereads`)
+    limits.success(item.connection, session, item.now, placed)
     if body.at is None:
         return
     record = None if body.subscription_id is None else str(UUID(body.subscription_id))
-    key = limits.worked(item.connection, session, min(moment(body.at), item.now), record, now=item.now)
+    at = min(moment(body.at), item.now)
+    key = limits.worked(item.connection, session, at, record, now=item.now, placements=placed)
     if key is not None:
         item.push.took_shared_row()  # the limit of an access, and the pending decisions below
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))

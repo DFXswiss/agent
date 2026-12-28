@@ -186,8 +186,8 @@ def store(
     """Store the item's kept samples: first the newest of each entity (`LATEST`, `latest` sorted by key), which claims
     the fresh work VMs (`fresh`), then the samples (`INSERT`, one array per column in row order) except those of a
     fresh work VM whose claim another push won; two statements whatever the number of samples, nothing for an item
-    without a kept sample. Without a fresh work VM no claim can be lost, so the samples wait for no answer and both
-    statements go out in one pipeline (ADR-1191). Returns the work VMs whose claim was lost."""
+    without a kept sample. Without a fresh work VM no claim can be lost, so the samples wait for no answer and `handle`
+    sends both statements in one pipeline (ADR-1191). Returns the work VMs whose claim was lost."""
     if not rows:
         return set()
     claimed = sorted(fresh)
@@ -198,9 +198,8 @@ def store(
         "seen": [fresh[vm] for vm in claimed],
     }
     if not claimed:
-        with cursor.connection.pipeline():
-            cursor.execute(LATEST, params)
-            _insert(cursor, rows)
+        cursor.execute(LATEST, params)
+        _insert(cursor, rows)
         return set()
     written = {(kind, entity) for kind, entity in cursor.execute(LATEST, params).fetchall()}
     lost = {vm for vm in claimed if ("workvm", vm) not in written}
@@ -459,7 +458,9 @@ def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims:
 
 
 def handle(item: ItemContext, body: MetricsBody) -> None:
-    """Insert the samples."""
+    """Insert the samples. Every read and every check comes first and writes nothing, so the savepoint is taken with the
+    writes (`agent_hub.outbox.process.OWN_SAVEPOINT`): in one pipeline with all of them (`PushContext.savepoint_sent`),
+    or, when the claim of a fresh work VM decides what else is written, before them (`PushContext.savepoint`)."""
     known = owners(item, body)
     claims: dict[str, tuple[UUID, str]] = {}
     checked: dict[CheckKey, bool] = {}
@@ -488,7 +489,8 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
     kept = [5 + COLUMNS.index(name) for name in ("state", *LATEST_VALUES)]
     # a fresh work VM the item keeps: its claim is the upsert of its newest row (`LATEST`)
     fresh = {entity: known.seen[entity] for kind, entity in newest if kind == "workvm" and entity in known.seen}
-    with item.connection.cursor() as cursor:
+    queue = queue_row(item, body)
+    with item.push.savepoint() if fresh else item.push.savepoint_sent(), item.connection.cursor() as cursor:
         # sorted by key: two items of one device in parallel lock the rows in the same order
         latest = [(*row[:5], *(row[index] for index in kept)) for _, row in sorted(newest.items())]
         lost = store(cursor, rows, latest, fresh)
@@ -501,7 +503,8 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         assigned = assignments(item, body, checked)
         if assigned:
             cursor.execute(ASSIGNMENT, [list(column) for column in zip(*assigned, strict=True)])
-    store_queue(item, body)
+        if queue is not None:
+            cursor.execute(QUEUE, queue)
 
 
 def assignments(item: ItemContext, body: MetricsBody, checked: dict[CheckKey, bool]) -> list[tuple[Any, ...]]:
@@ -553,14 +556,16 @@ def test_vms(item: ItemContext, body: MetricsBody, checked: dict[CheckKey, bool]
     return list(found.values())
 
 
-def store_queue(item: ItemContext, body: MetricsBody) -> None:
-    """Keep the VM start queue of the item's newest device sample that carries one (module docstring)."""
+def queue_row(item: ItemContext, body: MetricsBody) -> tuple[Any, ...] | None:
+    """The row of `QUEUE` that keeps the VM start queue of the item's newest device sample that carries one (module
+    docstring); None without one. The stored entries are read before the item's writes: only the device's own pushes
+    write the row, one after the other (`hub.device_stream`)."""
     queued = [sample for sample in body.samples if sample.vm_queue is not None]
     if not queued:
-        return
+        return None
     newest = max(queued, key=lambda sample: moment(sample.ts))
     assert newest.vm_queue is not None
     queue = newest.vm_queue.model_dump(mode="json")
     row = item.connection.execute(STORED_QUEUE, (item.device,)).fetchone()
     entries = steady_entries(None if row is None else row[0], queue["entries"])
-    item.connection.execute(QUEUE, (item.device, moment(newest.ts), Jsonb(queue["counts"]), Jsonb(entries)))
+    return item.device, moment(newest.ts), Jsonb(queue["counts"]), Jsonb(entries)

@@ -33,10 +33,11 @@ notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -48,6 +49,7 @@ from agent_hub.device.access import DeviceView, device_view_read
 from agent_hub.device.row import DeviceRow
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
+from agent_hub.http.timing import TimedConnection
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
@@ -59,6 +61,10 @@ Write = Callable[["PushContext", list[Any]], None]
 """A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
+MARK: LiteralString = "SAVEPOINT outbox_item"
+UNMARK: LiteralString = "RELEASE SAVEPOINT outbox_item"
+BACK: LiteralString = "ROLLBACK TO SAVEPOINT outbox_item"
+"""The one savepoint of a part's items (`PushContext.savepoint`)."""
 
 
 class EventsFirst(Exception):
@@ -104,8 +110,53 @@ class PushContext:
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
     """Whether the part holds events and takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    facts: dict[str, SessionFacts] = field(default_factory=dict)
+    """The rows of the sessions the push's `usage` items name, by session ID, read once per push
+    (`agent_hub.outbox.usagereads`); empty for a push with an item that may change such a row."""
+    placed: dict[UUID, tuple[int, UUID, UUID, str | None] | None] = field(default_factory=dict)
+    """The accesses those sessions run on (`agent_hub.models.limits.Placements`), read with them."""
+    marked: bool = False
+    """The part's savepoint exists (`savepoint`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    @contextmanager
+    def savepoint(self) -> Iterator[None]:
+        """What the statements of the block write goes when the block raises, and nothing else of the part.
+
+        The items of a part share one savepoint, moved behind an item by the next one that needs it, in one round trip
+        with its release (ADR-1191: two per item before, its own savepoint and that one's release). The last one ends
+        with the part's commit. At most one is open, however many items a push holds."""
+        with self._undone():
+            self.connection.execute(f"{UNMARK}; {MARK}" if self.marked else MARK, prepare=False)
+            self.marked = True
+            yield
+
+    @contextmanager
+    def savepoint_sent(self) -> Iterator[None]:
+        """`savepoint` for a block that reads no answer: it goes out with the statements of the block in one pipeline,
+        so the push waits once for all of them. What the database refuses is raised at the end of the block."""
+        with self._undone(), self.connection.pipeline():
+            if self.marked:  # a pipeline takes one command per statement
+                self.connection.execute(UNMARK, prepare=False)
+            self.connection.execute(MARK, prepare=False)
+            self.marked = True
+            yield
+
+    @contextmanager
+    def _undone(self) -> Iterator[None]:
+        """Back to the savepoint when the block raises, with the notifications held since (`TimedConnection.hold`)."""
+        connection = self.connection
+        held = connection.held if isinstance(connection, TimedConnection) else ()
+        try:
+            yield
+        except BaseException:
+            # a connection that broke, or a transaction without the savepoint, fails the push at its next statement
+            with suppress(psycopg.Error):
+                connection.execute(BACK, prepare=False)
+            if isinstance(connection, TimedConnection):
+                connection.held = held
+            raise
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
@@ -225,8 +276,9 @@ def session_on_device(item: ItemContext, session_id: str | UUID) -> tuple[UUID, 
 
 SESSION_FACTS = (
     "SELECT org_id, wg_id, task_id, id, device_id, owner_id, model_access, model_id, created_at"
-    " FROM hub.session WHERE id = %s"
+    " FROM hub.session WHERE id = ANY(%s::uuid[])"
 )
+"""The rows of some sessions by the primary key (`session_facts`, `session_facts_sent`)."""
 
 
 @dataclass(frozen=True)
@@ -244,18 +296,25 @@ class SessionFacts:
     created_at: datetime
 
 
+def session_facts_sent(connection: Connection, sessions: Sequence[str]) -> Callable[[], dict[str, SessionFacts]]:
+    """Read the rows of `sessions` in one statement, its answer taken by the returned call, by session ID: for a
+    statement that goes out in a pipeline (`agent_hub.outbox.usagereads`)."""
+    asked = connection.execute(SESSION_FACTS, (list(sessions),))
+    return lambda: {str(row[3]): SessionFacts(*row) for row in asked.fetchall()}
+
+
 def session_facts(item: ItemContext, session_id: str | UUID) -> SessionFacts:
     """The row of a session that runs on the pushing device (the rule of `session_on_device`: `404 not_found`,
-    `403 forbidden`), read once per item: the handlers of a `usage` item - its base handler and the extensions of the
-    billing, models and subscriptions areas - share it (rule E-87, ADR-1191). None of them changes these columns, so
-    the row read by the first stays the row of the item; an item of another kind reads its own."""
+    `403 forbidden`): the one the push read for all of its `usage` items (`PushContext.facts`), else read once per item.
+    The handlers of a `usage` item - its base handler and the extensions of the billing, models and subscriptions
+    areas - share it (rule E-87, ADR-1191). None of them changes these columns, so the row read by the first stays the
+    row of the item; an item of another kind reads its own."""
     key = str(session_id)
-    facts = item.sessions.get(key)
+    facts = item.sessions.get(key) or item.push.facts.get(key)
     if facts is None:
-        row = item.connection.execute(SESSION_FACTS, (key,)).fetchone()
-        if row is None:
+        facts = session_facts_sent(item.connection, [key])().get(key)
+        if facts is None:
             raise HubError("not_found")
-        facts = SessionFacts(*row)
         item.sessions[key] = facts
     on_device(item, facts.device_id)
     return facts

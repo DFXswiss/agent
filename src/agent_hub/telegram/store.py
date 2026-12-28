@@ -292,9 +292,7 @@ class _Written:
         return {"state": self.state, "refused": self.refused, "blocked": self.blocked, "claimed": self.claimed}
 
 
-def _judged(
-    row: tuple[Any, ...], device: UUID, found: Report, *, may_claim: bool
-) -> tuple[Outcome, _Written | None]:
+def _judged(row: tuple[Any, ...], device: UUID, found: Report, *, may_claim: bool) -> tuple[Outcome, _Written | None]:
     """The outcome of a report on the owner's row (`_REPORTED_ROW`, the record's version checked by the caller) and what
     it writes, None when it changes nothing (`report`)."""
     state, refused, blocked, state_at, reporter, claimed, bot_id = row[:7]

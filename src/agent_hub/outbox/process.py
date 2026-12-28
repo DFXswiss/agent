@@ -9,8 +9,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    position never moves back, and every receipt is committed with its position.
 1. **Order.** The device's `device_stream` row is created if missing and held `FOR UPDATE`, so two pushes of one
    device are processed one after the other (the second sees what the first stored). The items are taken in request
-   order. The lock and the reads of the `runtime` items (rule 5) go out in one pipeline (`_position`), the lock first.
-   An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
+   order. The lock and the reads of the `runtime` and `usage` items (rule 5) go out in one pipeline (`_position`), the
+   lock first. An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
    `detail.expected` = stored position + 1. The first part checks the whole push, so both refusals end it before any
@@ -46,11 +46,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
    the checks of `append_events` stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7
    is rejected after its reseal.
-3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
-   its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
-   checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
-   (`NO_STATEMENTS`: the base handler of `event`; `PushContext.quiet`: a `runtime` item that finds everything read
-   already) runs without a savepoint. A content refusal (`HubError` with a
+3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) behind
+   the part's savepoint, which every item that writes moves in front of itself (`PushContext.savepoint`; a `metrics`
+   item sends it with its writes, `OWN_SAVEPOINT`), with the checked body of its kind (`agent_hub.outbox.bodies`); the
+   bodies of all new items are checked before the push takes its first lock (`parse_all`, ADR-1191), and a
+   chain of handlers that run no statement (`NO_STATEMENTS`: the base handler of `event`; `PushContext.quiet`: a
+   `runtime` item that finds everything read already) runs without a savepoint. A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
@@ -64,8 +65,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
-5. **What the items wrote together.** What the `runtime` items read is read once per push with rule 1
-   (`agent_hub.outbox.runtime`), and what the `runtime` and `usage` items add to counters
+5. **What the items wrote together.** What the `runtime` and `usage` items read is read once per push with rule 1
+   (`agent_hub.outbox.runtime`, `agent_hub.outbox.usagereads`), and what the `runtime` and `usage` items add to counters
    (`ItemContext.together`) is written last, the rows of one key summed and in the order of their keys, the writers in
    one fixed order (ADR-1191). When the database refuses such a row as data, the part is rolled back and run again
    with half of its new items (`RowsRefused`, `limit`) until it stores or holds one new item alone: that one is at
@@ -105,7 +106,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
+from agent_hub.outbox import handlers_event, handlers_metrics, handlers_session, runtime, usagereads
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
@@ -274,14 +275,16 @@ POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s F
 
 def _position(push: PushContext, parsed: dict[int, object], *, exists: bool) -> int:
     """The stream position of the device, its `device_stream` row created if missing (`exists` false) and held
-    `FOR UPDATE`. What the `runtime` items among `parsed` read (`agent_hub.outbox.runtime`) goes out behind the lock in
-    the same pipeline, so the push waits once for both (ADR-1191). The server runs the statements one after the other:
+    `FOR UPDATE`. What the `runtime` and `usage` items among `parsed` read (`agent_hub.outbox.runtime`,
+    `agent_hub.outbox.usagereads`) goes out behind the lock in the same pipeline, so the push waits once for all of it
+    (ADR-1191). The server runs the statements one after the other:
     the reads run once the lock is held, each with a snapshot of its own (READ COMMITTED), so they see what a push of
     the device that held the row before committed, as when they were sent after the lock's answer. They lock nothing:
     the stream row stays the first lock of every push."""
     connection = push.connection
-    bodies = runtime.runtime_bodies(parsed)
-    with connection.pipeline() if bodies else nullcontext():
+    bodies, used = runtime.runtime_bodies(parsed), usagereads.usage_bodies(parsed)
+    reads: list[Callable[[], None]] = []
+    with connection.pipeline() if bodies or used else nullcontext():
         if not exists:
             connection.execute(
                 "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0)"
@@ -289,9 +292,12 @@ def _position(push: PushContext, parsed: dict[int, object], *, exists: bool) -> 
                 (push.device,),
             )
         locking = connection.execute(POSITION, (push.device,))
-        read = runtime.prepare_sent(push, bodies) if bodies else None
+        if bodies:
+            reads.append(runtime.prepare_sent(push, bodies))
+        if used:
+            reads.append(usagereads.prepare_sent(push, used))
     # the answers are here: the block's end waited for all of them
-    if read is not None:
+    for read in reads:
         read()
     return int(cast(tuple[int], locking.fetchone())[0])
 
@@ -639,8 +645,11 @@ def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) ->
 
 NO_STATEMENTS = frozenset({handlers_event.handle})
 """Handlers that run no statement: the event handler only keeps the announcement for after the commit (its event was
-stored by its part). A chain of only such handlers needs no savepoint, which would cost two statements per item
+stored by its part). A chain of only such handlers needs no savepoint, which would cost a statement per item
 (ADR-1191)."""
+OWN_SAVEPOINT = frozenset({handlers_metrics.handle})
+"""Handlers that take the part's savepoint themselves, behind their reads and together with their writes. A refusal
+before it leaves nothing: such a handler has written nothing by then."""
 
 
 def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
@@ -650,8 +659,8 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     try:
         body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
         chain = chains()[raw.item_kind]
-        silent = raw.origin_seq in item.push.quiet or NO_STATEMENTS.issuperset(chain)
-        with nullcontext() if silent else item.connection.transaction():
+        bare = raw.origin_seq in item.push.quiet or (NO_STATEMENTS | OWN_SAVEPOINT).issuperset(chain)
+        with nullcontext() if bare else item.push.savepoint():
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:

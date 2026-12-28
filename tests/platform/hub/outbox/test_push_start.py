@@ -5,9 +5,9 @@ out in one pipeline (`agent_hub.outbox.process._position`, `agent_hub.outbox.run
 - The reads run once the lock is held: they see what was committed while the push waited for it.
 - Items another push of the device stored meanwhile are `replayed` and count once, though their bodies were read.
 
-The push waits once as well for what the checks of its events read (`agent_hub.events.store._ask`) and for the two
-writes of a `metrics` item without a new work VM (`agent_hub.outbox.handlers_metrics.store`), and it reads the device's
-view in one statement.
+The push waits once as well for what the checks of its events read (`agent_hub.events.store._ask`) and for the
+savepoint and the writes of a `metrics` item without a new work VM (`agent_hub.outbox.handlers_metrics.handle`), and
+it reads the device's view in one statement.
 
 - The checks' reads follow the lock of the organization's row: they see what was committed while the push waited for it.
 - An event of another author locks no organization's row.
@@ -28,13 +28,14 @@ from agent_hub.device import row as device_row
 from agent_hub.events import store
 from agent_hub.http import timing
 from agent_hub.orgs import logs
-from agent_hub.outbox import handlers_metrics, process, routes, runtime
+from agent_hub.outbox import base, handlers_metrics, process, routes, runtime
 from agent_hub.outbox.bodies import RawItem
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.outbox.support import Outbox, item, new_vm, sample
 from tests.platform.hub.outbox.test_early_items import RUNTIME_MS, Runtime, held
 
 NOT_CONTRACT = {"contract": False}
+WAIT = timing.PIPELINE_WAIT
 
 
 @pytest.fixture
@@ -105,7 +106,7 @@ def test_the_checks_of_the_events_and_the_writes_of_the_metrics_wait_once_each(o
     assert _shared(sent[first + 1])
     assert sent[first + 2 : first + 5] == [store.SESSIONS, store.EPOCHS, timing.PIPELINE_WAIT]
     writes = sent.index(handlers_metrics.LATEST)
-    assert sent[writes + 1 : writes + 3] == [handlers_metrics.INSERT, timing.PIPELINE_WAIT]
+    assert sent[writes - 1 : writes + 3] == [base.MARK, handlers_metrics.LATEST, handlers_metrics.INSERT, WAIT]
     # the head of the platform log comes with the epochs and with the organizations of the view
     assert sent.count(logs.MEMBER_ORGS_AT_HEAD) == 1
     assert logs.PLATFORM_HEAD not in sent

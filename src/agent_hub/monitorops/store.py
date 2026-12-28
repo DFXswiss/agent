@@ -24,6 +24,7 @@ caller's transaction, whose route locks the task first; a sealed read is one sta
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -32,7 +33,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.recorder import unchanged
-from agent_hub.db.arrays import uuid_array
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
@@ -174,37 +174,33 @@ def interval(
 
 
 CHECK = (
-    "SELECT c.sealed, c.sha256, c.size FROM hub.task t JOIN hub.monitor_check c ON c.task_id = t.id AND c.version = %s"
-    " WHERE t.id = %s AND t.wg_id = ANY(%s::uuid[])"
+    "SELECT t.wg_id, c.sealed, c.sha256, c.size FROM hub.task t"
+    " JOIN hub.monitor_check c ON c.task_id = t.id AND c.version = %s WHERE t.id = %s"
 )
 RUN = (
-    "SELECT r.state, r.error_code, r.check_version, r.result_sealed, r.state_sealed FROM hub.task t"
-    " JOIN hub.monitor_run r ON r.task_id = t.id AND r.id = %s WHERE t.id = %s AND t.wg_id = ANY(%s::uuid[])"
+    "SELECT t.wg_id, r.state, r.error_code, r.check_version, r.result_sealed, r.state_sealed FROM hub.task t"
+    " JOIN hub.monitor_run r ON r.task_id = t.id AND r.id = %s WHERE t.id = %s"
 )
-"""The two sealed reads, each with its right in one statement: the task in one of the device's workgroups. Their
-answers come in PostgreSQL's binary format: a sealed part holds up to 384 KiB, and its text form is twice as long
-(ADR-1191)."""
+"""The two sealed reads, each with the task's workgroup in one statement; the device's view is read after them
+(`contexts.routes._device_facts`). Their answers come in PostgreSQL's binary format: a sealed part holds up to 384 KiB,
+and its text form is twice as long (ADR-1191)."""
 
 
-def check(connection: Connection, view: DeviceView, task_id: UUID, version: int) -> dict[str, Any]:
+def check(connection: Connection, view: Callable[[], DeviceView], task_id: UUID, version: int) -> dict[str, Any]:
     """A stored check version of a task in the device's workgroups (`404 not_found` for none)."""
-    found = connection.execute(CHECK, (version, task_id, _wgs(view)), binary=True).fetchone()
-    if found is None:
+    found = connection.execute(CHECK, (version, task_id), binary=True).fetchone()
+    if found is None or not view().reads_wg(found[0]):
         raise HubError("not_found")
-    return {"version": version, "sealed": bytes(found[0]), "sha256": found[1], "size": found[2]}
+    return {"version": version, "sealed": bytes(found[1]), "sha256": found[2], "size": found[3]}
 
 
-def _wgs(view: DeviceView) -> str:
-    return uuid_array(wg for _org, wg in view.assigned())
-
-
-def run(connection: Connection, view: DeviceView, task_id: UUID, run_id: UUID) -> dict[str, Any]:
+def run(connection: Connection, view: Callable[[], DeviceView], task_id: UUID, run_id: UUID) -> dict[str, Any]:
     """A run of a task in the device's workgroups with its sealed parts (`404 not_found` for a run of another task or
     none)."""
-    found = connection.execute(RUN, (run_id, task_id, _wgs(view)), binary=True).fetchone()
-    if found is None:
+    found = connection.execute(RUN, (run_id, task_id), binary=True).fetchone()
+    if found is None or not view().reads_wg(found[0]):
         raise HubError("not_found")
-    state, error_code, version, result, kept = found
+    _wg, state, error_code, version, result, kept = found
     return {
         "run_id": run_id,
         "state": state,

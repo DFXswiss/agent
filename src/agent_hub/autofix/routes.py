@@ -122,9 +122,9 @@ async def put_pull_auto_fix(
     feature=AUTO_FIX_CONFLICTS,
 )
 async def get_fix_orders(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    from agent_hub.contexts.routes import _device_read  # noqa: PLC0415 - the contexts routes import this package
+    from agent_hub.contexts.routes import _device_facts  # noqa: PLC0415 - the contexts routes import this package
 
-    return await _device_read(context, principal, delivery.fix_orders, whole=True)
+    return await _device_facts(context, principal, delivery.fix_orders, whole=True)
 
 
 @router.post("/v1/device/fix-orders/{id}", auth="device", right="device:wg", feature=AUTO_FIX_CONFLICTS)

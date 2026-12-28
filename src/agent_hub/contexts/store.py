@@ -142,7 +142,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -157,7 +157,6 @@ from agent_hub.contexts import same, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.db.arrays import uuid_array
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
@@ -572,9 +571,13 @@ def commit(
     return {"completed_at": format_time(now), "replayed": False}
 
 
-def _complete(connection: Connection, view: DeviceView, object_id: UUID) -> tuple[Any, ...]:
+View = Callable[[], DeviceView]
+"""The device's view, read when it is called: after the facts it admits (`contexts.routes._device_facts`)."""
+
+
+def _complete(connection: Connection, view: View, object_id: UUID) -> tuple[Any, ...]:
     row = connection.execute(_OBJECT, (object_id,)).fetchone()
-    if row is None or row[5] != "complete" or not view.reads_wg(row[1]) or row[14] != CONTEXT:
+    if row is None or row[5] != "complete" or row[14] != CONTEXT or not view().reads_wg(row[1]):
         raise HubError("not_found")
     return cast(tuple[Any, ...], row)
 
@@ -588,7 +591,7 @@ def _described(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def get_object(connection: Connection, view: DeviceView, object_id: UUID) -> dict[str, Any]:
+def get_object(connection: Connection, view: View, object_id: UUID) -> dict[str, Any]:
     """`{manifest, sig, created_at, completed_at}` of a complete checkpoint of an assigned workgroup (module
     docstring)."""
     return _described(_complete(connection, view, object_id))
@@ -604,19 +607,19 @@ def _chunk(connection: Connection, object_id: UUID, index: int) -> dict[str, Any
 
 
 _DEVICE_CHUNK = (
-    "SELECT c.ct FROM hub.context_object o JOIN hub.context_chunk c ON c.object_id = o.id AND c.chunk_index = %s"
-    f" WHERE o.id = %s AND o.state = 'complete' AND o.kind = '{CONTEXT}' AND o.wg_id = ANY(%s::uuid[])"
+    "SELECT c.ct, o.wg_id FROM hub.context_object o"
+    " JOIN hub.context_chunk c ON c.object_id = o.id AND c.chunk_index = %s"
+    f" WHERE o.id = %s AND o.state = 'complete' AND o.kind = '{CONTEXT}'"
 )
-"""One chunk of a complete checkpoint of the given workgroups, by the two primary keys."""
+"""One chunk of a complete checkpoint with its workgroup, by the two primary keys."""
 
 
-def get_chunk(connection: Connection, view: DeviceView, object_id: UUID, index: int) -> dict[str, Any]:
+def get_chunk(connection: Connection, view: View, object_id: UUID, index: int) -> dict[str, Any]:
     """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup, in one statement whose answer comes in
     PostgreSQL's binary format: a chunk holds up to 1 MiB, and its text form is twice as long and decoded once more
     (ADR-1191)."""
-    wgs = uuid_array(wg for _org, wg in view.assigned())
-    found = connection.execute(_DEVICE_CHUNK, (index, object_id, wgs), binary=True).fetchone()
-    if found is None:
+    found = connection.execute(_DEVICE_CHUNK, (index, object_id), binary=True).fetchone()
+    if found is None or not view().reads_wg(found[1]):
         raise HubError("not_found")
     return {"ct": b64u_encode(bytes(found[0]))}
 
@@ -925,13 +928,14 @@ def tag_links(
     return found
 
 
-def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
+def device_pr_link(connection: Connection, view: View, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
     """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
     nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to
     learn which task and session created a pull request on another device (spec 16 section 18.6)."""
-    if not view.reads_wg(wg_id):
+    found = pr_link(connection, wg_id, epoch, tag)
+    if not view().reads_wg(wg_id):
         raise HubError("not_found")
-    return pr_link(connection, wg_id, epoch, tag)
+    return found
 
 
 def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0) -> str:
