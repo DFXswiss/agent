@@ -482,6 +482,36 @@ def _expected(world: World, case: parity.Case) -> bool:
     return case.cause == "write_failed" or torn
 
 
+def _saw(history: History, head: str, at: datetime) -> str:
+    """The planner's newest status of the head by then that says something."""
+    seen = [i for i in history.intents if i.kind == "status" and i.head == head and i.at <= at]
+    said = [i for i in seen if i.detail["description"] != plan.PENDING]
+    return max(said, key=lambda i: i.at).detail["description"] if said else ""
+
+
+def _passed_over(history: History, case: parity.Case) -> bool:
+    """The case is explained by the departure although its step, the only one of its kind at the head, was followed in
+    the same stay: by a job, a pass before the planner's record at most, or by the hub's own Ready. A fix ordered once
+    the planner saw the other of its two states, a red check or missing rows, is of another step."""
+    planned = [i for i in history.intents if (i.kind, i.head) == (case.kind, case.head)]
+    if case.cause != "head_left" or len(planned) != 1:
+        return False
+    if case.kind == "ready" and "done" in planned[0].outcomes:
+        since = planned[0].sent
+        facts = [c.at for c in history.changes if (c.kind, c.new) == ("draft", "false")]
+    else:
+        since = planned[0].at - parity.PASS
+        facts = [at for kind, head, at in history.jobs if (kind, head) == (case.kind, case.head)]
+    if case.kind == "fix_checks":
+        saw = _saw(history, case.head, case.at)
+        facts = [at for at in facts if at < case.at or _saw(history, case.head, at) == saw]
+    moves = [c.at for c in history.changes if c.kind in ("head", "closed", "reopened", "merged")]
+    return any(
+        at >= since and not any(min(at, planned[0].sent) < move <= max(at, planned[0].sent) for move in moves)
+        for at in facts
+    )
+
+
 def _in_days(history: History) -> list[parity.Case]:
     """The cases of the history cut into days of a few hours, each with the statuses the job reads for it."""
     found: list[parity.Case] = []
@@ -526,6 +556,8 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     cases = _cases(history)
     wrong = [case for case in cases if case.result == "unexplained" and not _expected(world, case)]
     assert not wrong, _told(history, wrong)
+    over = [case for case in cases if _passed_over(history, case)]
+    assert not over, _told(history, over)
     known = Counter((case.kind, case.head, case.at) for case in cases)
     last = AT + timedelta(hours=HOURS + MORE - 1)
     twice = [i for i in history.intents if i.at < last and known[i.kind, i.head, i.at] != 1]

@@ -59,8 +59,8 @@ write that failed for the hub but reached GitHub all the same shows as a differe
 - a `Stay` is a time the pull request was open at a head, with its real begin and end. A fact belongs to the stay that
   contains it (`_stay_of`). Between two stays it belongs to the earlier one, whose end the reader may have kept late; of
   a time GitHub gives, the nearer one within `CLOCKS`. So no job of the hub is ever moved across a return.
-- an intent stands from its claim, or its record, until its stay ended (`_gone`), its step was undone or the planner
-  recorded it again; a write the hub carried out within the hour it could run (`_window`).
+- an intent stands from its claim, or its record, until the stay of that time ended (`_gone`), its step was undone
+  or the planner recorded it again; a write the hub carried out within the hour it could run (`_window`).
 - a run belongs to the step only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`): one
   of two pull requests is left alone (`run_shared`), and where the kept rows do not say whose it was, it decides nothing
   (`owner_not_kept`).
@@ -491,9 +491,10 @@ def _stay_of(history: History, head: str, at: datetime, *, github: bool = False)
 
 
 def _gone(history: History, intent: Intent) -> datetime | None:
-    """Until when a fact can belong to the stay `intent` was recorded in: for as long after its end as the clocks may
-    lie apart, but never past the return to the head."""
-    left = _left(history, intent.head, intent.at)
+    """Until when a fact can belong to the stay `intent` was recorded in, or claimed in for a write of the hub, which
+    looks at the pull request anew then: for as long after its end as the clocks may lie apart, but never past the
+    return to the head."""
+    left = _left(history, intent.head, intent.sent)
     if left is None:
         return None
     return _first(left + CLOCKS, *(stay.since for stay in _stays(history, intent.head) if stay.since > left))
@@ -505,7 +506,7 @@ def _window(
     """The time in which a fact can stand for `intent`: since its claim or record, as far as the clocks tell, until its
     stay ended (`_gone`), its step was `undone` or the next of the `others` was recorded; for a write the hub carried
     out, also only within the hour it could run."""
-    ends = [at for at in (*undone, *(other.at for other in others)) if at > intent.at]
+    ends = [at for at in (*undone, *(other.at for other in others)) if at > intent.sent]
     hour = intent.at + LEFT_WITHIN + CLOCKS if _done(intent) else None
     return intent.sent - CLOCKS, _first(_gone(history, intent), hour, *ends)
 
@@ -532,7 +533,7 @@ def _unfollowed(history: History, intent: Intent, undone: Iterable[datetime] = (
     lost = _lost(intent)
     if lost is not None:
         return lost
-    left = _first(_left(history, intent.head, intent.at), *(at for at in undone if at > intent.at))
+    left = _first(_left(history, intent.head, intent.sent), *(at for at in undone if at > intent.sent))
     if left is not None and left - intent.at <= LEFT_WITHIN:
         return EXPLAINED_RESULT, "head_left"
     if not _done(intent) and _lapsed(history, intent):
@@ -631,6 +632,14 @@ def _views(history: History, head: str) -> list[tuple[datetime, datetime | None,
         ((i.at, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head),
     )
     return [(at, seen[n + 1][0] if n + 1 < len(seen) else None, text) for n, (at, text) in enumerate(seen)]
+
+
+def _sighted(views: Sequence[tuple[datetime, datetime | None, str]], n: int) -> datetime:
+    """Since when the state of the status `n` of a head may have stood unseen, less the pass it may have been seen late:
+    a head without an assessment shows none, so from the first of the undecided statuses right before it on."""
+    while n and views[n - 1][2] in UNDECIDED:
+        n -= 1
+    return views[n][0]
 
 
 def _named(text: str) -> str:
@@ -812,10 +821,12 @@ def _attempt(history: History, kind: str, head: str, at: datetime) -> str:
 
 def _for_rows(history: History, head: str, at: datetime) -> bool:
     """A fix of `head` at `at` is for the missing rows of its heavy runs, not for a red light check: the planner's
-    status names them then, or does within its next pass while no kept light run is red."""
-    seen = [since for since, end, text in _views(history, head) if text == HEAVY_ROWS and (end is None or end > at)]
-    near = [since for since in seen if since - at < PASS]
-    return any(since <= at for since in near) or (bool(near) and _lights(history, head, at) != "failed")
+    status names them then, or does within its next pass that assesses the head while no kept light run is red."""
+    views = _views(history, head)
+    seen = [n for n, (_, end, text) in enumerate(views) if text == HEAVY_ROWS and (end is None or end > at)]
+    if any(views[n][0] <= at for n in seen):
+        return True
+    return any(_sighted(views, n) - at < PASS for n in seen) and _lights(history, head, at) != "failed"
 
 
 def _unanswered(history: History, intent: Intent, free: Sequence[Fact], end: datetime | None) -> tuple[str, str]:
@@ -902,7 +913,10 @@ def _parts(history: History, kind: str, head: str, at: datetime, early: timedelt
         return [clean, _light_since(history, head, at + early, "passed", early), _said(history, kind, head, at)]
     if kind == "fix_checks":
         retries = [i.at - PASS for i in _retries(history, head, at)]
-        return [clean, _light_since(history, head, at + early, "failed", early), min(retries, default=EVER)]
+        red = _light_since(history, head, at + early, "failed", early)
+        if red is not None and red + early > at:  # the planner saw the red job before GitHub ended the run
+            red = min(red, _said(history, kind, head, at))
+        return [clean, red, min(retries, default=EVER)]
     if kind == "fix_review":
         found = next((r for r in reversed(reviews) if r.result == "defects"), None)
         last = None if found is None else found.at
@@ -931,13 +945,13 @@ def _clean_since(reviews: Sequence[Review]) -> datetime | None:
 def _said(history: History, kind: str, head: str, at: datetime) -> datetime:
     """Since when the planner's statuses at `at` without a break allow the step `kind`, less the pass it may have seen
     the state late and the clocks; `at` where they never did."""
-    allowed = at
-    for since, _, text in reversed(_views(history, head)):
+    allowed, views = at, _views(history, head)
+    for n, (since, _, text) in reversed(list(enumerate(views))):
         verdict = _verdict(text, kind)
         if since <= at and verdict == FORBIDS:
             break
         if since <= at and verdict != NOTHING:
-            allowed = since - PASS - CLOCKS
+            allowed = _sighted(views, n) - PASS - CLOCKS
     return allowed
 
 
@@ -1213,7 +1227,7 @@ def _rerun(
     whatever the others show."""
     own = [run for run in runs if run.head == intent.head]
     before = {run.id for run in own if run.attempt > 1 and run.ended < intent.at - CLOCKS}
-    left = _left(history, intent.head, intent.at)
+    left = _left(history, intent.head, intent.sent)
     first = [run for run in own if run.attempt == 1 and run.conclusion in RED and _began(run) <= intent.at + CLOCKS]
     seen = {run.id for run in first if run.ended <= intent.at + CLOCKS} - before
     red = seen | {run.id for run in first if left is None or run.ended < left} - before
@@ -1233,7 +1247,7 @@ def _rerun(
         waited = late == followed or seen & asked <= followed
         if followed and missing and not (waited and result[0] == EXPLAINED_RESULT):
             result = UNEXPLAINED, PARTLY_FOLLOWED
-        elif result[0] == UNEXPLAINED and not missing:
+        elif not missing and (result[0] == UNEXPLAINED or followed - late):  # the departure is no reason for these
             result = NOT_JUDGED_RESULT, "came_late" if late else "owner_not_kept"
     return result, list(again.values())
 

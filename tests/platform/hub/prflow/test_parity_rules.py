@@ -948,6 +948,44 @@ def test_only_what_can_end_a_refusal_leaves_its_pass(name: str, status: str, wha
     assert _judged(name, history) == [("not_judged", "between_passes") if ends else ("unexplained", "no_intent")]
 
 
+@pytest.mark.parametrize(("minutes", "expected"), [(-2, True), (-4, False)])
+def test_a_fix_for_the_rows_may_come_while_the_head_had_no_assessment(minutes: float, expected: bool) -> None:
+    """The planner saw no state of the head for three passes and then the missing rows: a fix given meanwhile, or a pass
+    before, is the one it orders then."""
+    said = ((-60, "light_pending"), (-2.5, plan.PENDING), (0, plan.HEAVY_ROWS))
+    seen = tuple(Intent("status", A, _at(at), detail={"description": text}) for at, text in said)
+    rows = _merge(CLEAN, _green(-5), {"jobs": (("fix_checks", A, _at(minutes)),)})
+    history = _history("fix_checks", {"intents": (Intent("fix_checks", A, AT), *seen)}, rows, state={}, saw=None)
+    assert (("agree", "matched") in _judged("fix_checks", history)) is expected
+
+
+@pytest.mark.parametrize("ended", [-0.2, 0.8, 2])
+@pytest.mark.parametrize(("minutes", "expected"), [(-0.7, True), (-3, False)])
+def test_a_fix_of_a_red_job_before_its_run_ended_is_the_one_of_the_next_pass(
+    minutes: float, ended: float, expected: bool
+) -> None:
+    """The coordinator orders the fix of the red job, the planner sees it in its next pass, and only then does GitHub
+    end the run. An order from long before that pass is of another state."""
+    said = ((-60, "light_pending"), (0, "light_failed"))
+    seen = tuple(Intent("status", A, _at(at), detail={"description": text}) for at, text in said)
+    runs = (_run(1, ONE, -90, ended, "failure"), _run(2, TWO, -90, -30))
+    rows: Rows = {**CLEAN, "runs": runs, "jobs": (("fix_checks", A, _at(minutes)),)}
+    left: Rows = {"changes": (Change("head", _at(10), A, B),)}
+    planned: Rows = {"intents": (Intent("fix_checks", A, AT), *seen)}
+    history = _history("fix_checks", planned, rows, left, state={}, saw=None)
+    assert (("agree", "matched") in _judged("fix_checks", history)) is expected
+
+
+@pytest.mark.parametrize("claimed", [None, 5.0])
+def test_a_write_of_the_hub_belongs_to_the_stay_it_was_claimed_in(claimed: float | None) -> None:
+    """The hub looks at the pull request anew right before it writes, so its Ready after a reopening is its own."""
+    away: Rows = {"changes": (Change("closed", _at(3), "open", "closed"), Change("reopened", _at(4), "closed", "open"))}
+    intent = Intent("ready", A, AT, "live", outcomes=frozenset({"done"}))
+    intent = replace(intent, claimed=None if claimed is None else _at(claimed))
+    found = _judged("ready", _history("ready", {"intents": (intent,)}, away, KINDS["ready"].fact(5.1, A)))
+    assert (("agree", "own_write") in found) is (claimed is not None)
+
+
 @pytest.mark.parametrize("name", ["ready", "merge_request"])
 def test_the_rows_may_have_come_while_the_head_had_no_assessment(name: str) -> None:
     pending = {"intents": (Intent("status", A, _at(3), detail={"description": plan.PENDING}),)}
@@ -1209,6 +1247,9 @@ def test_a_cancelled_run_the_mirror_does_not_say_enough_of_proves_nothing() -> N
         ((300, None), 70, (True, True), ("unexplained", "partly_followed")),  # late or not, the second was missed
         ((300, 300), 70, (True, True), ("not_judged", "came_late")),
         ((300, None), 30, (True, True), ("explained", "head_left")),
+        ((300, 300), 30, (True, True), ("explained", "head_left")),
+        ((5, 300), 30, (True, True), ("not_judged", "came_late")),  # one was sent before the departure
+        ((5, None), 30, (True, None), ("not_judged", "owner_not_kept")),
         ((5, None), 70, (True, True), ("unexplained", "partly_followed")),
         ((None, None), 70, (True, True), ("unexplained", "nothing_followed")),
         ((5, None), 70, (True, False), ("agree", "matched")),

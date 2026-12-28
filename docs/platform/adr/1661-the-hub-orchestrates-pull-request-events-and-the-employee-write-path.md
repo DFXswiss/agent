@@ -465,10 +465,12 @@ Since #3542 it also lists since when, until when and after which wait the planne
     That holds for every kind, by one notion of a stay (#3542): a fact belongs to the stay at the head that contains it, one between two stays to the earlier one, and of a time GitHub gives to the nearer one within a minute.
     So a job right before a short close and reopening answers the intent before it, and never one after the return; a review the hub carried over explains one intent of its own stay.
     The time of a write of the hub begins with its claim, as the write itself takes it (`live.TRIED`), so a run somebody started between the record and the claim is not the hub's.
+    Such a write belongs to the stay it was claimed in, since the hub looks at the pull request anew right before it.
   - A run counts for a re-run or a cancel only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`).
     One that belongs to another pull request as well is left alone and asked for nowhere (`run_shared`).
     The mirror keeps of another pull request when it was made and when it last ended, not whether it was open in between; where that decides, or the mirror lacks the run's branch, the case is not judged (`owner_not_kept`).
   - Each red run of a re-run is judged by its own ID: one that surely has no further attempt is missing (`partly_followed`), however late the attempt of another one ended.
+    Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
@@ -490,6 +492,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
   - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
+  - A state the planner sees right after statuses `assessment_pending` may have begun since the first of them, so a job given meanwhile can be the one it orders then.
+    So may the state of a red check whose run GitHub ended only after the planner's status had named it: the status says since when it was red.
   - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.
   - A Review 1 is `planner_waited` as well while the light checks of a pull request no task leads are missing or red and the planner starts them without one (ADR-1921, amendment of 2026-12-27).
     Once they run or are green, the planner orders it.
