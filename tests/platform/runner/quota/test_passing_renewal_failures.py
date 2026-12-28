@@ -146,10 +146,16 @@ class Scene:
     def primary(self) -> bool:
         return is_primary(self.kind, self.owner)
 
-    def store_login(self, body: dict[str, object], version: int) -> None:
+    def store_login(self, body: dict[str, object], version: int, *, epoch: int = 1) -> None:
         """The hub stores another login under the ID of the record."""
         self.hub.add(
-            body, owner=self.owner, kind=self.record_kind, primary=self.primary, version=version, record_id=self.id
+            body,
+            owner=self.owner,
+            kind=self.record_kind,
+            primary=self.primary,
+            version=version,
+            epoch=epoch,
+            record_id=self.id,
         )
 
     async def notice(self) -> None:
@@ -359,6 +365,32 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
         assert await scene.causes() == []
         assert (True, None) in await scene.items()
         assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_dsn: str, kind: str, owner: str) -> None:
+    """A login without a refresh token ends soon, and a new one is stored under a key this device does not hold. The end
+    of the old one is no need of the new one: the hub would count it for that (`agent_hub.models.access.LOGIN_CAUSES`)
+    and cross from an own login to the organization's subscriptions without a consent."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
+        del ends["refresh_token"]
+        scene.store_login(ends, 2)
+        if kind == PRIMARY:
+            await scene.notice()
+        await scene.tick(NOW)
+        assert await scene.causes() == ["token_expiring"]
+        before = await scene.items()
+        scene.store_login(login_of(kind, "new"), 3, epoch=2)
+        if kind == PRIMARY:
+            await scene.notice()
+        for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
+            await scene.tick(float(at))
+        assert await scene.items() == before
 
     run(store_dsn, kind, owner, body)
 

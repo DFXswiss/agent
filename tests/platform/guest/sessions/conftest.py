@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,6 +74,9 @@ class FakeSystem:
     vm_short: set[str] = field(default_factory=set)
     ends: dict[str, dict[str, str | bool]] = field(default_factory=dict)
     """systemd's account of a unit's end (``unit_end``) by unit name."""
+    inactive: set[str] = field(default_factory=set)
+    """The units that ended or are ending; every other one runs (``unit_active``)."""
+    active_checked: list[str] = field(default_factory=list)
     end_checked: list[tuple[str, float | None]] = field(default_factory=list)
 
     def used_ids(self) -> set[int]:
@@ -102,6 +106,10 @@ class FakeSystem:
 
     def stop_unit(self, name: str) -> None:
         self.stopped.append(name)
+
+    def unit_active(self, name: str) -> bool:
+        self.active_checked.append(name)
+        return name not in self.inactive
 
     def oom_killed(self, name: str, since: float | None = None) -> bool:
         self.oom_checked.append((name, since))
@@ -134,7 +142,14 @@ class TmuxRunner:
 
 
 @pytest.fixture
-def session_paths(tmp_path: Path) -> sessions.Paths:
+def terminal_sockets() -> Iterator[str]:
+    """A short directory: the path of a unix socket has at most 107 bytes, which pytest's own directories exceed."""
+    with tempfile.TemporaryDirectory(prefix="agt-", dir="/tmp") as found:
+        yield found
+
+
+@pytest.fixture
+def session_paths(tmp_path: Path, terminal_sockets: str) -> sessions.Paths:
     rules = tmp_path / "RULES.md"
     rules.write_text(RULES, encoding="utf-8")
     for reference in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
@@ -145,6 +160,7 @@ def session_paths(tmp_path: Path) -> sessions.Paths:
         rules_file=str(rules),
         launch_dir=str(tmp_path / "run" / "launch"),
         meta_dir=str(tmp_path / "lib" / "sessions"),
+        terminal_sockets=terminal_sockets,
     )
 
 

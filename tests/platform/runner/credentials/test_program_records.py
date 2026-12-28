@@ -234,7 +234,7 @@ def test_a_record_that_cannot_be_read_from_the_hub_is_unreadable(
                         await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wanted)
                     assert unreadable.value.reason == orders.UNREADABLE
                 else:
-                    assert await relay._organization(ORG_A, wanted) == orders.UNREADABLE
+                    assert await relay._organization(ORG_A, wanted, PROGRAM_KIND) == orders.UNREADABLE
         assert await token_of(env, wanted) == ("one" if case == "primary_lost" else "two")
 
     run(store_dsn, body)

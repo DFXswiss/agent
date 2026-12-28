@@ -1769,7 +1769,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
-    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs the first and the second program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
@@ -1886,6 +1886,16 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The rollout was carried out on 2026-12-24 (#2367), and `claude-opus-5-6` is the default.
   - Status: built
   - Where: [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23; [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) (amendment of 2026-12-23); `agent_hub.handling.settings.DEFAULTS`, `agent_hub.config.ModelCatalog.guest_changes`, `agent_hub.models.decisions`, `agent_runner.sessions.start.known_model`
+- ID: E-100
+  - Ref: [E-100](../KONZEPT.md#e-100)
+  - Rule (short): The subscriptions of all agent programs are treated the same in every part of the platform: no path, right, limit, state, text or figure exists for one program only, and a technical difference of a provider stays behind the same commands, routes, states and screens.
+  - Status: offen
+  - Where: [ADR-3383](../adr/3383-one-registry-names-the-subscription-kinds.md): `contracts/subscriptions/kinds.json`, `scripts/subscription_kinds.py`; what is still to be repaired stands in `tests/platform/subscription_kinds/`
+- ID: E-101
+  - Ref: [E-101](../KONZEPT.md#e-101)
+  - Rule (short): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown: nothing a page shows is computed or fetched from another system when the page asks for it, neither by the client nor by the hub; the hub computes and fetches in the background and stores the result.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds"), `REVIEW.md` ("A page shows only what the database holds")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

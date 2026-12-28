@@ -29,9 +29,13 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    These are the title or text (`pr_text`), a missing summary block (`summary_missing`), the migrations (`migrations`) and requested changes (`changes_requested`).
    The job is `ask` with that reason, and its text names the one step that is left.
    It comes also when a person has to merge afterwards: everything before that step is finished first.
-   It ends without a new head as soon as the hold is gone.
+   It ends without a new head as soon as the hold is gone, and a job no session got yet is withdrawn then.
 3. **Requested changes are ordered once per request**, also over a new head, and again at most twice (`REOFFERS`) when nobody works on them.
    Only the reviewer can take the request back, so after that the wait is a person's.
+   A request is the review that asks, by GitHub's ID: a second reviewer's gets its own job while the first one still stands.
+   A job ends when none of the requests it came for stands any more, also while another one still holds the merge.
+   A request counts as ordered from the moment a session got its job, until the hub reads that it was taken back, also while the session's turn runs.
+   A state from before the IDs knows of one ordered request only, so the oldest one that stands counts as that one and every other gets its job.
 4. **A person's step has its own reason, `person_merge`.**
    It stands for exactly these:
    - No admin's session created the pull request, and no merge order covers it.
@@ -53,12 +57,15 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 
 A build of facts that lacks a field of the decision names no hold, and nothing is ordered on it.
 Migrations without a judgement - no status, a pending one or one the hub could not read - are no hold either.
+Nor are reviews the hub could not read a request for changes; the merge itself still waits until it read them.
+Both points about requested changes were amended on 2026-12-28 after Review 2 of #3371, of #3652 and of #3673.
 There is no feature switch of its own: the rule holds while the hub leads a pull request.
 
 ## Consequences
 
 - The page of a pull request shows `person_merge` as open and `earlier_open` as running (`agent_hub.mergepolicy.tree`).
-- The state of a pull request has two values more (`hub_since`, `changes_asked` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- The state of a pull request has two values more (`hub_since`, `changes` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- Its job names the requests it came for (`requests`), and the kept facts of a build name those that stand (`changes_by`) or that they were not read (`changes_unread`).
 - The audit field `reason` of `task.mode_driver` takes the two new waits; no table, column or route changes.
 - Each pass costs three statements more per finished pull request, and a fourth where a link names checks, all by their keys.
 

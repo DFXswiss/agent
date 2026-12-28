@@ -386,10 +386,11 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
     codex = shown["models"][1]
     assert (codex["context_window"], codex["max_output"], codex["price_per_mtok"]) == (400000, None, None)
     assert (codex["state"], codex["selectable"]) == ("no_access", False)
-    # the own accesses of a relayed family's model are that family's, never the Claude subscription or Anthropic key
+    # the accesses of a relayed family's model are that family's, never the Claude subscription, the Anthropic key or
+    # the DFX subscriptions
     assert [a["text"] for a in codex["access"]] == [
         "your own subscription of the family openai: does not offer this model",
-        "the organization's DFX subscriptions: does not offer this model",
+        "the organization's own subscriptions of the family openai: does not offer this model",
         "your own API key of the family openai: you have no such access for tasks of this organization",
         "DFX access over OpenRouter: does not offer this model",
     ]
@@ -404,6 +405,9 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
         ]
     assert modelaccess.access_text("api_key", "openrouter") == "your own Anthropic API key"
     assert modelaccess.access_text("api_key", "google") == "your own API key of the family google"
+    assert modelaccess.access_text("operator", "openrouter") == "the organization's DFX subscriptions"
+    assert modelaccess.access_text("operator", "google") == "the organization's own subscriptions of the family google"
+    assert modelaccess.access_text("platform", "google") == "DFX access over OpenRouter"
 
 
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:

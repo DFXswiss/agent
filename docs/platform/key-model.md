@@ -1461,6 +1461,17 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-100](KONZEPT.md#e-100)
+  - Bearing on the key model: The subscriptions of all agent programs are treated the same: a rule on how the platform treats a record, not on who holds its key.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-101](KONZEPT.md#e-101)
+  - Bearing on the key model: A page shows only what the hub database holds, computed and fetched beforehand: a rule on where a shown value comes from, not on keys.
+    End-to-end sealed content and the hub-independent check of the verified log stay in the client with the keys they already need, as [E-58](KONZEPT.md#e-58) says.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

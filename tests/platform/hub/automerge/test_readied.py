@@ -19,23 +19,27 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, readied, review_columns
+from agent_hub.automerge import hubdecide, hubfacts, ignores, readied, review_columns, standing, unchanged
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.merging import requests
 from agent_hub.pulls import derive, handoff
-from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.told import TOLD
+from tests.platform.hub.automerge.test_hubfacts_device_parity import base as base_of
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import built as finished_build
-from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PULL, REPO, Desk, stored
+from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PULL, REPO, STORED, Desk, stored
 from tests.platform.hub.automerge.test_hubfacts_told import told_scene
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, OWN, Lane, red
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _many, _row
-from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, PERSON, STATES, Scene, State, at, listed
+from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, MERGE, PERSON, STATES, Scene, State, at, listed
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.ghmirror import test_checks as checks
 
 __all__ = ["stored"]
 DRAFT = {"draft": True, "mergeable_state": "draft"}
+CARRIED = 4
+"""The requests of a Ready right after its delivery: the pull request, and the check runs, the statuses and the workflow
+runs of its merge commit, which the ledger does not prove yet."""
 
 
 @pytest.fixture(autouse=True)
@@ -53,8 +57,7 @@ class Readied(Lane):
         self.key = (stored.repo, NUMBER)
         self.github.world.answers[f"/repos/{REPO}/collaborators/person/permission"] = {"permission": "write"}
         self.scene.reader(review1_on_head=True, review1_result="no_defect")
-        self.due()
-        self.build()
+        self.ready()
         facts = self.kept()[0]
         assert (facts["draft"], facts["draft_hold"], facts["mergeable"]) == (True, "none", False)
 
@@ -88,7 +91,7 @@ def draft(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Readied:
 
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])
-def test_a_ready_keeps_the_facts_of_the_head_with_one_request(
+def test_a_ready_keeps_the_facts_of_the_head_without_a_build(
     draft: Readied, monkeypatch: pytest.MonkeyPatch, told: bool
 ) -> None:
     before, built, _knew, _failure = draft.kept()
@@ -96,7 +99,7 @@ def test_a_ready_keeps_the_facts_of_the_head_with_one_request(
     monkeypatch.setattr(requests, "facts_kept", lambda *_: True)
     monkeypatch.setattr(hubfacts, "wake", woken.append)
     draft.out_of_draft()
-    assert draft.build(told=told) == 1
+    assert draft.build(told=told) == CARRIED
     facts, now, knew, failure = draft.kept()
     hold = {name: value for name, value in before["ready_hold"].items() if name != "ready"}
     assert facts == {**before, "draft": False, "mergeable": True, "ready_hold": {**hold, "newest": None}}
@@ -104,16 +107,18 @@ def test_a_ready_keeps_the_facts_of_the_head_with_one_request(
     assert draft.decided[-1] == [draft.key]
     assert woken == [requests.EXECUTE_JOB]  # a live merge request waited for these facts
     draft.due()
-    assert draft.build(told=told) > 1  # the next change is built as before
+    draft.build(told=told)
+    assert draft.kept()[1] == draft.scene.clock()  # the next change is built as before
 
 
 def test_a_carried_ready_says_what_a_whole_build_says(draft: Readied) -> None:
     draft.out_of_draft()
-    assert draft.build() == 1
-    carried = draft.kept()[0]
+    assert draft.build() == CARRIED
+    carried, built, *_rest = draft.kept()
     draft.due()
-    assert draft.build() > 1
-    whole = draft.kept()[0]
+    draft.build()
+    whole, now, *_rest = draft.kept()
+    assert built < now == draft.scene.clock()
     apart = {"ready_hold", "head_at"}
     assert {name: value for name, value in carried.items() if name not in apart} == {
         name: value for name, value in whole.items() if name not in apart
@@ -180,6 +185,211 @@ def test_the_first_merge_commit_with_a_failed_check_builds_everything_again(unme
     assert (facts["draft"], facts["red_checks"]) == (False, True)
 
 
+def failed_on_the_merge_commit(draft: Readied) -> None:
+    """GitHub's merge commit stays the same, and a check of it fails after the build of the draft."""
+    failed = checks.run(9, "completed", 6, conclusion="failure", name="test", sha=MERGE)
+    draft.stored.deliver(("check_run", failed))
+    draft.github.world.lists[f"/repos/{REPO}/commits/{MERGE}/check-runs"] = [failed["check_run"]]
+
+
+def test_a_check_that_fails_on_the_same_merge_commit_is_never_missed(draft: Readied) -> None:
+    """Review 2 of #3487. Red before: only another merge commit was asked for its checks."""
+    remembered = readied.DRAFTS.of(draft.key)
+    assert remembered is not None
+    assert remembered.merge == MERGE
+    draft.out_of_draft()
+    failed_on_the_merge_commit(draft)
+    assert draft.build() > 1
+    facts, now, *_rest = draft.kept()
+    assert now == draft.scene.clock()
+    assert (facts["draft"], facts["red_checks"]) == (False, True)
+
+
+def test_a_build_that_judged_an_ignored_row_is_built_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3487: the task the row names may close, and no delivery says so. Red before: it was remembered."""
+    monkeypatch.setattr(ignores, "judged", lambda _built: True)
+    draft = Readied(stored, monkeypatch)
+    built = draft.kept()[1]
+    assert readied.DRAFTS.of(draft.key) is None
+    draft.out_of_draft()
+    assert draft.build() > 1
+    assert built < draft.kept()[1]
+
+
+@pytest.mark.parametrize("name", ["develop", "main"])
+def test_a_build_right_after_a_push_is_built_again(draft: Readied, name: str) -> None:
+    """Review 1 of #3649: GitHub may still answer the files of that branch as they were before the push. Red before: the
+    facts of the old rules were remembered under the new tip."""
+    draft.branch(name, NEXT)
+    draft.due()
+    draft.build()
+    assert readied.DRAFTS.of(draft.key) is None
+    draft.due()
+    draft.build()
+    assert readied.DRAFTS.of(draft.key) is not None  # the tip settled
+
+
+def test_a_counted_approval_is_asked_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3649: no delivery says that its author may no longer write. Red before: the approval stayed."""
+    draft = Readied(stored, monkeypatch, State(pull=DRAFT, reviews=APPROVED))
+    assert draft.kept()[0]["approvals"] == 1
+    draft.github.world.answers[f"/repos/{REPO}/collaborators/person/permission"] = {"permission": "read"}
+    draft.out_of_draft()
+    draft.build()
+    facts, now, *_rest = draft.kept()
+    assert (facts["draft"], facts["approvals"], now) == (False, 0, draft.scene.clock())
+
+
+def test_an_approval_that_does_not_count_yet_is_asked_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3649: its author may get the right to write. Red before: the facts stayed without the approval."""
+    draft = Readied(stored, monkeypatch, State(pull=DRAFT, reviews=APPROVED))
+    permission = f"/repos/{REPO}/collaborators/person/permission"
+    draft.github.world.answers[permission] = {"permission": "read"}
+    draft.due()
+    draft.build()
+    assert draft.kept()[0]["approvals"] == 0
+    assert readied.DRAFTS.of(draft.key) is None
+    draft.github.world.answers[permission] = {"permission": "write"}
+    draft.out_of_draft()
+    draft.build()
+    facts, now, *_rest = draft.kept()
+    assert (facts["draft"], facts["approvals"], now) == (False, 1, draft.scene.clock())
+
+
+def after_another(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, between: Callable[[Callable[..., Any]], Any]
+) -> None:
+    """A due build uses the answers another build of its pass asked for, and `between` happens between the two; it gets
+    the build of another pass."""
+    plain = hubfacts.build
+    ran: list[Any] = []
+
+    async def build(read: Any, *args: Any, **named: Any) -> Any:
+        async def alone(own: Any) -> None:
+            with hubfacts.one_build():
+                await plain(own, *args, **named)
+
+        using = hubfacts.USED.set(None)
+        try:
+            await alone(read)
+            await between(alone)
+        finally:
+            hubfacts.USED.reset(using)
+        ran.append(named)
+        return await plain(read, *args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    unchanged.UNCHANGED.keep(draft.key, None)  # a renewal would build nothing
+    draft.due()
+    draft.build()
+    assert len(ran) == 1
+
+
+@pytest.mark.parametrize("pushed", [False, True])
+def test_a_shared_answer_of_a_file_counts_from_when_it_was_asked(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, pushed: bool
+) -> None:
+    """Review 1 of #3649, second round: the first build of a pass asked right after the push. Red before: the second one
+    began after the tip settled and was remembered, with the files of before the push."""
+
+    async def settles(_alone: Any) -> None:
+        draft.scene.clock.advance(standing.SETTLES_S + 2)
+
+    if pushed:
+        draft.branch("develop", NEXT)
+    after_another(draft, monkeypatch, settles)
+    assert (readied.DRAFTS.of(draft.key) is None) is pushed
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_rule_that_changed_after_the_build_read_it_is_no_proof(
+    draft: Readied, monkeypatch: pytest.MonkeyPatch, *, changed: bool
+) -> None:
+    """Review 1 of #3649, second round: another build read the new rules meanwhile, so answers about them stand. Red
+    before: they were taken for the ones this build had used."""
+
+    async def rule(alone: Any) -> None:
+        if changed:
+            standing.said("repository_ruleset", b"{}")
+        app: Any = draft.github
+        other = hubfacts.AppRead(app, draft.scene.clock, settled=hubfacts.SETTLED, stands=standing.STANDING)
+        await alone(other)
+
+    after_another(draft, monkeypatch, rule)
+    stood = standing.STANDING.stood(STORED, "develop", draft.scene.clock())
+    assert standing.whole(stood, STORED, "develop")
+    assert (readied.DRAFTS.of(draft.key) is None) is changed
+
+
+def test_a_build_notes_the_oldest_answer_it_used() -> None:
+    used, first = hubfacts.Used(), datetime.now().astimezone()
+    ref = (("ref", "develop"),)
+    for path, query, after in (
+        ("/repos/a/b/contents/one", ref, 5),
+        ("/repos/a/b/contents/two", ref, 0),
+        ("/repos/a/b/contents/three", ref, 9),
+        ("/repos/a/b/pulls/1", (), -60),
+    ):
+        used.note(("one", path, query, 0), first + timedelta(seconds=after), 4)
+    assert used.branches == {"develop": first}
+    assert used.begun == set()  # none of them is about the repository or its rules
+    assert used.current()
+    used.note(("one", "/repos/a/b", (), 0), first, standing.STANDING.begin())
+    assert used.current()
+    used.note(("list", "/repos/a/b/rules/branches/develop", (), 0), first, standing.STANDING.begin() - 1)
+    assert not used.current()
+    assert not used.people
+    used.note(("one", "/repos/a/b/collaborators/person/permission", (), 0), first, 4)
+    assert used.people
+
+
+def test_a_missing_file_is_as_old_as_the_listing_that_says_so() -> None:
+    """Review 1 of #3676: a listing asked right after a push, a file it does not name asked once the tip settled. Red
+    before: the file counted as asked then, for every later build of that tip."""
+    clock, ref, folder = [datetime.now().astimezone()], {"ref": "develop"}, "/repos/a/b/contents/.github"
+    answers: dict[str, Any] = {folder: [{"name": "one.json"}]}
+
+    async def rest(path: str, _params: Any = None, **_named: Any) -> Any:
+        if path not in answers:
+            raise GitHubAppError("not_found", 404)
+        return RestAnswer(answers[path])
+
+    app: Any = SimpleNamespace(rest=rest)
+    stands, settled = standing.STANDING, KeptAnswers()
+    key = (f"missing:{folder}/two.json", (("ref", "develop"),))
+    settled.keep(key, (clock[0].isoformat(), None, ""), 1, 9, 9)  # known to be missing from an earlier pass
+    used, first = hubfacts.Used(), clock[0]
+
+    async def missing(read: Any) -> None:
+        with pytest.raises(GitHubAppError, match="not_found"):
+            await read.get(f"{folder}/two.json", ref)
+
+    async def one_pass() -> None:
+        tips, using = hubfacts.TIPS.set({"develop": NEXT}), hubfacts.USED.set(used)
+        try:
+            read = hubfacts.AppRead(app, lambda: clock[0], settled=settled, stands=stands)
+            await read.get(folder, ref)
+            clock[0] += timedelta(seconds=standing.SETTLES_S + 2)
+            used.branches.clear()
+            await missing(read)
+        finally:
+            hubfacts.USED.reset(using)
+            hubfacts.TIPS.reset(tips)
+
+    asyncio.run(one_pass())
+    assert used.branches == {"develop": first}
+    assert stands.get((f"one:{folder}/two.json", (("ref", "develop"),)), NEXT, clock[0]) is None
+
+
+def test_answers_about_the_repository_that_do_not_all_stand_are_no_proof(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3649: a rule changed during the build, so one of the two answers is gone."""
+    whole = standing.STANDING.stood
+    monkeypatch.setattr(standing.STANDING, "stood", lambda *said: frozenset(sorted(whole(*said))[:1]))
+    assert readied.DRAFTS.of(Readied(stored, monkeypatch).key) is None
+
+
 def kept_fact(path: str, value: str) -> Callable[[Readied], object]:
     return lambda draft: draft.scene.execute(
         "UPDATE hub.core_pull_facts SET facts = jsonb_set(facts, %s::text[], %s::jsonb)", path, value
@@ -191,15 +401,29 @@ def change_then_another(draft: Readied) -> None:
     draft.changed()
 
 
+def asks_repairs(draft: Readied) -> None:
+    """An admin turns on that an ignored test run must name its repair (`ignores`)."""
+    draft.scene.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_at)"
+        " VALUES (%s, %s, 'develop', 'both', 'all', true, now())",
+        str(draft.stored.desk.org),
+        REPO.lower(),
+    )
+
+
 BEFORE: dict[str, Callable[[Readied], object]] = {
     "a check the facts miss": change_then_another,
     "a person's hold": kept_fact("{draft_hold}", '"held"'),
     "a fact that did not read": kept_fact("{light_unread}", "true"),
     "a fork": kept_fact("{fork}", "true"),
+    "rows nobody judged": kept_fact("{light_alone}", '{"rows": "pending"}'),
 }
 AFTER: dict[str, Callable[[Readied], object]] = {
     "a check beside it": change_then_another,
     "a push to the base": lambda draft: draft.branch("develop", NEXT),
+    "a push to the default branch": lambda draft: draft.branch("main", NEXT),
+    "a rule": lambda _draft: standing.said("repository_ruleset", b"{}"),
+    "the setting of the ignored rows": asks_repairs,
     "no note": lambda _draft: TOLD.clear(),
     "a restart": lambda _draft: hubfacts.reset(),
     "aged facts": lambda draft: draft.scene.clock.advance(hubfacts.REBUILD_S + 1),
@@ -207,12 +431,14 @@ AFTER: dict[str, Callable[[Readied], object]] = {
         draft, checks.run(9, "completed", 6, conclusion="failure", name="test", sha=OWN)
     ),
 }
+BASE_OF = base_of("develop")
 ANSWERS: dict[str, dict[str, Any]] = {
     "a body": {"body": "EN:\nAnother text."},
     "a title": {"title": "Another title"},
     "a label": {"labels": [{"id": 4, "name": "ci", "color": "ededed"}]},
     "a comment": {"comments": 4},
     "still a draft": {"draft": True},
+    "another default branch": {"base": {**BASE_OF, "repo": {**BASE_OF["repo"], "default_branch": "next"}}},
 }
 """What GitHub answers although no delivery of it arrived yet."""
 
@@ -249,7 +475,8 @@ def test_a_change_during_the_read_is_never_taken_for_known(draft: Readied, monke
 REVIEWS = f"/repos/{REPO}/pulls/{NUMBER}/reviews"
 APPROVED = listed([(1, PERSON, "APPROVED", HEAD)])
 DISMISSED = listed([(1, PERSON, "DISMISSED", HEAD)])
-REQUESTED = listed([(1, PERSON, "APPROVED", HEAD), (6, PERSON, "CHANGES_REQUESTED", HEAD)])
+ASKED = listed([(1, PERSON, "CHANGES_REQUESTED", HEAD)])
+REQUESTED = listed([(6, PERSON, "CHANGES_REQUESTED", HEAD)])
 
 
 def handed(draft: Readied, event: str, payload: dict[str, Any]) -> None:
@@ -271,9 +498,9 @@ def review(draft: Readied, action: str, reviews: list[dict[str, Any]]) -> None:
 
 @pytest.mark.parametrize("when", ["before the ready", "after the ready", "during the read"])
 @pytest.mark.parametrize(
-    ("action", "reviews", "expected"),
-    [("submitted", REQUESTED, (True, 0)), ("dismissed", DISMISSED, (False, 0))],
-    ids=["changes requested", "approval dismissed"],
+    ("action", "before", "reviews"),
+    [("submitted", [], REQUESTED), ("dismissed", ASKED, DISMISSED)],
+    ids=["changes requested", "request dismissed"],
 )
 def test_a_delivered_review_is_never_missed_by_a_ready(
     stored: Desk,
@@ -281,14 +508,14 @@ def test_a_delivered_review_is_never_missed_by_a_ready(
     *,
     when: str,
     action: str,
+    before: list[Any],
     reviews: list[Any],
-    expected: tuple[bool, int],
 ) -> None:
-    """Review 1 of #3487, F1. Red before: the hand-off only queued a read, so the facts of the draft were kept with
-    `changes_requested` false and the approval, and a merge could be ordered on them."""
-    draft = Readied(stored, monkeypatch, State(pull=DRAFT, reviews=APPROVED))
+    """Review 1 of #3487, F1. Red before: the hand-off only queued a read, so the facts of the draft were kept with the
+    `changes_requested` of before, and a merge could be ordered on them."""
+    draft = Readied(stored, monkeypatch, State(pull=DRAFT, reviews=before))
     facts, built, *_rest = draft.kept()
-    assert (facts["changes_requested"], facts["approvals"]) == (False, 1)
+    assert facts["changes_requested"] is bool(before)
     if when == "before the ready":
         review(draft, action, reviews)
     draft.out_of_draft()
@@ -312,12 +539,12 @@ def test_a_delivered_review_is_never_missed_by_a_ready(
         draft.build()
         facts, _now, knew, _failure = draft.kept()
     assert knew >= draft.changed_at()
-    assert (facts["draft"], facts["changes_requested"], facts["approvals"]) == (False, *expected)
+    assert (facts["draft"], facts["changes_requested"]) == (False, not before)
 
 
 def test_a_review_right_after_the_facts_were_kept_makes_them_old(draft: Readied) -> None:
     draft.out_of_draft()
-    assert draft.build() == 1
+    assert draft.build() == CARRIED
     knew = draft.kept()[2]
     assert knew >= draft.changed_at()
     review(draft, "submitted", REQUESTED)
@@ -331,9 +558,10 @@ def test_a_changed_comment_is_never_missed_while_comments_decide(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, when: str, action: str, records: bool
 ) -> None:
     """The count of comments GitHub answers is the same: only the delivery says it. Where the records decide, a comment
-    changes no fact a decision takes, so the Ready still costs one request."""
+    changes no fact a decision takes, so the Ready still keeps the facts."""
     monkeypatch.setattr(review_columns, "_BOUND", [records])
     draft = Readied(stored, monkeypatch, State(pull=DRAFT, comments=[HUMAN]))
+    built = draft.kept()[1]
     issue = {"number": NUMBER, "state": "open", "pull_request": {"url": "https://example.invalid"}}
     payload = {"action": action, "issue": issue, "comment": {**HUMAN, "body": "Another.", "updated_at": at(6)}}
     if when == "before the ready":
@@ -341,21 +569,20 @@ def test_a_changed_comment_is_never_missed_while_comments_decide(
     draft.out_of_draft()
     if when == "after the ready":
         handed(draft, "issue_comment", payload)
-    assert (draft.build() == 1) is records
+    draft.build()
+    assert (draft.kept()[1] == built) is records
 
 
 def test_a_ready_after_a_renewal_keeps_the_facts_too(draft: Readied) -> None:
     """Review 1 of #3487, F2: a renewal moves the time of the kept facts, and the remembered draft with it. Red before:
     the Ready found nothing and every fact was built anew."""
-    draft.due()
-    draft.build()  # remembered: the first build asked before the base's tip settled
     built = draft.kept()[1]
     draft.due(75)
     assert draft.build() == 0
     renewed = draft.kept()[1]
     assert renewed > built
     draft.out_of_draft()
-    assert draft.build() == 1
+    assert draft.build() == CARRIED
     facts, now, *_rest = draft.kept()
     assert (facts["draft"], now) == (False, renewed)
 
@@ -364,7 +591,7 @@ def test_a_renewal_of_another_build_leaves_the_remembered_draft() -> None:
     drafts, key, now = readied.Drafts(), (uuid4(), 1), datetime.now().astimezone()
     drafts.renewed(key, now, now)
     assert drafts.of(key) is None
-    one = readied.Drafted("", "", "develop", NEXT, None, now)
+    one = readied.Drafted("", "", "develop", (("develop", NEXT),), frozenset(), None, now)
     drafts.keep(key, one)
     later = now + timedelta(seconds=9)
     drafts.renewed(key, later, later)
@@ -392,7 +619,7 @@ def test_a_read_that_fails_builds_or_ends_the_pass(draft: Readied, monkeypatch: 
 def test_the_memory_of_the_drafts_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(readied, "DRAFTED_MAX", 2)
     drafts, repo, now = readied.Drafts(), uuid4(), datetime.now().astimezone()
-    one = readied.Drafted("", "", "develop", NEXT, None, now)
+    one = readied.Drafted("", "", "develop", (("develop", NEXT),), frozenset(), None, now)
     for number in range(3):
         drafts.keep((repo, number), one)
     assert [drafts.of((repo, number)) for number in range(3)] == [None, one, one]

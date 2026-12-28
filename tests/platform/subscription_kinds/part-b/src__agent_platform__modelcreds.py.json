@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_platform/modelcreds.py",
+  "why": "The commands of the executor's credentials know one subscription kind.",
+  "found": {
+    "alias": 3
+  }
+}
