@@ -3,7 +3,7 @@
 // further pages are read one after the other.
 import { useEffect } from 'react';
 import { SORT_KEY } from '../../core/calm/query';
-import type { SortDef } from './FullListPage';
+import type { SortChoice } from './FullListPage';
 import { useQueryParam } from './useQuery';
 
 /** Keeps the order the rows came in (a stable sort that compares nothing). */
@@ -18,8 +18,8 @@ export const byText =
   };
 
 /** Reads on while the address names another order than the first of `sorts`. */
-export function useWholeList<T>(
-  sorts: readonly SortDef<T>[],
+export function useWholeList(
+  sorts: readonly SortChoice[],
   read: {
     readonly hasMore: boolean;
     readonly loading: boolean;

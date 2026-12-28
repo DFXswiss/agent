@@ -101,7 +101,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   The name of a record stays sealed: a reader's client names only the reader's
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
-  ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  ID, never by its owner; another person's primary one stays "subscription of <owner>"; amended by
+  [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: each by its e-mail address or the reason there
+  is none, never by its owner).
   Corrected on 2026-12-27: `primary` says the same for the subscriptions of both programs.
   It is true for a person's own one of either program, also another person's, and false for every one an organization holds.
   A transferred one is named by its owner at the use: it is a person's own one only while that person still holds it, and the use per person lists each subscription once.
@@ -115,7 +117,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
   not, with its measured use - never its owner (amended by
   [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): there, one shared with an organization names its
-  owner; on this page it stays named by its ID), nothing of other people's use; the caller's own use of it and the
+  owner; on this page it stays named by its ID; amended by ADR-1892 §6c: both name it by its e-mail address or
+  the reason there is none), nothing of other people's use; the caller's own use of it and the
   caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
   per subscription as well).
 - Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10, the owner: "alle workspace

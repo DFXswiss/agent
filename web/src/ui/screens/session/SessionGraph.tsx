@@ -18,24 +18,25 @@ import { sessionName, sessionsPath, SessionState } from '../../task-tabs/session
 import { Card } from '../../calm/Card';
 import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 
-/** The hub's number of the sessions of `task`; null while it is not read and when the hub names none. It is read again
- *  when the store holds another number of the task's sessions (`known`) and after every reconnect. */
+/** The hub's number of the sessions of `task`; null while it is not read and when the hub names none, never the number
+ *  of the task shown before. It is read again when the store holds another number of the task's sessions (`known`) and
+ *  after every reconnect. */
 function useSessionTotal(task: string, known: number): number | null {
   const { app } = useAppEnv();
   const round = useStore((state) => state.operations.round, app.store);
-  const [total, setTotal] = useState<number | null>(null);
+  const [read, setRead] = useState<{ readonly task: string; readonly total: number | null } | null>(null);
   useEffect(() => {
     let live = true;
     // a failed read leaves the link without a number
     loadTaskSessions(app.tasks, task, 1).then(
-      (page) => live && setTotal(page.total),
+      (page) => live && setRead({ task, total: page.total }),
       () => undefined,
     );
     return () => {
       live = false;
     };
   }, [app, task, known, round]);
-  return total;
+  return read?.task === task ? read.total : null;
 }
 
 /** The path from the main session to `current` in the task's tree (empty while `current` is not in the tree). The
