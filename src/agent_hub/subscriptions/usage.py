@@ -71,8 +71,9 @@ entries as the filter leaves them: a person left out of one entry and kept in an
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
-(ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
-null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
+(ADR-754: when `via` names an organization a person's user ID - the caller and the owner are both active members of
+it -, or for one an organization owns that organization's ID, ADR-1892; null when only the operator's pool makes it
+usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and

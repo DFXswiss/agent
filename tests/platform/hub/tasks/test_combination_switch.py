@@ -56,7 +56,7 @@ def test_off_nothing_of_the_combinations_exists(desk: Desk) -> None:
 
 def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
     found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()
-    assert found["agent_default"]["agent_program"] == "claude-code"
+    assert found["agent_default"]["agent_program"] == "auto"
     assert len(found["agent_combinations"]) == 7
     put = desk.scene.admin.browser.put(f"/v1/workgroups/{desk.wg}/agent-default", json=CODEX)
     assert put.status_code == 200, put.text

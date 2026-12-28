@@ -105,6 +105,8 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   with `relogin: "renewal_refused"` – only while the current record still holds the refused refresh token (after a
   `version_conflict` it reads the record again; a newer login or renewal is never marked); the record is then "not
   logged in" and the overview and `subscriptions list` show "log in again".
+  Another record that took the place of the refused one is left as it is, also with the same refresh token: its access
+  token may still work, and a dead refresh token shows by the record's own renewal, at the cost of one more request.
   Other 4xx/5xx, a malformed answer or a
   network error → retry after 60 s (`RETRY_S`), until a valid answer or `invalid_grant`.
   An answer with a usable

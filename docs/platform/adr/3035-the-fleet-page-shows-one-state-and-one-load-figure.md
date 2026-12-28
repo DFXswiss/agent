@@ -47,6 +47,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The page keeps calm-page rule C2 with the charts open, without an exception.
    It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
    Their cards are compact and draw no legend: each chart has one line, whose name repeats the card's title, and the tooltip and the data table still name it.
+   Below 861 px the phone measurements of the table below were taken with the small drawings beside their labels; since [ADR-3670](3670-every-chart-spans-its-card.md) each compact card draws its chart across its width, 64 px high, with its value range and newest value in one row above it and its time range below it, and the page keeps C2 on the phone with them, as ADR-3670 measures.
    The range switch stands on the line of the section's heading while the charts are open.
    The device counts of each step stand in the data table of the load chart, as columns without a line.
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.

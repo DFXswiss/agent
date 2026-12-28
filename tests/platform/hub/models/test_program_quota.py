@@ -9,7 +9,6 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -18,14 +17,12 @@ from pydantic import ValidationError
 
 from agent_hub.central import store as central_store
 from agent_hub.crypto.encoding import format_time
-from agent_hub.errors import HubError
 from agent_hub.models import access, limits, pending
-from agent_hub.models import outbox as models_outbox
 from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import accounts, store
-from agent_hub.usage import binding, polling
+from agent_hub.usage import binding
 from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide, _limit, _log, _session
@@ -77,9 +74,9 @@ def as_central(keys: Keys, monkeypatch: pytest.MonkeyPatch, *devices: Actor) -> 
 
 @pytest.fixture(autouse=True)
 def central(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement: only such a
-    device may report the second program's quota (decision of 2026-12-22, variant B). Before that decision these
-    tests reported from the same device as a plain runner device."""
+    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement, as in the
+    operation KONZEPT E-95 aims at; `test_only_the_elected_device_reports_with_and_without_a_central_executor` covers
+    the election without one."""
     as_central(keys, monkeypatch, keys.bill.meter.low)
 
 
@@ -388,89 +385,56 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     assert _open(keys, key) == []
 
 
-def test_only_the_polling_device_may_report_a_family_reading(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both devices are central executors that take the measurement, so the other one is refused by the election
-    (`polling.reads_family`), not by `binding.family_refused`."""
+def _of_program(keys: Keys, family: str | None) -> dict[str, Any]:
+    """The writer's full reading of the first (`family` None) or the second program's subscription, both stored."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
-    body = {
-        "owner_id": keys.bill.scene.writer.id,
-        "family": FAMILY,
-        "windows": [_window("five_hour", 42, None)],
-        "fetched_at": format_time(_now(keys)),
-    }
     meter = keys.bill.meter
-    meter.desk.online(meter.low)  # the low device polls the writer: the other one may not report
-    meter.desk.online(meter.high)
-    as_central(keys, monkeypatch, meter.low, meter.high)
-    assert meter.status("quota", body, meter.high) == ("rejected", "forbidden")
-    assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
-
-
-def test_a_family_reading_from_a_device_that_is_no_central_executor_is_refused_and_changes_nothing(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Rule E-62, decision of 2026-12-22 (variant B): without a central executor the device that polls the writer - a
-    device that provides VMs - may not report the second program's quota. Its reading is refused like a report of a
-    device that does not poll the owner (`403 forbidden`), from both handlers (`binding.family_refused`): nothing is
-    stored, no limit of the family's key ends and no decision is left. The first program's reading from the same
-    device is kept as before (its election is unchanged)."""
-    as_central(keys, monkeypatch)  # no central executor
-    writer = UUID(keys.bill.scene.writer.id)
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
-    key = limits.own_key(writer, FAMILY)
-    now = _now(keys)
-    _limit(keys, key, "exhausted", codex, at=now - timedelta(minutes=1), until=now + timedelta(hours=1))
-    seeded = _open(keys, key)
-    assert seeded == [("exhausted", None)]
-    queued = _spied(monkeypatch)
-    decisions = len(_log(keys, codex))
-    full = _window("five_hour", 100, format_time(now + timedelta(hours=3)))
-    assert _reading(keys, full, seconds=0) == ("rejected", "forbidden")
-    assert _reading(keys, unavailable=True, seconds=0) == ("rejected", "forbidden")
-    assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
-    assert _open(keys, key) == seeded
-    assert queued == []
-    assert len(_log(keys, codex)) == decisions
-    # the first program's reading of the same owner from the same device: kept, as before
-    meter = keys.bill.meter
-    assert meter.quota(str(writer), _window("five_hour", 12, None), fetched=format_time(now)) == ("ok", None)
-    assert _first_windows(keys) == [("five_hour",)]
-    # the models area's handler refuses it on its own as well (the one predicate both handlers share)
-    body = QuotaBody.model_validate(
-        {"owner_id": str(writer), "family": FAMILY, "windows": [full], "fetched_at": format_time(now)}
-    )
-    with keys.hub.pool.connection() as connection:
-        item: Any = SimpleNamespace(connection=connection, device=UUID(meter.low.id))
-        with pytest.raises(HubError) as refused:
-            models_outbox.quota_read(item, body)
-    assert refused.value.code == "forbidden"
-    assert _open(keys, key) == seeded
-
-
-def test_a_family_reading_from_a_central_executor_is_kept_and_another_device_is_refused(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With a central executor that takes the measurement and is eligible for the writer, the election runs among the
-    central executors only: the executor's reading is kept as before; the other device - a device that provides VMs -
-    is refused, also when the executor is the larger ID."""
-    meter = keys.bill.meter
-    as_central(keys, monkeypatch, meter.high)
-    writer = UUID(keys.bill.scene.writer.id)
-    meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
     meter.desk.online(meter.low)
     meter.desk.online(meter.high)
-    announce(keys, meter.low)  # announcing the feature alone makes no central executor
-    body = {"owner_id": str(writer), "family": FAMILY, "windows": [_window("five_hour", 42, None)]}
-    assert meter.status("quota", {**body, "fetched_at": format_time(_now(keys))}, meter.low) == (
-        "rejected",
-        "forbidden",
-    )
-    assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
-    # both handlers of the item judge it with one read of the measuring executors (`binding.measuring`, rule E-87)
+    now = _now(keys)
+    full = _window("five_hour", 100, format_time(now + timedelta(hours=3)))
+    body = {"owner_id": keys.bill.scene.writer.id, "windows": [full], "fetched_at": format_time(now)}
+    return body | ({} if family is None else {"family": family})
+
+
+def _read(keys: Keys) -> tuple[int, int]:
+    """How many readings of the first and of the second program are stored."""
+    [(first,)] = keys.rows("SELECT count(*) FROM hub.quota_snapshot")
+    [(second,)] = keys.rows("SELECT count(*) FROM hub.subscription_quota")
+    return first, second
+
+
+CENTRAL: tuple[tuple[tuple[str, ...], str], ...] = ((), "low"), (("low", "high"), "low"), (("high",), "high")
+"""The central executors that take the measurement, and the device the one election names for the writer."""
+
+
+@pytest.mark.parametrize(("executors", "elected"), CENTRAL, ids=["none", "both", "the-higher-id"])
+@pytest.mark.parametrize("family", [None, FAMILY], ids=["first", "second"])
+def test_only_the_elected_device_reports_with_and_without_a_central_executor(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, family: str | None, executors: tuple[str, ...], elected: str
+) -> None:
+    """One election and one acceptance rule for both programs: the reading of the elected device is kept - without a
+    central executor the owner's online device with the newest runner, among equals (as here) the one with the
+    smallest ID, with one only a central executor -, the other
+    device's is refused and changes nothing. The kept one ends the mark made before it, so both handlers took it; the
+    item reads the measuring executors once (`binding.measuring`)."""
+    body = _of_program(keys, family)
+    meter = keys.bill.meter
+    devices = {"low": meter.low, "high": meter.high}
+    as_central(keys, monkeypatch, *(devices[name] for name in executors))
+    writer = UUID(keys.bill.scene.writer.id)
+    codex = _pinned(keys, "subscription")
+    key = limits.own_key(writer, family)
+    now = _now(keys)
+    _limit(keys, key, "exhausted", codex, at=now - timedelta(minutes=1), until=now + timedelta(hours=1))
+    queued = _spied(monkeypatch)
+    decisions = len(_log(keys, codex))
+    other = devices["high" if elected == "low" else "low"]
+    announce(keys, *devices.values())  # announcing the feature alone makes no central executor
+    assert meter.status("quota", body, other) == ("rejected", "forbidden")
+    assert (_read(keys), _open(keys, key), queued) == ((0, 0), [("exhausted", None)], [])
+    assert len(_log(keys, codex)) == decisions
     reads: list[bytes | None] = []
     measuring = central_store.measuring
 
@@ -479,44 +443,11 @@ def test_a_family_reading_from_a_central_executor_is_kept_and_another_device_is_
         return measuring(connection, root)
 
     monkeypatch.setattr(central_store, "measuring", counted)
-    assert meter.status("quota", {**body, "fetched_at": format_time(_now(keys))}, meter.high) == ("ok", None)
+    announce(keys, *devices.values())
+    assert meter.status("quota", {**body, "fetched_at": format_time(now)}, devices[elected]) == ("ok", None)
     assert len(reads) == 1
-    with keys.hub.pool.connection() as connection:
-        found = store.family_reading(connection, writer, FAMILY)
-    assert found is not None
-    assert [entry["used_percent"] for entry in found["windows"]] == [42]
-
-
-def test_the_election_of_a_family_reading_names_no_runner_device(keys: Keys) -> None:
-    """`polling.reads_family`: no device reads the second program's quota while no central executor takes the
-    measurement - the device the first program's election names included -, and among central executors only the
-    one the election names."""
-    meter = keys.bill.meter
-    meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
-    meter.desk.online(meter.low)
-    meter.desk.online(meter.high)
-    writer = keys.bill.scene.writer.id
-    now = keys.hub.clock()
-    window = binding.online_window()
-    with keys.hub.pool.connection() as connection:
-        # the first program's election is unchanged: the low device polls the writer
-        assert polling.polls_for(connection, meter.low.id, writer, now, window)
-        for device in (meter.low, meter.high):
-            assert not polling.reads_family(connection, device.id, writer, now, window)
-        for device in (meter.low, meter.high):
-            assert not polling.reads_family(connection, device.id, writer, now, window, central=[])
-        # a central executor: only it is elected
-        assert polling.reads_family(connection, meter.high.id, writer, now, window, central=[meter.high.id])
-        assert not polling.reads_family(connection, meter.low.id, writer, now, window, central=[meter.high.id])
-        # two central executors: the election among them names the low device, never the other one
-        both = [meter.low.id, meter.high.id]
-        assert polling.reads_family(connection, meter.low.id, writer, now, window, central=both)
-        assert not polling.reads_family(connection, meter.high.id, writer, now, window, central=both)
-    assert binding.family_refused(FAMILY, UUID(meter.low.id), [])
-    assert binding.family_refused(FAMILY, UUID(meter.low.id), [UUID(meter.high.id)])
-    assert not binding.family_refused(FAMILY, UUID(meter.high.id), [UUID(meter.high.id)])
-    assert not binding.family_refused(None, UUID(meter.low.id), [])  # the first program's reading: not this rule
+    assert _read(keys) == ((1, 0) if family is None else (0, 1))
+    assert _open(keys, key) == []  # the models area's handler took the full reading as well: the mark ended
 
 
 def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) -> None:

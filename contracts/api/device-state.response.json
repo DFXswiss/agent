@@ -966,67 +966,8 @@
                 "description": "the access order of the session (ADR-818 section 5; from a hub with subscriptions.api >= 6): the model access the hub decided for it. Absent for a session the hub has not decided yet and from an older hub: a runner that obeys the orders (feature model.access_order) then starts and resumes it on no model access (session failure reason access_order_missing), and a running session keeps what it holds"
               },
               "program": {
-                "type": "object",
-                "description": "the hub's decision for a session of a further agent program (agent_hub.agents.programs, ADR-1027, rule E-76), with agent_program only: model_id - the model the session runs, null for the program's own default (model_id_pref and model_required follow it); models_allowed - the allow-list of the pinned provider family (the relay form's models_allowed, which the guest gateway enforces); permitted_kinds and disabled_tools - the tool kinds the guest may allow on a permission request and the program's built-in tools switched off for the session, both passed to the guest's start as tools",
-                "properties": {
-                  "model_id": {
-                    "anyOf": [
-                      {
-                        "$ref": "../common.json#/$defs/model_id"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "models_allowed": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "model_id": {
-                          "$ref": "../common.json#/$defs/model_id"
-                        },
-                        "context_window": {
-                          "type": "integer",
-                          "minimum": 1
-                        }
-                      },
-                      "required": [
-                        "model_id",
-                        "context_window"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "minItems": 1,
-                    "maxItems": 64
-                  },
-                  "permitted_kinds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
-                    },
-                    "maxItems": 64,
-                    "uniqueItems": true
-                  },
-                  "disabled_tools": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
-                    },
-                    "maxItems": 64,
-                    "uniqueItems": true
-                  }
-                },
-                "required": [
-                  "model_id",
-                  "models_allowed",
-                  "permitted_kinds",
-                  "disabled_tools"
-                ],
-                "additionalProperties": false
+                "$ref": "objects.json#/$defs/session_program",
+                "description": "the hub's decision for a session of a further agent program, with agent_program only; model_id_pref and model_required follow its model_id"
               }
             },
             "required": [
@@ -1355,12 +1296,17 @@
         },
         "subscriptions": {
           "type": "object",
-          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
+          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub), and 10 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.family together with quota.subscription_id, the reading of exactly that openai_subscription record of the owner; a runner names the record only towards such a hub), and 11 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.account_ref together with quota.family, lists a person's further openai_subscription records like an organization's and takes their write from a device by record ID; a runner does each only towards such a hub); 7 to 11 only while the feature multi_agent is on, else 6"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners or, after that election moved, from the device that wrote the stored version; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub), and 10 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.family together with quota.subscription_id, the reading of exactly that openai_subscription record of the owner; a runner names the record only towards such a hub), and 11 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.account_ref together with quota.family, lists a person's further openai_subscription records like an organization's and takes their write from a device by record ID; a runner does each only towards such a hub); 7 to 11 only while the feature multi_agent is on, else 6"
+            },
+            "family_elected": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1027 section 2: the hub takes the reading of the second program's quota (outbox item quota, family) from the device it elects for the owner in quota_poll_owners, whatever device that is, as the first program's; absent from an older hub, which refuses it from every device but a central executor, so a runner reads it there only as a central executor"
             },
             "duplicates": {
               "type": "array",
@@ -1379,7 +1325,7 @@
             "primary_renewal": {
               "type": "boolean",
               "const": true,
-              "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
+              "description": "contract change PR-3522: the hub accepts the renewal write of a person's primary claude_subscription without a request (PUT /v1/device/credentials/{owner}/claude_subscription with renewal true) from the device it names for the owner in quota_poll_owners or, after that election moved, from the device that wrote the stored version; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then never renews such a login"
             },
             "admin_private": {
               "type": "boolean",

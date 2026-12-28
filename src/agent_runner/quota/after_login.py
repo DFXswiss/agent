@@ -11,9 +11,9 @@ regular round.
   sends the writing device no notice (`login.requests`, `login.program_login`, `login.unattended`).
 - **Which device reads**: only the one the hub named for the owner (`quota_poll_owners`), as in every round. The first
   subscription of an owner makes the hub name a device for it, and this device's last desired state is from before that:
-  a central executor - the only device that measures the second program, and the first program's wherever one is
-  eligible - fetches the desired state anew (the start part of a reconcile run, `reconcile.engine.Engine.begin`) and
-  reads when it names the owner. Any other device reads with its next regular round.
+  a central executor - the device that measures both programs wherever one is eligible - fetches the desired state anew
+  (the start part of a reconcile run, `reconcile.engine.Engine.begin`) and reads when it names the owner. Any other
+  device reads with its next regular round, for both programs.
 - **One pass per daemon** (`Pass`) serves every notice: all owners that wait share one state read and one round. An
   owner waits until a round that reads it has begun (`Round.run` holds its lock), so a notice before that is covered by
   this round and one during the round gets the next. The pass runs in a task of its own (`after_limit.schedule`), so
