@@ -128,6 +128,8 @@ export const VIEW_PATTERNS = {
     '/support',
     '/support/:org/:wg',
     '/support/:org/:wg/:task',
+    '/support/:org/:wg/:task/sessions/:session/files',
+    '/support/:org/:wg/:task/operations/:operation/result',
     '/orchestrator',
     '/app',
     '/o/:org/repos',

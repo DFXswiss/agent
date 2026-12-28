@@ -12,6 +12,7 @@
 //   checked like the member's reader does (`checkEvent` with the support authors of the platform log, decertified
 //   platform devices excluded) and opened with the person's keys; an `lh` beyond the verified head re-reads the log
 //   first. The entries go to the `events` slice, so the chat timeline and the titles of the task screens read them.
+// - `supportReader`: the same reader for a list page of a released task, which reads its own pages and stores nothing.
 // - `selectInfo`: the names of the newest verified `support.info` of a workgroup (org, workgroup, members).
 // - `sendSupportPrompt`: a `prompt` into an existing task, signed by the person's identity (`author` = its own ID),
 //   with a `write` release (`OrgState.supportWrites` with the roster, the hub checks again).
@@ -244,10 +245,11 @@ function parseBody(plaintext: Uint8Array): unknown {
   }
 }
 
-/** A query of a released workgroup: its kinds, optionally of one task. */
+/** A query of a released workgroup: its kinds, optionally of one task or of one operation (`ref`). */
 export interface SupportQuery {
   readonly kinds: readonly string[];
   readonly task?: string;
+  readonly ref?: string;
 }
 
 const lhOf = (item: StoredEvent): number => {
@@ -286,6 +288,22 @@ function heldVerified(held: ReadonlyMap<number, EventEntry> | undefined, item: S
   return inputs !== undefined && inputs.platform === now.platform && inputs.log === now.log;
 }
 
+/** The opened organization for `items`; an `lh` beyond its verified head reads the log first. */
+async function openedFor(context: Context, org: string, items: readonly StoredEvent[]): Promise<OpenedOrg> {
+  const opened = context.store.getState().support.opened[org] ?? (await openOrg(context, org));
+  return items.some((item) => lhOf(item) > opened.log.head.seq) ? openOrg(context, org) : opened;
+}
+
+/** The reader of a released workgroup for a list read page by page (`core/chat/session-files.ts`): it opens events with
+ *  the person's own keys, as `pullSupport` does, and stores nothing. */
+export function supportReader(context: Context) {
+  return {
+    client: context.client,
+    read: async (org: string, wg: string, items: readonly StoredEvent[]): Promise<EventEntry[]> =>
+      readEntries(await openedFor(context, org, items), platformOf(context), org, wg, items),
+  };
+}
+
 /**
  * Reads the newest page of the query into the `events` slice – only the events the store does not hold verified yet
  * are checked and stored (`heldVerified`); returns the number of events of the page.
@@ -294,10 +312,8 @@ export async function pullSupport(context: Context, org: string, wg: string, que
   const { store } = context;
   const generation = store.generation;
   const platform = platformOf(context);
-  const filter = { kinds: query.kinds, ...(query.task !== undefined && { task: query.task }) };
-  const page = await eventsBefore(context.client, wg, filter, NEWEST, PAGE_MAX);
-  let opened = store.getState().support.opened[org] ?? (await openOrg(context, org));
-  if (page.events.some((item) => lhOf(item) > opened.log.head.seq)) opened = await openOrg(context, org);
+  const page = await eventsBefore(context.client, wg, query, NEWEST, PAGE_MAX);
+  const opened = await openedFor(context, org, page.events);
   const now: Inputs = { platform, log: opened.log };
   const held = store.getState().events[wg]?.entries;
   const fresh = page.events.filter((item) => !heldVerified(held, item, now));

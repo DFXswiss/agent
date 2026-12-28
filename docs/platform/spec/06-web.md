@@ -425,6 +425,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/github`
   - Screen: company GitHub accounts of the organization (§8.1, KOR-47)
   - Right: org:admin
+- Route: `/support/:org/:wg/:task/sessions/:session/files`
+  - Screen: the full list of a run of file changes of a released task (§12.8a, ADR-096, ADR-796)
+  - Right: an active release of the workgroup to support
+- Route: `/support/:org/:wg/:task/operations/:operation/result`
+  - Screen: the full list of the issues, pull requests or comments one operation of a released task answered with (§12.8a, ADR-096, ADR-796)
+  - Right: an active release of the workgroup to support
 - Route: `/community/mutes`
   - Screen: the full list of the muted users of the community, behind "Show all {n}" of the dialog "Muted users" (`14-community.md` §6)
   - Right: community moderator
@@ -3356,6 +3362,8 @@ The other task of a link row that the browser has not loaded is looked up once p
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to its newest ten files and, with more, the link "Show all" to the list page of the run, `/o/:org/t/:task/sessions/:session/files?from=…&to=…`, whose address names its first and last event
     and which reads 100 at a time while scrolling (§12.3c C3), each with its path, size and, when stored, its patch.
+    In the support area the page lies below the released task (§12.8a).
+    The session of the address is the one the events name, so the link needs no session the client has loaded.
     A link to the commit or pull request of a
     change is not shown: the event names neither, and the client derives no such link of its own (the frontend shows
     what the database holds).
@@ -3567,7 +3575,7 @@ the same readable views of issue and pull request lists and of a read issue as t
 A card shows the first ten issues, pull requests or comments of a result and the first ten labels of an entry.
 With more, "Show all" leads to the list page of that result, `/o/:org/t/:task/operations/:operation/result` (`ResultScreen.tsx`), with a search and the windowed list `operation.result`.
 The link names no number: the result is sealed, so the hub cannot count its entries.
-"All labels" opens the entry on GitHub.
+"All labels" leads to the labels of the entry on that page (`?labels=<number>`), not to GitHub, where not every reader of the task may read the entry.
 The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's `total` leads to the list page of the task's operations `/o/:org/t/:task/operations` (`OperationsScreen.tsx`, §12.3c C3).
 The hub counts up to 10,000 operations; above that the link says "Show all, more than 10,000".
 The list page has the same columns, a search over the operation and its state, and the windowed list `task.operations`; it reads pages of 100 while scrolling.
@@ -7606,6 +7614,8 @@ of them (`14-community.md` §4.2).
 - **Support area** (`/support`, only for a person of the support roster of the verified platform log): the releases
   (`GET /v1/support/releases`, 100 at a time while the list is scrolled) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
   and, with a write release, the composer of an existing task.
+  "Show all" of a row of the conversation leads to a list page of the support area, since a support person can read no page of the organization: the files of a run at `/support/:org/:wg/:task/sessions/:session/files`, the result of an operation at `/support/:org/:wg/:task/operations/:operation/result` (`SupportListScreens.tsx`).
+  They are the lists of the task page, read with the person's own keys, and end with the release like the conversation.
   The view refreshes by polling (no org live channel).
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.

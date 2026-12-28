@@ -1,7 +1,7 @@
 // The file changes of one session for their list page (06-web.md section 5.2, HOT-05): the `session.file` events
 // between two events of the workgroup, both included, read newest first page by page (`GET
 // /v1/scopes/{wg}/events?kinds=session.file&session=…`). The chat shows a run of them as one row with the newest ten
-// and links here with the span of that run. The events are opened by the event reader and not stored.
+// and links here with the span of that run. The events are opened by the reader of the page and not stored.
 import { parseTime } from '../encoding/time';
 import { eventsBefore } from '../net/pages';
 import type { SignedClient } from '../net/signedFetch';
@@ -23,16 +23,17 @@ export interface FileSpan {
   readonly to: number;
 }
 
-interface FilesContext {
+export interface FilesContext {
   readonly client: Pick<SignedClient, 'request'>;
-  /** Reads events of a scope of `org` with the event reader, without storing them. */
+  /** Reads events of a scope of `org` without storing them: the member's event reader, for support the reader of a
+   *  released workgroup (`supportReader`). */
   readonly read: (org: string, scopeId: string, items: readonly StoredEvent[]) => Promise<EventEntry[]>;
 }
 
-/** The address of the list page of the file changes `from` … `to` of a session. */
-export const filesPath = (org: string, task: string, session: string, from: number, to: number): string =>
-  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}` +
-  `/sessions/${encodeURIComponent(session)}/files?from=${from}&to=${to}`;
+/** The address of the list page of the file changes `from` … `to` of a session, below the task's address `pages`
+ *  (`ui/task-pages.ts`). */
+export const filesPath = (pages: string, session: string, from: number, to: number): string =>
+  `${pages}/sessions/${encodeURIComponent(session)}/files?from=${from}&to=${to}`;
 
 /** A file change as the chat shows it; one that could not be read is a neutral item with its code. */
 function itemOf(entry: EventEntry, session: string): TimelineItem {

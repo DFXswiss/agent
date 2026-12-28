@@ -423,7 +423,8 @@ describe('issue and pull request operations', () => {
     expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
     expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
     const more = by('op-1').getByRole('link', { name: 'All labels of #20' });
-    expect(more).toHaveAttribute('href', 'https://github.com/dfx/agent/issues/20');
+    // not every reader of the task may read the issue at GitHub: the labels stand on the list page of the result
+    expect(more.getAttribute('href')).toMatch(/^\/o\/.+\/operations\/op-1\/result\?labels=20$/);
     const list = by('op-1').getByTestId('operation.listing.show-all');
     expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
     expect(by('op-2').getAllByTestId('operation.issue.comment')).toHaveLength(10);

@@ -49,6 +49,7 @@ describe('loadSessionFiles', () => {
   });
 });
 
-it('filesPath names the run in the address', () => {
-  expect(filesPath('o', 't', 's', 3, 9)).toBe('/o/o/t/t/sessions/s/files?from=3&to=9');
+it('filesPath names the run below the address of the task', () => {
+  expect(filesPath('/o/o/t/t', 's', 3, 9)).toBe('/o/o/t/t/sessions/s/files?from=3&to=9');
+  expect(filesPath('/support/o/w/t', 's', 3, 9)).toBe('/support/o/w/t/sessions/s/files?from=3&to=9');
 });

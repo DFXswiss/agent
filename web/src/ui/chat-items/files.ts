@@ -1,30 +1,21 @@
 // The list of a run of file changes in the chat, for both of its looks (`file-group.tsx` here and in `claude-items/`):
 // the newest ten files, the newest first, and the address of the list page of the whole run
-// (`screens/task/FilesScreen.tsx`).
-import { useParams } from 'react-router-dom';
+// (`screens/task/FilesScreen.tsx`, for support `screens/support/SupportListScreens.tsx`).
+import { useContext } from 'react';
 import { filesPath } from '../../core/chat/session-files';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
-import { useStore } from '../hooks/useStore';
-import { useAppEnv } from '../shell/context';
-import { useTaskOrg } from '../task-org';
+import { TaskPages } from '../task-pages';
 
 export const newestFiles = (files: readonly TimelineItem[]): readonly TimelineItem[] =>
   files.slice(-OVERVIEW_LIMIT).reverse();
 
 export const fileKey = (file: TimelineItem): string => file.key;
 
-/** The list page of the run `files`; null where all of them are shown, and in the support's view of a task, whose
- *  person has no pages of the organization (`/support/…` names no session the store knows). */
+/** The list page of the run `files`; null where all of them are shown. A row of the chat only: the conversation names
+ *  the pages of its reader, the files name their session (a `session.file` event without one is refused). */
 export function useFilesPage(files: readonly TimelineItem[]): string | null {
-  const { app } = useAppEnv();
-  const { org: fromAddress } = useParams();
-  const org = useTaskOrg(fromAddress);
-  const session = files[0]!.sessionId;
-  const task = useStore(
-    (state) => (session === null ? undefined : state.tasks.sessions[session]?.row.task_id),
-    app.store,
-  );
-  if (files.length <= OVERVIEW_LIMIT || session === null || org === undefined || task === undefined) return null;
-  return filesPath(org, task, session, files[0]!.seq, files.at(-1)!.seq);
+  const pages = useContext(TaskPages);
+  if (files.length <= OVERVIEW_LIMIT) return null;
+  return filesPath(pages!, files[0]!.sessionId!, files[0]!.seq, files.at(-1)!.seq);
 }

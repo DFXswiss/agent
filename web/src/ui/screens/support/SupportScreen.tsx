@@ -6,7 +6,7 @@
 //   tasks with their titles;
 // - `/support/:org/:wg/:task`: the conversation of a task (the chat timeline of the task screens; authors named by
 //   `support.info`, else by their mark), with a write release the composer (a prompt signed by the person), with a read
-//   release a line why there is none.
+//   release a line why there is none; "Show all" of a row leads to a list page of this area (`SupportListScreens.tsx`).
 // Support has no live channel: an open view reads again every `POLL_MS`. A release the hub no longer serves (`404`) or
 // the verified log no longer shows ends the view with "not (or no longer) released".
 // Both lists stand on a page of their own with nothing below them, so they have no limit of ten entries
@@ -39,6 +39,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { AuthorNames } from '../../names/support';
 import { useAppEnv } from '../../shell/context';
+import { supportPages } from '../../task-pages';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -51,14 +52,14 @@ export const WINDOW = 50;
 export const PAGE = 50;
 export const MAX_ROWS = 150;
 
-const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
+export const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
 const enc = encodeURIComponent;
 
 /** What a view knows of its release: being checked, shown, ended (`404` or no release in the log), or failed. */
 type ViewState = 'checking' | 'ready' | 'gone' | { readonly code: string };
 
 /** Runs `refresh` now and every `POLL_MS` while mounted; its outcome is the view state. */
-function usePolled(refresh: () => Promise<void>, deps: readonly unknown[]): ViewState {
+export function usePolled(refresh: () => Promise<void>, deps: readonly unknown[]): ViewState {
   const [view, setView] = useState<ViewState>('checking');
   useEffect(() => {
     let live = true;
@@ -82,7 +83,7 @@ function usePolled(refresh: () => Promise<void>, deps: readonly unknown[]): View
 }
 
 /** The frame of every support view; a user outside the roster sees only "not enabled". */
-function Frame({ children }: { readonly children: ReactNode }) {
+export function Frame({ children }: { readonly children: ReactNode }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const person = useStore(isSupportPerson, app.store);
@@ -101,7 +102,7 @@ function Frame({ children }: { readonly children: ReactNode }) {
 }
 
 /** A view that is not ready: being checked, ended or failed. */
-function NotReady({ view }: { readonly view: Exclude<ViewState, 'ready'> }) {
+export function NotReady({ view }: { readonly view: Exclude<ViewState, 'ready'> }) {
   const { t, error } = useI18n();
   if (view === 'checking') return <p data-testid="support.checking">{t('support.wg.checking')}</p>;
   if (view === 'gone')
@@ -418,7 +419,13 @@ export function SupportTaskScreen() {
         <>
           <Header org={org} wg={wg} />
           <AuthorNames.Provider value={author}>
-            <Timeline listId="task.chat" items={items} headAbove empty={t('support.task.empty')} />
+            <Timeline
+              listId="task.chat"
+              pages={supportPages(org, wg, task)}
+              items={items}
+              headAbove
+              empty={t('support.task.empty')}
+            />
           </AuthorNames.Provider>
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />

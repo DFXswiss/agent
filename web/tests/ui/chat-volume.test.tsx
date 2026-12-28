@@ -6,12 +6,12 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PAGE, WINDOW } from '../../src/ui/task-tabs/chat/Timeline';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLIP_CHARS as PATCH_CHARS } from '../../src/ui/lists/Clipped';
 import { LINE_CHARS } from '../../src/ui/chat-items/session.tool';
 import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
-import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { readOn } from './reach';
 
@@ -54,10 +54,8 @@ describe('file groups', () => {
     expect(screen.getByTestId('chat.files.summary')).toHaveTextContent('53 files changed');
     expect(within(group).getAllByTestId('chat.item.time')).toHaveLength(2);
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
-    // the session of the files, which started before them, is read: their list page lies below it
-    const session = sessionRow(t, { session_id: MAIN, task_id: TASK, created_at: '2026-11-21T11:59:00.000Z' });
-    act(() => putSession(t.store, session as SessionRow, [], Date.now()));
-    expect(screen.getByTestId('chat.files')).toHaveAttribute('data-count', '53');
+    // the store does not know the session of the files (the hub names the first 100 of a task): the files name it
+    expect(t.store.getState().tasks.sessions[MAIN]).toBeUndefined();
     const toggle = screen.getByTestId('chat.files.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).not.toHaveAttribute('aria-controls');

@@ -16,10 +16,12 @@ import {
   AllLabels,
   FactItem,
   operationLink,
+  ResultAddress,
   resultLink,
   useOperationView,
   useTypeLabel,
 } from '../../chat-items/operation/Card';
+import { useTaskPages } from '../../task-pages';
 import { Branch, Bullet, LINE_BUTTON } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { FoldedLines } from './common';
@@ -177,6 +179,7 @@ export function ClaudeOperation({
   const { t, error } = useI18n();
   const typeLabel = useTypeLabel();
   const view = useOperationView(wg, task, operation);
+  const all = resultLink(useTaskPages(org, task), view.id);
   return (
     <div data-testid="operation.card" data-operation={view.id} data-type={view.type} data-state={view.state}>
       <Bullet color={operationColor(view.state)}>
@@ -202,8 +205,10 @@ export function ClaudeOperation({
           ))}
         </ul>
       )}
-      {view.listing !== null && <ListingLines listing={view.listing} all={resultLink(org, task, view.id)} />}
-      {view.issue !== null && <IssueLines issue={view.issue} all={resultLink(org, task, view.id)} />}
+      <ResultAddress.Provider value={all}>
+        {view.listing !== null && <ListingLines listing={view.listing} all={all} />}
+        {view.issue !== null && <IssueLines issue={view.issue} all={all} />}
+      </ResultAddress.Provider>
       {view.duplicateOf !== null && (
         <Branch first={false}>
           <Link

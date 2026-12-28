@@ -1,9 +1,10 @@
 // The links of a task on the task page (ADR-455 section 4), inside the fields panel: the newest ten links of the task
 // from both sides ("blocks", "is blocked by", "relates to", "duplicates", "is duplicated by"), with the other task's
 // number and title, "Remove" for writers, and "Add link" – a kind and a task picked by its number or title among the
-// tasks of the readable workgroups, also one not loaded yet (the bounded search of the dashboard, `scan.ts`, with the
-// count of the tasks searched and "Search further"). An older hub without the link routes answers 404: the section says
-// the hub does not support links yet. Only the ten are asked for; "Show all {n}" with the hub's number leads to the
+// tasks of the readable workgroups, also one not loaded yet (the search of the dashboard, `scan.ts`): it reads further
+// pages by itself, with a pause before each one after its first step, until it found enough candidates or its text
+// changes, and says how many tasks it searched; a read that failed offers "Try again" (`ScanStatus`). An older hub
+// without the link routes answers 404: the section says the hub does not support links yet. Only the ten are asked for; "Show all {n}" with the hub's number leads to the
 // page of every link (`LinksScreen.tsx`), which shows the same row.
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';

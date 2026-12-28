@@ -84,6 +84,8 @@
   "result.empty": "This operation answered with no list.",
   "labels.all": "All labels",
   "labels.all-named": "All labels of #{number}",
+  "labels.page": "Labels of #{number}: the whole list, {task}",
+  "labels.back": "Back to the list",
   "comments.label": "Comments",
   "open": "Details",
   "col.operation": "Operation",

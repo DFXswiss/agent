@@ -219,6 +219,9 @@ SPA_ROUTES = (
     "/support",
     "/support/{org}/{wg}",
     "/support/{org}/{wg}/{task}",
+    # the two list pages of a released task, below its conversation (06-web.md section 12.3c C3)
+    "/support/{org}/{wg}/{task}/sessions/{session}/files",
+    "/support/{org}/{wg}/{task}/operations/{operation}/result",
     "/settings",
     "/settings/preferences",
     "/settings/connections",

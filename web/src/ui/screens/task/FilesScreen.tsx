@@ -1,10 +1,12 @@
 // The full list of a run of file changes of a session (06-web.md section 5.2, HOT-05; calm pages C3): route
 // `/o/:org/t/:task/sessions/:session/files?from=…&to=…`, behind "Show all" of the row "N files changed" of the chat.
 // The address names the first and the last event of the run; every change between them, newest first, read in pages of
-// 100 as the list is scrolled, each as the row of the chat with its path, size and, when stored, its patch.
+// 100 as the list is scrolled, each as the row of the chat with its path, size and, when stored, its patch. A person of
+// DFX support has the same list below `/support` (`screens/support/SupportListScreens.tsx`), read with their own keys.
 import { useCallback, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { FILES_READ, loadSessionFiles } from '../../../core/chat/session-files';
+import type { AppSession } from '../../../core/account/session';
+import { FILES_READ, type FilesContext, loadSessionFiles } from '../../../core/chat/session-files';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
@@ -14,6 +16,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { isRecord } from '../../../core/registry';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { usePagedList } from '../members/usePagedList';
 import { useTaskWords } from './work/parts';
 import { useListSorts } from './work/sorts';
@@ -39,7 +42,21 @@ function bound(value: string | null, other: number): number {
   return Number.isSafeInteger(number) && number >= 0 ? number : other;
 }
 
-function FilesPage({ row, session }: { readonly row: TaskRow; readonly session: string }) {
+const memberReader = (app: AppSession): FilesContext => app.browser;
+
+export function FilesPage({
+  row,
+  session,
+  back,
+  reader,
+}: {
+  readonly row: TaskRow;
+  readonly session: string;
+  /** The conversation the list belongs to, as its reader reads it. */
+  readonly back: string;
+  /** The reader of the events (a function of the module, stable). */
+  readonly reader: (app: AppSession) => FilesContext;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const task = useTaskWords(row);
@@ -50,8 +67,8 @@ function FilesPage({ row, session }: { readonly row: TaskRow; readonly session: 
   const again = () => setRound((value) => value + 1);
   const { org_id: org, wg_id: wg } = row;
   const read = useCallback(
-    (before: string | null) => loadSessionFiles(app.browser, { org, wg, session, from, to }, before),
-    [app, org, wg, session, from, to],
+    (before: string | null) => loadSessionFiles(reader(app), { org, wg, session, from, to }, before),
+    [app, reader, org, wg, session, from, to],
   );
   const list = usePagedList(read, fileKey, round);
   const rows = list.rows ?? NONE;
@@ -65,10 +82,7 @@ function FilesPage({ row, session }: { readonly row: TaskRow; readonly session: 
   return (
     <FullListPage<TimelineItem>
       title={t('chat-list.files.page', { task })}
-      back={{
-        to: `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}?tab=chat`,
-        label: t('watching.page.back'),
-      }}
+      back={{ to: back, label: t('watching.page.back') }}
       searchLabel={t('chat-list.files.search')}
       searchPlaceholder={t('chat-list.files.search')}
       text={filePath}
@@ -117,7 +131,15 @@ export function FilesScreen() {
   const { session = '' } = useParams();
   return (
     <TaskOfPage testId="chat.files.page">
-      {(row) => <FilesPage key={`${row.task_id} ${session}`} row={row} session={session} />}
+      {(row) => (
+        <FilesPage
+          key={`${row.task_id} ${session}`}
+          row={row}
+          session={session}
+          back={`${taskPages(row.org_id, row.task_id)}?tab=chat`}
+          reader={memberReader}
+        />
+      )}
     </TaskOfPage>
   );
 }

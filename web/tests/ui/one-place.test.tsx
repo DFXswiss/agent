@@ -83,6 +83,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/support/:org/:wg/:task/sessions/:session/files':
+    'the full list of a run of file changes, below that task: "Show all" of its row in the conversation',
+  '/support/:org/:wg/:task/operations/:operation/result':
+    'the full list of what an operation answered with, below that task: "Show all" of its card in the conversation',
   '/community/mutes':
     'the full list of the muted users of the community, for moderators: "Show all {n}" of its dialog "Muted users"',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
@@ -1006,6 +1010,16 @@ const SUB_PAGES: Readonly<
   // a run of file changes: its row in the chat shows the newest ten
   '/o/:org/t/:task/sessions/:session/files': {
     landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
+  },
+  // the same two lists for a support person, who can read no page of the organization: the pages are rendered by
+  // `screens/support/SupportListScreens.tsx` with the reader of the released workgroup
+  '/support/:org/:wg/:task/operations/:operation/result': {
+    landing: '/support/:org/:wg/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
+  },
+  '/support/:org/:wg/:task/sessions/:session/files': {
+    landing: '/support/:org/:wg/:task',
     module: 'src/ui/screens/task/FilesScreen.tsx',
   },
   // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten

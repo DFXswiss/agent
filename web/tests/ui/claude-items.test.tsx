@@ -257,7 +257,8 @@ describe('platform operations in the form of a tool call', () => {
     const by = (id: string) => within(cards.find((card) => card.dataset.operation === id)!);
     expect(by('op-1').getAllByTestId('operation.entry')).toHaveLength(10);
     expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
-    expect(by('op-1').getByRole('link', { name: 'All labels of #20' })).toBeVisible();
+    const labels = by('op-1').getByRole('link', { name: 'All labels of #20' });
+    expect(labels.getAttribute('href')).toMatch(/\/operations\/op-1\/result\?labels=20$/);
     const list = by('op-1').getByTestId('operation.listing.show-all');
     expect(list).toHaveTextContent(/^Show all$/);
     expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
@@ -909,6 +910,19 @@ describe('file changes, tool calls and hooks', () => {
     expect(within(group).getAllByTestId('chat.file')[0]).toHaveTextContent('Update()');
     fireEvent.click(within(group).getByTestId('chat.files.toggle'));
     expect(within(group).queryAllByTestId('chat.file')).toHaveLength(0);
+  });
+
+  it('leads to every file of a run of a session the store does not know', async () => {
+    const t = await tab({ noSession: true });
+    const files = Array.from({ length: 11 }, (_, n) => event(t, 'session.file', { path: `f${n}.ts`, op: 'write' }));
+    put(t, ...files);
+    const group = within(await screen.findByTestId('chat.files'));
+    fireEvent.click(group.getByTestId('chat.files.toggle'));
+    expect(group.getAllByTestId('chat.file')).toHaveLength(10);
+    expect(group.getByTestId('chat.files.show-all')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${files[0]!.scopeSeq}&to=${files[10]!.scopeSeq}`,
+    );
   });
 
   it('draws a failed edit on its own, an interrupted one, a standalone denial, long output with "Show more"', async () => {

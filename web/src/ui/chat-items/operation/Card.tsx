@@ -8,12 +8,13 @@
 // GitHub account refuses a commit; plain React text from the verified result), and "Duplicate of …" linking the
 // original. Listed issues and pull requests show number (linked), title,
 // state and labels; a read issue shows its text and its comments. A card shows the first ten of them and, with more,
-// "Show all" to their list page (`resultLink`, `screens/task/ResultScreen.tsx`); ten labels of an entry, the others at
-// GitHub. Text from GitHub is untrusted: it is only
+// "Show all" to their list page (`resultLink`, `screens/task/ResultScreen.tsx`); ten labels of an entry, all of them on
+// that page as well ("All labels"), since not every reader of the task may read the entry at GitHub. The list page lies
+// below the address its reader reads the task at (`task-pages.ts`). Text from GitHub is untrusted: it is only
 // rendered as React text (never as HTML or Markdown), links are https only (`httpsUrl`, and bare URLs in an issue's
 // text and comments through `LinkedText` with `HTTPS_ONLY`). Bare URLs of the subject follow the chat's link rules. Unverifiable parameters or
 // results are shown as such with their code, never as content.
-import { useEffect, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { LINK_REL } from '../../../core/chat/links';
 import { runFailed, type TestRunResult } from '../../../core/chat/testrun';
@@ -40,6 +41,7 @@ import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { useTaskPages } from '../../task-pages';
 import { useKeyedText } from '../../work/TaskName';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/testrun';
@@ -116,9 +118,13 @@ export function StateBadge({ state }: { readonly state: string }) {
 export const operationLink = (org: string, task: string, operation: string): string =>
   `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=operations&op=${encodeURIComponent(operation)}`;
 
-/** The list page of what one operation answered with: its issues, pull requests or comments. */
-export const resultLink = (org: string, task: string, operation: string): string =>
-  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/operations/${encodeURIComponent(operation)}/result`;
+/** The list page of what one operation answered with, below the task's address `pages`: its issues, pull requests or
+ *  comments. */
+export const resultLink = (pages: string, operation: string): string =>
+  `${pages}/operations/${encodeURIComponent(operation)}/result`;
+
+/** The list page of the shown result: a card names it for its entries; on that page it is the page itself (''). */
+export const ResultAddress = createContext('');
 
 export function FactItem({ fact, org }: { readonly fact: Fact; readonly org: string }) {
   const { t } = useI18n();
@@ -179,12 +185,8 @@ function EntryHead({ entry }: { readonly entry: ListEntry }) {
         </span>
       )}
       {entry.labels.slice(0, OVERVIEW_LIMIT).map((label) => (
-        <span
-          key={label}
-          className="ml-1 rounded bg-indigo-50 px-1 text-xs text-indigo-900"
-          data-testid="operation.entry.label"
-        >
-          {label}
+        <span key={label} className="ml-1">
+          <LabelRow item={label} />
         </span>
       ))}
       <AllLabels entry={entry} className="ml-1 text-xs text-blue-800 underline" />
@@ -192,24 +194,33 @@ function EntryHead({ entry }: { readonly entry: ListEntry }) {
   );
 }
 
-/** "All labels" of an entry with more than ten: they stand on its page at GitHub. */
+/** A label of an issue or pull request. */
+export function LabelRow({ item: label }: RowProps<string>) {
+  return (
+    <span className="rounded bg-indigo-50 px-1 text-xs text-indigo-900" data-testid="operation.entry.label">
+      {label}
+    </span>
+  );
+}
+
+/** "All labels" of an entry with more than ten: they stand on the list page of the result (`?labels=<number>`). */
 export function AllLabels({ entry, className }: { readonly entry: ListEntry; readonly className: string }) {
   const { t } = useI18n();
-  if (entry.labels.length <= OVERVIEW_LIMIT || entry.href === undefined) return null;
+  const address = useContext(ResultAddress);
+  if (entry.labels.length <= OVERVIEW_LIMIT) return null;
   return (
-    <a
+    <Link
       className={className}
-      href={entry.href}
-      target="_blank"
-      rel={LINK_REL}
+      to={`${address}?labels=${entry.number}`}
       aria-label={t('operations.labels.all-named', { number: entry.number })}
       data-testid="operation.entry.labels-all"
     >
       {t('operations.labels.all')}
-    </a>
+    </Link>
   );
 }
 
+export const labelKey = (label: string): string => label;
 export const entryKey = (entry: ListEntry): string => String(entry.number);
 export const commentKey = (comment: IssueComment): string => comment.id;
 
@@ -405,6 +416,7 @@ export function CardBody({
   // the one task a card names - the task a person request captured (ADR-351) - by its key before its title while work
   // management is on and the store holds its row (ADR-906 section 2; WM-06); the subject as before otherwise
   const subject = useKeyedText(capturedTask(view), view.subject ?? '');
+  const all = resultLink(useTaskPages(org, task), view.id);
   return (
     <div
       className="flex flex-col gap-1"
@@ -438,8 +450,10 @@ export function CardBody({
         </ul>
       )}
       {run && view.testRun !== null && <TestRunLine run={view.testRun} wg={wg} task={task} />}
-      {view.listing !== null && <ListingView listing={view.listing} all={resultLink(org, task, view.id)} />}
-      {view.issue !== null && <IssueView issue={view.issue} all={resultLink(org, task, view.id)} />}
+      <ResultAddress.Provider value={all}>
+        {view.listing !== null && <ListingView listing={view.listing} all={all} />}
+        {view.issue !== null && <IssueView issue={view.issue} all={all} />}
+      </ResultAddress.Provider>
       {view.duplicateOf !== null && (
         <Link
           className="text-sm text-blue-800 underline"

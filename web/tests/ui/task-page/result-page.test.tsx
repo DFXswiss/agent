@@ -115,6 +115,24 @@ describe('the full list an operation answered with', () => {
     expect(screen.getAllByTestId('operation.issue.comment')[0]).toHaveTextContent('Comment 0');
   });
 
+  it('lists every label of an entry with more than ten, and leads back to the whole list', async () => {
+    const labels = Array.from({ length: 12 }, (_, n) => `label-${n}`);
+    const issues = [{ ...issue(8), labels }, issue(7)];
+    const { t, answered, show, read } = await world('github.list_issues', { issues, next_page: null });
+    t.client.on(READ, read);
+    answered();
+    show();
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry.label')).toHaveLength(10));
+    fireEvent.click(screen.getByRole('link', { name: 'All labels of #8' }));
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry.label')).toHaveLength(12));
+    expect(screen.getByTestId('task.result.page.title')).toHaveTextContent('Labels of #8: the whole list, Own task');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'label-11' } });
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry.label')).toHaveLength(1));
+    expect(screen.getByTestId('operation.entry.label')).toHaveTextContent('label-11');
+    fireEvent.click(screen.getByTestId('task.result.page.back'));
+    await waitFor(() => expect(screen.getAllByTestId('operation.entry')).toHaveLength(2));
+  });
+
   it('says a failed read with Read again, then that the operation answered with no list', async () => {
     const { t, show, read } = await world('github.push', {});
     let fail = true;

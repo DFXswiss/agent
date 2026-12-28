@@ -37,6 +37,7 @@ import { useI18n } from '../../i18n';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useOrgView } from '../../screens/tasks/hooks';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { ComposerMentions, useComposer } from '../chat/ChatComposer';
 import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
@@ -236,6 +237,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
               )}
               <Timeline
                 listId="task.chat"
+                pages={taskPages(task.org_id, task.task_id)}
                 look="claude"
                 working={working}
                 withdrawn={withdrawn}

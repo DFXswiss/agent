@@ -16,6 +16,7 @@ import {
   RELEASES_READ,
   selectInfo,
   sendSupportPrompt,
+  supportReader,
 } from '../../../src/core/support/area';
 import { INFO_KIND } from '../../../src/core/support/release';
 import { revokeRelease } from '../../../src/core/support/release';
@@ -307,6 +308,18 @@ describe('reading a released workgroup', () => {
     const [entry] = [...s.store.getState().events[s.one]!.entries.values()];
     expect(entry!.status).toBe('locked');
     expect(s.store.getState().support.opened[s.w.org]!.log.head).toEqual(s.w.world.log!.head);
+  });
+
+  it('reads events for a list page with the own keys and stores none, also one beyond the head it knows', async () => {
+    const s = await supportWorld();
+    const first = await s.write(s.a.bob, 'prompt', { text: 'First', attachments: [] });
+    const { read } = supportReader(s.context);
+    expect((await read(s.w.org, s.one, [first])).map((entry) => entry.status)).toEqual(['verified']);
+    await s.w.hub.foreign(s.a.ada, { type: 'wg_create', wg: await idOf('later wg'), epoch: 1 });
+    const later = await s.write(s.a.bob, 'prompt', { text: 'Later', attachments: [] });
+    const [entry] = await read(s.w.org, s.one, [later]);
+    expect(entry).toMatchObject({ status: 'verified', body: { text: 'Later' } });
+    expect(s.store.getState().events[s.one]).toBeUndefined();
   });
 
   it('refuses a body that is no JSON, a broken event and one without header, and forgets a pull after sign-out', async () => {
