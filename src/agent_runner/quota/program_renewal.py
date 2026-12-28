@@ -49,7 +49,8 @@ openai_subscription`:
    one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
    hub that serves the kind. A record the list names, a list that was not read, a hub below `program_records.API` (it
    lists no records of this kind), a transport error, any other refusal or a missing key keep the row for the next
-   tick, logged with the reason.
+   tick, logged with the reason. A row of a primary record that is none any more is written by the record's ID, by the
+   rule of `quota.renewal`, step 8.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` and the account's
    address as `email`, the one the token named before an older stored one (`_addressed`), but only while
@@ -111,7 +112,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -141,6 +142,8 @@ PRIMARY_READING_API = 8
 """`subscriptions.api` from which the quota of the primary record is read (`program_quota.FAMILY_API`)."""
 READING_API = 10
 """`subscriptions.api` from which the quota of every record is read by its ID (`program_quota.RECORDS_API`)."""
+TABLE = "program_renewal"
+"""The table of this program's renewals by record ID (`renewal.refile`)."""
 WATCH = "program"
 """The `need.Watch` of these records."""
 TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
@@ -243,6 +246,14 @@ async def pending_further(context: Any) -> list[Pending]:
             " ORDER BY created_at, id"
         )
         return [Pending(Slot(row[1], row[0]), int(row[2]), row[3], row[4]) for row in await cur.fetchall()]
+
+
+async def _by_id(context: Any, item: Pending) -> Pending | None:
+    """The row of a primary record that is none any more, kept and written by its ID from now on (`renewal.refile`);
+    None when it could not be moved: it stays as it is."""
+    if not await renewal.refile(context, TABLE, item.slot.owner, item.id):
+        return None
+    return replace(item, slot=Slot(item.slot.owner, item.id))
 
 
 async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -> None:
@@ -507,7 +518,9 @@ class ProgramRenewer(OwnLogins):
         async with store_session(self.context.pool) as conn:
             items = [item for item in await subscriptions.cached_of(conn, owner, KIND) if not item.primary]
         self.further[owner] = [item.id for item in items]
-        waiting = {item.id for item in await pending_further(self.context)}
+        # also a renewal from when the record was the primary one, whose row still stands under its owner
+        rows = [*await pending_further(self.context), *await pending_primaries(self.context, owner)]
+        waiting = {row.id for row in rows}
         for item in items:
             slot = Slot(owner, item.id)
             if item.id not in waiting and not self._waits(slot, now, (item.id, item.version)):
@@ -636,8 +649,8 @@ class ProgramRenewer(OwnLogins):
         """The pending renewal of the record."""
         if item.primary:
             return await pending(self.context, item.owner)
-        found = [waiting for waiting in await pending_further(self.context) if waiting.id == item.id]
-        return found[0] if found else None
+        rows = [*await pending_further(self.context), *await pending_primaries(self.context, item.owner)]
+        return next((waiting for waiting in rows if waiting.id == item.id), None)
 
     async def _settles(self, item: subscriptions.Subscription, known: refusals.Known, now: float) -> bool:
         """A `401` for this version settles that its login is refused, as `quota.renewal.Renewer.refused`."""
@@ -798,8 +811,8 @@ class ProgramRenewer(OwnLogins):
     async def _flush(self, item: Pending, now: float) -> bool:
         """Write the pending renewal (module docstring, step 4), sealed anew under the newest epoch on every attempt
         (`_resealed`; an `epoch_stale` refusal is tried again at once with the next seal); True when it was written."""
-        slot = item.slot
         for _attempt in range(cache.PUT_ATTEMPTS):
+            slot = item.slot
             try:
                 sealed = await self._resealed(item)
                 try:
@@ -821,28 +834,35 @@ class ProgramRenewer(OwnLogins):
                     await _drop(self.context, item, "gone")
                     self.retry_at.pop(slot.key, None)
                     return False
+                if isinstance(detail, Pending):
+                    item = detail
+                    continue
                 _line(self.context, f"program_pending_kept {slot} error={type(exc).__name__}{detail}")
                 self._hold(slot, now)
                 return False
             if rebased is None:
                 return False
             item = rebased
-        self._hold(slot, now)
-        _line(self.context, f"program_pending_kept {slot} error=attempts")
+        self._hold(item.slot, now)
+        _line(self.context, f"program_pending_kept {item.slot} error=attempts")
         return False
 
-    async def _kept(self, item: Pending, exc: Exception) -> str | None:
+    async def _kept(self, item: Pending, exc: Exception) -> Pending | str | None:
         """None when the record a write failed for is provably gone (module docstring, step 4), else what the log line
         of the kept row says about it. A hub below `program_records.API` lists no records of this kind, so its list is
         not asked: it would prove nothing. The write of a primary record names no ID: when another record took its
-        place, the hub refuses it as `renewal.REPLACED`."""
+        place, the hub refuses it as `renewal.REPLACED`. The row to go on with when its record is no primary one any
+        more (`_by_id`)."""
         primary = item.slot.record is None
         asked = (*subscriptions.NOT_HELD, renewal.REPLACED) if primary else subscriptions.NOT_HELD
         if getattr(exc, "code", None) not in asked:
             return ""
         if not self.by_id:
             return f" record={subscriptions.UNPROVEN} reason=hub_api"
-        held = await subscriptions.held_at_hub(self.context, item.slot.owner, item.id, KIND)
+        held = await subscriptions.held_at_hub(self.context, item.slot.owner, item.id, KIND, marked=primary)
+        moved = await _by_id(self.context, item) if held == subscriptions.UNMARKED else None
+        if moved is not None:
+            return moved
         return None if held is None else f" record={held}"
 
     async def _rebase(self, item: Pending) -> Pending | None:

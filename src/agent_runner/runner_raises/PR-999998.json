@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner keeps a waiting renewal of a record that is no primary one any more without writing it, or drops it for another primary record; from this version it writes the renewal by the ID of the record."}

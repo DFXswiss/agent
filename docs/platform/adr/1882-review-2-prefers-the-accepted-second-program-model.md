@@ -961,15 +961,34 @@ Two people with one subscription each could therefore not lend it, while a secon
 3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
    A block is not taken over, because every new version of a record ends one.
 4. A device writes a renewed login of a primary record without its ID, so the write is refused with `409 conflict` and reason `in_use` while a claim on the stored version is younger than 15 minutes (`agent_hub.credentials.claims.running`).
-   A renewal the device could not store for longer than that, or whose record was only sealed anew meanwhile, finds no primary record any more; the owner logs in again then.
+   A renewal the device could not store for longer than that, or whose record was only sealed anew meanwhile, finds no primary record any more; the device writes it by the record's ID then (section "Built: a waiting login finds its record by its ID").
 5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
-   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+   The sync service of the agent tool was such a login until the section "Built: a waiting login finds its record by its ID".
 6. No runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
-A renewal that arrives late and the login of the sync service do not find their record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+
+### Built: a waiting login finds its record by its ID (2026-12-28)
+
+Defect: two logins of a person still looked for their record by its owner after the mark had ended.
+A renewal that waited for its write was kept forever, or dropped for another primary record, and with it the only copy of the rotated refresh token.
+The walk of the renewals by ID did not see it either and asked the provider again with the replaced token, which ends the login.
+
+1. A waiting renewal belongs to its record, for both programs.
+   When the owner's list names the record and no longer as the primary one, the runner moves the row to the table of the renewals by ID in one transaction and writes it there (`quota.renewal.refile`, `quota.program_renewal`).
+   Until then every look for a waiting renewal of a record finds the row by the record's ID.
+2. The proof stays the owner's list (`credentials.subscriptions.held_at_hub`): a list that was not read, or one that still names the record as the primary one, moves nothing.
+   A row by ID whose record is the primary one is kept, never dropped.
+3. No table is new, and the row is written by an endpoint every hub that ends a mark has.
+   A runner from before finds a moved row after a rollback, as it writes the renewals by ID itself; it still keeps an unmoved one without writing it.
+   A hub from before ends no mark, so nothing changes with it.
+4. The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+   The name, the note, the use and the mailbox stay, and a login that is no login token is replaced only with `--replace`, as in the primary record.
+   While an own record does not open or names no address, `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
+
+A waiting renewal of a record that went to another owner meanwhile is still dropped.
 
 ### Built: one list and one shape
 

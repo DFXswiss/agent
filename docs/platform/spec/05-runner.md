@@ -4102,6 +4102,8 @@ An entry under `models` opens no access: the second program's models are listed 
   A stored renewal is also written after the hub named another device for the owner, as the second program's; the provider is not asked again for it.
   Towards an older hub it is not renewed.
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
+  A waiting renewal belongs to its record, for both programs: when the list names the record and no longer as the primary one, because its owner chose whom it serves, the row moves to the renewals by ID in one transaction and is written with `PUT /v1/device/subscriptions/{id}` (`quota/renewal.py` `refile`, log `runner.renewal pending_by_id`).
+  Until then the walk of the renewals by ID finds the row by the record's ID and asks the provider for nothing.
   Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
   Neither request nor answer is logged.
   The provider revokes the former access token with

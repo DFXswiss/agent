@@ -22,7 +22,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
   `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
   that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read
-  the owner's records, and it names every one of them.
+  the owner's records, and it names every one of them. For a renewal written without an ID (`marked`) it also says
+  whether the record still is the primary one: once its owner chose whom it serves it no longer is (ADR-1882, amendment
+  of 2026-12-28), and the renewal is written by its ID (`UNMARKED`).
 - The `credentials` hint and the reconcile step `credentials` call `sync_owner` for every changed owner, so a changed
   use or a new login of a shared subscription reaches the pool (`model.operator`).
 - `opened(context, found)`: the decrypted body for one use (verified again); never written or logged.
@@ -99,6 +101,8 @@ NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
 UNPROVEN = "unproven"
+UNMARKED = "unmarked"
+"""The list names the record, and no longer as the primary one: only a write by its ID reaches it (`held_at_hub`)."""
 KEPT = ("name", "note", "use", "mailbox")
 """Body fields a new login keeps from the record it replaces, alike for both kinds (`kept_fields`)."""
 
@@ -366,13 +370,19 @@ def shared_rows(desired: Mapping[str, Any] | None, kind: str | None) -> list[Any
     return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", KIND) == wanted]
 
 
-async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
+async def held_at_hub(
+    context: Any, owner: str, record_id: str, kind: str = KIND, *, marked: bool = False
+) -> str | None:
     """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
-    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
+    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read. `marked`: the renewal is one of a
+    primary record; `UNMARKED` when the list names the record as another one."""
     found = await sync_listed(context, owner, kind, proof=True)
     if found is None:
         return UNPROVEN
-    return STORED if record_id in found[0] else None
+    listed, primary = found
+    if record_id not in listed:
+        return None
+    return UNMARKED if marked and record_id not in primary else STORED
 
 
 async def sync_listed(

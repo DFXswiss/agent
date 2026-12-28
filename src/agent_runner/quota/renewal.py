@@ -74,6 +74,13 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`). A row
    whose owner the hub no longer names this device for is written as well (`pending_primaries`), as the second
    program's.
+8. **A record that is no primary one any more**, for both programs: once its owner chose whom it serves, the hub finds
+   it by its ID alone (ADR-1882, amendment of 2026-12-28), and the write of step 7 finds no record or another one. The
+   row belongs to its record, not to its owner: when the owner's list still names the record, but not as the primary
+   one (`subscriptions.UNMARKED`), the row moves to the table of the renewals by ID in one transaction (`refile`) and
+   is written there by step 4. Until then `Renewer.pending_of` finds it by the record's ID, so the login is never
+   renewed with the refresh token that row replaces. Both tables are those of the releases before, so a rollback of
+   the runner finds the row in either.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -84,7 +91,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -234,6 +241,24 @@ async def noted(context: Any, record_id: str, version: int, now: float) -> None:
         _line(context, f"renewal_not_noted id={record_id} error={type(exc).__name__}")
 
 
+async def refile(context: Any, table: str, owner: str, record_id: str) -> bool:
+    """Move the row of `record_id`, no primary record any more, to `table`, the one of its program's renewals by record
+    ID (module docstring, step 8); False, and nothing changed, when it is gone or that table holds one of the record."""
+    own = "owner_id = %s AND record->'header'->>'id' = %s"
+    async with store_session(context.pool) as conn, conn.transaction():
+        cur = await conn.execute(
+            f"INSERT INTO runner.{table} (id, owner_id, base_version, base_record, record, created_at)"
+            " SELECT (record->'header'->>'id')::uuid, owner_id, base_version, base_record, record, created_at"
+            f" FROM runner.credential_renewal WHERE {own} ON CONFLICT (id) DO NOTHING",
+            (owner, record_id),
+        )
+        if cur.rowcount != 1:
+            return False
+        await conn.execute(f"DELETE FROM runner.credential_renewal WHERE {own}", (owner, record_id))
+    _line(context, f"pending_by_id id={record_id}")
+    return True
+
+
 async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -> None:
     """Store the row. `instead_of`: the version it was to write before it was merged into a newer one (`refusals`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
@@ -256,6 +281,8 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -
             await refusals.moved(conn, item.id, instead_of, item.base_version + 1)
 
 
+TABLE = "subscription_renewal"
+"""The table of this program's renewals by record ID (`refile`)."""
 WATCHED = "renewal_watched"
 WRITTEN = "written"
 
@@ -348,7 +375,11 @@ async def flush(context: Any, item: Pending) -> bool:
                 return True
             rebased = await _rebase(context, item, body)
         except (CredentialUnavailable, HubTransportError, HubRefusal, RecordRefused) as exc:
-            return await _failed(context, item, exc)
+            found = await _failed(context, item, exc)
+            if isinstance(found, bool):
+                return found
+            item = found
+            continue
         finally:
             body.clear()
         if rebased is None:
@@ -358,9 +389,9 @@ async def flush(context: Any, item: Pending) -> bool:
     return False
 
 
-async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
+async def _failed(context: Any, item: Pending, exc: Exception) -> Pending | bool:
     """A write that failed: a record that is provably gone drops the row (True), anything else keeps it (False;
-    module docstring, step 4)."""
+    module docstring, step 4); the row to write by its ID when its record is no primary one any more (step 8)."""
     detail, asks = "", False
     if isinstance(exc, CredentialUnavailable):
         detail = f" reason={exc.reason} code={exc.code}"
@@ -369,7 +400,9 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         detail = f" code={exc.code}"
         asks = item.primary and exc.code == OLDER
     if asks:
-        held = await subscriptions.held_at_hub(context, item.owner, item.id)
+        held = await subscriptions.held_at_hub(context, item.owner, item.id, marked=item.primary)
+        if held == subscriptions.UNMARKED and await refile(context, TABLE, item.owner, item.id):
+            return replace(item, primary=False)
         if held is None and (not item.primary or await _replaced(context, item.owner, item.id)):
             await _end(context, item, "gone")
             return True
@@ -406,9 +439,11 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
     if item.primary and current.id != item.id:
         raise CredentialUnavailable("refused", REPLACED)  # `_failed` decides as well
-    if (current.id, current.owner, current.primary) != (item.id, item.owner, item.primary):
+    if current.owner != item.owner:
         await _end(context, item, "gone")
         return None
+    if current.primary != item.primary:
+        raise CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
@@ -464,11 +499,12 @@ class Renewer:
         return not (now < until and self.denied.get(item.id) == (item.version, until))
 
     async def pending_of(self, item: Subscription) -> Pending | None:
-        """The not yet confirmed renewal of the record."""
+        """The not yet confirmed renewal of the record, also the one from when it was the primary one (module docstring,
+        step 8)."""
         if item.primary:
             return await pending_primary(self.context, item.owner)
-        waiting = await pending(self.context, item.id)
-        return waiting[0] if waiting else None
+        former = [row for row in await pending_primaries(self.context, item.owner) if row.id == item.id]
+        return next(iter([*await pending(self.context, item.id), *former]), None)
 
     async def refused(self, item: Subscription, now: float) -> bool:
         """A `401` for this version settles that its login is refused (`refusals`). While a renewal of the record waits
