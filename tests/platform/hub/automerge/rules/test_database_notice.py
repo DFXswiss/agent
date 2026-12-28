@@ -1,9 +1,9 @@
-"""ADR-3826: the hub's copy of DFXswiss/backend's `scripts/db-schema/pr-check.js`.
+"""ADR-3826: the hub's copy of the database change notice rule of the repository concerned.
 
-Every case of that repository's `pr-check.test.js` stands here as a row of a table, in the order of its file, with the
-name of its `describe` and `test`; then the workflow's treatment of a cut list and of another base (`judge`), the
-lifecycle without the judged workflow (`lifted`), and a text of 64 KiB built against each scan that the JavaScript
-writes as a regular expression.
+Every case of that repository's own test of the rule stands here as a row of a table, in its order and with a name
+that says what it proves, on short synthetic fixtures with invented names; then the workflow's treatment of a cut list
+and of another base (`judge`), the lifecycle without the judged workflow (`lifted`), and a text of 64 KiB built
+against each scan that the JavaScript writes as a regular expression.
 """
 
 from __future__ import annotations
@@ -15,11 +15,12 @@ import pytest
 from agent_hub.automerge.rules import database_notice
 from agent_hub.automerge.rules.database_notice import MARKER, evaluate, judge, lifted
 
-ENTITY = "src/subdomains/core/payment/entities/buy-crypto.entity.ts"
-REPOSITORY = "src/subdomains/core/payment/repositories/buy-crypto.repository.ts"
-SERVICE = "src/subdomains/core/payment/services/buy-crypto.service.ts"
-SPEC = "src/subdomains/core/payment/services/buy-crypto.service.spec.ts"
-MIGRATION = "migration/1710000000000-add-column.js"
+ENTITY = "src/example/entities/example.entity.ts"
+REPOSITORY = "src/example/repositories/example.repository.ts"
+SERVICE = "src/example/services/example.service.ts"
+SPEC = "src/example/services/example.service.spec.ts"
+MIGRATION = "migration/1700000000000-example-change.js"
+OTHER_SERVICE = "src/example/other.service.ts"
 TRUNCATED = "src/(file list truncated by the GitHub API).ts"
 BARE = MARKER.replace("\ufe0f", "")
 NO_PATCH = object()
@@ -46,7 +47,7 @@ def quiet(filename: str, patch: Any = NO_PATCH) -> tuple[str, Any, Any, tuple[bo
 
 ENTITY_FILE = changed(MIGRATION, "")
 HUNK_FILE = changed(MIGRATION, "@@ -1 +1 @@\n+x")
-PLAIN = changed(SERVICE, added('const label = "buy";'))
+PLAIN = changed(SERVICE, added('const label = "example";'))
 REQUIRED_OK = (True, True, (MIGRATION,))
 REQUIRED_HELD = (True, False, (MIGRATION,))
 QUIET = (False, True, ())
@@ -61,35 +62,35 @@ def full(body: str, result: tuple[bool, bool, tuple[str, ...]], file: dict[str, 
     return (body, [file], None, result)
 
 
-REALUNIT = "src/subdomains/supporting/realunit/realunit.service.ts"
-REALUNIT_CONTENT = "\n".join(
+TRANSFER = "src/example/transfer/example-transfer.service.ts"
+TRANSFER_CONTENT = "\n".join(
     [
         "import { EntityManager, In, IsNull, Raw } from 'typeorm'",
-        "import { RealUnitTransferRequestRepository } from './repositories/realunit-transfer-request.repository'",
+        "import { ExampleRequestRepository } from './repositories/example-request.repository'",
     ]
 )
-REALUNIT_PATCH = "\n".join(
+TRANSFER_PATCH = "\n".join(
     [
-        "@@ -166,6 +166,7 @@",
-        " import { KycLevelRequiredException, RegistrationRequiredException } from './exceptions/buy-exceptions';",
-        " import { AktionariatRegistration } from './entities/aktionariat-registration.entity';",
-        " import { PriceSourceUnavailableException } from './exceptions/price-source-unavailable.exception';",
-        "+import { RecipientNotRegisteredException } from './exceptions/realunit-transfer-recipient.exception';",
-        " import { AccountSnapshot, RealUnitAccountCache, RealUnitSwrCache } from './realunit-account.cache';",
-        " import { RealUnitDevService } from './realunit-dev.service';",
-        " import { evaluateRealUnitOnboarding } from './realunit-geo-filter';",
-        "@@ -3532,4 +3533,4 @@",
-        "     // Recipient must be a registered RealUnit shareholder (global by wallet address; fail closed)",
-        "     if (!(await this.isRegisteredShareholderAddress(toAddress))) {",
-        "-      throw new BadRequestException('Recipient is not a registered RealUnit shareholder');",
-        "+      throw new RecipientNotRegisteredException();",
+        "@@ -120,6 +120,7 @@",
+        " import { ExampleLevelException, ExampleRequiredException } from './exceptions/example.exception';",
+        " import { ExampleRecord } from './entities/example-record.entity';",
+        " import { ExampleSourceUnavailableException } from './exceptions/example-source.exception';",
+        "+import { ExampleRecipientException } from './exceptions/example-recipient.exception';",
+        " import { ExampleSnapshot, ExampleCache, ExampleOtherCache } from './example.cache';",
+        " import { ExampleHelperService } from './example-helper.service';",
+        " import { evaluateExample } from './example-filter';",
+        "@@ -2400,4 +2401,4 @@",
+        "     // The recipient must be a known one (looked up by its address; fail closed)",
+        "     if (!(await this.isKnownRecipient(toAddress))) {",
+        "-      throw new BadRequestException('The recipient is not known');",
+        "+      throw new ExampleRecipientException();",
         "     }",
-        "@@ -3642,5 +3643,5 @@",
-        "     // 7. Recipient must still be a registered RealUnit shareholder (re-check stored toAddress so a",
-        "     // deactivation between prepare and confirm cannot be paid). Status stays CREATED if this throws.",
-        "     if (!(await this.isRegisteredShareholderAddress(transferRequest.toAddress))) {",
-        "-      throw new BadRequestException('Recipient is not a registered RealUnit shareholder');",
-        "+      throw new RecipientNotRegisteredException();",
+        "@@ -2510,5 +2511,5 @@",
+        "     // 7. The recipient must still be a known one (check the stored address again so a",
+        "     // change between the two steps cannot pass). The state stays as it is if this throws.",
+        "     if (!(await this.isKnownRecipient(request.toAddress))) {",
+        "-      throw new BadRequestException('The recipient is not known');",
+        "+      throw new ExampleRecipientException();",
         "     }",
     ]
 )
@@ -110,8 +111,8 @@ SERVICE_LINES = [
     'legacy.query("select 1")',
 ]
 RECEIVER_LINES = [
-    "this.buyCryptoRepo.findOneBy({ id })",
-    "this.buyCryptoRepo.find({ where: { id } })",
+    "this.exampleRepo.findOneBy({ id })",
+    "this.exampleRepo.find({ where: { id } })",
     "userRepository.save(row)",
     "userRepository.insert(row)",
     "userRepository.update(id, row)",
@@ -129,7 +130,7 @@ RECEIVER_LINES = [
     'userRepository.average("amount")',
     'userRepository.minimum("amount")',
     'userRepository.maximum("amount")',
-    'userRepository.createQueryBuilder("buy")',
+    'userRepository.createQueryBuilder("e")',
     'userRepository.query("select 1")',
     "manager.save(row)",
     "entityManager.updateOne(id, row)",
@@ -161,16 +162,16 @@ OTHER_CALLS = [
 WARNING = "\u26a0\ufe0f"
 
 
-def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-check.test.js`
+def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repository's own test
     rows: list[Any] = []
 
     def add(name: str, *found: Any) -> None:
         rows.extend(pytest.param(*row, id=f"{name}-{index}") for index, row in enumerate(found))
 
-    # describe('filename triggers')
+    # the file names that trigger
     add(
         "a migration script triggers, including one named seed.js",
-        *(triggered(name, "") for name in ("migration/1710000000000-add-column.js", "migration/seed.js")),
+        *(triggered(name, "") for name in (MIGRATION, "migration/seed.js")),
     )
     add(
         "entities, repositories, docs, seed scripts and specs are not migrations",
@@ -178,35 +179,35 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
             quiet(name, "")
             for name in (
                 ENTITY,
-                "src/buy-crypto.entity.ts",
+                "src/example.entity.ts",
                 REPOSITORY,
-                "src/buy-crypto.repository.ts",
+                "src/example.repository.ts",
                 "docs/database/README.md",
-                "docs/database/tables/buy_crypto.md",
-                "migration/seed/001-init.js",
-                "migration/seed/fiat/banks.js",
-                "migration/1710000000000-add-column.ts",
-                "migrations/1710000000000-add-column.js",
+                "docs/database/tables/example.md",
+                "migration/seed/001-example.js",
+                "migration/seed/example/rows.js",
+                "migration/1700000000000-example-change.ts",
+                "migrations/1700000000000-example-change.js",
                 "docs/database-notes/README.md",
-                "lib/buy-crypto.entity.ts",
+                "lib/example.entity.ts",
                 SPEC,
-                "src/buy-crypto.entity.spec.ts",
-                "src/buy-crypto.repository.spec.ts",
+                "src/example.entity.spec.ts",
+                "src/example.repository.spec.ts",
                 SERVICE,
             )
         ),
     )
     once = [
         changed(MIGRATION, ""),
-        changed("migration/seed/001-init.js", added("manager.save({});")),
+        changed("migration/seed/001-example.js", added("manager.save({});")),
         changed(SERVICE, added("connection.getRepository(User);")),
         changed(MIGRATION, ""),
         changed(ENTITY, ""),
-        changed("docs/database/tables/asset.md", ""),
+        changed("docs/database/tables/other.md", ""),
     ]
     add("only the migration is reported, once", ("", once, None, REQUIRED_HELD))
 
-    # describe('service patches are not migrations')
+    # patches of a service
     add(
         "literal database access on a service line is not a migration",
         *(
@@ -226,19 +227,19 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     spec = changed(
         SPEC,
         "\n".join(
-            ["+this.buyCryptoRepo.findOneBy({ id });", "+connection.getRepository(User);", '+legacy.query("select 1");']
+            ["+this.exampleRepo.findOneBy({ id });", "+connection.getRepository(User);", '+legacy.query("select 1");']
         ),
     )
     context = changed(
         SERVICE,
         "\n".join(
             [
-                "diff --git a/src/buy-crypto.service.ts b/src/buy-crypto.service.ts",
-                "--- a/src/buy-crypto.service.ts",
-                "+++ b/src/buy-crypto.service.ts",
+                "diff --git a/src/example.service.ts b/src/example.service.ts",
+                "--- a/src/example.service.ts",
+                "+++ b/src/example.service.ts",
                 "@@ -1,3 +1,3 @@",
                 " context manager.save(row);",
-                '+const label = "buy";',
+                '+const label = "example";',
             ]
         ),
     )
@@ -256,10 +257,10 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     )
     add(
         "a non-TypeScript file is not scanned for database access",
-        quiet("scripts/db-schema/generate.js", added("manager.save(row);")),
+        quiet("scripts/example/generate.js", added("manager.save(row);")),
     )
 
-    # describe('marker')
+    # the marker
     add(
         "a visible marker satisfies a required check, including the selector-less line",
         *(
@@ -382,11 +383,11 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     )
     add("a marker on its own line after a heading stays visible", needs(f"# Notice\n{MARKER}", True, ENTITY_FILE))
 
-    # describe('edits inside an existing database call are not migrations')
+    # edits inside an existing database call
     add(
         "an edited where line in a query builder chain is not a migration",
         quiet(
-            "src/subdomains/x/y.service.ts",
+            OTHER_SERVICE,
             "@@ -10,5 +10,5 @@\n     const rows = await this.repo\n       .createQueryBuilder('b')\n"
             "-      .where('b.id = :id', { id })\n+      .where('b.uid = :id', { id })\n       .getMany();",
         ),
@@ -419,7 +420,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     add(
         "an edited option inside repo.find is not a migration",
         quiet(
-            "src/subdomains/x/y.service.ts",
+            OTHER_SERVICE,
             "@@ -10,7 +10,7 @@\n     return this.repo.find({\n       where: {\n         user: { id },\n"
             "-        status: 'A',\n+        status: 'B',\n       },\n     });",
         ),
@@ -427,20 +428,20 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     add(
         "an edited line next to non-database context does not trigger",
         quiet(
-            "src/subdomains/x/y.service.ts",
+            OTHER_SERVICE,
             "@@ -1,3 +1,3 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n const c = map.delete(a);",
         ),
     )
     add(
         "database access in another hunk of the same file is not a migration",
         quiet(
-            "src/subdomains/x/y.service.ts",
+            OTHER_SERVICE,
             "@@ -1,2 +1,2 @@\n const rows = await this.repo.find();\n const x = 1;\n"
             "@@ -40,2 +40,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;",
         ),
     )
 
-    # describe('renamed files')
+    # renamed files
     moved = {
         "filename": "scripts/old-migration.js",
         "previous_filename": "migration/1-add.js",
@@ -460,15 +461,15 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     add("an entity renamed away from entity.ts does not trigger", ("", [entity_moved], None, QUIET))
     add("a truncated file list requires the notice", triggered(TRUNCATED))
 
-    # describe('unclosed hide regions')
+    # hidden regions that are not closed
     add("a marker after an unclosed <details> is not visible", needs(f"x\n<details>\n\n{MARKER}\n", False))
     add("a marker after an unclosed HTML comment is not visible", needs(f"x\n<!--\n\n{MARKER}\n", False))
 
-    # describe('more database access forms are not migrations')
+    # more forms of database access
     add(
         "is not a migration",
         *(
-            quiet("src/subdomains/x/y.service.ts", added(line))
+            quiet(OTHER_SERVICE, added(line))
             for line in (
                 "await this.dataSource.transaction(async (m) => m.save(row));",
                 "const runner = this.dataSource.createQueryRunner();",
@@ -482,14 +483,14 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         ),
     )
 
-    # describe('details tag without a closing angle bracket')
+    # a details tag without a closing angle bracket
     add("a bare <details at the end of a line hides the marker", needs(f"<details\n{MARKER}\n</details>", False))
     add("a marker before such a block stays visible", needs(f"{MARKER}\n\n<details\nhidden\n</details>", True))
 
-    # describe('round six detection cases')
+    # removed lines, renamed services and chained calls
     add(
         "a removed line starting with -- after the hunk header is a change",
-        quiet("src/subdomains/x/y.service.ts", "@@ -1,3 +1,2 @@\n await this.repo.query(`\n--- SELECT 1\n `);"),
+        quiet(OTHER_SERVICE, "@@ -1,3 +1,2 @@\n await this.repo.query(`\n--- SELECT 1\n `);"),
     )
     service_moved = {
         "filename": "docs/old-service.md",
@@ -505,7 +506,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     add(
         "a changed query-builder or receiver line is not a migration",
         *(
-            quiet("src/subdomains/x/y.service.ts", added(f"      {line}"))
+            quiet(OTHER_SERVICE, added(f"      {line}"))
             for line in (
                 '.where("b.id = :id", { id })',
                 '.orderBy("b.id", "DESC")',
@@ -521,19 +522,19 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     )
     add("cache managers are not databases", quiet(SERVICE, added("  await this.cacheManager.save(key, value);")))
 
-    # describe('names shared with ordinary JavaScript')
+    # names shared with ordinary JavaScript
     add(
         "Buffer.from is not database access",
         quiet(
-            "src/integration/lightning/lightning-client.ts",
-            added("dest: Buffer.from(publicKey, 'hex').toString('base64'),"),
+            "src/integration/example/example-client.ts",
+            added("dest: Buffer.from(exampleKey, 'hex').toString('base64'),"),
         ),
     )
     add(
         "a contract execute is not database access",
         quiet(
-            "src/integration/blockchain/arbitrum/arbitrum-client.ts",
-            added("await l2ToL1Messages[0].execute(this.provider);"),
+            "src/integration/example/example-contract-client.ts",
+            added("await exampleMessages[0].execute(this.provider);"),
         ),
     )
     add(
@@ -548,7 +549,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         quiet(SERVICE, added("await this.userRepository.execute();")),
     )
 
-    # describe('a fence inside a hidden region')
+    # a fence inside a hidden region
     add("a fence opened inside an HTML comment does not hide the notice", needs(f"<!--\n```\n-->\n{MARKER}", True))
     add(
         "a comment that closes on a fence line leaves the following notice visible",
@@ -596,15 +597,15 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         needs(f"~~~ `info`\n{MARKER}\n~~~", False),
     )
 
-    # describe('find options are not migrations')
+    # find options
     add(
         "an edited relations line inside repo.find is not a migration",
         quiet(
-            "src/subdomains/core/accounting/services/ledger-cutover.service.ts",
+            "src/example/reports/example-report.service.ts",
             "@@ -314,7 +314,7 @@\n     // comment\n     // comment\n     // comment\n"
-            "-      relations: { cryptoInput: true },\n"
-            "+      relations: { cryptoInput: { paymentLinkPayment: true } },\n"
-            "     });\n     this.liability(rows);",
+            "-      relations: { order: true },\n"
+            "+      relations: { order: { item: true } },\n"
+            "     });\n     this.summarize(rows);",
         ),
     )
     add(
@@ -612,11 +613,11 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         quiet(SERVICE, added("      status: In([Status.A, Status.B]),")),
     )
 
-    # describe('schema decorators and container fences')
+    # schema decorators and container fences
     add(
         "a changed @Column in a shared base class is not a migration",
-        quiet("src/shared/models/blockchain-address.ts", added("  @Column({ length: 256, nullable: true })")),
-        quiet("src/shared/models/blockchain-address.ts", added("  @DeleteDateColumn()")),
+        quiet("src/shared/models/example-base.ts", added("  @Column({ length: 256, nullable: true })")),
+        quiet("src/shared/models/example-base.ts", added("  @DeleteDateColumn()")),
     )
     add(
         "a marker inside a fence in a list item is hidden",
@@ -625,20 +626,20 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
     )
     add("a marker after a closed list fence is visible", needs(f"- example:\n  ```text\n  x\n  ```\n\n{MARKER}", True))
 
-    # describe('file text does not require the notice')
+    # the text of a file
     add(
         "file text does not require the notice",
         ("", [plain_content(SERVICE, "import { Repository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content(SERVICE, "import { getRepository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content("src/config/config.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
-        ("", [with_content(REALUNIT, REALUNIT_PATCH, REALUNIT_CONTENT)], None, QUIET),
+        ("", [with_content(TRANSFER, TRANSFER_PATCH, TRANSFER_CONTENT)], None, QUIET),
         (
             "",
             [
                 with_content(
-                    REALUNIT,
-                    "\n".join([REALUNIT_PATCH, "@@ -1,0 +1,1 @@", "+import { In } from 'typeorm'"]),
-                    REALUNIT_CONTENT,
+                    TRANSFER,
+                    "\n".join([TRANSFER_PATCH, "@@ -1,0 +1,1 @@", "+import { In } from 'typeorm'"]),
+                    TRANSFER_CONTENT,
                 )
             ],
             None,
@@ -648,9 +649,9 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
             "",
             [
                 with_content(
-                    REALUNIT,
-                    "\n".join([REALUNIT_PATCH, "@@ -20,0 +20,1 @@", '+      .andWhere("b.status = :s", { s })']),
-                    REALUNIT_CONTENT,
+                    TRANSFER,
+                    "\n".join([TRANSFER_PATCH, "@@ -20,0 +20,1 @@", '+      .andWhere("b.status = :s", { s })']),
+                    TRANSFER_CONTENT,
                 )
             ],
             None,
@@ -667,7 +668,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
                     "\n".join(
                         ["@@ -1,3 +1,3 @@", " import { In } from 'typeorm'", '-const label = "a"', '+const label = "x"']
                     ),
-                    REALUNIT_CONTENT,
+                    TRANSFER_CONTENT,
                 )
             ],
             None,
@@ -678,8 +679,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
             [
                 plain_content(
                     SERVICE,
-                    "import { RealUnitTransferRequestRepository } "
-                    "from './repositories/realunit-transfer-request.repository'",
+                    "import { ExampleRequestRepository } from './repositories/example-request.repository'",
                 )
             ],
             None,
@@ -687,20 +687,20 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of `pr-chec
         ),
     )
 
-    # describe('code spans across lines')
+    # code spans across lines
     add("a marker inside a code span over two lines is hidden", needs(f"text `start\n{MARKER}\nend` text", False))
     add("a blank line ends an unclosed backtick", needs(f"a stray ` here\n\n{MARKER}", True))
 
-    # describe('input edges')
+    # edges of the input
     add("a file without a name is ignored", ("", [{}, {"filename": ""}], None, QUIET))
     add("a missing file list is treated as empty", ("x", None, None, QUIET))
     add("a shorter backtick run inside a code span does not close it", needs(f"``a ` b\n{MARKER}\n``", False))
 
-    # describe('markers inside HTML tags')
+    # markers inside HTML tags
     add("a marker inside a multi-line tag attribute is hidden", needs(f'<div title="\n{MARKER}\n">text</div>', False))
     add("a marker wrapped in a formatting tag stays visible", needs(f"<b>{MARKER}</b>", True))
 
-    # describe('quoted attributes and images')
+    # quoted attributes and images
     add("a > inside a quoted attribute does not end the tag", needs(f'<div title=">\n{MARKER}\n"></div>', False))
     add(
         "a marker in a multi-line image alt text is hidden", needs(f"![\n{MARKER}\n](https://example.com/x.png)", False)
@@ -766,24 +766,24 @@ def test_another_repository_has_no_judgement() -> None:
 def test_the_lifecycle_without_the_judged_workflow() -> None:
     path = database_notice.CHECKS["dfxswiss/backend"].path
     config: dict[str, Any] = {
-        "repo": "DFXswiss/backend",
+        "repo": "example-org/example-repo",
         "lifecycle": {
-            "required_workflows": [".github/workflows/api-pr.yaml", path],
+            "required_workflows": [".github/workflows/build.yaml", path],
             "conditional_workflows": [
                 {"workflow": path, "paths": ["migration/**"]},
                 {"workflow": "x.yaml", "paths": ["a"]},
             ],
-            "required_checks": {path: ["Database change notice"], ".github/workflows/api-pr.yaml": ["build"]},
+            "required_checks": {path: ["Database change notice"], ".github/workflows/build.yaml": ["build"]},
         },
     }
     kept = lifted(config, path)
-    assert kept["repo"] == "DFXswiss/backend"
+    assert kept["repo"] == "example-org/example-repo"
     assert kept["lifecycle"] == {
-        "required_workflows": [".github/workflows/api-pr.yaml"],
+        "required_workflows": [".github/workflows/build.yaml"],
         "conditional_workflows": [{"workflow": "x.yaml", "paths": ["a"]}],
-        "required_checks": {".github/workflows/api-pr.yaml": ["build"]},
+        "required_checks": {".github/workflows/build.yaml": ["build"]},
     }
-    assert config["lifecycle"]["required_workflows"] == [".github/workflows/api-pr.yaml", path]  # unchanged
+    assert config["lifecycle"]["required_workflows"] == [".github/workflows/build.yaml", path]  # unchanged
     assert lifted({"lifecycle": None}, path) == {"lifecycle": None}
 
 
