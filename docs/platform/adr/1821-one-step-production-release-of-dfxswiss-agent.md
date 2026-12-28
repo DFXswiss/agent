@@ -168,6 +168,8 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   The merge stays the hub's one merge executor (section 5), which has always written with this App.
 - **How the App's record opens.**
   The central executor opens the App record with the slug `dfx-agent` of an organization the person is an active member of, by the verified membership log, only for a request the person's own identity signed and only after it verified the passkey signature itself.
+  It opens the company records of these organizations one after another until it finds that App, and uses no other one.
+  For the write GitHub only makes a token for the installation the record names; nothing is read there ([E-93](../KONZEPT.md#e-93)), so a record without an installation for the repository's owner ends as `review_not_connected`.
   It never opens a personal record for a release review, neither the person's nor the operator's.
 - **What replaces what.**
   This order replaces the decision above and below that the platform submits no review with an App: "never submits a review of its own, never uses the account of an operator or of an App for a review", "an App's record and the operator's account are never used" and "through the person's own connected GitHub account".
@@ -180,9 +182,10 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   The proof on this repository is the first release given this way: the hub merges only when GitHub itself no longer answers `blocked`.
   When GitHub did not count it, the merge ends `github_blocked` or `not_mergeable` with nothing written, and the way left is a bypass entry for the App in the ruleset of `main` (21100936), rule "Require a pull request before merging", actor type "Integration", which only the owner may decide.
 - **What the hub counts.**
-  For the release pull request alone the facts count the review of exactly this App as one of an account that may write; every other App's review counts nothing, there and everywhere else.
+  For the platform's own release pull request alone, never for one of a fork, the facts count the review of exactly this App as one of an account that may write; every other App's review counts nothing, there and everywhere else.
 - **What the audit log keeps.**
   `pr.release_approval` names with `approved` and `ordered` the person and the fingerprint of the key, with `ordered` also who writes at GitHub (`written_by`: `app`, or `person` for the act of section 16), and with the new event `reviewed`, whose actor is the person, that the App gave the review in that person's name.
+  A `reviewed` without `written_by` says that the request wrote nothing, because a review the App gave before stands for it.
 - **What the trust boundary is now.**
   The hub already held the App's right to write for its merges, so it gains none.
   A dishonest hub still cannot make the executor write a review, because the executor checks the person's signature and the passkey over the text itself.

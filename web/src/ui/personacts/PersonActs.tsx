@@ -118,7 +118,9 @@ function useActs(org: string, pull: PullRef) {
       () => undefined,
     );
   }, [app, known, id, reload]);
-  return { read, reload, connected: account?.connected ?? null, own: id !== null };
+  // the hub may still know the right of another account: it is not this person's until the new one was named and read
+  const own = id !== null && id === known;
+  return { read, reload, connected: account?.connected ?? null, own, other: id !== null && !own };
 }
 
 /** The person's right on GitHub, or that no account of theirs is connected, with the way to connect one. */
@@ -126,14 +128,17 @@ function RightLine({
   answer,
   connected,
   own,
+  other,
 }: {
   readonly answer: Answer;
   readonly connected: boolean;
   /** The person's record names an account of their own; else the right the hub knows is not said to be theirs. */
   readonly own: boolean;
+  /** The right the hub knows is another account's: the one of this account is not read yet. */
+  readonly other: boolean;
 }) {
   const { t } = useI18n();
-  const { role, reason } = answer.right;
+  const { role, reason } = other ? { role: null, reason: 'right_unread' } : answer.right;
   if (!connected)
     return (
       <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right">
@@ -355,7 +360,7 @@ function OrgActs({
   const { t } = useI18n();
   const label = useActLabel();
   const directory = useDirectory(org, true);
-  const { read, reload, connected, own } = useActs(org, pull);
+  const { read, reload, connected, own, other } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
@@ -376,7 +381,7 @@ function OrgActs({
   const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
   const account = answer.right.account_id;
   // an act is written with the person's own account alone
-  const acts = connected === true ? answer.acts : [];
+  const acts = connected === true && !other ? answer.acts : [];
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
@@ -394,7 +399,7 @@ function OrgActs({
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
       </InfoRow>
       {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-      {connected !== null && <RightLine answer={answer} connected={connected} own={own} />}
+      {connected !== null && <RightLine answer={answer} connected={connected} own={own} other={other} />}
       {usable.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
           {usable.map(({ act, conditions }) => (

@@ -34,8 +34,8 @@ checks 1 to 3, all from the one text that check 5 ties to the approval. So the A
 person's passkey over exactly this release there is no review.
 
 **That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
-and none between two tries; beside it GitHub is asked only for the App's installation and its tokens, which are kept
-(`app.AppTokens`). Whether the review stands is confirmed by the hub's database, which its background read of the pull
+and none between two tries; beside it GitHub is only told to make the App's token for this write, for the installation
+the App's record names (`ops.write_client`): nothing is read there. Whether the review stands is confirmed by the hub's database, which its background read of the pull
 request fills: the executor asks the hub every `PAUSE_S` seconds until the App's bot account is among the approvals, at
 most `LIMIT_S`.
 
@@ -52,7 +52,7 @@ still `review_no_access`.
 
 The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a plain code beside the sealed
 answer (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the
-App's record, or the App is not installed on the repository); `review_no_access` (GitHub refuses the App the write);
+App's record, or the App is not installed on the repository or its record names no installation there); `review_no_access` (GitHub refuses the App the write);
 `review_refused` (GitHub refused the review, for example for a pull request of the App itself); `review_stale`;
 `review_invalid`; `review_unreachable` (nobody confirmed the review); `review_facts_missing` (the hub had no fresh
 facts, and nothing was written). The executor cannot tell whether the target allowlists the key: the hub checked that
@@ -181,7 +181,7 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
         async with (
             asyncio.timeout(WRITE_S),
             acting.opened_for_release(flow.context, flow.user, APP_SLUG) as found,
-            ops.app_client(flow.context, found, app.Scope(KIND, release_text.REPO)) as github,
+            ops.write_client(flow.context, found, KIND, release_text.REPO) as github,
         ):
             if found.user_id != account:
                 raise Ended(NOT_CONNECTED)  # another App since the request began
@@ -195,6 +195,8 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
         return False
     except GitHubError as error:
         flow.service.line(f"release_review request_id={flow.id} error={error.kind} status={error.status}")
+        if app.refusal(error) == app.REFUSED_PERMISSIONS:
+            raise Ended(NO_ACCESS) from None  # the installation grants less than the write asks for
         if error.kind not in UNCLEAR:
             raise Ended(KINDS.get(error.kind, REFUSED)) from None
         return False

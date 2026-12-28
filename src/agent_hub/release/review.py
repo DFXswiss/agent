@@ -16,7 +16,8 @@ request, neither of the platform nor of an organization (`requests.store.CENTRAL
 - `ask`: whether the executor may write now (`POST /v1/device/requests/{id}/release-review`), below.
 - `record`: the executor's outcome, a plain code beside its sealed answer, before the answer's audit row. `given` moves
   the pull request's `changed_at`, so the reader builds its facts anew (a live merge request makes them due first), and
-  is one `pr.release_approval` audit row `reviewed`: the App wrote the review (`written_by`) in this person's name.
+  is one `pr.release_approval` audit row `reviewed`: with `written_by` the App wrote the review in this person's name;
+  without it the hub let the request write nothing, and an approval the App gave before stands for it.
 - `of_merge`: what the merge waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
 
 A request that ended or expired without an outcome is `review_unanswered`: nobody knows whether a review was written,
@@ -127,7 +128,7 @@ VIEWS = (
 RECORD = (
     "UPDATE hub.release_review v SET outcome = %s, outcome_at = %s FROM hub.release_request q"
     " WHERE v.request_id = %s AND v.outcome IS NULL AND q.id = v.release_id RETURNING q.org_id, q.number, q.id,"
-    " q.wg_id, v.person_id, q.state, q.reason,"
+    " q.wg_id, v.person_id, q.state, q.reason, v.writes,"
     " (SELECT count(*) FROM hub.release_approval a WHERE a.release_id = q.id)"
 )
 ASKED = (
@@ -251,9 +252,10 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
     found = connection.execute(RECORD, (outcome, now, request)).fetchone()
     if found is None or outcome != GIVEN:
         return
-    org, number, release_id, wg, person, state, reason, count = found
+    org, number, release_id, wg, person, state, reason, writes, count = found
     reread(connection, org, number, now)
     detail = {"event": "reviewed", "pull": int(number), "state": state, "reason": reason, "count": int(count)}
+    written = {"written_by": APP} if writes else {}
     append_audit(
         connection,
         AuditRow(
@@ -266,7 +268,7 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
             wg_id=wg,
             target_kind="release_request",
             target_id=str(release_id),
-            detail={**detail, "written_by": APP},
+            detail={**detail, **written},
         ),
     )
 

@@ -650,17 +650,18 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
 
 
 @pytest.mark.parametrize(
-    ("login", "branches", "counted"),
+    ("login", "branches", "source", "counted"),
     [
-        ("dfx-agent[bot]", ("staging", "main"), 1),
-        ("app[bot]", ("staging", "main"), 0),
-        ("dfx-agent[bot]", ("feature", "main"), 0),
-        ("dfx-agent[bot]", ("staging", "develop"), 0),
-        ("dfx-agent[bot]", ("develop", "staging"), 0),
+        ("dfx-agent[bot]", ("staging", "main"), "DFXswiss/agent", 1),
+        ("dfx-agent[bot]", ("staging", "main"), "somebody/agent", 0),
+        ("app[bot]", ("staging", "main"), "DFXswiss/agent", 0),
+        ("dfx-agent[bot]", ("feature", "main"), "DFXswiss/agent", 0),
+        ("dfx-agent[bot]", ("staging", "develop"), "DFXswiss/agent", 0),
+        ("dfx-agent[bot]", ("develop", "staging"), "DFXswiss/agent", 0),
     ],
 )
 def test_the_platforms_app_approves_a_release_and_nothing_else(
-    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, branches: tuple[str, str], counted: int
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, branches: tuple[str, str], source: str, counted: int
 ) -> None:
     """ADR-1821 section 7: the App writes the review a person's passkey approval ordered. Red on the old state: no
     approval of an App counted, so the merge never saw it."""
@@ -671,7 +672,7 @@ def test_the_platforms_app_approves_a_release_and_nothing_else(
     read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
         {"id": 1, "user": {"login": login}, "state": "APPROVED", "commit_id": HEAD}
     ]
-    found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
+    found = {"sha": HEAD, "ref": head, "repo": {"full_name": source}}
     read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
     assert build(read).facts["approvals"] == counted
 

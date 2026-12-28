@@ -2124,6 +2124,8 @@ describe("the person's own act (ADR-3726)", () => {
       await waitFor(() =>
         expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the hub merged this pull request'),
       );
+      // the rollout goes on here, without another page
+      expect(await screen.findByTestId('release.rollout')).toBeVisible();
       // ended: nothing is read any more
       const route = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
       const reads = made.t.client.of(route).length;

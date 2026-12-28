@@ -109,7 +109,7 @@ class GitHub:
         self.on_ask: Callable[[], None] = lambda: None
         self.on_post: Callable[[Json], httpx.Response] = self.store
         self.now = WALL  # the device's clock while the request runs
-        self.installed = 200
+        self.mints: Callable[[], httpx.Response] | None = None
         self.minted: list[Json] = []
 
     def store(self, sent: Json) -> httpx.Response:
@@ -122,10 +122,10 @@ class GitHub:
         return int(answer.get("status", 200)), answer.get("body", answer)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path == INSTALLATION:
-            return httpx.Response(self.installed, json={"id": 41, "permissions": WRITES})
-        if request.url.path == f"{INSTALLATION}/access_tokens":
+        if request.method == "POST" and request.url.path == f"{INSTALLATION}/access_tokens":
             self.minted.append(json.loads(request.content))
+            if self.mints is not None:
+                return self.mints()
             return httpx.Response(201, json={"token": f"minted-{len(self.minted)}", "expires_at": ms(WALL + 3600)})
         self.calls.append(f"{request.method} {request.url.path}")
         assert self.calls[-1] == f"POST /repos/DFXswiss/agent/pulls/{PULL}/reviews", "the write is the only request"
@@ -230,7 +230,7 @@ def test_one_review_of_exactly_the_released_commit_by_the_app(store_dsn: str, re
     answer = run(store_dsn, github, body_of(release()), record=record)
     assert answer == ({"step": "done", "outcome": "given"}, "given")
     assert github.written == [{"event": "APPROVE", "commit_id": HEAD}]
-    assert github.minted[0] == {"repositories": ["agent"], "permissions": WRITES}
+    assert github.minted == [{"repositories": ["agent"], "permissions": WRITES}]
 
 
 @pytest.mark.parametrize(
@@ -441,10 +441,28 @@ def test_the_app_is_found_beside_other_company_records(store_dsn: str) -> None:
     assert len(github.written) == 1
 
 
-def test_an_app_that_is_not_installed_on_the_repository_writes_nothing(store_dsn: str) -> None:
+@pytest.mark.parametrize(
+    ("status", "message", "outcome"),
+    [
+        (404, "Not Found", "review_not_connected"),
+        (422, "The permissions requested are not granted to this installation.", "review_no_access"),
+        (401, "A JSON web token could not be decoded", "review_not_connected"),
+    ],
+)
+def test_a_token_github_does_not_make_writes_nothing(store_dsn: str, status: int, message: str, outcome: str) -> None:
+    """Rule E-93: the refusal of the token says it. Red on the old state: the executor read the installation first."""
     github = GitHub()
-    github.installed = 404
-    refused(run(store_dsn, github, body_of(release())), "review_not_connected", github)
+    github.mints = lambda: httpx.Response(status, json={"message": message})
+    refused(run(store_dsn, github, body_of(release())), outcome, github)
+    assert github.calls == []
+
+
+def test_a_record_without_an_installation_for_the_repository_asks_github_nothing(store_dsn: str) -> None:
+    github = GitHub()
+    record = app_body()
+    record["app"] = {**record["app"], "installations": [{"id": 41, "account": "another-owner"}]}
+    refused(run(store_dsn, github, body_of(release()), apps=(record,)), "review_not_connected", github)
+    assert (github.calls, github.minted) == ([], [])
 
 
 def test_a_token_of_another_account_than_the_records_is_no_connection(store_dsn: str) -> None:

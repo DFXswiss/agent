@@ -76,6 +76,7 @@ import {
   ReasonWords,
   RequestState,
 } from './ReleaseState';
+import { RolloutSteps } from './RolloutSteps';
 import {
   gateOf,
   type ReadyView,
@@ -264,6 +265,15 @@ function Approval({
         {view.kind === 'ready' && <Ready view={view} open={open} rights={rights} flow={flow} signTo={signTo} />}
         {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
         {notice !== null && <NoticeLine notice={notice} />}
+        {view.kind === 'ready' && view.approval?.state === 'ordered' && (
+          // the approval is the last step: its merge and the rollout go on here
+          <RolloutSteps
+            org={place.org}
+            wg={place.wg}
+            number={place.pull.number}
+            refresh={`${flow.attempt} ${view.approval.mergeRequest?.state}`}
+          />
+        )}
         {view.kind !== 'loading' && (
           <button
             type="button"

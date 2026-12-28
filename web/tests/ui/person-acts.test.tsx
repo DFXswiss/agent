@@ -201,7 +201,11 @@ describe('the section', () => {
   });
 
   it('names the own account in place of another one the hub still knows', async () => {
+    // red on the old state: the other account's right stood there as the person's own until the hub had read the new one
     const t = await shown(actsPage({ right: right({ account_id: 7 }) }));
+    expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
+    expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
+    expect(screen.queryByTestId('acts.offered')).toBeNull();
     await waitFor(() =>
       expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
     );

@@ -1941,7 +1941,9 @@ async def build(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
-    facts.update(await _approvals(read, repo, number, head, apps=APP_LOGINS if GITHUB_MERGE in facts else frozenset()))
+    # the App reviews the platform's own release alone (ADR-1821 section 7), never the `staging` of a fork
+    apps = APP_LOGINS if GITHUB_MERGE in facts and not facts["fork"] else frozenset()
+    facts.update(await _approvals(read, repo, number, head, apps=apps))
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
