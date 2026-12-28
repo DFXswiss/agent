@@ -319,6 +319,23 @@ def test_the_answer_to_an_end_says_whose_start_an_older_controller_saved(
     assert control.start_intents == {}
 
 
+def test_the_hub_s_own_start_in_both_lists_is_never_a_member_s(tmp_path: Path) -> None:
+    """The controller from before the list `automatic` asked `taken` and the hub never recorded it, so the hub still
+    lists the start in both lists, and a runner from before the answer's `automatic` does not say whose it is; the base
+    made `lint` heavy meanwhile. Red on the old state: the entry in `starts` made it a member's, so `lint` started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path)
+    link.hub.starts[START] = own_start()
+    link.silent = 2
+    _ticks(control, clock, 2)
+    assert (link.ops("start_end"), _started(link)) == ([TAKEN] * 2, [])
+    _ticks(control, clock, 2)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert _started(link) == [(7, SHA, "unit")]
+
+
 def test_a_start_of_unknown_origin_whose_head_was_pushed_over_is_dropped(tmp_path: Path) -> None:
     control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
     github.open = [Pull(7, NEW, "develop", draft=True)]

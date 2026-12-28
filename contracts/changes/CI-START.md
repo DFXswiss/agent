@@ -46,7 +46,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `api/device-ci-starts.response.json`: the hub's own starts come in the new required list `automatic` (`{id, repo, number, head_sha, created_at}`), apart from the members' `starts`; both together hold at most 20.
   The members' starts come first, and the hub's own fill the places that are left, each list oldest first.
   Each orders every light check of the base's definition and never a heavy one, so it names none.
-  An older runner or controller does not read the list and starts nothing for it.
+  An older runner or controller does not read the list; since the addendum of 2026-12-28 below, such a start stands in `starts` for it as well.
 - A member's start is no `duplicate` of an open start the hub ordered.
 - A web client from before this change reads a page with such a start as unavailable until it is loaded again.
 

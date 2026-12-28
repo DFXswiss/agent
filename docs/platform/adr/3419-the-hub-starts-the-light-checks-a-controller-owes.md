@@ -77,8 +77,11 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
 - A controller that stops right after it took an order for a head with a final status from before the review is not noticed.
   The hub cannot tell that case from checks that had all ended before.
 - While no controller runs at all, the order waits, and it is taken when one returns.
-- A runner or a controller from before the list `automatic` starts the checks `light.PLATFORM` names for the hub's orders, so it needs no update for them.
+- A controller from before the list `automatic` starts the checks `light.PLATFORM` names for the hub's orders, with any runner, so it needs no update for them.
   From 2026-12-28 08:49 UTC until this change it started nothing, because the hub listed its orders in `automatic` alone.
+- A newer controller beside a runner from before that list still starts nothing for the hub's orders, because that runner does not relay whose start it is.
+  The hub records such an order as taken, and a final status from before the review then counts as begun (point 3), so neither a further order nor the alarm follows.
+  The runner of that device has to be updated.
 - The check names in `light.PLATFORM` are what the Agent API shows of an order and what such an older controller starts.
   A light check of the base that is renamed or becomes heavy is therefore changed there as well while such a controller may run.
 - No start stays open for ever: one that no controller can take ends within about a minute, with its reason.
