@@ -17,8 +17,8 @@ import pytest
 from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, limits, moves, pending
 from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER
+from agent_hub.models import access, limits, moves, pending
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.scheduler.reschedule import reschedule
@@ -552,13 +552,16 @@ def test_a_start_that_failed_before_its_model_was_refused_shows_the_refusal_on_t
     waits for the same refusal writes no second one."""
     key, order = _access(keys, program, of)
     if program.family is None:
-        # the first program's session runs the owner's model, and waits for a subscription
-        _settings(keys, "subscription", program.model)
+        _settings(keys, "subscription")  # the first program's session waits for a subscription
     _wait(keys, 120)  # the records were written long before: no renewal race
     task, session = _started(keys, program)
     assert _current(keys, session)[1:4] == (order.kind, order.source, order.key)
-    ran = program.model
-    if program.family is not None:
+    if program.family is None:
+        # the first program's sessions of the task run the model a person chose for it (`access.DECIDED_MODEL`): the
+        # attempt, bound to nothing, runs it as well
+        _task(keys, session, model_id=program.model, model_by_role=False)
+        ran = program.model
+    else:
         [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
         ran = entry["program"]["model_id"]
     # the start fails, and the hub creates its next attempt, waiting for its backoff, before the refusal arrives
