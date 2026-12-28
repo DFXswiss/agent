@@ -252,22 +252,22 @@ def test_with_the_records_deciding_the_scope_comes_from_the_records(ops: Ops) ->
     assert on[0].scopable  # the clean Review 1 record makes the head scopable
 
 
-def test_a_scope_names_a_bounded_number_of_earlier_records_the_newest_first(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """More earlier review records with merge blockers than a scope names (`scope.FINDINGS_MAX`): it names the newest
-    ones, and a clean record between them takes no place."""
-    monkeypatch.setattr(scope, "FINDINGS_MAX", 2)
+def test_a_scope_names_a_bounded_number_of_earlier_records_the_newest_first(ops: Ops) -> None:
+    """Of 22 earlier review records with merge blockers a scope names the newest 20 (`scope.FINDINGS_MAX`); a newer
+    record without merge blockers and a newer one of the head itself take no place."""
     task, session, repo, now = _observed(ops)
     ids, since = (task, session, repo), now - timedelta(minutes=50)
-    _oldest, middle, newest = (
-        _record(ops, ids, 2, digit * 40, blockers=1, at=now - timedelta(minutes=minutes))
-        for digit, minutes in (("c", 40), ("d", 30), ("e", 20))
-    )
-    _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=10))
+    heads = [f"{number:040x}" for number in range(1, 23)]  # the newest first
+    records = [
+        _record(ops, ids, 2, head, blockers=1, at=now - timedelta(minutes=10 + number))
+        for number, head in enumerate(heads, 1)
+    ]
+    _record(ops, ids, 1, heads[0], blockers=0, at=now - timedelta(minutes=9))
+    _record(ops, ids, 2, HEAD, blockers=1, at=now - timedelta(minutes=8))
     with ops.hub.pool.connection() as connection:
         found = scope.record_findings(connection, UUID(repo), NUMBER, HEAD, since)
-    assert found == (machine.Found(newest, 2, "e" * 40, 1), machine.Found(middle, 2, "d" * 40, 1))
+    assert len(found) == 20
+    assert found == tuple(machine.Found(*item, 1) for item in zip(records[:20], [2] * 20, heads[:20], strict=True))
 
 
 def test_a_scope_of_records_names_the_record_and_its_findings(app: GitHubApp, github: GitHub) -> None:
