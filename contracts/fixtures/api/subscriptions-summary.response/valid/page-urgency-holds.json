@@ -8,7 +8,8 @@
       "org_id": "019b76a3-b980-7001-8dcc-509a6f75849b",
       "held": 3,
       "general": 12.5,
-      "fable": null
+      "fable": null,
+      "openai": 40
     }
   ],
   "next_before": null,
