@@ -121,7 +121,8 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
   A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
-  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  Whether a new time of a test run names a repair task and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  No test run is red for a time over a bound any more ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)); an existing ignore for an overrun stays until its time.
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
 - So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
   An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
@@ -306,7 +307,8 @@ Each of these is a finding of the class `merge_blocker` with the harm `rule`:
 - A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path, polyline or bars, its own canvas, another chart library, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
   The check finds the forms ADR-3670 points 11 and 13 list; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
 - At some viewport width a chart does not span the content width of its card or container (`LineChart`: of its card body less the card's inset of 16 px left and right), or is lower than a readable course needs: the shared `Chart` below 861 px 128 px, 64 px in a compact card, and from 861 px a plot of at least 80 px; `LineChart` at least 180 px.
-- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width, also through a wrapper the check cannot see (in a component of its own or another file, or a height or width from a prop or a function or computed with arithmetic or a call).
+- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width,
+  also through any form the check does not find: its list in ADR-3670 point 13 is complete and exact, and every other form is the review's, among them those named there (a wrapper in another component, a computed key, a `function` declaration …).
 - From 861 px a chart stands in a cell of a table beside other cells instead of a row of its own across every column, or it makes the page scroll sideways ("Every chart fills the full width (web client)" below).
 - A small drawing beside a label is the only drawing of a chart that has a card of its own, or a chart has a fixed width.
 - The narrow drawing of the shared `Chart` lacks the value range above or the time range below it, or a range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis, or a point without a neighbour is no dot.

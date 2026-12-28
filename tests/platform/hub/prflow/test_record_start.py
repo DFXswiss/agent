@@ -599,6 +599,54 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
 
 
+@pytest.mark.parametrize("change", ["off", "unled"])
+def test_a_second_start_planned_while_the_hub_led_is_stale_once_it_no_longer_leads(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The second start after a time limit (`plan.TIME_LIMIT`) is planned while the workgroup of the responsible task
+    leads; between the plan and the claim the setting goes off (`off`) or the pull request loses its responsible task
+    (`unled`): the claim's check reads the pull request again and drops the start as stale (`live._revalidated`), on
+    fresh facts as well. Only that start: the first start went out before."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"check_details": {"not_started": [], "helpers": [], "time_limit": [41]}}), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    planned = owner.execute(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_recover'"
+        " AND detail ->> 'reason' = 'time_limit'",
+        (scene.repo,),
+    ).fetchone()
+    assert planned == (1,)  # planned while the hub led
+    if change == "off":
+        led(owner, scene, enabled=False)
+    else:
+        owner.execute("UPDATE hub.core_pull SET responsible_task = NULL WHERE repo_id = %s", (scene.repo,))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=1500)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+
+
 class Refusing(Dispatching):
     """A dispatcher whose first writes end with `answers`, in their order; every later one is sent."""
 

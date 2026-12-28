@@ -163,7 +163,11 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
         ...base,
         // the signed kind of an opened record names its provider
         provider: found.provider,
-        byId: found.provider === 'claude' || !item.primary || opened.name !== undefined || opened.note !== undefined,
+        // the plain login of the primary record keeps none of what the owner set
+        byId:
+          found.provider === 'claude' ||
+          !item.primary ||
+          [opened.name, opened.note, opened.mailbox].some((value) => value !== undefined),
         name: text(opened.name, 64),
         email,
         mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,

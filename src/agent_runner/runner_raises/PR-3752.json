@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The session's device names the vault items of a test run with its ticket, so the hub can place the run by them and let its target open them."}
