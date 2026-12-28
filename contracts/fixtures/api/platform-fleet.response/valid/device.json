@@ -1,5 +1,6 @@
 {
   "part": "device",
+  "free": null,
   "devices": [
     {
       "device_id": "01930014-0000-7000-8000-000000000014",
