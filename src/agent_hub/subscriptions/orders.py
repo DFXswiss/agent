@@ -38,12 +38,15 @@ a chosen span and for every request with `order`.
   (`agent_hub.http.readlog.Deferred`); the order counts such reads (`leaving`) and keeps, for each, the position in the
   write-ahead log after its row (`marks`). A request hands out the order's answer only once every such read is recorded
   and the log is on the disk up to the last of these positions (`durable`, one short read, never a wait); until then
-  the order answers like one being made.
+  the order answers like one being made. One thread of its own has the log written to the disk past such rows right
+  after they are recorded (`_flush_off`), with a commit that waits for the disk outside every request, so the figures
+  leave as soon as the disk takes them and not only when the database's writer of the log comes by.
 - A failure of the work is the answer of the request that fetches it.
 - A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import threading
@@ -59,6 +62,7 @@ from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.http.readlog import Deferred, wal_position
 
+LOG = logging.getLogger("agent_hub.subscriptions")
 OWNER = "me.subscriptions.summary"
 """The owner of the statements of a summary's order (`Scope.owner`)."""
 WORKERS = 1
@@ -306,6 +310,11 @@ def recording(order: Order, statuses: frozenset[int]) -> Deferred:
             order.recorded = True
             if mark is not None:
                 order.marks.append(mark)
+        if mark is not None:
+            try:
+                _want_flush(order.context, mark)
+            except Exception:  # the read is recorded; the fetch then finds the log on the disk by itself
+                LOG.warning("subscription orders: the flush of the log could not be started")
 
     def abandoned() -> None:
         with _LOCK:
@@ -316,6 +325,56 @@ def recording(order: Order, statuses: frozenset[int]) -> Deferred:
 
 FLUSHED = "SELECT pg_catalog.pg_current_wal_flush_lsn()::text"
 """The position up to which the write-ahead log is on the disk."""
+FLUSH = "SELECT pg_catalog.pg_logical_emit_message(true, 'agent_hub.flush', '')::text"
+"""A record that changes nothing, committed with a commit that waits for the disk (`_flush_off`): the log is on the disk
+past the position it names once the commit returns."""
+_flusher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-hub-flush")
+_WANTED: dict[int, tuple[Any, int]] = {}
+"""Per hub (`Order.context`, by its identity: a hub's context compares by value), the hub and the farthest position of
+a read row that waits for the disk (`_want_flush`)."""
+_FLUSHED_AT: dict[int, int] = {}
+"""Per hub, by its identity, the position up to which `_flush_off` found the log on the disk (`stop` drops it)."""
+_flushing: list[Future[None] | None] = [None]
+"""The run of `_flush_off` while it goes."""
+
+
+def _want_flush(context: Any, mark: int) -> None:
+    """Have the log written to the disk past `mark` outside every request (`_flush_off`), so the order's answer leaves
+    as soon as the disk takes it and not only when the database's own writer of the log comes by, a few hundred ms
+    later. Nothing here waits."""
+    with _LOCK:
+        if mark <= _FLUSHED_AT.get(id(context), 0):
+            return
+        _context, wanted = _WANTED.get(id(context), (context, 0))
+        _WANTED[id(context)] = (context, max(wanted, mark))
+        if _flushing[0] is not None:
+            return
+        _flushing[0] = _flusher.submit(_flush_off)
+
+
+def _flush_all() -> None:
+    """The flushing thread (`_flush_off`): one commit that waits for the disk per hub with rows waiting (`FLUSH`),
+    until none waits. It is the only statement of the orders that waits for the disk, and no request waits for it: a
+    fetch that comes before it is done finds the order `working` (ADR-063 section 3, amendment of 2026-12-28). A
+    failure is logged; the fetch then finds the log on the disk by itself (`first_durable`)."""
+    while True:
+        with _LOCK:
+            if not _WANTED:
+                _flushing[0] = None
+                return
+            key, (context, _mark) = _WANTED.popitem()
+        try:
+            with context.pool.connection() as connection, connection.transaction():
+                ((text,),) = connection.execute(FLUSH).fetchall()
+        except Exception:
+            LOG.warning("subscription orders: writing the log to the disk failed; the fetch finds it there by itself")
+            continue
+        with _LOCK:
+            _FLUSHED_AT[key] = max(_FLUSHED_AT.get(key, 0), wal_position(text))
+
+
+_flush_off = timing.owned("thread", "subscription_orders.flush", _flush_all)
+"""`_flush_all` with its statements under its own name: the thread carries no context."""
 
 
 def durable(connection: Any, order: Order) -> bool:
@@ -336,7 +395,7 @@ def first_durable(connection: Any, found: Sequence[Order]) -> Order | None:
             if order.leaving or not order.recorded:
                 continue
             wanted = max(order.marks, default=0)
-            if wanted <= order.flushed:
+            if wanted <= max(order.flushed, _FLUSHED_AT.get(id(order.context), 0)):
                 return order
         if flushed is None:
             ((text,),) = connection.execute(FLUSHED).fetchall()
@@ -349,10 +408,13 @@ def first_durable(connection: Any, found: Sequence[Order]) -> Order | None:
 
 
 def stop(context: Any) -> None:
-    """Drop the orders of this hub and wait for the one being made. The hub calls it in its stop, before its pool
-    closes."""
+    """Drop the orders of this hub and wait for the one being made and for a flush of the log (`_flush_off`). The hub
+    calls it in its stop, before its pool closes."""
     with _LOCK:
-        made = []
+        _WANTED.pop(id(context), None)
+        _FLUSHED_AT.pop(id(context), None)
+        flushing = _flushing[0]
+        made: list[Future[Any]] = [] if flushing is None else [flushing]
         for order in [order for order in _ORDERS.values() if order.context is context]:
             if order.answer.running():
                 made.append(order.answer)
@@ -360,3 +422,5 @@ def stop(context: Any) -> None:
             else:
                 _drop(order)
     wait(made)
+    with _LOCK:
+        _FLUSHED_AT.pop(id(context), None)

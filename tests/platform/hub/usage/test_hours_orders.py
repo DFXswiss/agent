@@ -466,7 +466,9 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
-    monkeypatch.setattr(orders, "FLUSHED", "SELECT '0/0'::text")  # the log stands still
+    # the log stands still: neither the fetch nor the flushing thread finds it on the disk past a row
+    monkeypatch.setattr(orders, "FLUSHED", "SELECT '0/0'::text")
+    monkeypatch.setattr(orders, "FLUSH", "SELECT '0/0'::text")
     scopes = {
         ME: orders.Scope("me.subscriptions.usage.hours"),
         _org(meter): orders.Scope("org.usage.hours", UUID(meter.desk.org)),
@@ -493,6 +495,26 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
         assert answer.status_code == 200, path
         assert "order" not in answer.json(), path
     assert _repeated(writer, ME, **told).status_code == 200
+
+
+def test_the_log_is_written_to_the_disk_past_the_read_rows_outside_the_requests(meter: Meter) -> None:
+    """The flushing thread writes the log to the disk past the row of the read that left an order, without a fetch and
+    without the database's own writer of the log, so the figures leave as soon as the disk takes them; no request runs
+    its statement."""
+    writer, hub = meter.scene.writer, meter.hub.app.state.hub
+    found = timing.Timings()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(timing, "TIMINGS", found)
+        order = _first(writer, ME, **_since(meter)).json()["order"]["id"]
+        made = orders.find(hub, UUID(writer.id), order, scope=orders.Scope("me.subscriptions.usage.hours"))
+        assert made is not None
+        until = time.monotonic() + WAIT
+        while not (made.marks and orders._FLUSHED_AT.get(id(hub), 0) >= max(made.marks)):
+            assert time.monotonic() < until, "the log was not written to the disk"
+            time.sleep(0.005)
+    flush = timing.shape_of(orders.FLUSH).digest
+    owners = {entry.owner for entry in found.snapshot().statements if entry.shape.digest == flush}
+    assert owners == {"thread subscription_orders.flush"}
 
 
 def test_an_order_the_hub_does_not_keep_ends_in_figures(meter: Meter) -> None:
