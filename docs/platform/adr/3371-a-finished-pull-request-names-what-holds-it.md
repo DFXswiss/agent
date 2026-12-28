@@ -33,6 +33,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 3. **Requested changes are ordered once per request**, also over a new head, and again at most twice (`REOFFERS`) when nobody works on them.
    Only the reviewer can take the request back, so after that the wait is a person's.
    A request is the review that asks, by GitHub's ID: a second reviewer's gets its own job while the first one still stands.
+   A job ends when none of the requests it came for stands any more, also while another one still holds the merge.
    It counts as ordered from the moment a session got its job.
 4. **A person's step has its own reason, `person_merge`.**
    It stands for exactly these:
@@ -56,7 +57,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 A build of facts that lacks a field of the decision names no hold, and nothing is ordered on it.
 Migrations without a judgement - no status, a pending one or one the hub could not read - are no hold either.
 Nor are reviews the hub could not read a request for changes; the merge itself still waits until it read them.
-Both points about requested changes were amended on 2026-12-28 after Review 2 of #3371.
+Both points about requested changes were amended on 2026-12-28 after Review 2 of #3371 and of #3652.
 There is no feature switch of its own: the rule holds while the hub leads a pull request.
 
 ## Consequences
