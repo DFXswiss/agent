@@ -304,7 +304,8 @@ def _measured(
     switch = f"switch {'on' if on else 'off'}"
     worker_statements = _worker_statements(statements)
     assert worker_statements, f"{route}, {switch}: the worker ran no statement"
-    figures = {f"{route}, {switch}: {item.shape.text}": item.largest for item in worker_statements}
+    # by the digest: the shown text of a statement is cut, so several statements share one
+    figures = {f"{route}, {switch}: {item.shape.digest} {item.shape.text}": item.largest for item in worker_statements}
     return {**figures, f"{route}, {switch}": max(hub for hub, _client in measured)}
 
 
