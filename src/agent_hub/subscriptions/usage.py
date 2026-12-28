@@ -941,8 +941,9 @@ def _shared_rows(
         return []
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
-    readings = readings_of(connection, [shared.id for shared in usable])
+    # the failures before the readings, as in `store.rows_for`: no row has neither
     failed = outcomes.failures(connection, [shared.id for shared in usable])
+    readings = readings_of(connection, [shared.id for shared in usable])
     needs = need.of_records(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
     # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e), here and in the reads below

@@ -20,9 +20,10 @@ device that renews them, in an item of its own beside their readings:
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
-- `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened; about another version than
-  the stored one, or without the ID of its record, it changes nothing: a report without an ID may be about a record its
-  owner replaced since.
+- `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened. Its whole item changes
+  nothing (`counts`) without the ID of its record, about another version than the stored one, when it is not later than
+  the last write of the record, when a reading of the record that worked is as new, or when it is stamped more than
+  `SKEW` in the hub's future: it may be about a record its owner removed and stored again since, with the same version.
 - a record from before without an address that needs a person leaves every list, whatever its need was before. Its owner
   is told so once (`unlisted`, the job `subscriptions.addresses`), also when an older notification named the same
   blocker.
@@ -35,12 +36,13 @@ device that renews them, in an item of its own beside their readings:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
@@ -85,6 +87,44 @@ REFUSED = (
 """The hub's own need of a refused reading (module docstring); none for a refusal older than a reading that worked."""
 
 
+SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
+"""The most a device's clock is off: with more the hub refuses its requests (`agent_hub.auth.gate`)."""
+
+
+def standing(at: str) -> str:
+    """Over a record `c`: a `login_incomplete` report of the time `at`, an SQL expression, is not from the hub's future
+    (the parameter `latest`), and no reading of the record that worked is as new."""
+    return (
+        f"{at} <= %(latest)s AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
+        f" WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at >= {at})"
+        f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
+        f" WHERE s.owner_id = c.owner_id AND s.fetched_at >= {at}))"
+    )
+
+
+COUNTS = (
+    "SELECT 1 FROM hub.credential c WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.version = %(version)s"
+    f" AND c.updated_at < %(fetched)s AND {standing('%(fetched)s')} FOR KEY SHARE OF c"
+)
+"""The lock keeps the record from being removed and stored again before the report is kept."""
+
+
+def counts(
+    connection: Connection,
+    *,
+    owner: UUID,
+    subscription: UUID | None,
+    version: int | None,
+    fetched_at: datetime,
+    now: datetime,
+) -> bool:
+    """Whether a `login_incomplete` report is about the stored record (module docstring)."""
+    if subscription is None:
+        return False
+    names = {"id": subscription, "owner": owner, "version": version, "fetched": fetched_at, "latest": now + SKEW}
+    return connection.execute(COUNTS, names).fetchone() is not None
+
+
 def record_of(connection: Connection, owner: UUID, subscription: UUID | None) -> UUID | None:
     """The record a report is about: the further subscription, else the owner's primary record (None without one)."""
     if subscription is not None:
@@ -113,8 +153,6 @@ def store(
         connection.execute(CLEAR if readable else CLEAR_REPORTED, (record, owner, fetched_at))
         return []
     cause, blocker, version = need
-    if cause == INCOMPLETE and subscription is None:
-        return []
     before = connection.execute(
         "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
@@ -157,16 +195,17 @@ def refused(
 
 UNLISTED = (
     "SELECT c.id, c.owner_id FROM hub.credential c JOIN hub.subscription_need n ON n.credential_id = c.id"
-    f" WHERE c.address_legacy AND n.blocker IS NOT NULL AND n.cause <> '{INCOMPLETE}' ORDER BY c.id LIMIT %s"
+    " WHERE c.id = ANY(%s::uuid[]) AND c.address_legacy AND n.blocker IS NOT NULL"
+    f" AND n.cause <> '{INCOMPLETE}' ORDER BY c.id"
 )
-"""The records from before in no list until their owner acts, by the partial index `credential_address_legacy`."""
+"""Those of the given records from before that are in no list until their owner acts."""
 TOLD = "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s"
 
 
-def unlisted(connection: Connection, now: datetime, most: int) -> list[Notification]:
-    """Tell everybody who can act on a record of `UNLISTED`, once per person and record (module docstring)."""
+def unlisted(connection: Connection, now: datetime, records: Sequence[UUID]) -> list[Notification]:
+    """Tell everybody who can act on one of `records` in `UNLISTED`, once per person and record (module docstring)."""
     written = []
-    for record, owner in connection.execute(UNLISTED, (most,)).fetchall():
+    for record, owner in connection.execute(UNLISTED, (list(records),)).fetchall():
         ref = f"{MANUAL}:{record}:{ADDRESS_UNKNOWN}"
         for person in _recipients(connection, UUID(str(owner))):
             if connection.execute(TOLD, (person, KIND, ref)).fetchone() is None:

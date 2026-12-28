@@ -3769,6 +3769,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.person_act": {"properties": {}, "required": []},
     "read.org.person_acts": {"properties": {}, "required": []},
     "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},

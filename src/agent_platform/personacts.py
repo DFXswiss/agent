@@ -1,0 +1,418 @@
+"""An act of the person on GitHub through their own account, from the command line (ADR-3819; the twin of
+`web/src/core/personacts/acts.ts`): `pr ready`, `pr merge`, `merge target` and `merge request` use it for a repository
+the hub does not keep, and `pr ready` and `pr merge` with `--own-account` for every other one. `workflow-run rerun
+--own-account` re-runs a run with it in every repository (`rerun`).
+
+The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
+
+- **The facts** (`page`): what the hub keeps of the pull request for this person, their right on GitHub and what holds
+  each act (`GET /v1/orgs/{org}/person-acts`). A repository the hub does not keep it reads once in the background after
+  `POST /v1/orgs/{org}/person-pulls`; the tool waits for that read at most `READ_WAIT_S`.
+- **The account.** While the hub does not know the person's GitHub account, the tool names its number from the person's
+  own sealed record (`PUT /v1/me/github-account`); the operator's account kept there is not theirs, so it is not named
+  and the person is told to connect their own. The number gives no right and proves nothing. For a repository the
+  hub does not keep it reads and shows nothing until GitHub itself named the account: the tool then asks the central
+  executor to check the connection (`credential.check` of the kind `github`), which hands the hub GitHub's answer
+  (`prove`).
+- **The order** (`give`): the act with the account, the base, the head and every open condition the page names
+  (`POST /v1/orgs/{org}/person-acts` with `request` null), for a merge also its method: the one named, else the one the
+  hub proposes. It is a step of the person: the hub shows them exactly this act, their browser signs it with the
+  confirmation, and only then the same request goes through. A local agent and the hosted orchestrator ask alike; an
+  agent acting as a session is refused (`mode_needs_instruction`).
+- **The outcome.** The tool reads the page until the act ended. A merge or a Ready that GitHub took is `verified` once
+  the hub's own read of the pull request shows it.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterable
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform import creds, devicereq
+from agent_platform.account import Account, unverified
+from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
+
+ACTS = "/v1/orgs/{org}/person-acts"
+PULLS = "/v1/orgs/{org}/person-pulls"
+ACT = "/v1/orgs/{org}/person-acts/{act}"
+ACCOUNT = "/v1/me/github-account"
+UNPROVEN = frozenset({"account_unknown", "account_unconfirmed"})
+"""Why the hub reads nothing for the person yet: no account named, or GitHub did not name it yet."""
+METHOD = "squash"
+"""The method of a merge while the hub does not know what GitHub allows there."""
+METHOD_REFUSED = "method_not_allowed"
+RUN_UNREAD = "run_unread"
+"""The condition of a re-run in a repository the hub does not keep."""
+PROVE_WAIT_S = 60
+READ_WAIT_S = 60
+"""How long the tool waits for the hub's read of a pull request."""
+RIGHT_WAIT_S = 130
+"""How long it waits for the first read of the person's right in a repository the hub keeps (every two minutes)."""
+SEEN_WAIT_S = 20
+"""How long it waits until the hub's own read shows what the act did."""
+POLL_S = 2.0
+SLEEP: Callable[[float], None] = time.sleep
+CLOCK: Callable[[], float] = time.monotonic
+"""The wait and the clock (tests replace them)."""
+UNCLEAR = frozenset({"act_unclear", "act_unanswered", "act_unconfirmed"})
+"""The outcomes after which GitHub may have done the act all the same."""
+READ_ENDS = {"unknown": "pull_unknown", "unread": "pull_unread", None: "pull_unread"}
+TEXTS = {
+    "pull_unknown": (
+        "GitHub shows the platform no such pull request: the number is wrong, the platform's GitHub connection does not"
+        " reach the repository, or your GitHub account may not read it."
+    ),
+    "pull_unread": "The hub could not read the pull request at GitHub yet; run the command again in a minute.",
+    "release_base": (
+        "The hub does not keep this repository, so nothing is written here on a pull request into its main, master or"
+        " staging: merge into its integration branch (develop) instead; a release into those is done on github.com."
+    ),
+    "release_approval_required": "A release of this repository goes with its own approval, on the pull request's page.",
+    "account_unknown": "Connect your GitHub account first (agent-platform github connect, or Settings).",
+    "account_unconfirmed": (
+        "The platform could not have GitHub confirm that the connected account is yours: its central executor is not"
+        " reachable, or GitHub refuses the stored sign-in. Run the command again, or connect your account anew"
+        " (agent-platform github connect)."
+    ),
+    METHOD_REFUSED: "The repository does not allow this merge method.",
+    "node_mismatch": "The hub knows the pull request under another ID; run the command again.",
+    "run_unknown": "The hub knows no such run of this repository.",
+    "run_active": "The run has not ended yet.",
+    "nothing_failed": "The run has no failed job; use --all to run every job again.",
+    "right_unread": "The hub has not read your right on GitHub yet; run the command again in two minutes.",
+    "right_missing": "GitHub does not give your account the right to do this.",
+    "not_open": "The pull request is not open.",
+    "not_draft": "The pull request is no draft: nothing to take out of draft.",
+    "not_mergeable": "The pull request conflicts with its base.",
+    "facts_missing": "The hub has not read everything of the pull request yet; run the command again in a minute.",
+    "stale_head": "The head of the pull request moved; run the command again for the new head.",
+    "base_mismatch": "The base of the pull request changed.",
+    "account_changed": "Another GitHub account of yours is connected by now; run the command again to confirm it.",
+    "conditions_changed": "More is open than you were shown; run the command again to confirm the new list.",
+    "human_only": (
+        "The hub takes this act only with your confirmation by passkey in the browser; without a passkey, give it on"
+        " the pull request's page."
+    ),
+    "confirmation_declined": "The person declined it.",
+    "confirmation_required": "The person has not confirmed it in time; run the command again.",
+    "mode_needs_instruction": "An agent acting as a session gives no act of a person.",
+    "no_device": "The platform's central executor is not reachable right now.",
+    "act_not_connected": "Your GitHub account is not connected.",
+    "act_no_access": "Your GitHub account has no access to do this.",
+    "act_refused": "GitHub refused it.",
+    "act_stale": "The pull request or what holds it changed before it was written; run the command again.",
+    "act_invalid": "The central executor did not take the request, because it did not match the hub's.",
+    "act_unclear": "GitHub's answer was lost; look at the pull request before you try again.",
+    "act_unanswered": "No executor answered in time; look at the pull request before you try again.",
+}
+"""One sentence per code the hub answers here."""
+
+
+def text_of(code: str) -> str:
+    return TEXTS.get(code, "The hub refused it.")
+
+
+def _page_of(answer: object, repo: str, number: int) -> dict[str, Any]:
+    """The hub's page in the form the tool reads, else `response_invalid`. A hub from before ADR-3819 names no
+    `outside`: it shows only what it keeps."""
+    if (
+        not isinstance(answer, dict)
+        or (answer.get("repo"), answer.get("number")) != (repo.lower(), number)
+        or not isinstance(answer.get("right"), dict)
+        or not isinstance(answer.get("acts"), list)
+        or not isinstance(answer.get("newest"), list)
+        or not isinstance(answer.get("outside"), dict | None)
+    ):
+        raise unverified("response_invalid")
+    return {**answer, "outside": answer.get("outside")}
+
+
+def _read(account: Account, org: str, repo: str, number: int) -> dict[str, Any] | None:
+    """The page, None where the hub answers `not_found`: it does not keep the pull request and nobody named it."""
+    query = urlencode({"repo": repo.lower(), "number": number})
+    try:
+        answer = account.call("GET", f"{ACTS.format(org=segment(org))}?{query}")
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    return _page_of(answer, repo, number)
+
+
+def _ask_read(account: Account, org: str, repo: str, number: int) -> dict[str, Any] | None:
+    try:
+        answer = account.call("POST", PULLS.format(org=segment(org)), {"repo": repo.lower(), "number": number})
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return None  # a repository the hub keeps, without such a pull request
+        raise
+    return _page_of(answer, repo, number)
+
+
+def _waits(page: dict[str, Any]) -> bool:
+    return page["outside"] is not None and page["outside"].get("waiting") is True
+
+
+def _until(
+    account: Account, org: str, page: dict[str, Any], done: Callable[[dict[str, Any]], bool], seconds: float
+) -> dict[str, Any]:
+    """The page read again until `done` holds or `seconds` passed."""
+    ends = CLOCK() + seconds
+    while not done(page) and CLOCK() < ends:
+        SLEEP(POLL_S)
+        page = _read(account, org, str(page["repo"]), int(page["number"])) or page
+    return page
+
+
+def name_account(account: Account) -> int | None:
+    """Tell the hub the number of the person's GitHub account from their sealed record; that number, None without a
+    record of an account they connected themselves: the operator's account is not theirs, and the executor opens it for
+    no act (`credentials.acting.opened_for_approval`)."""
+    record = creds.fetch_record(account, "github")
+    if record is None:
+        return None
+    try:
+        _version, _header, body = creds.opened_body(account, "github", record)
+    except creds.Unverifiable:
+        return None
+    if body.get("source") == "operator":
+        return None
+    number = body.get("user_id")
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
+    account.call("PUT", ACCOUNT, {"account_id": number})
+    return number
+
+
+def prove(account: Account) -> bool:
+    """Have the central executor ask GitHub whose account is connected (module docstring); False when nothing came of
+    it, which the hub's page then says (`account_unconfirmed`)."""
+    try:
+        device, keys, _can = devicereq.serving_device(account, None, "person_act")
+    except PlatformError as error:
+        if error.code == "no_device":
+            return False
+        raise
+    prepared = devicereq.submit(account, (device, keys), "credential.check", {"kind": "github"})
+    ended = devicereq.wait(account, prepared, PROVE_WAIT_S, frozenset({"done", "failed"}))
+    return ended.get("valid") is True
+
+
+def _proven(account: Account, asked: list[tuple[str, dict[str, Any]]]) -> tuple[bool, list[tuple[str, dict[str, Any]]]]:
+    """Whether the hub reads for this person, and the pages after the proof where it needed one."""
+    if not any(item["right"].get("reason") in UNPROVEN for _org, item in asked):
+        return True, asked
+    if name_account(account) is None:
+        return False, [(org, {**item, "right": {**item["right"], "reason": "account_unknown"}}) for org, item in asked]
+    if not prove(account):
+        return False, asked
+    return True, [(org, _read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
+
+
+def page(account: Account, orgs: Iterable[str], repo: str, number: int) -> tuple[str, dict[str, Any]] | None:
+    """The organization and the page of the pull request (module docstring, "The facts"): of the first organization that
+    keeps it, else of the first whose GitHub connection reads it; None where none names it at all."""
+    asked: list[tuple[str, dict[str, Any]]] = []
+    for org in orgs:
+        kept = _read(account, org, repo, number)
+        if kept is not None and kept["outside"] is None:
+            return org, _with_right(account, org, kept)
+        named = _ask_read(account, org, repo, number)
+        if named is not None:
+            asked.append((org, named))
+    if not asked:
+        return None
+    proven, asked = _proven(account, asked)
+    if not proven:
+        return asked[0]
+    found = [(org, _until(account, org, item, lambda now: not _waits(now), READ_WAIT_S)) for org, item in asked]
+    return next((item for item in found if item[1]["outside"].get("outcome") == "read"), found[0])
+
+
+def _with_right(account: Account, org: str, found: dict[str, Any]) -> dict[str, Any]:
+    """The page of a kept pull request once the hub knows the person's account and its right, as far as that comes in
+    time."""
+    if found["right"].get("reason") == "account_unknown":
+        if name_account(account) is None:
+            return found
+        found = _read(account, org, str(found["repo"]), int(found["number"])) or found
+    return _until(account, org, found, lambda now: now["right"].get("reason") != "right_unread", RIGHT_WAIT_S)
+
+
+def _result(ref: str, outcome: str, *codes: str, **fields: Any) -> dict[str, Any]:
+    blockers = [{"code": code, "text": text_of(code)} for code in codes] or None
+    return {"pull": ref, "outcome": outcome, "merge_sha": None, "own_account": True, "blockers": blockers, **fields}
+
+
+def unread(found: dict[str, Any]) -> str | None:
+    """Why the page holds no facts of the pull request, None when it does."""
+    if found.get("state") is not None:
+        return None
+    reason = found["right"].get("reason")
+    return str(reason) if reason in UNPROVEN else READ_ENDS.get(found["outside"].get("outcome"), "pull_unread")
+
+
+def _refusal(error: PlatformError) -> str:
+    """The code of a refusal of the hub that says nothing was ordered; anything else is raised."""
+    reason = error.detail.get("reason") or error.fields.get("reason") or error.fields.get("hub_error")
+    if error.code != "hub_refused" or reason not in TEXTS:
+        raise error
+    return str(reason)
+
+
+def _order(account: Account, org: str, found: dict[str, Any], act: str, given: list[str], *, method: str | None) -> Any:
+    body = {
+        "act": act,
+        "repo": found["repo"],
+        "number": found["number"],
+        "base": found["base"],
+        "head_sha": found["head_sha"],
+        **({} if method is None else {"method": method}),
+        **({} if found.get("node_id") is None else {"node_id": found["node_id"]}),
+        "account_id": found["right"].get("account_id"),
+        "passed_over": given,
+        "request": None,
+    }
+    made = account.call("POST", ACTS.format(org=segment(org)), body).get("act")
+    if not isinstance(made, dict) or not isinstance(made.get("id"), str) or not isinstance(made.get("state"), str):
+        raise unverified("response_invalid")
+    return made
+
+
+def _methods(result: dict[str, Any], allowed: object) -> dict[str, Any]:
+    """The refusal of a merge method with the ones the repository allows, as the hub names them."""
+    if not isinstance(allowed, list) or not allowed:
+        return result
+    names = [str(name) for name in allowed]
+    text = f"The repository does not allow this merge method. It allows: {', '.join(names)} (--method)."
+    return {**result, "blockers": [{"code": METHOD_REFUSED, "text": text}], "allowed_methods": names}
+
+
+def _made(found: dict[str, Any], ident: str) -> dict[str, Any]:
+    """The act on the page; one the newest ones no longer list still counts as waiting."""
+    listed = (item for item in found["newest"] if isinstance(item, dict) and item.get("id") == ident)
+    return next(listed, {"state": "waiting"})
+
+
+def _undone(made: dict[str, Any]) -> tuple[str, ...]:
+    """The outcome of an act GitHub did not take, or not yet, and its code: `pending`, `failed` or `unclear`."""
+    if made["state"] == "waiting":
+        return ("pending",)
+    code = str(made.get("outcome"))
+    return ("unclear" if code in UNCLEAR else "failed", code)
+
+
+def _shows(found: dict[str, Any], act: str, head: str) -> bool:
+    """The hub's own read shows what the act did, at exactly the head it named."""
+    return found.get("head_sha") == head and (found["state"] == "merged" if act == "merge" else found["draft"] is False)
+
+
+def give(
+    account: Account, org: str, found: dict[str, Any], act: str, *, method: str | None = None, wait: int
+) -> dict[str, Any]:
+    """Have the person give `act` (`merge` or `ready`) on the pull request of `found` (`page`) and report what came of
+    it (module docstring): `merged` or `ready`, `blocked` with why nothing was ordered, `failed` with GitHub's or the
+    executor's refusal, `unclear` or `pending`."""
+    ref = f"{found['repo']}#{found['number']}"
+    why = unread(found)
+    offered = next((item for item in found["acts"] if isinstance(item, dict) and item.get("act") == act), None)
+    if why is not None or offered is None:
+        return _shown(_result(ref, "blocked", why or "pull_unread"))
+    if offered.get("refusal") is not None:
+        return _shown(_result(ref, "blocked", str(offered["refusal"])))
+    outside = found["outside"] or {}
+    if act == "merge":
+        method = method or outside.get("method") or METHOD
+        if outside.get("methods") and method not in outside["methods"]:
+            return _shown(_methods(_result(ref, "blocked", METHOD_REFUSED), outside["methods"]))
+    given = [str(code) for code in offered.get("conditions") or []]
+    head = str(found["head_sha"])
+    try:
+        made = _order(account, org, found, act, given, method=method)
+    except PlatformError as error:
+        refused = _result(ref, "blocked", _refusal(error))
+        return _shown(_methods(refused, error.detail.get("allowed_methods")))
+    ident = str(made["id"])
+    now = _until(account, org, found, lambda item: _made(item, ident)["state"] != "waiting", wait)
+    ended = _made(now, ident)
+    fields: dict[str, Any] = {"act_id": ident, "head_sha": head, "passed_over": given}
+    if ended["state"] != "done":
+        return _shown(_result(ref, *_undone(ended), **fields))
+    seen = _until(account, org, now, lambda item: _shows(item, act, head), min(wait, SEEN_WAIT_S))
+    done = "merged" if act == "merge" else "ready"
+    return _shown(_result(ref, done, **fields, verified=_shows(seen, act, head)))
+
+
+def _shown(result: dict[str, Any]) -> dict[str, Any]:
+    """The result with its lines."""
+    head = f"{result['outcome']}: {result['pull']}"
+    lines = [f"  - {item['code']}: {item['text']}" for item in result["blockers"] or []]
+    passed = result.get("passed_over")
+    if result["outcome"] in ("merged", "ready", "rerun"):
+        head += " with your GitHub account"
+        if passed:
+            lines.append(f"  - passed over: {', '.join(passed)}")
+        if result.get("verified") is False:
+            lines.append("  ! GitHub took it, but the hub's own read does not show it yet: look at the pull request.")
+    elif result["outcome"] == "pending":
+        head += " (given, not written yet; the pull request's page shows what came of it)"
+    return {**result, "lines": [head, *lines]}
+
+
+# --- a re-run ---
+
+
+def _order_run(account: Account, org: str, body: dict[str, Any], given: list[str]) -> dict[str, Any]:
+    path = ACTS.format(org=segment(org))
+    made = account.call("POST", path, {**body, "passed_over": given, "request": None}).get("act")
+    if not isinstance(made, dict) or not isinstance(made.get("id"), str) or not isinstance(made.get("state"), str):
+        raise unverified("response_invalid")
+    return made
+
+
+def _ordered_run(
+    account: Account, org: str, body: dict[str, Any], given: list[str]
+) -> tuple[dict[str, Any], list[str]]:
+    """The act and what it passes over. The hub alone knows what holds a run of a repository it keeps: its first refusal
+    names it, and the person confirms the order once more with it."""
+    try:
+        return _order_run(account, org, body, given), given
+    except PlatformError as error:
+        present = error.detail.get("open_conditions")
+        if _refusal(error) != "conditions_changed" or not isinstance(present, list) or not present:
+            raise
+    given = [str(code) for code in present]
+    return _order_run(account, org, body, given), given
+
+
+def rerun(account: Account, org: str, repo: str, run: int, *, every: bool, kept: bool, wait: int) -> dict[str, Any]:
+    """Have the person re-run the failed jobs of a run, or with `every` all of them, with their own account: `rerun`,
+    `blocked`, `failed`, `unclear` or `pending`. In a repository the hub does not keep it knows neither the run nor the
+    right (`run_unread`); GitHub judges both."""
+    shown = {"repo": repo, "run_id": run, "own_account": True, "merge_sha": None}
+    body = {"act": "rerun", "repo": repo, "run_id": run, **({} if every else {"failed_only": True})}
+
+    def answer(outcome: str, *codes: str, **fields: Any) -> dict[str, Any]:
+        blockers = [{"code": code, "text": text_of(code)} for code in codes] or None
+        return _shown({"pull": f"{repo} run {run}", **shown, "outcome": outcome, "blockers": blockers, **fields})
+
+    number = name_account(account)
+    if number is None:
+        return answer("blocked", "account_unknown")
+    try:
+        made, given = _ordered_run(account, org, {**body, "account_id": number}, [] if kept else [RUN_UNREAD])
+    except PlatformError as error:
+        return answer("blocked", _refusal(error))
+    path = ACT.format(org=segment(org), act=segment(str(made["id"])))
+    ends = CLOCK() + wait
+    while made["state"] == "waiting" and CLOCK() < ends:
+        SLEEP(POLL_S)
+        found = account.call("GET", path).get("act")
+        made = found if isinstance(found, dict) and isinstance(found.get("state"), str) else made
+    fields: dict[str, Any] = {"act_id": str(made["id"]), "passed_over": given}
+    if made["state"] == "done":
+        return answer("rerun", **fields)
+    return answer(*_undone(made), **fields)

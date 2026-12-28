@@ -7,13 +7,21 @@
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';
-import { type Method, METHODS, openConditions, orderAct, type Order, type PersonAct } from '../../core/personacts/acts';
+import {
+  allowedMethods,
+  type Method,
+  METHODS,
+  openConditions,
+  orderAct,
+  type Order,
+  type PersonAct,
+} from '../../core/personacts/acts';
 import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { ActionDialog, FIELD, LABEL } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { usePlacePages } from '../lists/PlacePages';
-import { ActingAccount, Conditions, reasonText } from './words';
+import { actName, ActingAccount, Conditions, refusalText } from './words';
 
 /** The label of the button of an act that passes `count` conditions over. */
 export function useActLabel(): (act: string, count: number) => string {
@@ -32,6 +40,9 @@ export interface Asked {
   readonly target: string;
   /** The pull request's node ID as the page showed it (`acts.ts`). */
   readonly node?: string | null;
+  /** The merge methods GitHub allows and the one the hub proposes, where the hub knows them. */
+  readonly methods?: readonly Method[] | null;
+  readonly method?: Method | null;
   /** The number of the GitHub account the page named. */
   readonly account: number | null;
 }
@@ -61,7 +72,9 @@ export function ActDialog({
   const [conditions, setConditions] = useState(asked.conditions);
   const shown = usePlacePages(conditions);
   const [refused, setRefused] = useState('');
-  const [method, setMethod] = useState<Method>(order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash');
+  const usual = order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash';
+  const [methods, setMethods] = useState(asked.methods ?? METHODS);
+  const [method, setMethod] = useState<Method>(asked.method ?? usual);
   const [made, setMade] = useState<PersonAct | null>(null);
   const limit = limitOf(order.act, conditions);
   const run = async () => {
@@ -70,18 +83,24 @@ export function ActDialog({
       setMade(await orderAct(app.tasks, org, wanted, conditions, asked));
     } catch (caught) {
       const open = openConditions(caught);
+      const allowed = allowedMethods(caught);
       const code = requestErrorCode(caught);
       const reason = code === 'no_device' ? code : mergeErrorReason(caught);
-      setRefused(reason === null ? error(code).title : reasonText(t, reason));
+      setRefused(reason === null ? error(code).title : refusalText(t, reason));
       if (open !== null) setConditions(open);
+      if (allowed !== null) {
+        setRefused(t('acts.refused.method', { methods: allowed.map((item) => t(`acts.method.${item}`)).join(', ') }));
+        setMethods(allowed);
+        setMethod(allowed[0]!);
+      }
       throw caught;
     }
   };
   return (
     <ActionDialog
-      title={t(`acts.do.${order.act}`)}
+      title={t(`acts.do.${actName(order)}`)}
       testId="acts.dialog"
-      confirmLabel={label(order.act, conditions.length)}
+      confirmLabel={label(actName(order), conditions.length)}
       danger={conditions.length > 0}
       ready={shown.all}
       run={run}
@@ -103,7 +122,7 @@ export function ActDialog({
             onChange={(event) => setMethod(event.target.value as Method)}
             data-testid="acts.dialog.method"
           >
-            {METHODS.map((item) => (
+            {methods.map((item) => (
               <option key={item} value={item}>
                 {t(`acts.method.${item}`)}
               </option>

@@ -18,9 +18,9 @@ A device may re-seal or renew the stored record of the owner when
      or
   4. otherwise the device wrote the stored version itself (it finishes a renewal it started before the measuring duty
      moved), or
-  5. whatever the election, the device claimed a renewal of this record in the last days
+  5. whatever the election, the device claimed a renewal of the login the record still holds in the last days
      (`agent_hub.credentials.claims`: it finishes the renewal it claimed, also after another device took the claim over
-     and marked the record).
+     and marked the record). A login or a logout meanwhile ended the claim, and so did the device's own write.
 
 Rules 4 and 5 keep a login alive when the election moves between the renewal at the provider and its write: the provider
 has rotated the refresh token, and the former device holds its only copy. `expected_version` keeps a stale write out.
@@ -63,7 +63,7 @@ def may_renew(
     if polls_for(connection, device, owner, now, window, central=central):
         return True
     header = json.loads(header_text)
-    if claims.may_finish(connection, UUID(str(header["id"])), device, now):
+    if claims.may_finish(connection, UUID(str(header["id"])), device, version=int(header["version"]), now=now):
         return True
     if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
         return device in central

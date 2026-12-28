@@ -2886,7 +2886,9 @@
       "tests/platform/runner/profiling/test_install.py"
     ],
     "src/agent_runner/supervisor.py": [
-      "tests/platform/runner/test_supervisor.py"
+      "tests/platform/runner/test_supervisor.py",
+      "tests/platform/hub/models/test_subscription_need_serving.py",
+      "tests/platform/runner/quota/test_passing_renewal_failures.py"
     ],
     "src/agent_runner/taskseal.py": [
       "tests/platform/runner/test_taskseal.py",
@@ -2989,7 +2991,8 @@
     ],
     "web/src/core/personacts/acts.ts": [
       "web/tests/core/personacts/acts.test.ts",
-      "web/tests/ui/person-acts.test.tsx"
+      "web/tests/ui/person-acts.test.tsx",
+      "web/tests/ui/release-approval.test.tsx"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"

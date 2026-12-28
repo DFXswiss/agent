@@ -6,10 +6,16 @@
 // - `loadActs`: `GET /v1/orgs/{org}/person-acts?repo=&number=`: the right GitHub gives the person's account in the
 //   repository, as the hub read it in the background, every act on the pull request with why GitHub would refuse it
 //   (`refusal`) or what the person passes over with it (`conditions`), and the newest acts; null for a pull request the
-//   organization does not keep.
+//   organization does not keep and the person did not name yet.
+// - `askPull`: names a pull request of a repository the hub does not keep (`POST /v1/orgs/{org}/person-pulls`); the hub
+//   reads it in the background, and `outside` of the page says how far it is. Until it is read, no fact is known.
 // - `orderAct`: one act with exactly the head the page showed and every condition the person confirmed; the hub refuses a
 //   list that leaves one out (`conditions_changed`), and `openConditions` reads the present ones from that refusal.
-// - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
+// - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`), and for
+//   an act an agent of the person asked for (`askedOf`), which the person's confirmation takes along
+//   (`account/stepConfirmations.ts`).
+// - `proveAccount`: has the central executor ask GitHub whose account the record holds (`credential.check` of the kind
+//   `github`, ADR-3819). Until then the hub reads and shows nothing of a repository it does not keep.
 // - `readAccount`: the GitHub account the person connected themselves, from their own sealed record, read anew each time.
 //   An account an operator installed for the platform (`source: "operator"`) is not theirs: the executor writes no act
 //   with it, so the page shows neither its right nor an act. The hub never learns the login; the page names it to the
@@ -24,7 +30,16 @@ import { isBranch, isSha } from '../merges/model';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isInt, keysAre, LOGIN_RE, matches, registerKind } from '../requests/bodies';
-import { deviceKeys, devicesFor, prepareRequest, RequestError, type RequestsContext } from '../requests/client';
+import {
+  deviceKeys,
+  devicesFor,
+  latestResponse,
+  prepareRequest,
+  readRequest,
+  RequestError,
+  type RequestsContext,
+  submitRequest,
+} from '../requests/client';
 
 export const PERSON_ACT = 'github.person_act';
 
@@ -38,7 +53,7 @@ export const METHODS = ['merge', 'squash', 'rebase'] as const;
 export type Method = (typeof METHODS)[number];
 export const ROLES = ['none', 'read', 'triage', 'write', 'maintain', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
-export const RIGHT_REASONS = ['account_unknown', 'right_unread'] as const;
+export const RIGHT_REASONS = ['account_unknown', 'account_unconfirmed', 'right_unread'] as const;
 
 /** What the executor reports (`contracts/common.json` `person_act_outcome`). */
 export const ACT_OUTCOMES = [
@@ -82,7 +97,13 @@ export type Order =
       readonly head_sha: string;
       readonly method?: Method;
     }
-  | { readonly act: 'rerun'; readonly repo: string; readonly run_id: number }
+  | {
+      readonly act: 'rerun';
+      readonly repo: string;
+      readonly run_id: number;
+      /** The failed jobs alone; absent for the whole run. */
+      readonly failed_only?: true;
+    }
   | { readonly act: 'dispatch'; readonly repo: string; readonly workflow: string; readonly branch: string };
 
 const NONE = {
@@ -106,7 +127,7 @@ export interface Beside {
 /** The acts that may mark a draft ready: only they name the node ID, the one draft the executor may mark. */
 const READIES: readonly unknown[] = ['merge', 'ready'];
 
-/** The sealed body of an order: every field, null where it is not of the act. */
+/** The sealed body of an order: every field, null where it is not of the act; `failed_only` only where it is true. */
 const sealedBody = (order: Order, { node = null, approval }: Beside): Record<string, unknown> => ({
   ...NONE,
   ...order,
@@ -152,7 +173,8 @@ function isAct(body: Record<string, unknown>): boolean {
 registerKind(PERSON_ACT, {
   request: (body, followUp) =>
     !followUp &&
-    keysAre(body, ['act', 'repo', ...Object.keys(NONE)]) &&
+    keysAre(body, ['act', 'repo', ...Object.keys(NONE)], ['failed_only']) &&
+    (body.failed_only === undefined || (body.failed_only === true && body.act === 'rerun')) &&
     matches(body.repo, REPO) &&
     isAct(body) &&
     (body.node_id === null ? body.act !== 'ready' : READIES.includes(body.act) && isNode(body.node_id)) &&
@@ -201,12 +223,36 @@ const isCode = (value: unknown): boolean => matches(value, CODE);
 const areTexts = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string' && item !== '');
 
+/** An act an agent asks its person for: the order, and what the person passes over with it. */
+export interface AskedAct {
+  readonly order: Order;
+  readonly over: readonly string[];
+  /** The pull request's node ID a merge or Ready signs, null where the agent named none. */
+  readonly node: string | null;
+  /** The person's GitHub account that writes it. */
+  readonly account: number;
+}
+
+/** The act of a confirmation (`api/objects.json#/$defs/person_act_asked`), null for anything out of form: nothing is
+ *  sealed that the person did not see whole. */
+export function askedOf(value: unknown): AskedAct | null {
+  const names = ['act', 'repo', 'failed_only', 'passed_over', 'node_id', 'account_id', ...Object.keys(FORMS)];
+  if (!isRecord(value) || !keysAre(value, names)) return null;
+  const { act, repo, failed_only: only, passed_over: over, node_id: node, account_id: account } = value;
+  if (!isAct(value) || !matches(repo, REPO) || !areTexts(over) || !isInt(account, 1, RUN_MAX)) return null;
+  if (only !== false && !(only === true && act === 'rerun')) return null;
+  if (!isNodeOrNull(node) || (node !== null && !READIES.includes(act))) return null;
+  const fields = FIELDS.get(act)!.map((name) => [name, value[name]] as const);
+  const order = { act, repo, ...Object.fromEntries(fields), ...(only && { failed_only: only }) };
+  return { order: order as unknown as Order, over, node, account };
+}
+
 /** The right GitHub gives the person's account in the repository. */
 export interface GithubRight {
   readonly account_id: number | null;
   readonly role: Role | null;
   readonly read_at: string | null;
-  /** Why the hub does not know the right: no account named, or not read lately. */
+  /** Why the hub does not know the right: no account named, not confirmed by GitHub, or not read lately. */
   readonly reason: (typeof RIGHT_REASONS)[number] | null;
 }
 
@@ -259,10 +305,21 @@ export const isPersonAct = (value: unknown): value is PersonAct =>
   orNull(value.outcome, isCode) &&
   orNull(value.outcome_at, isTime);
 
-/** What the caller may do on one pull request with their own account. */
-export interface PersonActs {
-  readonly repo: string;
-  readonly number: number;
+/** How far the read of a pull request is whose repository the hub does not keep. `unknown`: GitHub shows the platform no
+ *  such pull request, or not to this person; `unread`: GitHub did not answer; null while the first read is awaited. */
+export const READS = ['read', 'unread', 'unknown'] as const;
+export interface Outside {
+  readonly outcome: (typeof READS)[number] | null;
+  readonly waiting: boolean;
+  readonly asked_at: string;
+  readonly read_at: string | null;
+  /** The merge methods GitHub allows there, and the one the hub proposes; null while they are not known. */
+  readonly methods: readonly Method[] | null;
+  readonly method: Method | null;
+}
+
+/** What is known of the pull request itself. */
+export interface Facts {
   readonly state: (typeof STATES)[number];
   readonly draft: boolean;
   readonly base: string;
@@ -271,29 +328,66 @@ export interface PersonActs {
   readonly head_sha: string;
   /** GitHub's GraphQL ID of the pull request, null while the hub has not read it. */
   readonly node_id: string | null;
+}
+type NoFacts = { readonly [Name in keyof Facts]: null };
+
+/** What the caller may do on one pull request with their own account. The facts are null only for a pull request
+ *  outside the kept repositories that was not read. */
+export type PersonActs = (Facts | NoFacts) & {
+  readonly repo: string;
+  readonly number: number;
   readonly right: GithubRight;
   readonly acts: readonly Offer[];
   /** The workgroup the release is approved in, null for every other pull request or without write access there. */
   readonly release_wg: string | null;
   readonly newest: readonly PersonAct[];
-}
+  /** The read of a pull request of a repository the hub does not keep, null for a kept one. */
+  readonly outside: Outside | null;
+};
 
-const isPage = (value: unknown, repo: string, number: number): value is PersonActs =>
+const areMethods = (value: unknown): value is Method[] =>
+  Array.isArray(value) && value.length > 0 && value.every(oneOf(METHODS));
+
+const isOutside = (value: unknown): value is Outside =>
   isRecord(value) &&
-  value.repo === repo.toLowerCase() &&
-  value.number === number &&
+  orNull(value.outcome, oneOf(READS)) &&
+  typeof value.waiting === 'boolean' &&
+  isTime(value.asked_at) &&
+  orNull(value.read_at, isTime) &&
+  orNull(value.methods, areMethods) &&
+  orNull(value.method, oneOf(METHODS));
+
+const areFacts = (value: Record<string, unknown>): boolean =>
   oneOf(STATES)(value.state) &&
   typeof value.draft === 'boolean' &&
   matches(value.base, /./, 255) &&
   matches(value.head, /./, 255) &&
   isSha(value.head_sha) &&
-  isNodeOrNull(value.node_id) &&
+  isNodeOrNull(value.node_id);
+const areNoFacts = (value: Record<string, unknown>): boolean =>
+  isOutside(value.outside) &&
+  value.outside.outcome !== 'read' &&
+  ['state', 'draft', 'base', 'head', 'head_sha', 'node_id'].every((name) => value[name] === null);
+
+const isPage = (value: unknown, repo: string, number: number): value is PersonActs =>
+  isRecord(value) &&
+  value.repo === repo.toLowerCase() &&
+  value.number === number &&
+  orNull(value.outside, isOutside) &&
+  (areFacts(value) || areNoFacts(value)) &&
   isRight(value.right) &&
   Array.isArray(value.acts) &&
   value.acts.every(isOffer(PULL_ACTS)) &&
   orNull(value.release_wg, (wg) => matches(wg, UUID)) &&
   Array.isArray(value.newest) &&
   value.newest.every(isPersonAct);
+
+/** The page in the hub's answer. An older hub, still there during a rollout, does not know `outside`: it reads no pull
+ *  request of a repository it does not keep, so that is null. */
+const pageOf = (answer: unknown, repo: string, number: number): PersonActs => {
+  const page: unknown = isRecord(answer) ? { outside: null, ...answer } : answer;
+  return isPage(page, repo, number) ? page : invalid();
+};
 
 type Client = Pick<RequestsContext, 'client'>;
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/person-acts`;
@@ -306,15 +400,32 @@ export async function loadActs(
   const query = new URLSearchParams({ repo, number: String(number) });
   try {
     const answer = await context.client.request('GET', `${path(org)}?${query.toString()}`);
-    return isPage(answer, repo, number) ? answer : invalid();
+    return pageOf(answer, repo, number);
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
   }
 }
 
-/** Orders `order` past exactly the conditions `over` (module comment), with the node ID and the account the page showed; `no_device`
- *  when no central executor is online. */
+/** Asks the hub to read a pull request of a repository it does not keep (module comment): the page as it is now, null
+ *  where the organization is not the person's. */
+export async function askPull(
+  context: Client,
+  org: string,
+  { repo, number }: { readonly repo: string; readonly number: number },
+): Promise<PersonActs | null> {
+  try {
+    const target = `/v1/orgs/${encodeURIComponent(org)}/person-pulls`;
+    const answer = await context.client.request('POST', target, { body: { repo, number } });
+    return pageOf(answer, repo, number);
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'not_found') return null;
+    throw error;
+  }
+}
+
+/** Orders `order` past exactly the conditions `over` (module comment), with the node ID and the account the page
+ *  showed; `no_device` when no central executor is online. */
 export async function orderAct(
   context: RequestsContext,
   org: string,
@@ -336,6 +447,13 @@ export function openConditions(error: unknown): readonly string[] | null {
   if (!(error instanceof HubError) || !isRecord(error.detail) || error.detail.reason !== 'conditions_changed')
     return null;
   return areTexts(error.detail.open_conditions) ? error.detail.open_conditions : null;
+}
+
+/** The merge methods a refusal `method_not_allowed` names, null for every other error. */
+export function allowedMethods(error: unknown): readonly Method[] | null {
+  if (!(error instanceof HubError) || !isRecord(error.detail) || error.detail.reason !== 'method_not_allowed')
+    return null;
+  return areMethods(error.detail.allowed_methods) ? error.detail.allowed_methods : null;
 }
 
 /** The person's GitHub account as their own record names it. */
@@ -368,6 +486,25 @@ export async function nameAccountId(context: Client, id: number): Promise<void> 
 export async function nameAccount(context: RequestsContext): Promise<void> {
   const account = await readAccount(context);
   if (account !== null) await nameAccountId(context, account.id);
+}
+
+/** How often the proof of the account is asked for its answer, and how many times. */
+export const PROOF_MS = 2_000;
+const PROOF_READS = 30;
+
+/** Has GitHub name the account of the person's record to the hub (module comment); false when it does not: no central
+ *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. */
+export async function proveAccount(context: RequestsContext, place: Place): Promise<boolean> {
+  const { preferred: device } = await devicesFor(context, 'person_act', place);
+  if (device === null || deviceKeys(context.store, device) === null) return false;
+  const prepared = await prepareRequest(context, { device, kind: 'credential.check', body: { kind: KIND } });
+  await submitRequest(context, prepared);
+  for (let read = 0; read < PROOF_READS; read += 1) {
+    await new Promise((resolve) => setTimeout(resolve, PROOF_MS));
+    const body = latestResponse(await readRequest(context, prepared))?.body;
+    if (body !== undefined) return body.step === 'done' && body.valid === true;
+  }
+  return false;
 }
 
 // --- the runs of the branch ---
