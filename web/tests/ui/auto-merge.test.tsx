@@ -234,7 +234,7 @@ describe('the auto-merge of a linked pull request', () => {
     const row = await sealedRow(t, { task: TASK, ref: REF });
     await tab(t, [{ ...row, auto_merge: { ...MERGE, reason: 'not_admin' } }]);
     expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent(
-      'Auto-merge: waiting – not from an admin: the hub merges only the pull requests of an admin by itself; a person merges this one, or an admin sets a merge order',
+      'Auto-merge: waiting – the hub could not confirm that a task of an admin created it, and it merges only those by itself; a person merges this one, or an admin sets a merge order',
     );
   });
 

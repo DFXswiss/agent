@@ -3068,7 +3068,8 @@ Then come `series`, `tasks`, `people` (each with the `name` of the member list),
 `subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with its `owner_name`, and `pool`) is in the answer of an admin only.
 The owner is a member, or the organization itself when it holds the subscription (`owner_id` is then `org_id`), and null when it is neither.
 A subscription of either program counts when the organization owns it, when the rule of the shared subscriptions releases it for the organization, or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
-The rule releases a further record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.
+The rule releases a record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.
+A member's own record counts by its use as well, also when it serves the member's own sessions.
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
 The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.

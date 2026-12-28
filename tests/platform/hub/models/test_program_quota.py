@@ -495,9 +495,9 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        assert access.program_step(connection, facts) == access.Step(
-            access.FREE, key=record, rank=pytest.approx(0.5), measured_at=now - timedelta(seconds=1)
-        )
+        step = access.program_step(connection, facts)
+        assert step.rank == pytest.approx(0.5)
+        assert step == access.Step(access.FREE, key=record, rank=step.rank, measured_at=now - timedelta(seconds=1))
     # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
