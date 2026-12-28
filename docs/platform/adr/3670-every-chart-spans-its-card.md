@@ -73,7 +73,7 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     That spec opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
     The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
 13. The same check reads the parsed tree of every file of `web/src` (the TypeScript parser) and reads every value as the list of all values it may have: a number, a text or an object literal, also through a constant of its own scope (the nearest block, function or file that declares the name, in any order of the declarations),
-    on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a template or a `+` may give.
+    on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a template or a `+` may give; an expression with more alternatives or deeper than it reads is reported as one it cannot judge.
     It fails on every use of `<Chart>` and `<LineChart>` that is given
     - a height lower than the rule allows: one value of `height` below 80 px on `Chart` or below 180 px on `LineChart` (point 2), on the chart or as the property of an object spread into it, also of an object chosen by a condition and under a quoted key (`compact ? 40 : 200`, `{...(compact ? LOW : HIGH)}`);
     - a place of the same file that keeps it narrower than its card: an element it stands in, up the tree of its JSX (also through a callback such as `map` or a prop that takes the chart),
