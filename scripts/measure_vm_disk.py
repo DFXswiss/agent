@@ -431,9 +431,7 @@ class Cluster:
     def sql(self, text: str) -> str:
         return self.client("psql", "-At", "-c", text).strip()
 
-    def inserts(
-        self, seconds: float, rate: int, released: Released = contextlib.nullcontext
-    ) -> list[tuple[int, int]]:
+    def inserts(self, seconds: float, rate: int, released: Released = contextlib.nullcontext) -> list[tuple[int, int]]:
         """Began and ended of every transaction, each the INSERT of one row with its commit."""
         script = self.data / "insert.sql"
         script.write_text("INSERT INTO t (v) VALUES (repeat('x', 200));\n", encoding="utf-8")

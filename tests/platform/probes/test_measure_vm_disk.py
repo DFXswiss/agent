@@ -331,7 +331,7 @@ def test_signals_at_any_moment_leave_no_cluster_behind(
 ) -> None:
     calls: list[str] = []
 
-    def run(_: object, program: str, *more: str) -> str:
+    def run(_: object, program: str, *more: str, **_released: object) -> str:
         name = more[-1] if program.endswith("pg_ctl") else Path(program).name
         told(name)
         calls.append(name)
