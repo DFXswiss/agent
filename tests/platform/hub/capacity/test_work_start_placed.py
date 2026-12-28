@@ -1130,7 +1130,7 @@ def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -
 
 
 def test_a_placement_lets_the_backstop_count_anew(scene: Moves) -> None:
-    """A placement found the disk, so the wait before it is over (`starts.anew`): once its target refused it, a wait
+    """A placement found the disk, so the wait before it is over (`starts.counted`): once its target refused it, a wait
     for the disk has the whole backstop. Red before: the first poll that found the disk short again ended the start."""
     _task, session = scene.task(state="working")
 
