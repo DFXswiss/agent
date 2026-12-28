@@ -182,17 +182,22 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
     return bool(row[0])
 
 
-def _model_credential(connection: Connection, owner: UUID, session_id: UUID, cause: str | None) -> bool:
-    """The owner holds a credential that gives the session its access (`model_kinds.of_session`: of the agent program
-    and kind its task runs on), so the platform could not use it."""
-    kinds = model_kinds.of_session(connection, session_id, cause)
+def _model_credential(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
+    """A credential gives the session its access (`model_kinds.serving`: of the agent program and kind its task runs
+    on), so the platform could not use it: the owner's own access or a subscription released to the task's
+    organization, for a hosted orchestrator one of the organization that serves it (`model_kinds.pooled`)."""
+    facts = model_kinds.facts_of(connection, session_id, cause)
+    pool = model_kinds.pooled(connection, {session_id: facts}).get(session_id)
+    if pool is not None:
+        return pool
+    kinds = model_kinds.serving(facts)
     if not kinds:
         return False
     found = connection.execute(
         f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND {model_kinds.SERVES} LIMIT 1",
-        (owner, sorted(kinds)),
+        (task.owner_id, sorted(kinds)),
     ).fetchone()
-    return found is not None
+    return found is not None or model_kinds.released_to(connection, task, session_id, cause)
 
 
 def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
@@ -203,10 +208,7 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return applies_on(
         cause,
         device=lambda: health.device_access(connection, session_id),
-        credential=lambda: (
-            _model_credential(connection, task.owner_id, session_id, cause)
-            or model_kinds.released_to(connection, task, session_id, cause)
-        ),
+        credential=lambda: _model_credential(connection, task, session_id, cause),
     )
 
 

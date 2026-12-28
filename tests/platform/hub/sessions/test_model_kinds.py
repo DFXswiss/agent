@@ -95,6 +95,22 @@ def test_no_credential_answers_another_failure(monkeypatch: pytest.MonkeyPatch) 
     assert _serving("agent_exited", pin) == _serving(None) == set()
 
 
+@pytest.mark.parametrize("preference", ["auto", "api_key", "platform"])
+@pytest.mark.parametrize("pin", [None, *combinations.ALLOWED[:5]], ids=str)
+def test_a_hosted_orchestrator_accepts_the_subscription_of_its_program_whatever_its_owner_prefers(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination | None, preference: str
+) -> None:
+    _bound(monkeypatch, on=True)
+    pinned = None if pin is None else [pin.program, pin.family, pin.kind]
+    facts = {"reason": PINNED, "detail": "credential", "pinned": pinned, "preference": preference}
+    further = pin is not None and pin.further
+    assert model_kinds.accepted(facts) == model_kinds.serving(facts)
+    assert model_kinds.accepted({**facts, "hosted": True}) == model_kinds.serving(facts) | {
+        "openai_subscription" if further else "claude_subscription"
+    }
+    assert model_kinds.accepted({**facts, "hosted": True, "detail": "device_runtime"}) == set()
+
+
 ORG, ADMINED, POOLED, ELSEWHERE = (str(uuid4()) for _ in range(4))
 OWNER = uuid4()
 FIRST_ONLY = frozenset({FIRST_PROGRAM})

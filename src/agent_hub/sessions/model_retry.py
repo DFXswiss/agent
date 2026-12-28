@@ -123,15 +123,18 @@ def planned(
 ) -> retry.Attempt | None:
     """The attempt (its creation time and the author of the first prompt it takes over) after `session_id` of the
     locked task failed with `reason` for want of an access, None when no credential that serves the session
-    (`model_kinds.of_session`; the owner's own access or a subscription released to the task's organization) arrived
-    after it was created or the capacity rules give none."""
-    kinds = model_kinds.of_session(connection, session_id, reason)
-    if not kinds or not (
-        _credential_after(connection, task.owner_id, kinds, session_id)
-        or model_kinds.released_to(connection, task, session_id, reason, since_start=True)
-    ):
-        return None
-    return retry.planned(connection, task, session_id, now)
+    (`model_kinds.serving`; the owner's own access or a subscription released to the task's organization, for a hosted
+    orchestrator one of the organization that serves it, `model_kinds.pooled`) arrived after it was created or the
+    capacity rules give none."""
+    facts = model_kinds.facts_of(connection, session_id, reason)
+    arrived = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
+    if arrived is None:
+        kinds = model_kinds.serving(facts)
+        arrived = bool(kinds) and (
+            _credential_after(connection, task.owner_id, kinds, session_id)
+            or model_kinds.released_to(connection, task, session_id, reason, since_start=True)
+        )
+    return retry.planned(connection, task, session_id, now) if arrived else None
 
 
 IN_REQUEST = 2
@@ -246,9 +249,19 @@ def _written(mark: tuple[Any, ...]) -> dict[str, datetime]:
     return written
 
 
-def _due(facts: dict[str, Any], created: datetime, written: dict[str, datetime]) -> bool:
-    """A marked write serves the task's newest main session (`model_kinds.serving`), created before that write."""
-    return any(created < written[kind] for kind in model_kinds.serving(facts) if kind in written)
+def _due(facts: dict[str, Any], created: datetime, written: dict[str, datetime]) -> frozenset[str]:
+    """The kinds of the marked writes that may continue the task's newest main session (`model_kinds.accepted`), which
+    was created before them."""
+    return frozenset(kind for kind in model_kinds.accepted(facts) if kind in written and created < written[kind])
+
+
+def _takes(connection: Connection, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]) -> bool:
+    """A login of `kinds` (of `model_kinds.accepted`) serves the session: for a hosted orchestrator an organization
+    serves only a subscription of that organization stored after the session was created (`model_kinds.pooled`), so its
+    owner's own login starts no useless attempt; for every other session a kind of `model_kinds.serving`, read from
+    `facts` alone."""
+    pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
+    return not kinds.isdisjoint(model_kinds.serving(facts)) if pool is None else pool
 
 
 def _continue(
@@ -260,9 +273,9 @@ def _continue(
     lock_owner(connection, owner)
     started = 0
     found = connection.execute(FAILED_SQL, (owner, RETRY_BATCH + 1)).fetchall()
-    served = [kind in model_kinds.serving(facts) for _task, _session, facts in found]
-    for (task_id, session_id, _facts), fits in zip(found[:IN_REQUEST], served, strict=False):
-        if not fits:
+    served = [kind in model_kinds.accepted(facts) for _task, _session, facts in found]
+    for (task_id, session_id, facts), fits in zip(found[:IN_REQUEST], served, strict=False):
+        if not fits or not _takes(connection, session_id, facts, frozenset({kind})):
             continue
         task = cast(TaskRow, lock_task(connection, task_id))
         due = retry.planned(connection, task, session_id, now)
@@ -293,10 +306,13 @@ def after_credential(connection: Connection, owner: UUID, kind: str, now: dateti
     return started
 
 
-def _attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+def _attempt(
+    context: Any, owner: UUID, task_id: UUID, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]
+) -> int | None:
     """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
-    lock, by the rules of `retry.planned` (still the task's newest main session, not stopped by a person, prompts
-    pending), so a task another path continued meanwhile gets none; its effects go out after the commit (its
+    lock, when a login of `kinds` serves the session (`_takes`) and by the rules of `retry.planned` (still the task's
+    newest main session, not stopped by a person, prompts pending), so a task another path continued meanwhile gets
+    none; its effects go out after the commit (its
     `core.WAITING_SIGNAL` queues the placement). 1 when it was created, 0 when the rules refuse it; a failure is logged
     and gives None, so one task never stops the others (ADR-2431)."""
     effects = Effects()
@@ -304,7 +320,8 @@ def _attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int 
         with transaction(context.pool) as connection:
             lock_owner(connection, owner)
             task = cast(TaskRow, lock_task(connection, task_id))
-            due = retry.planned(connection, task, session_id, context.clock())
+            takes = _takes(connection, session_id, facts, kinds)
+            due = retry.planned(connection, task, session_id, context.clock()) if takes else None
             if due is not None:
                 retry.start(connection, task, due, effects, REASON, later=True)
         effects.flush()
@@ -327,9 +344,9 @@ def _walk(context: Any, owner: UUID, written: dict[str, datetime], writes: int, 
     # a task of another kind, and an attempt created after the marked write that failed again, wait for the next write
     # (module docstring)
     results = [
-        (task, _attempt(context, owner, task, session))
+        (task, _attempt(context, owner, task, session, facts, kinds))
         for task, session, _at, created, facts in batch
-        if _due(facts, created, written)
+        if (kinds := _due(facts, created, written))
     ]
     more = len(found) > RETRY_BATCH
     last_id, _session, last_at, _created, _facts = batch[-1] if batch else (None,) * 5
@@ -361,9 +378,9 @@ def _retry(context: Any, owner: UUID, mark: tuple[Any, ...], found: list[Any]) -
     _at, writes, taken, failures, *_rest = mark
     written = _written(mark)
     results = [
-        (task, _attempt(context, owner, task, session))
+        (task, _attempt(context, owner, task, session, facts, kinds))
         for task, session, created, facts in found
-        if _due(facts, created, written)
+        if (kinds := _due(facts, created, written))
     ]
     still = [task for task, result in results if result is None]
     rounds = int(failures) + 1

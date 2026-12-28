@@ -288,6 +288,20 @@ def test_a_write_that_leaves_nothing_closes_the_mark(desk: Desk, monkeypatch: py
     assert (_kinds(desk), len(mains(desk, task))) == ([], 2)
 
 
+@pytest.mark.parametrize("in_request", [2, 0], ids=["in the write", "after the answer"])
+@both_programs
+def test_a_login_continues_a_hosted_orchestrator_only_with_a_subscription_that_serves_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, in_request: int
+) -> None:
+    """While an organization serves it (`model_kinds.pooled`) its owner's own login starts nothing."""
+    task, first = _failed(desk, case)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
+    for serves, sessions in ((False, 1), (True, 2)):
+        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, serves=serves, **_k: {UUID(first): serves})
+        _store(desk, desk.scene.writer.id, case.kind)
+        assert len(mains(desk, task)) == sessions
+
+
 @pytest.mark.parametrize("written", ["its own", "the other program's"])
 @both_programs
 def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:

@@ -27,6 +27,8 @@ from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reschedule
+from agent_hub.sessions import model_kinds, model_retry, recovery
+from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -57,6 +59,7 @@ from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.usage.support import window
 
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
@@ -429,3 +432,54 @@ def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organiza
     other = json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"})
     _task(keys, session, agent_profile=other)
     assert _decide(keys, session, T0) == Order("subscription", "own")
+
+
+@BOTH
+def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_serve_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, named: dict[str, str]
+) -> None:
+    """The restart after a login and the platform's own attempt judge a failed hosted orchestrator by the rule of its
+    access decision (`access.pool_org`): the subscriptions of the organization that serves it, never its owner's own
+    access then; while none serves it, the own access as for every session."""
+    writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
+    device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
+    private = _private_org(keys, device)
+    session = _session(keys, device, org_id=private, state="failed", state_reason=case.reason)
+    _task(keys, session, org_id=private, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    [(task, created)] = keys.rows("SELECT task_id, created_at FROM hub.session WHERE id = %s", session)
+    if second:
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+    access_cases.lacking(_desk(keys), case, session)
+    failed, attempt = UUID(session), object()
+    monkeypatch.setattr(model_retry.retry, "planned", lambda *_args: attempt)
+
+    def judged() -> tuple[dict[UUID, bool], bool, bool, bool]:
+        """`model_kinds.pooled`, the platform's own attempt, the one after the failure and the one after a login."""
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            row = lock_task(connection, task)
+            assert row is not None
+            facts = dict(model_kinds.facts_of(connection, failed, case.reason))
+            return (
+                model_kinds.pooled(connection, {failed: facts}),
+                recovery._model_credential(connection, row, failed, case.reason),
+                model_retry.planned(connection, row, failed, case.reason, keys.hub.clock()) is attempt,
+                model_retry._takes(connection, failed, facts, frozenset({case.kind})),
+            )
+
+    def stored(record: str, minutes: int) -> None:
+        at = created + timedelta(minutes=minutes)
+        keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", at, record)
+
+    assert judged() == ({}, False, False, True)
+    _record(keys, writer, case.kind)
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer)
+    stored(own, 1)
+    assert judged() == ({}, True, True, True)
+    record = _org_record(keys) if second else _further(keys, writer, 20)
+    _holds_key(keys)
+    stored(record, -1)
+    assert judged() == ({failed: True}, True, False, False)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", own)
+    stored(record, 1)
+    assert judged() == ({failed: True}, True, True, True)

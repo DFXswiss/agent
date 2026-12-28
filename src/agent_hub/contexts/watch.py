@@ -1325,7 +1325,8 @@ def _startable(
     report, so a task they refuse never takes a place of the bound (ADR-2431 decision 7). One statement for every
     candidate (`start_facts`, with the facts of HOT-51's decision, `recovery.applies_on`, and HOT-51's count of
     attempts, `recovery.ATTEMPT_NUMBER_SQL`), run in a savepoint that is rolled back after its read, so its probe of the
-    task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals, and its one
+    task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals - a few more
+    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`) -, and its one
     read is bounded by the report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope:
     `_conflict` and `_wake` decide every condition again under the report's locks, and a task whose facts changed in
     between waits for the next report."""
@@ -1364,6 +1365,8 @@ def _startable(
             if served.isdisjoint(facts[session][14])
         },
     )
+    # a hosted orchestrator an organization serves runs on that organization's subscriptions alone
+    pool = model_kinds.pooled(connection, {session: facts[session][18] for session in kinds})
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1376,7 +1379,7 @@ def _startable(
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: session in released or not kinds[session].isdisjoint(row[14]),
+                credential=lambda: pool.get(session, session in released or not kinds[session].isdisjoint(row[14])),
             )
 
         attempts = None if row[17] is None else int(row[17])
