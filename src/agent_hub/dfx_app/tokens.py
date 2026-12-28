@@ -115,8 +115,9 @@ class HubTokens:
     def granted(self, repo: str) -> bool | None:
         """Whether the installation of the repository grants `workflows` at write as the provider's last verification
         named it (`DfxAppProvider.granted`), memory only; None while the process has no provider or none is kept.
-        Auto-merge keys a head that changes a workflow file with a known lack of it (`merging.policy.workflows_granted`),
-        so a refusal for the missing permission is decided again once the organization grants it (ADR-1759 section 3)."""
+        Auto-merge keys a head that changes a workflow file with a known lack of it
+        (`merging.policy.workflows_granted`), so a refusal for the missing permission is decided again once the
+        organization grants it (ADR-1759 section 3)."""
         provider = self._source()
         permissions = None if provider is None else provider.granted(repo)
         return None if permissions is None else permissions.get("workflows") == "write"

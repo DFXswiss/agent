@@ -183,7 +183,8 @@ def test_the_grant_comes_from_the_kept_verification_in_memory() -> None:
     )
     # the hub's start wires exactly that source for the shared provider, and none for any other token source
     wired = merging_jobs.granted_of(SimpleNamespace(github_tokens=tokens), SimpleNamespace(core_repos_org="o"))
-    assert wired is not None and wired("dfxswiss/agent") is True
+    assert wired is not None
+    assert wired("dfxswiss/agent") is True
     invalid = SimpleNamespace(github_tokens=object())  # no provider: the writer stays fail-closed, nothing is wired
     assert merging_jobs.granted_of(invalid, SimpleNamespace(core_repos_org="o")) is None
     provider._verified = None  # refused: nothing of the own installation is kept

@@ -23,8 +23,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   refusal and the enqueue's error alike) does the writer write exactly once more, with `WORKFLOWS`, at the same pinned
   head. The token of that write is asked where it is sent, also again after a `401`; a lasting refusal of it there, or
   GitHub's second refusal naming `workflows`, is `policy.WORKFLOWS_REFUSED`; a passing refusal of the token is
-  `unclear`, nothing written. Only GitHub's own text (`message` as a string) is read for those words. An unclear first answer (a timeout, a `5xx`, the rate
-  limit) and a refusal for another reason never lead to it.
+  `unclear`, nothing written. Only GitHub's own text (`message` as a string) is read for those words. An unclear
+  first answer (a timeout, a `5xx`, the rate limit) and a refusal for another reason never lead to it.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
   merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`, one that
@@ -41,8 +41,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   the queue (`queued`), and `refused` (`queue_refused`) when it shows it is not there, so a merge reads the pull request
   at most twice. A token the source refuses for the mutation means it was not sent (`TokenRefused`). Once the mutation
   was sent, an answer that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the
-  code `unclear`: GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
-  waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
+  code `unclear`: GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether
+  the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
   enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
@@ -515,6 +515,12 @@ class AppWriter:
             if scope is WRITE:
                 return self._again(request, lambda wider: self._send(request, ident, wider))
             return Written("refused", code=WORKFLOWS_REFUSED)
+        return self._settled(request)
+
+    def _settled(self, request: Pinned) -> Written:
+        """The one read after an enqueue error that names no permission (`_send`): `enqueued` when GitHub shows the pull
+        request in the queue, `refused` (`queue_refused`) when it shows it is not there, `enqueued` with `unclear` when
+        the read fails, which the executor's look at enqueued requests settles."""
         try:
             again = self._pull(request)
         except WriterError:
