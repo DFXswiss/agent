@@ -51,6 +51,7 @@ def test_a_round_polls_quotas_and_the_platform_spend(store_dsn: str, tmp_path: P
                 config.openrouter_key_file = key_path
                 config.model_upstream_openrouter = double.url + "/api"
                 env.context.quota_options = QuotaOptions()
+                refused = cache.refused(env.context)["r", "k"] = cache.Refusal(ALICE, "r", 1)
                 rounds: list[float] = []
 
                 def on_sleep(seconds: float) -> None:
@@ -60,6 +61,7 @@ def test_a_round_polls_quotas_and_the_platform_spend(store_dsn: str, tmp_path: P
                 env.clock.on_sleep = on_sleep
                 await TASKS[0].run(env.context)
                 assert rounds == [tasks.TICK_S]
+                assert refused.counted  # a fetch this device refused counts (`unopened.refused`)
                 renewing = program_renewal.renewer(env.context)  # it takes the readings of the logins it renews
                 assert program_quota.poller(env.context).settle == renewing.usage_settled
                 paths = sorted(path for path, _headers in double.requests)

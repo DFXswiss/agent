@@ -142,6 +142,9 @@ offers the purposes `program_parallel` and `program_screen` only to a device tha
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
 executor that announced it.
 
+`github.person_act` (ADR-3726): the runner writes an act of a person on GitHub through that person's own connected
+account (`PERSON_ACT`). The hub offers the purpose `person_act` only to a central executor that announced it.
+
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
@@ -282,6 +285,12 @@ the approving person's GitHub review of exactly the released commit through that
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""
+PERSON_ACT = "github.person_act"
+"""The runner carries out `github.person_act` (ADR-3726): one act of a person on GitHub - a merge, Ready, an approval, a
+close, a reopening, a re-run or a start of a workflow - through that person's own connected account, as a central
+executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
+executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
+peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -515,7 +524,12 @@ largest valid announcement is 66 tokens and 72 leaves room for six. The token so
 Since `login.program_options` (ADR-1027 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 50, so the
 largest valid announcement is 67 tokens and 72 leaves room for five. The token sorts early and stays; a hub of 64, 60,
 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions.addresses`, `start.confirmed`
-and `ready.hub`, only of a fully configured central executor."""
+and `ready.hub`, only of a fully configured central executor.
+
+Since `github.person_act` (ADR-3726) `agent_runner.sync.ws.FEATURES` holds 51, so the largest valid announcement is 68
+tokens and 72 leaves room for four. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
+for it, `vm.cpus`, `telegram`, `subscriptions`, `run.placed` and `prompt.withdraw`, only of a fully configured central
+executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -3,6 +3,8 @@
 Status: Proposed (2026-12-09); the owner decided Q1 to Q4 on 2026-12-12 and Q5 and Q6 on 2026-12-15 (section 10).
 Reworked on 2026-12-15: the approval mailbox moves from a Git repository into the hub (Q4), the gate is for production only (Q5), and a person may hold several approval passkeys (Q6).
 Amended on 2026-12-26: a person also approves with a passkey they sign in with, so no dedicated approval passkey is needed (sections 1, 2 and 5); where the title and older sentences say "dedicated approval passkey", read either kind of key.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for the release of ADR-1821 only: where section 2 names the live release grant of the approving person, the right of the person's own GitHub account may stand in its place.
+The device's own allowlist and its checks stay as they are ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
 The request text and the gate's checks come from the two-key deploy gate of DFXServer/server (`docs/architecture/zwei-schluessel-deploy-gate.md`, `infrastructure/deploy-gate/deploy_gate.py`), which this decision follows and never redefines (section 6).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) with an attention record per deploy target and person (section 7).
 Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) for this platform's own production (section 2, "This platform's own production").

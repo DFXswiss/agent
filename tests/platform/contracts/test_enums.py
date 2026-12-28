@@ -694,6 +694,9 @@ approval excepted the open checks of exactly its head (ADR-1821, contracts/chang
 RELEASE_REVIEWS_AUDIT = "pr.release_review_run read.org.release_reviews"
 """A review of a release a person started, its result or its end, and the read of their states
 (contracts/changes/RELEASE-REVIEWS.md)."""
+PERSON_ACTS_AUDIT = "pr.person_act read.org.person_acts"
+"""A person acts on GitHub through their own account past the platform's conditions, what came of it, and the read of
+what they may do on a pull request (ADR-3726, contracts/changes/ADR-3726.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""

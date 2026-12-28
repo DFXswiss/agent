@@ -1719,7 +1719,11 @@ def facts_of(
         preference=row[4] if pinned is None else pinned.kind,
         # a further program's session runs what the device state names, never the owner's default model: a limit of a
         # refused model is kept under that name
-        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, *row[25]),
+        model=(
+            row[5]
+            if pinned is None or not pinned.further
+            else programs.session_model(pinned.family, *row[25], kind=pinned.kind)
+        ),
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),

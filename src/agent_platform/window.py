@@ -798,7 +798,7 @@ def _prompt(view: View, when: str, event: dict[str, Any]) -> str:
 
 
 def _output(view: View, when: str, event: dict[str, Any]) -> str:
-    return f"{_line(when, 'Claude:')}{clean(str(event['body'].get('text', '')))}\n\n"
+    return f"{_line(when, 'Agent:')}{clean(str(event['body'].get('text', '')))}\n\n"
 
 
 def _params(view: View, when: str, event: dict[str, Any]) -> str:
@@ -819,7 +819,7 @@ BLOCKS: dict[str, Callable[[View, str, dict[str, Any]], str]] = {
     "session.output": _output,
     "operation.params": _params,
 }
-"""The kinds shown as a block of their own (who wrote, Claude's answer, a question to a person)."""
+"""The kinds shown as a block of their own (who wrote, the agent's answer, a question to a person)."""
 
 
 def _tool(view: View, body: dict[str, Any]) -> str:

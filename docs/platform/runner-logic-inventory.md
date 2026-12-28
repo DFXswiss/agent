@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1054 modules; 540 modules decide nothing (their line in the module table names why).
+603 items in 1059 modules; 545 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -113,6 +113,7 @@ On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_
 On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
 On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1056 module lines, of which 542 name no item, with the two of #3390 and `src/agent_runner/subscription_kinds.py` (#3383) included.
+On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act.py`, which names no item, and counted the module table again, with module lines no count above included: 603 items, 1059 module lines, of which 545 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3750,6 +3751,15 @@ covers that.
     The time limits bound one request or one git call, never a choice of the device.
     No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
   - Package: -
+- ID: MQ-56
+  - Risk: low
+  - Verdict: stays
+  - Kind: measure-decide
+  - Where: `src/agent_runner/quota/unopened.py` `failed`, `refused` (`AFTER_S`, `AGAIN_S`); `src/agent_runner/quota/claims.py` `allowed` (`USE_S`)
+  - Decides: when a record of a subscription login that does not open here, or that this device refuses while it fetches it, is a lasting failure (300 s after the first one) and how often it says so (once per hour); that a claim the hub gave more than 60 s ago is not used (#3714).
+    It stays because only the device sees these facts: whether its keys and its copy of the logs open the record, whether a synchronisation it waits for ended that, and how long it slept between the hub's answer and its request to the provider.
+    What follows is the hub's: it elects the device that reads and renews, counts the reports (`src/agent_hub/usage/polling.py`) and gives the claim to one device (`src/agent_hub/credentials/claims.py`).
+  - Package: -
 - ID: RV-04
   - Risk: low
   - Verdict: moves
@@ -5755,6 +5765,8 @@ covers that.
   - Items: GB-17
 - Module: `src/agent_runner/github/people.py`
   - Items: GB-18
+- Module: `src/agent_runner/github/person_act.py`
+  - Items: none - carries out, on the central executor only, one act of a person on GitHub through that person's own account (ADR-3726); the hub decides whether it is written, its own checks of the sender, the form and the release approval protect the person's account from a dishonest hub, and the outcomes are facts for the hub
 - Module: `src/agent_runner/github/precheck.py`
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
@@ -6377,6 +6389,8 @@ covers that.
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
   - Items: none - runs the round of `quota` after a login
+- Module: `src/agent_runner/quota/claims.py`
+  - Items: MQ-56
 - Module: `src/agent_runner/quota/further.py`
   - Items: MQ-47, MQ-49, MQ-50, MQ-51, MQ-52
 - Module: `src/agent_runner/quota/need.py`
@@ -6405,6 +6419,8 @@ covers that.
   - Items: MQ-28, MQ-47, MQ-49, MQ-51
 - Module: `src/agent_runner/quota/tasks.py`
   - Items: MQ-47
+- Module: `src/agent_runner/quota/unopened.py`
+  - Items: MQ-56
 - Module: `src/agent_runner/reconcile/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/reconcile/connect.py`

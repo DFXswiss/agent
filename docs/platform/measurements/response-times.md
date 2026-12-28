@@ -25,6 +25,14 @@ This page says what a row means where the row alone does not tell it; a note hol
 - A short feed after a long one replaces its rows and its counts: a window of a few minutes is no proof that a violation is gone.
 - The rows entered before #3182 (2026-12-27) hold the newest request alone, until the next feed or measurement replaces them.
 
+## A row of the volume scenes
+
+- `python scripts/measure_response_time.py --volume` runs the scenes of `tests/platform/hub/volume` as one measuring run and enters each route they answered with the slowest of its requests, like a fed log (ADR-3753 takes over what #3763 took out of those tests).
+- Its rows are measured at a volume like production's for the tables the scenes fill; every request a scene sends counts, those of its seed included, and a production value over 100 ms stays unless the scene was slower.
+- A statement over 100 ms runs inside its request, so the request's row is over the bound as well.
+- A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
+- Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
+
 ## A slow value of production stays
 
 [production-values.csv](production-values.csv) holds the values over 100 ms that were measured in production.

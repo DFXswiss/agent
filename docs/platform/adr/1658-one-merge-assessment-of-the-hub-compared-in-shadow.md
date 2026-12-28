@@ -4,6 +4,8 @@ Status: Accepted (2026-12-18, under the owner's mandate of the hub-only merge); 
 Builds on [ADR-695](695-auto-merge-per-task-and-pull-request.md), [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) and [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
 It also builds on [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), and it weakens no condition of any of them.
 Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset or setting changes for hub-only merges ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): people keep their GitHub roles, so the Triage of the mandate and the Triage migration named below are not carried out.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for decisions 3 and 4: the assessment decides the hub's merges alone.
+A rule that fails there holds no merge a person makes through their own GitHub account; the page shows it to them as a condition to name, for a release as well.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
