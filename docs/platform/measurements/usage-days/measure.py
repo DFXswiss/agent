@@ -106,7 +106,9 @@ def client(port: int) -> None:
                 if order is None:
                     break
                 time.sleep(pauses[min(turn, len(pauses) - 1)])
-                target = f"{path}&order={order['id']}"
+                # a route that leaves an order only when asked names `order=new` in its first request (`USAGE`)
+                fetched = f"order={order['id']}"
+                target = path.replace("order=new", fetched) if "order=new" in path else f"{path}&{fetched}"
             took = (time.perf_counter() - begun) * 1000
             answers[number].append((path, answer.status if order is None else 0, body, took, asked))
         connection.close()
@@ -198,12 +200,16 @@ MARK = "hub.usage_day_fill"
 MIGRATION = Path(usagedays.__file__).parents[1] / "db" / "migrations" / "20261226115432_usage_day.sql"
 ROUTES = {"workspace": test_usage_days_timing.ORG_ROUTE, "caller": test_usage_days_timing.ME_ROUTE}
 SUMMARY = "summary"
+USAGE = "usage"
+"""`GET /v1/me/subscriptions/usage` with `period=range` and `order` (SUB-USAGE-ORDER), only in `orders_apart`."""
 OWNERS = {
     "workspace": (ROUTES["workspace"], "task org.usage.hours"),
     "caller": (ROUTES["caller"], "task me.subscriptions.usage.hours"),
     SUMMARY: ("GET /v1/me/subscriptions/summary", "task me.subscriptions.summary"),
 }
 """The owners of the statements of a route: its requests and its orders (`agent_hub.subscriptions.orders.Scope`)."""
+APART = {**OWNERS, USAGE: ("GET /v1/me/subscriptions/usage", "task me.subscriptions.usage")}
+"""The routes of `orders_apart` with their owners."""
 PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The clients' pauses before they ask for the figures again (`agent_platform.subsummary.ORDER_PAUSES`)."""
 SHORT = (0.01,)
@@ -298,6 +304,7 @@ class Bench:
             SUMMARY: "/v1/me/subscriptions/summary",
             "workspace": f"/v1/orgs/{self.meter.desk.org}/usage/hours",
             "caller": "/v1/me/subscriptions/usage/hours",
+            USAGE: "/v1/me/subscriptions/usage",
         }
         self.kept: dict[str, str] = {}
         self.lacking = 0
@@ -361,7 +368,7 @@ class Bench:
         while True:
             snapshot = figures.snapshot()
             taken = {f"{kept.method} {kept.route}": kept.count for kept in snapshot.routes}
-            counts = {route: taken.get(OWNERS[route][0], 0) for route in asked}
+            counts = {route: taken.get(APART[route][0], 0) for route in asked}
             if counts == asked and not snapshot.failures:
                 return snapshot
             if snapshot.failures or time.monotonic() > until:
@@ -461,11 +468,20 @@ def push(bench: Bench, number: int, at: Any, *, far: bool = False) -> tuple[Any,
     return slot_of(at), session, bench.meter.desk.org, writer, "pool", "far" if far else "model", 1, 10, 10, 10, 10, 0
 
 
+FILL_PASSES = 20
+"""How often `fill` runs the first pass at most: one ends after `jobs.DAY_START_SECONDS`, and a disk whose every flush
+is late (`FLUSH_MS` of the test VM) needs several for the whole past."""
+
+
 def fill(bench: Bench) -> None:
-    """The job's first pass, by its own function: nothing runs beside it, as before the hub serves."""
+    """The job's first pass, by its own function: nothing runs beside it, as before the hub serves; again until the past
+    is summed, at most `FILL_PASSES` times, so the measurement after it reads no hours the job still sums."""
     timing.TIMINGS = figures = timing.Timings()
-    begun = time.perf_counter()
-    steps = jobs.start_usage_days(bench.live.app.state.hub)
+    begun, steps = time.perf_counter(), 0
+    for _pass in range(FILL_PASSES):
+        steps += jobs.start_usage_days(bench.live.app.state.hub)
+        if all(done for _source, done, _at in bench.marks()):
+            break
     took = time.perf_counter() - begun
     slowest = max(figures.snapshot().statements, key=lambda kept: kept.largest)
     say(
@@ -815,6 +831,9 @@ def orders_apart(bench: Bench) -> None:
     def target(route: str, span: str, reader: int) -> str:
         since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
         until = format_time(bench.clock())
+        if route == USAGE:  # the chosen span of the page "Usage", which names `order=new` (SUB-USAGE-ORDER)
+            asked = {"period": "range", "since": since, "until": until, "order": "new"}
+            return f"{bench.paths[route]}?{urlencode(asked)}"
         if route == SUMMARY:
             # the steps of the course as the page asks for them, at most `history.MAX_POINTS`
             bucket = history.SAMPLE_SECONDS
@@ -832,7 +851,9 @@ def orders_apart(bench: Bench) -> None:
 
     command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
     flushing: dict[str, tuple[int, float]] = {}
-    for route, (owner, work_owner) in OWNERS.items():
+    # `APART`: the routes to measure, separated by commas (default all), e.g. only `usage` at a code without the others
+    chosen = [name for name in (os.environ.get("APART") or ",".join(APART)).split(",") if name]
+    for route, (owner, work_owner) in ((name, APART[name]) for name in chosen):
         for span in RANGES:
             for count in (1, 10):
                 readers = [[target(route, span, reader)] for reader in range(count)]
