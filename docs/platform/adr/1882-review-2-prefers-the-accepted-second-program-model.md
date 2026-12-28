@@ -1097,6 +1097,9 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
   `no_device` cannot hold: the program runs where its task does.
 - The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
   Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
+- In a test workgroup ([ADR-112](112-test-workgroup-vm-per-task.md)) such a task gets no reviewer of the first program: all its sessions share one VM, which holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  The `subagent.request` is denied with `model_not_allowed`, no child exists and no fallback is recorded.
+  A reviewer of the preferred model runs there again as soon as the task's access is usable.
 - Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
 - The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
   When it gets none, it fails, and the parent's next request falls back with `start_failed`.
