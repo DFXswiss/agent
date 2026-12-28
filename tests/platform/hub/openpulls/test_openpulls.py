@@ -22,6 +22,7 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.notices import pull, routes
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, store
@@ -846,7 +847,7 @@ def test_one_answer_holds_at_most_the_list_s_maximum_and_the_rest_follow(
 ) -> None:
     """The orders take the room the monitor's prompt leaves of `LIST_MAX`, the bound of the contract
     (`contracts/api/device-notices.response.json`); the rest is listed once these are delivered."""
-    assert routes.LIST_MAX == 100
+    assert LIST_MAX == 100
     now = _now(ops)
     for name in ("first", "second", "third"):
         task, session = ops.session()
