@@ -59,7 +59,7 @@ the parent's family and copies no credential: its access is the one the walk of 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
@@ -72,7 +72,7 @@ from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 
@@ -250,13 +250,58 @@ def usable(
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
     """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
     organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
-    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
+    the family - its subscription and its API key (`access.has_record`; of the subscription's kind also a further
+    record of the own sessions). The one source of that reason for the live read
     of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
     api_key = combinations.find(program, family, combinations.API_KEY)
     org = None if subscription is None else subscription.credential_kind
     return org, tuple(item.credential_kind for item in (subscription, api_key) if item is not None)
+
+
+def _own_access(
+    connection: Connection,
+    subscription: Combination,
+    *,
+    task: UUID,
+    owner: UUID,
+    org: UUID | None,
+    model: str | None,
+    now: datetime | None,
+    takes: Callable[[str], bool],
+) -> tuple[Combination | None, bool, bool]:
+    """The part of `_access` over the owner's own subscriptions of the family, the marked one first: the combination
+    when one serves the reviewer now; without one, whether an own one is there that cannot be used now, and whether such
+    a one keeps the organization's away. `takes`: a device of `org` announced the feature."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - as in `_access`
+    from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415 - the same
+
+    family, kind = subscription.family, subscription.credential_kind
+    key = limits.own_key(owner, family)
+    quota = barred = False
+    if access.has_record(connection, owner, kind) and not accounts.own_duplicate(
+        connection, owner, family, opens=[name for name in shared.OPENS if takes(name)]
+    ):
+        if now is None:
+            return subscription, False, False
+        held = limits.active(connection, [key], now).get(key, [])
+        refusal = access.own_refusal(connection, owner, held, kind)
+        if refusal is None and not review2_fallback.quota_used_up(
+            connection, owner=owner, held=held, family=family, model=model, now=now
+        ):
+            return subscription, False, False
+        quota = refusal != access.TOKEN
+        barred = refusal is None and not access.crosses(connection, owner, task)
+    if org is not None and now is not None:
+        mine = access.own_serving(connection, owner, kind, platform=_platform(connection), now=now)
+        if mine and shared.own_startable(connection, org):
+            records = [release.id for release in mine]
+            if review2_fallback.judged(connection, records, None, key, model=model, now=now)[0]:
+                return replace(subscription, needs=OWN_RECORDS), False, False
+            # none of them is dead (`own_serving`), so each is an own access that is used up
+            quota, barred = True, barred or not access.crosses(connection, owner, task)
+    return None, quota, barred
 
 
 def _access(
@@ -272,13 +317,14 @@ def _access(
     only: str | None = None,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): by the walk of
-    every session (`agent_hub.models.access.walk`), asked before the reviewer exists - the owner's own subscription of
-    the family, else the organization's where the crossing rules allow it, else the owner's API key of the family, which
-    is never used up. An own subscription its provider refused or that needs a login bars nothing
-    (`access.own_refusal`), and one whose account an organization of the owner holds is skipped
-    (`accounts.own_duplicate`); one that is only used up leaves the organization's to an owner with the setting
-    `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as a session of the owner would wait for it
-    otherwise. Which subscription serves, by the selection figure, the access decision says when the reviewer starts.
+    every session (`agent_hub.models.access.walk`), asked before the reviewer exists - an own subscription of the owner
+    of the family, the marked one or one whose use names the own sessions, else the organization's where the crossing
+    rules allow it, else the owner's API key of the family, which is never used up. An own subscription its provider
+    refused or that needs a login bars nothing (`access.own_refusal`), and a marked one whose account an organization of
+    the owner holds is skipped (`accounts.own_duplicate`); one that is only used up leaves the organization's to an
+    owner with the setting `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as a session of the
+    owner would wait for it otherwise. Which subscription serves, by the selection figure, the access decision says when
+    the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
     is there and none can be used now. A record the session's device cannot open is the access decision's to judge: a
     reviewer that gets no access before it works fails (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point
@@ -299,9 +345,14 @@ def _access(
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
     a platform device (`shared.startable`): read only when none an organization holds is usable.
 
+    The owner's further records of the own sessions (`access.own_serving`) are own ones like the marked one, whether
+    there is one or not, while a device of the organization takes such records (`shared.own_startable`); they are read
+    only when the marked one serves no reviewer now, and only a device that takes them then runs the reviewer
+    (`OWN_RECORDS`). One that is only used up keeps the organization's away as the marked one does.
+
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
-    from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415 - their imports reach this package
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
@@ -316,22 +367,12 @@ def _access(
     def takes(feature: str) -> bool:
         return org is not None and shared.takes_further(connection, org, feature)
 
-    if (
-        subscribed
-        and access.has_record(connection, owner, kind)
-        and not accounts.own_duplicate(connection, owner, family, opens=[name for name in shared.OPENS if takes(name)])
-    ):
-        if now is None:
-            return subscription, None
-        own = limits.own_key(owner, family)
-        held = limits.active(connection, [own], now).get(own, [])
-        refusal = access.own_refusal(connection, owner, held, kind)
-        if refusal is None and not review2_fallback.quota_used_up(
-            connection, owner=owner, held=held, family=family, model=model, now=now
-        ):
-            return subscription, None
-        quota = refusal != access.TOKEN
-        barred = refusal is None and not access.crosses(connection, owner, task)
+    if subscribed:
+        found_own, quota, barred = _own_access(
+            connection, subscription, task=task, owner=owner, org=org, model=model, now=now, takes=takes
+        )
+        if found_own is not None:
+            return found_own, None
 
     def holders() -> Iterator[tuple[UUID, UUID | None, list[UUID], str]]:
         """The organizations whose subscriptions of the family serve the reviewer, lazily, each with the record every
