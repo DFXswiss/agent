@@ -88,8 +88,9 @@ def test_two_distinct_keys_of_one_person_order_exactly_one_merge(checkpoints: Ch
     assert (listed[0], listed[1]["requests"], listed[1]["target"]) == (200, [two], str(device.target))
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT)]
     assert events == ["approved", "approved", "ordered"]
-    for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT):  # never the text, a signature or a key
-        assert set(row[3]) == {"event", "pull", "state", "reason", "count"}
+    for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT):  # never the text, a signature or a public key
+        by = {"written_by"} if row[3]["event"] == "ordered" else set()
+        assert set(row[3]) == {"event", "pull", "state", "reason", "count", "fingerprint"} | by
     # a third key changes nothing: the request is ordered
     third = enroll(checkpoints, writer.id)
     status, refused = approve(checkpoints, writer, device, third, release, seq=seq, proposal_sig=signed)

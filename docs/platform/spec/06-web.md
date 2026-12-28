@@ -4264,7 +4264,10 @@ Until the setting names a task no run can start, and the page says so.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
   The outcome is the central executor's report of GitHub's answer.
-  On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16).
+  Only an account the person connected themselves counts: without one, also where an operator installed one for them, the section says so, offers the connection and shows neither a right nor an act (`ui/personacts/useOwnAccount.ts`).
+  On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16), only where the approval with an exception is closed to the person; no release needs it.
+- The release needs the passkey alone (ADR-1821 section 7): where only open checks hold it and the person may except them, one enabled button names their number ("Release anyway (1 check open)") beside their names; the locked button stands only where no exception of the person lifts the lock.
+  After the approval the page reads the merge every 5 seconds until it ended and the rollout until the target said its last word.
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
