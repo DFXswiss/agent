@@ -86,7 +86,8 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 - A chart on a phone takes about 100 px more height than the small drawing did.
   The landing pages that show a chart open at load were checked against the calm-page rule C2 of [ADR-796](796-calm-pages.md).
   The pages Pull Requests, the subscriptions and the organization start page are accepted exceptions of C2 already.
-  The platform overview `/platform/fleet` has none; its compact cards keep it within C2, measured below.
+  The platform overview `/platform/fleet` had none; its compact cards keep it within C2 on the phone, measured below.
+  Since its two charts stand one below the other on the desktop as well (ADR-3757), it is an accepted exception of C2 on the desktop by ADR-3757 point 9, and so is the cost overview `/o/:org/costs`.
 - The charts of the subscriptions page lose their switch and look as before.
 - A chart below 861 px needs no chart library and still loads none: the axis computation `xRange` moved to `web/src/ui/charts/range.ts`, out of the lazily loaded uPlot chunk.
 - The rows of the figures of ADR-3035 for the phone were taken with the small drawings; this ADR measures the new ones.

@@ -99,7 +99,10 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/platform/fleet':
     'ADR-3757 point 9: the two charts of the platform stand one below the other in the full width, about 1 502 px on the desktop',
   // the course per bucket and the models, since #3758 one below the other: 1 302 px before, 1 584 px after on the
-  // desktop in the measuring rig of #3758
+  // desktop in the measuring rig of #3758. No other means keeps C2: the course card stands open as the chart card of
+  // the prototype's page "Costs" (the DFX Work design, 06-web.md section 12.3a; no owner's decision beyond it), and
+  // closing it would remove the page's one chart from its first view; one row per list instead of three
+  // (`OVERVIEW_ROWS`) would save only about 170 px
   'route:/o/:org/costs':
     'ADR-3757 point 9: the course of the costs stands in the full width with the models below it, about 1 584 px on the desktop',
 };

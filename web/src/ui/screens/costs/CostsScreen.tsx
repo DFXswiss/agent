@@ -39,7 +39,7 @@ import { ByType, CostBar, costsPath, CourseCard, Headline, MAIN, ModelsCard, Rea
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 /** The rows of each list on the overview, the models included (at most 10, ADR-796 C3): three keep the page within its
- *  height (C2) - with five the volume gate measured 2 882 px on the phone, over its 2 532; every row is on the full
+ *  height on the phone (C2; on the desktop it is an accepted exception by ADR-3757 point 9) - with five the volume gate measured 2 882 px on the phone, over its 2 532; every row is on the full
  *  list one link away ("Show all {n}"). */
 export const OVERVIEW_ROWS = 3;
 /** From `lg` two cards side by side: the people beside the tasks (ADR-796 C2: with every card stacked one below the
