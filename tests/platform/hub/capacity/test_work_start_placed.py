@@ -678,14 +678,20 @@ def ticket_of(scene: Moves, session: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
-def test_no_path_of_a_placed_work_vm_that_judges_nothing_waits_for_a_lock(scene: Moves) -> None:
+def test_no_path_of_a_placed_work_vm_that_judges_nothing_waits_for_a_lock(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The reports of the target, the source's polls of its placed and its closed ticket (also while the session is
     suspended), its cancel and the close of a ticket that waits behind the placement, all while another transaction
     holds the global audit lock and the placement lock (`occupancy.lock`) from the first of them to the last. A call
     that waited for either would not answer (`ANSWERED_S`). The first `accepted`, `started`, `alive` and cancel of a
     window store the first row of the write log to wait for its place (`readwait.WORK_PLACEMENT_ROUTES`), a repeat
-    stores none."""
+    stores none. The clock of the read log stands still, so a window ends only where the test ends it, however long a
+    call takes."""
     hub = scene.desk.hub
+    read_log = hub.app.state.hub.read_log
+    stopped = read_log._monotonic()
+    monkeypatch.setattr(read_log, "_monotonic", lambda: stopped)
     task, session, placement = placed_on_room(scene)
     waiting = child(scene, task, session)
     assert waits(poll(scene, waiting, 2)) == ("waiting", starts.BUSY)
@@ -703,7 +709,7 @@ def test_no_path_of_a_placed_work_vm_that_judges_nothing_waits_for_a_lock(scene:
 
         def answered(ask: Callable[..., Any], *args: Any, first: bool = False, **options: Any) -> Any:
             if first:
-                _first_rows(hub.app.state.hub.read_log)
+                _first_rows(read_log)
             return asks.submit(ask, *args, **options).result(timeout=ANSWERED_S)
 
         assert answered(told, "accepted", first=True) == {"state": "accepted"}
