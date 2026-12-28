@@ -339,18 +339,33 @@ const hidden = (caught: unknown): never => {
 export const validAddress = (target: unknown, request: unknown): boolean =>
   typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
 
-/** Whether the entries read so far, the newest first, hold everything of request `requestId`: its proposal (so every
- *  newer one too), a status of the device, and every entry since the request can first have been proposed - the hub
- *  takes no proposal that expires more than `PROPOSAL_AHEAD_MS` after it, and a signature follows its proposal. */
-export const covers =
-  (requestId: string) =>
-  (newestFirst: readonly Listed[]): boolean => {
-    const own = newestFirst.find((item) => kindOf(item) === 'proposal' && requestOf(item) === requestId);
-    if (own === undefined || !newestFirst.some((item) => kindOf(item) === 'status')) return false;
-    const { meta } = (own.entry as { header: { meta: Readonly<Record<string, unknown>> } }).header;
-    // an expiry that is no time compares false: the read goes on to the first entry
-    return Date.parse(newestFirst.at(-1)!.received) < Date.parse(String(meta.not_after)) - PROPOSAL_AHEAD_MS;
+/** Whether the entries read so far, the newest first and more of them at each call, hold everything of request
+ *  `requestId`: its proposal (so every newer one too), a status of the device, and every entry since the request can
+ *  first have been proposed - the hub takes no proposal that expires more than `PROPOSAL_AHEAD_MS` after it, and a
+ *  signature follows its proposal. Only a proposal and a status that verify count, as in `assemble`: behind one that
+ *  does not, an older one may. The target `opening` is waited for only once the headers name both. */
+export function covers(requestId: string, opening: Promise<DeployTarget>) {
+  let checked = 0;
+  let notAfter: string | null = null;
+  let status = false;
+  return async (newestFirst: readonly Listed[]): Promise<boolean> => {
+    const own = (item: Listed) => kindOf(item) === 'proposal' && requestOf(item) === requestId;
+    if (!newestFirst.some(own) || !newestFirst.some((item) => kindOf(item) === 'status')) return false;
+    const target = await opening;
+    const fresh = newestFirst.slice(checked);
+    checked = newestFirst.length;
+    for (const item of fresh) {
+      if (notAfter === null && own(item)) {
+        const opened = await openProposal(target, item);
+        if (opened.ok && (await textIdOf(opened.text)) === requestId) notAfter = opened.meta.not_after!;
+      } else if (!status && kindOf(item) === 'status') {
+        status = (await newestStatus(target, [item])) !== null;
+      }
+    }
+    if (notAfter === null || !status) return false;
+    return Date.parse(newestFirst.at(-1)!.received) < Date.parse(notAfter) - PROPOSAL_AHEAD_MS;
   };
+}
 
 /** The page of `/deploy/<target>/<request>` (module comment); the hub's `not_found` is `forbidden` (`hidden`), and a
  *  target that does not open is refused with its code. */
@@ -363,8 +378,22 @@ export async function loadApproval(
   if (!validAddress(targetId, requestId)) return refused('not_found', 404);
   // the mailbox read needs only the target ID: it runs side by side with the target read (06-web.md section 12.2a);
   // a target that does not open refuses with its own code and drops the entries unread
-  const reading = readNewest(context, targetId, PAGE, covers(requestId)).catch(hidden);
+  const opening = openPlaced(context, targetId);
+  const opened = opening.then(({ target }) => target);
+  opened.catch(() => undefined);
+  const reading = readNewest(context, targetId, PAGE, covers(requestId, opened)).catch(hidden);
   reading.catch(() => undefined);
+  const { place, target } = await opening;
+  const mailbox = await reading;
+  const view = await assemble(target, mailbox.entries, requestId, context.now(), origin, mailbox.cut);
+  return { place, view, mailbox };
+}
+
+/** The target `targetId` opened, and where it lives. */
+async function openPlaced(
+  context: TasksContext,
+  targetId: string,
+): Promise<{ readonly place: Place; readonly target: DeployTarget }> {
   const answer = await context.client
     .request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`)
     .catch(hidden);
@@ -375,9 +404,7 @@ export async function loadApproval(
   if (target.id !== targetId) return refused('unavailable', 200);
   // a record that does not open leaves `secret` and `reader` null with its code (`openTarget`)
   if (target.secret === null) return refused(target.code!, 200);
-  const mailbox = await reading;
-  const view = await assemble(target, mailbox.entries, requestId, context.now(), origin, mailbox.cut);
-  return { place, view, mailbox };
+  return { place, target };
 }
 
 /** `mailbox` with the entries added since it was read: only those are asked for, so the reads of one signature stay few

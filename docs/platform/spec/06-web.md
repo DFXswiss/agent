@@ -3134,7 +3134,11 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
   The sheet also names the subscriptions that served the session, each with its provider (`consumption.session.subscriptions`, ADR-103 §5).
-  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, no list read), another person's own one "Subscription of <person>", never by its ID.
+  Each is named by its e-mail address, for both providers alike, and never by its owner's name (ADR-703 §6, ADR-754 §9).
+  An own record is named as "My subscriptions" names it; the records are opened once, only when an own record served a session.
+  One of another owner, also another person's own one, is named by the address its entry carries, sealed for the members of the session's organization and opened in the browser (ADR-1892 §6c).
+  One the reader held at the use and gave away since is named the same way.
+  One without an address to show says why, with its ID and the repair.
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
