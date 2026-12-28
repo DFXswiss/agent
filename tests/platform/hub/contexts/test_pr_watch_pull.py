@@ -654,7 +654,7 @@ ANALYZE hub.core_pull, hub.pr_link_watch
 def reader_plan(owner: psycopg.Connection[Any], now: datetime) -> str:
     """The plan of the statement of `watch.reader_ended`, run and rolled back: the candidates come from the index
     `pr_link_watch_reader`, each link by the primary key of `hub.pr_link`, and neither table is read by a sequential
-    scan (ADR-1191, REVIEW.md E-87); its first line, with the rows it settled."""
+    scan (ADR-1191, REVIEW.md E-87). Its first line names the rows it settled."""
     with owner.transaction(force_rollback=True):
         rows = owner.execute(
             "EXPLAIN (ANALYZE, BUFFERS) " + hub_watch._READER_ENDED, (hub_watch.READER_ENDED_MAX, now, now)
@@ -665,13 +665,13 @@ def reader_plan(owner: psycopg.Connection[Any], now: datetime) -> str:
     # by the whole key: a part of it would read every link of the workgroup or of its epoch
     assert "Index Cond: ((wg_id = w_1.wg_id) AND (epoch = w_1.epoch) AND (tag = w_1.tag))" in text, text
     assert re.search(r"Seq Scan on pr_link(_watch)?\b", text) is None, text
-    return text.splitlines()[0]
+    return text
 
 
 def test_a_pass_settles_a_bounded_number_of_ended_links_read_by_index(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any]
 ) -> None:
-    """`watch.reader_ended` settles at most `READER_ENDED_MAX` links a pass until every ended one is settled, then
+    """`watch.reader_ended` settles at most 200 links a pass (`READER_ENDED_MAX`) until every ended one is settled, then
     none, and reads its candidates by index (`reader_plan`), with links to settle and with every watch row in the
     index and none due."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
@@ -686,17 +686,21 @@ def test_a_pass_settles_a_bounded_number_of_ended_links_read_by_index(
     }
     for statement in ENDED_LINKS.split(";\n"):
         owner.execute(statement, values if "%(" in statement else None)
-    most = hub_watch.READER_ENDED_MAX
-    assert f" rows={most} loops=1)" in reader_plan(owner, hub.clock())
+    assert " rows=200 loops=1)" in reader_plan(owner, hub.clock()).splitlines()[0]
     passes = []
-    for _ in range(SETTLED // most + 1):
+    for _ in range(6):
         with transaction(hub.pool) as connection:
             passes.append(len(hub_watch.reader_ended(connection, now=hub.clock())))
-    assert passes == [most] * (SETTLED // most) + [0]
-    states = "SELECT state, count(*) FROM hub.pr_link_watch GROUP BY state"
-    assert checkpoints.outbox.desk.rows(states) == [("merged", SETTLED)]
+    assert passes == [200, 200, 200, 200, 200, 0]
+    desk = checkpoints.outbox.desk
+    assert desk.rows("SELECT state, count(*) FROM hub.pr_link_watch GROUP BY state") == [("merged", SETTLED)]
     for statement in REOPENED.split(";\n"):
         owner.execute(statement)
-    assert " rows=0 loops=1)" in reader_plan(owner, hub.clock())
+    # every row is in the index, and the pass reads each of them there though none is due
+    indexed = "SELECT count(*) FROM hub.pr_link_watch WHERE repo_id IS NOT NULL AND state <> 'merged' AND wg_id = %s"
+    assert desk.rows(indexed, scene_.wg) == [(1000,)]
+    none_due = reader_plan(owner, hub.clock()).splitlines()
+    assert " rows=0 loops=1)" in none_due[0], none_due
+    assert " rows=1000 loops=1)" in next(line for line in none_due if "pr_link_watch_reader" in line), none_due
     with transaction(hub.pool) as connection:
         assert hub_watch.reader_ended(connection, now=hub.clock()) == []
