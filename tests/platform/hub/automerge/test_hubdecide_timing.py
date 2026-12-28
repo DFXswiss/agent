@@ -41,7 +41,7 @@ UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', r
   review2_result = 'no_defect' WHERE org_id = %(org)s AND number %% 4 = 0;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', '{{}}'::jsonb, true,
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', '{{"heavy_rows": "success"}}'::jsonb, true,
   %(now)s - (p.number %% 300) * interval '1 second', GREATEST(p.read_at, p.changed_at)
 FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)

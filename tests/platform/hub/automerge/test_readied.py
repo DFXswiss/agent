@@ -425,7 +425,7 @@ BEFORE: dict[str, Callable[[Readied], object]] = {
     "a person's hold": kept_fact("{draft_hold}", '"held"'),
     "a fact that did not read": kept_fact("{light_unread}", "true"),
     "a fork": kept_fact("{fork}", "true"),
-    "rows nobody judged": kept_fact("{light_alone}", '{"rows": "pending"}'),
+    "rows nobody judged": kept_fact("{heavy_rows}", '"pending"'),
 }
 AFTER: dict[str, Callable[[Readied], object]] = {
     "a check beside it": change_then_another,

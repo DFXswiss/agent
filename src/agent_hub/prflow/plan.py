@@ -237,8 +237,8 @@ class Assessment:
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
-    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
-    change touches has no renewed row yet that passed or is ignored. No light check."""
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is not green: a heavy run
+    the change touches has no renewed row yet, or one that failed and is not ignored. No light check."""
     heavy_rows_unjudged: bool = False
     """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
     meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""

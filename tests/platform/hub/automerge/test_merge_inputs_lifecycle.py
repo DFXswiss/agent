@@ -8,6 +8,7 @@ request only a merge request named."""
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import replace
 from datetime import timedelta
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import buildhours, hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
@@ -72,6 +73,21 @@ def test_a_build_takes_the_release_gate_of_the_setting_along(scene: Scene, stub_
     pull: Any = SimpleNamespace(coordinated=True, conflicted=False)
     job = hubfacts._Job(pull, scene.desk.org, False, (), scene.desk.hub.clock())  # type: ignore[arg-type]
     without, ruled = (hubfacts._inputs(scene.context, item) for item in (job, replace(job, gated=("main",))))
+    assert without != ruled
+
+
+@pytest.mark.parametrize("base", [None, "develop", "next"])
+def test_a_build_takes_the_setting_of_the_rows_along(scene: Scene, base: str | None) -> None:
+    """The field `verified_rows` of a merge rule (ADR-3478, amendment of 2026-12-28), of any base of the repository,
+    reaches the build of its pull request, and a change of it builds again in place of a renewal."""
+    if base is not None:
+        support.merge_rule(scene.desk, "invented-org/invented-core", base=base)
+        scene.desk.execute("UPDATE hub.core_merge_rule SET verified_rows = true")
+    scene.run(built())
+    assert scene.verified == [base is not None]
+    pull: Any = SimpleNamespace(coordinated=True, conflicted=False)
+    job = hubfacts._Job(pull, scene.desk.org, False, (), scene.desk.hub.clock())  # type: ignore[arg-type]
+    without, ruled = (hubfacts._inputs(scene.context, item) for item in (job, replace(job, verified_rows=True)))
     assert without != ruled
 
 
@@ -230,10 +246,12 @@ def _kept(
     changed: bool,
     facts: str = "{}",
     failure: str | None = None,
+    rows: bool = True,
 ) -> None:
     """Kept facts of `number`, built at `built` for its current head, read before (`changed`) or after the reader's
-    newest change of its row; a `failure` is a build of another head that failed after that change. Facts keep the
-    head, the base and whether the checks were read together (`core_pull_facts_check`)."""
+    newest change of its row; a `failure` is a build of another head that failed after that change. `rows`
+    false: a build of a release before ADR-3478 named the state of the rows in its facts. Facts keep the head, the base
+    and whether the checks were read together (`core_pull_facts_check`)."""
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
@@ -245,7 +263,7 @@ def _kept(
             " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s",
             {
                 "failure": failure,
-                "facts": facts,
+                "facts": json.dumps({**({"heavy_rows": "success"} if rows else {}), **json.loads(facts)}),
                 "built": built,
                 "changed": changed,
                 "repo": str(scene.repo.id),
@@ -286,6 +304,33 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:  # the failed build is due again once it is old enough
         assert failed in [pull.number for pull in hubfacts.due(connection, later, limit=20)]
     assert urgent == [readied, support.NUMBER, changed]
+
+
+def test_facts_of_an_earlier_build_are_due_at_once(scene: Scene) -> None:
+    """Review 2 of #3595: facts that name no state of the rows of the heavy runs decide nothing (`hubfacts.fresh`), so
+    they are built anew at once and not only after `REBUILD_S`, ranked as aged ones: a finished pull request first,
+    every change of a head before them, and none of them urgent."""
+    _many(scene, 4)
+    now = scene.desk.hub.clock()
+    finished, plain, changed, named = (support.NUMBER + n for n in range(1, 5))
+    for number in (plain, changed):
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+    for number in (finished, named):
+        _row(scene, number, **FINISHED)
+    for number, rows in ((support.NUMBER, True), (finished, False), (plain, False), (named, True)):
+        _kept(scene, number, built=now - timedelta(seconds=5), changed=False, rows=rows)
+    _kept(scene, changed, built=now - timedelta(seconds=5), changed=True)
+    with scene.desk.hub.pool.connection() as connection:
+        due = hubfacts.due(connection, now, limit=20)
+        urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
+        renewed = [pull.number for pull in hubfacts.due(connection, now, limit=20, renew=True)]
+    assert [(pull.number, pull.trigger) for pull in due] == [
+        (changed, buildhours.CHANGED),
+        (finished, buildhours.AGED),
+        (plain, buildhours.AGED),
+    ]
+    assert renewed == [finished, changed, plain]  # on the turn of the finished ones
+    assert urgent == [changed]
 
 
 def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:

@@ -332,7 +332,7 @@ Notes:
    A commit the mirror holds only a workflow run of is always asked at GitHub.
    Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
-   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of `DFXswiss/agent`, which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
+   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of a repository whose merge rule asks for it (`verified_rows`), which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
    Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.

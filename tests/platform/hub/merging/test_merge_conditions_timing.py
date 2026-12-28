@@ -52,7 +52,8 @@ INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at
 SELECT {V7}, %(org)s, %(repo)s, 1000 + n, %(task)s, 'title', %(now)s FROM generate_series(1, 20000) n;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
-SELECT repo_id, number, org_id, head_sha, 'develop', '{{}}'::jsonb, true, %(now)s, %(now)s FROM hub.core_pull
+SELECT repo_id, number, org_id, head_sha, 'develop', '{{"heavy_rows": "success"}}'::jsonb, true, %(now)s, %(now)s
+  FROM hub.core_pull
   WHERE number > 1000;
 INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
   assessed_at, rules)

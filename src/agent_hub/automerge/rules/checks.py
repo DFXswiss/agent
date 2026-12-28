@@ -30,7 +30,15 @@ HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
 (`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
 check: a heavy run starts only after fully green light checks (`light_alone`). The commit status of this name only shows
-the result; where the head owes it, the hub reads it from the run itself (`agent_hub.automerge.heavyrows`)."""
+the result, and only a final one: while a run is open there is none, which is never green. Where the head owes the
+result, the hub reads it from the run itself (`agent_hub.automerge.heavyrows`)."""
+ROWS = "heavy_rows"
+"""The kept fact with the state of `HEAVY_ROWS`, written by every build: `success`, `failure`, `OPEN`, or `pending`
+while nobody judged the rows or their verdict did not read (`rows_state`)."""
+OPEN = "open"
+"""The state of `HEAVY_ROWS` while a heavy run the change owes has no row yet: it is due or still runs, so the check has
+no result (ADR-3478, amendment of 2026-12-28 on open runs). Neither red nor green: it holds the head like `pending`, and
+asks for the runs like `failure`."""
 BAD_STATUSES = frozenset({"failure", "error"})
 CANCELLER_JOB = "nothing to run"
 """The one job of the canceller's called workflow (ADR-957 point 4): skipped by design."""
@@ -199,27 +207,24 @@ def light_alone(
     rows: str,
 ) -> dict[str, Any]:
     """The fact `LIGHT_ALONE` (the hub's own, no copy): `red` (`red_checks`) and `checks` (`ran_state` with `verdicts`
-    and `leave_out` left out, and `required`; `failure` for `ignored` None, unread) of the lists without `HEAVY_ROWS`,
-    and `rows`, the state of that check: `failure`, or `pending` while nobody judged the rows. Empty while it is
-    `success`."""
+    and `leave_out` left out, and `required`; `failure` for `ignored` None, unread) of the lists without `HEAVY_ROWS`.
+    Empty while `rows`, the state of that check, is `success`."""
     if rows == "success":
         return {}
     rest = without_rows(statuses)
     state = "failure" if ignored is None else checks_with(ran_state(runs, rest, leave_out, ignored), required)
-    return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state, "rows": rows}}
+    return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state}}
 
 
-def light_unseen(rows: str) -> dict[str, Any]:
-    """The fact `LIGHT_ALONE` of a head whose checks did not read, with `rows` as its state of `HEAVY_ROWS`."""
-    return {LIGHT_ALONE: {"red": True, "checks": "failure", "rows": rows}}
+LIGHT_UNSEEN: Mapping[str, Any] = {LIGHT_ALONE: {"red": True, "checks": "failure"}}
+"""The fact `LIGHT_ALONE` of a head whose checks did not read: nobody knows the verdict on its rows either."""
 
 
 def rows_state(facts: Mapping[str, Any]) -> str:
-    """The state of `HEAVY_ROWS` in the kept facts: `failure` also for facts of a build that did not name it yet."""
-    alone = facts.get(LIGHT_ALONE)
-    if not isinstance(alone, Mapping):
-        return "success"
-    return "pending" if alone.get("rows") == "pending" else "failure"
+    """The state of `HEAVY_ROWS` in the kept facts (`ROWS`). Facts of a build before that fact say nothing of the rows,
+    also not that they were found complete, so they are `pending`; no decision takes them (`hubfacts.fresh`)."""
+    found = facts.get(ROWS)
+    return found if found in ("success", "failure", OPEN) else "pending"
 
 
 RUNNING = "checks_running"
@@ -229,9 +234,11 @@ fact tells such a head from one that nothing will turn green (`agent_hub.coordin
 
 
 def checks_with_rows(state: str, rows: str) -> str:
-    """The `checks` fact with the check of the rows of the heavy runs: a red one is red, and one nobody judged keeps a
-    head from `success`."""
-    return rows if rows == "failure" or (rows == "pending" and state == "success") else state
+    """The `checks` fact with the check of the rows of the heavy runs: a red one is red, and one whose runs are open or
+    that nobody judged keeps a head from `success`."""
+    if rows == "failure":
+        return "failure"
+    return "pending" if rows != "success" and state == "success" else state
 
 
 def running(

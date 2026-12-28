@@ -241,7 +241,7 @@ class Facts:
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
     rows_open: bool = False
-    """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
+    """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
 
 

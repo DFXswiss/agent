@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
     # ADR-2775), which a push or merge queue run posts none of, the statuses of the two lists of the release gate and,
-    # on a branch, the one of the check `heavy test rows`, which is no light check (ADR-3478)
+    # on a branch, a final one of the check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -561,8 +561,9 @@ jobs:
             refs/heads/develop) hold=(all) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
-            # `heavy test rows` (ADR-3478): no light check, so a red verdict fails no step. The hub reads the verdict
-            # from the annotation of this title on this job (`agent_hub.automerge.heavyrows`); the status shows it
+            # `heavy test rows` (ADR-3478): no light check, so neither open runs nor a red verdict fail a step. The hub
+            # reads the verdict from the level of the annotation of this title on this job
+            # (`agent_hub.automerge.heavyrows`: notice green, warning open, error red); the status shows a final one
             *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
@@ -583,6 +584,11 @@ jobs:
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
             if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
+            # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
+            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then
+              rows=open
+              continue
+            fi
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
                 -f description="$description" -f target_url="$url" > /dev/null; then

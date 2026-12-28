@@ -313,7 +313,9 @@ class World:
         red = any(run.conclusion in RED or (run.id, run.attempt) in self.red for run in runs)
         passed = len(runs) == len(FILES) and all(run.conclusion == "success" for run in runs)
         light_checks = "success" if passed else "failure" if red else "pending"
-        kept = {checks.LIGHT_ALONE: {"red": red, "checks": light_checks}} if self.rows else {}
+        kept: dict[str, Any] = {checks.ROWS: "failure" if self.rows else "success"}
+        if self.rows:
+            kept[checks.LIGHT_ALONE] = {"red": red, "checks": light_checks}
         given: dict[str, Any] = {
             "draft": self.draft,
             "draft_hold": "held" if self.held else "none",

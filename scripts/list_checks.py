@@ -24,18 +24,26 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
 
 `--rows` (with `own`, on the branch of a pull request) judges the rows of the heavy runs apart, as the check
 `heavy test rows` (ADR-3478): a heavy run starts only after fully green light checks, so no light check may ask for its
-row. The check fails while a run the change touches has no renewed row that passed or is ignored
-(`scripts/due_tests.py check`), and while the change brings a run without a row or with a row that does not pass. It
-is written to `--json` as an entry of its own and holds the pull request by that alone: it never fails this call,
-unless it could not be judged. The report names every such run in full, which a commit status cuts, and apart from them
-the rows whose `ignored_until` may not stand there: those need an edit and no run.
+row. It asks for a renewed row that passed or is ignored of every run the change touches (`scripts/due_tests.py check`)
+and of every run the change brings, and it has a result only once each of them has its row:
+
+- `open`: a run has no such row yet (missing, old or not renewed), so it is due or still runs. This is no state of a
+  commit status: nobody posts one then, neither red nor pending (ADR-3478, amendment of 2026-12-28 on open runs). The
+  annotation alone says so, and the hub holds the pull request by it;
+- `failure`: every run has its row, and one failed and is not ignored, or a row or its `ignored_until` is not valid;
+- `success`: every run has its row, and each passed or is ignored.
+
+It is written to `--json` as an entry of its own and holds the pull request by that alone: it never fails this call,
+unless it could not be judged. The report names every such run in full, which a commit status cuts, the open ones apart
+from those that failed, and apart from both the rows whose `ignored_until` may not stand there: those need an edit and
+no run.
 
 The report names the rows that pass today and are over 72 hours old within the next 24 hours, so that they are renewed
 before they hold a release. They fail nothing.
 
 Output: the reports in Markdown. `--json` writes one entry per list, and with `--rows` one for that check: the context,
-the state and the description of its commit status, the level of its annotation and the text about the rows that end
-soon. Exit code: 0 nothing holds, 1 a list holds, 2 a list or the rows could not be judged.
+the state and the description of its commit status (none for the state `open`), the level of its annotation and the text
+about the rows that end soon. Exit code: 0 nothing holds, 1 a list holds, 2 a list or the rows could not be judged.
 """
 
 from __future__ import annotations
@@ -80,10 +88,14 @@ TIMES = "response times check"
 """The contexts of the two commit statuses."""
 ROWS = "heavy test rows"
 """The context of the check of the rows of the heavy runs (`--rows`), which is no light check."""
+OPEN = "open"
+"""The state of that check while a run has no row yet: the step of the light workflow posts no commit status for it."""
 APART = f"Judged by `{ROWS}`. "
 """What the description of the list starts with when only that check holds the pull request."""
 BY_ROW = {"failed", "too_old", "never_ran", "not_measured", "future", "unreadable", *times.times.IGNORE_REASONS}
 """The reasons a row itself gives; every other one comes from a change of the source or of the list's names alone."""
+FINAL = frozenset(BY_ROW - {"too_old", "never_ran", "not_measured"})
+"""Those that say that a run failed or that its row is not valid; the others, and `no_row`, say that a run is due."""
 ONLY_A_RUN = frozenset({*BY_ROW, "no_row"})
 """The reasons of the list of the heavy runs that `--rows` judges apart: they are about a row, which a run gives."""
 MESSAGE: int = heavy.MESSAGE
@@ -211,16 +223,16 @@ def entry(context: str, state: str, description: str, level: str, soon: str = ""
 
 def result(
     judged: Judged, root: Path, base: str | None, before: Before, apart: frozenset[str] = frozenset()
-) -> tuple[dict[str, str], str, list[str]]:
-    """The entry of a list for `--json`, its report and the names that hold for a reason of `apart` alone, which hold
-    nothing here. Without a `base` every reason holds."""
+) -> tuple[dict[str, str], str, list[tuple[str, str]]]:
+    """The entry of a list for `--json`, its report and what holds for a reason of `apart` alone, each reason with its
+    name, which holds nothing here. Without a `base` every reason holds."""
     reasons = [(reason, name) for reason, found in judged.problems.items() for name in found]
     held = reasons
     if reasons and base is not None:
         start, files = due.changed(root, base)
         held = own(judged, before(root, start), lists_only(files))
     names = [name for reason, name in held if reason not in apart]
-    left = [name for reason, name in held if reason in apart]
+    left = [(reason, name) for reason, name in held if reason in apart]
     report = judged.report
     if base is not None and reasons:
         report += f"\n## {len(names)} of this change\n\nOnly these hold this pull request.\n\n"
@@ -240,25 +252,44 @@ def result(
     return entry(judged.context, "success", judged.message, "notice", soon), report, left
 
 
-def of_rows(root: Path, base: str, now: datetime, brought: Sequence[str]) -> tuple[dict[str, str], str]:
+def of_rows(root: Path, base: str, now: datetime, brought: Sequence[tuple[str, str]]) -> tuple[dict[str, str], str]:
     """The entry and the report of the check `ROWS`; `brought`: the runs whose missing or red row the change itself
-    brings, as the list of the heavy runs says it."""
-    text, lacking, wrong = due.touched_text(root, base, now)
-    held = list(dict.fromkeys([*lacking, *(name for name in brought if name not in wrong)]))
+    brings, each with its reason as the list of the heavy runs says it. While one run has no row yet the state is
+    `OPEN`, whatever the others say (module docstring); that entry becomes no commit status, so it names its runs in
+    full."""
+    text, lacking, failed, wrong = due.touched_text(root, base, now)
+    held = list(
+        dict.fromkeys([*lacking, *(name for reason, name in brought if name not in wrong or reason not in FINAL)])
+    )
+    bad = {*failed, *(name for reason, name in brought if reason in FINAL)}
+    red, still = [name for name in held if name in bad], [name for name in held if name not in bad]
     edits = {name: why for name, why in wrong.items() if name not in held}
     report = f"# {ROWS}\n\n{text}\n"
     if edits:
-        title = f"{len(edits)} with an `ignored_until` that may not stand there"
-        report += f"\n## {title}\n\nNo run is asked for these: correct the entry of each or take its time back, and"
-        report += " commit that.\n\n" + "".join(f"- `{name}`: {why}\n" for name, why in edits.items())
-    if held:
-        report += f"\n## {len(held)} without a row that passed or is ignored\n\nOnce every light check of this head is"
-        report += " green, start each of these runs and commit its row.\n\n" + "".join(f"- `{name}`\n" for name in held)
-        more = f"; {len(edits)} entries to correct" if edits else ""
-        message = f"{len(held)} heavy runs without a row that passed or is ignored{more}: {', '.join(held)}"
-        return entry(ROWS, "failure", message, "warning"), report
-    if edits:
-        return entry(ROWS, "failure", f"No run missing, {title}: {', '.join(edits)}", "warning"), report
+        report += f"\n## {len(edits)} with an `ignored_until` that may not stand there\n\nNo run is asked for these:"
+        report += " correct the entry of each or take its time back, and commit that.\n\n"
+        report += "".join(f"- `{name}`: {why}\n" for name, why in edits.items())
+    if red:
+        report += (
+            f"\n## {len(red)} failed and not ignored\n\nRepair the cause of each; the new head starts again with its"
+        )
+        report += " Review 1.\n\n" + "".join(f"- `{name}`\n" for name in red)
+    if still:
+        report += (
+            f"\n## {len(still)} still open\n\nThey have no renewed row, so the check has no result yet. Once every"
+        )
+        report += " light check of this head is green, start each of these runs and commit its row.\n\n"
+        report += "".join(f"- `{name}`\n" for name in still)
+    kinds = (
+        (still, "heavy runs still open (due or running)"),
+        (red, "heavy runs failed and not ignored"),
+        (list(edits), "entries to correct"),
+    )
+    found = [f"{len(names)} {what}: {', '.join(names)}" for names, what in kinds if names]
+    if still:
+        return {**entry(ROWS, OPEN, "", "warning"), "description": "; ".join(found)}, report
+    if found:
+        return entry(ROWS, "failure", "; ".join(found), "error"), report
     return entry(ROWS, "success", text.partition("\n")[0], "notice"), report
 
 
@@ -284,7 +315,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     compared = due.base_of(root, args.base)
     base = compared if args.hold == "own" else None
     entries = []
-    brought: list[str] = []
+    brought: list[tuple[str, str]] = []
     for context, read, before in LISTS:
         apart = ONLY_A_RUN if args.rows and context == HEAVY else frozenset()
         try:

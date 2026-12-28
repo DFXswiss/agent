@@ -124,7 +124,7 @@ class Scene:
         self.owner.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
             " built_at, source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s)",
-            (self.repo, number, self.org, head, json.dumps(trusted), AT, AT),
+            (self.repo, number, self.org, head, json.dumps({"heavy_rows": "success", **trusted}), AT, AT),
         )
         if number == 7:
             self.owner.execute(MIRRORED, {**OF_MIRROR, "id": 1, "number": 7, "login": self.login, "head": head})
