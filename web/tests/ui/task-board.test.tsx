@@ -177,36 +177,16 @@ describe('task board presentation', () => {
     expect(target).toHaveClass('focus-visible:outline', 'focus-visible:outline-2', 'focus-visible:outline-blue-700');
   });
 
-  it('heads the time column "Since" with the time the task waits since (Home\'s "Waiting for you")', () => {
-    const waiting = {
-      ...item('w', 'waiting'),
-      attention: { ...record('w', { work_state: 'waiting', situation: 'answer' }), since: '2026-11-20T08:00:00.000Z' },
-    };
-    const view = render(
+  it('heads the time column of the card table "Last activity" with the time of it', () => {
+    render(
       wrap(
         <MemoryRouter>
-          <TaskCardTable items={[waiting]} card={false} since />
+          <TaskCardTable items={[item('w', 'waiting')]} />
         </MemoryRouter>,
       ),
     );
-    const headers = () => screen.getAllByRole('columnheader').map((header) => header.textContent);
-    expect(headers()).toEqual(expect.arrayContaining(['Since']));
-    expect(headers()).not.toContain('Last activity');
-    expect(screen.getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
-      'datetime',
-      '2026-11-20T08:00:00.000Z',
-    );
-    view.rerender(
-      wrap(
-        <MemoryRouter>
-          <TaskCardTable items={[waiting]} card={false} owner />
-        </MemoryRouter>,
-      ),
-    );
-    expect(headers()).toEqual(expect.arrayContaining(['Last activity']));
-    // the person of Home's lists under the prototype's word
-    expect(headers()).toEqual(expect.arrayContaining(['Person']));
-    expect(headers()).not.toContain('Owner');
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(headers).toEqual(expect.arrayContaining(['Last activity']));
     expect(screen.getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
       'datetime',
       '2026-11-21T12:00:00.000Z',

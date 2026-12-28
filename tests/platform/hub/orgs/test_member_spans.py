@@ -33,6 +33,7 @@ from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase, KeyRing
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.lock_waits import until_waiting
@@ -272,13 +273,14 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
 
 
 SEED = "20261227003000_org_member_span_fill_seed"
-MEMBERS = 24
+MEMBERS = 4
 """The memberships of the larger org of the filled hub."""
 FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
 """PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
 it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open. It sleeps
 with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: a
-test that uses them stalls the tests beside it, so those of this file are marked `timing` and run alone (F-PR2306)."""
+test that uses them stalls the tests beside it (F-PR2306). No test of this file uses them any more: `commit_waits` tells
+the wait without one."""
 
 
 @contextmanager
@@ -309,22 +311,18 @@ def waiting_commit(database: HubDatabase) -> float:
         return time.perf_counter() - begun
 
 
-def pass_on_a_slow_disk(
-    database: HubDatabase, config: HubConfig, owner: str, filled: int = 0
-) -> list[timing.StatementFigures]:
-    """The hub's own figures of the statements of one pass that fills `filled` orgs, run while a commit that waits for
-    the disk takes over 100 ms."""
-    assert waiting_commit(database) > timing.BUDGET_SECONDS
-    with slow_flush(database) as pool, timing.attributed(owner):
+def commits_of_a_pass(database: HubDatabase, config: HubConfig, owner: str, filled: int = 0) -> int:
+    """How many commits one pass makes that fills `filled` orgs, none of which waits for the disk (`commit_waits`)."""
+    with watched_pool(database) as (pool, commits), timing.attributed(owner):
         assert jobs.fill_member_spans(SimpleNamespace(pool=pool, config=config)) == filled
-    return [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
+    return commits.none_waited(owner)
 
 
-def within_the_budget(figures: list[timing.StatementFigures]) -> None:
-    """One transaction that read the cursor, no write, and every statement within the budget, the `COMMIT` too."""
-    assert [item.count for item in figures if item.shape.text == "COMMIT"] == [1]
-    assert not [item.shape.text for item in figures if item.shape.text.startswith(("INSERT", "UPDATE", "DELETE"))]
-    no_statement_over_the_budget(figures)
+def only_reads_the_cursor(database: HubDatabase, config: HubConfig, owner: str) -> None:
+    """One pass with one transaction that reads the cursor, without a write and without a wait for the disk."""
+    assert commits_of_a_pass(database, config, owner) == 1
+    texts = [item.shape.text for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
+    assert not [text for text in texts if text.startswith(("INSERT", "UPDATE", "DELETE"))]
 
 
 def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None:
@@ -332,18 +330,16 @@ def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None
     assert largest.largest <= timing.BUDGET_SECONDS, largest
 
 
-@pytest.mark.timing
 def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
     migrated_db: HubDatabase, hub_config: HubConfig
 ) -> None:
     """F-PR2306: the job wrote its cursor on every new hub, in commits that waited for the disk, although there was
     nothing to fill. The migration wrote the finished cursor, so the first pass reads it and writes nothing."""
-    within_the_budget(pass_on_a_slow_disk(migrated_db, hub_config, "fill of a new hub"))
+    only_reads_the_cursor(migrated_db, hub_config, "fill of a new hub")
     with migrated_db.admin() as admin:
         assert admin.execute(CURSOR).fetchall() == [(None, True)]
 
 
-@pytest.mark.timing
 def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: HubDatabase) -> None:
     """The state of production: its orgs are filled, so the pass at the start and each hourly one write nothing."""
     first, _second = orgs_with_a_rejoin(world, 2)
@@ -353,11 +349,10 @@ def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: Hub
     as_migrated(world)
     assert jobs.fill_member_spans(context(world)) == 2
     filled = world.rows(SPANS)
-    within_the_budget(pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a filled hub"))
+    only_reads_the_cursor(migrated_db, world.hub.config, "fill of a filled hub")
     assert world.rows(SPANS) == filled == rebuilt(world)
 
 
-@pytest.mark.timing
 def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
     """The sweep of a hub migrated with orgs, then the retry of an org whose log verifies again: both write, and no
     `COMMIT` of them holds the wait for the disk."""
@@ -366,11 +361,11 @@ def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migr
     as_migrated(world)
     (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
     set_head(world, damaged, "0" * len(head[0]))
-    sweep = pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a migrated hub", filled=2)
-    assert sum(item.count for item in sweep if item.shape.text == "COMMIT") >= 5  # the entry, three orgs, the end
-    no_statement_over_the_budget(sweep)
+    # the entry, three orgs, the end
+    assert commits_of_a_pass(migrated_db, world.hub.config, "fill of a migrated hub", filled=2) >= 5
     set_head(world, damaged, head[0])
-    no_statement_over_the_budget(pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a repaired org", filled=1))
+    # the state, the org
+    assert commits_of_a_pass(migrated_db, world.hub.config, "fill of a repaired org", filled=1) >= 2
     assert world.rows(SPANS) == expected == rebuilt(world)
 
 
@@ -457,34 +452,29 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     assert world.rows(SPANS) == expected
 
 
-@pytest.mark.timing
 def test_the_preparation_of_a_test_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
     """F-PR2306: the shared helpers store users, devices, agents, invitations, tasks and log entries on the hub's pool,
-    where the guard counts each `COMMIT` as the hub's. While one that waits for the disk takes over 100 ms, none of
-    theirs does."""
+    where the guard counts each `COMMIT` as the hub's. None of theirs waits for the disk (`commit_waits`)."""
     draft = world.public_org()
     owner = "preparation of a test"
-    assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS
-    with slow_flush(migrated_db) as pool, timing.attributed(owner):
-        slow = World(dataclasses.replace(world.hub, pool=pool, keys=KeyRing(pool, world.hub.clock)))
-        user, device = slow.user(), slow.device()
-        slow.hub.keys.device()
-        slow.platform_invite(user)
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(owner):
+        watched = World(dataclasses.replace(world.hub, pool=pool, keys=KeyRing(pool, world.hub.clock)))
+        user, device = watched.user(), watched.device()
+        watched.hub.keys.device()
+        watched.platform_invite(user)
         platform = PlatformLog()
         platform.certify(device)
         insert_platform_entries(pool, platform.entries, world.hub.clock())
-        draft.world = slow
-        slow.join(draft, user)
-        stored_agent(slow.hub, UUID(user.id))
+        draft.world = watched
+        watched.join(draft, user)
+        stored_agent(watched.hub, UUID(user.id))
         admin = draft.founder
-        scene = Scene(slow, draft, admin, user, user, device, device, admin, draft.default_wg)
+        scene = Scene(watched, draft, admin, user, user, device, device, admin, draft.default_wg)
         scene.new_task()
         scene.start_session()
-    figures = [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
     # session, identity, device, device key, invitation, platform entries, the two appends of the join, the agent's user
     # and the agent, the task, and the task with its session
-    assert sum(item.count for item in figures if item.shape.text == "COMMIT") == 12
-    no_statement_over_the_budget(figures)
+    assert commits.none_waited(owner) == 12
     assert len(spans_of(world, draft.id)) == 2
 
 

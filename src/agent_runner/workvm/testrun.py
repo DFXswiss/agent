@@ -193,6 +193,7 @@ from agent_runner.workvm.manager import (
     RUN_SCOPE,
     WORKSPACE,
     CallFailed,
+    ExportTooLarge,
     Identity,
     WorkVms,
     export_workspace,
@@ -232,6 +233,11 @@ RESTARTED = (
     " starts it again by itself."
 )
 """The sentence of an attempt of `test.run` whose run a restart ended (`TestRuns._resume`)."""
+WORKSPACE_TOO_LARGE = (
+    f"The workspace is larger than a test run accepts ({sync.MAX_BYTES // 1024**2} MiB, {sync.MAX_ENTRIES} entries);"
+    " nothing ran. Remove files the run does not need, for example an old Git bundle, and request it again."
+)
+"""The sentence of a run whose workspace the guest does not export (`TestRuns.export`)."""
 UNSTARTED = "unstarted"
 """The key of a row's result (never of an answer) that says that the command of a placed run is proven never to have
 started, by the closed list of `agent_runner.runplace.source.Source.unstarted`. The reason alone proves nothing: a
@@ -690,9 +696,12 @@ class TestRuns:
         raise OperationFailed("workvm_unavailable", retryable=True, message=RESTARTED, cause=RESTART)
 
     async def export(self, env: Any, session: LocalSession, exported: Path) -> None:
-        """The session's workspace as a run gets it (every file with its content and execute bit)."""
+        """The session's workspace as a run gets it (every file with its content and execute bit). One above the guest's
+        limit ends the operation at once: the pipeline would only export the same files again."""
         try:
             await export_workspace(env, session, exported)
+        except ExportTooLarge:
+            raise OperationFailed("limit_exceeded", message=WORKSPACE_TOO_LARGE) from None
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 

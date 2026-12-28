@@ -12,7 +12,7 @@ It amends the facts of auto-merge of [ADR-1316](1316-hub-work-runs-only-on-the-h
 
 ## Context
 
-- The trusted `.github/pr-guard.json` of the private API repository requires the workflow `.github/workflows/db-change-notice.yaml` with its check `Database change notice`.
+- The trusted `.github/pr-guard.json` of the private API repository requires its workflow of the notice with the check `Database change notice`.
 - The platform runs the light checks of that repository itself (`agent_hub.coordinator.light.PLATFORM`: the statuses `agent/format`, `agent/checks` and their aggregate `agent/ci`).
   The hub dispatches no GitHub workflow of such a repository, and no runner takes its jobs.
 - So the workflow never ran, and the hub's facts of every head said `checks` `failure` and `light_missing`.
@@ -22,12 +22,12 @@ It amends the facts of auto-merge of [ADR-1316](1316-hub-work-runs-only-on-the-h
 ## Decision
 
 1. **The hub judges the control check.**
-   `agent_hub.automerge.rules.database_notice` is a copy of the rule of the private API repository's `scripts/db-schema/pr-check.js` and of the workflow's treatment of a cut file list, in Python.
+   `agent_hub.automerge.rules.database_notice` is a copy of the rule of the private API repository's notice script and of the workflow's treatment of a cut file list, in Python.
    A changed `migration/<name>.js` directly in `migration/`, not below `migration/seed/`, requires the exact line `⚠️ 🗄️ Attention: database change` in the visible text of the pull request; a rename counts under its old name too.
    A list of changed files that may be cut or did not read requires it as well.
    Text inside `<details>`, HTML comments, fenced, indented and inline code, an HTML tag's attributes and an image's alt text does not count, and the variation selector 16 is left out on both sides.
    A pull request into another base than `develop` passes, as the workflow passes it.
-   The copy keeps JavaScript's behaviour exactly (its whitespace, `trim`, `.`, `$` and ASCII-only `/i`), and every case of `pr-check.test.js` stands in its test.
+   The copy keeps JavaScript's behaviour exactly (its whitespace, `trim`, `.`, `$` and ASCII-only `/i`), and every case of that repository's test of the rule stands in its test, on synthetic fixtures with invented names.
    The expressions that could backtrack over a whole text are written out as scans, so a text of 64 KiB is judged in linear time.
 2. **Where it applies.**
    `database_notice.CHECKS` names the repository, the workflow path and the check name; today the private API repository alone.

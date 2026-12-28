@@ -44,7 +44,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices, orgkas, records
+from agent_hub.credentials import claims, notices, orgkas, records
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -892,7 +892,9 @@ def _rotated(
 ) -> records.Rotation:
     """The audit row of a rotation and its notices: every record of the organization, its primary record of the second
     program's subscription kind included, is noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its
-    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`)."""
+    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`). The logins are the same under a
+    new key, so a claimed renewal of one goes on (`claims.carry`)."""
+    claims.carry(connection, list(given))
     _audit(
         connection,
         "credential.rotate",

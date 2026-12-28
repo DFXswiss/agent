@@ -1174,6 +1174,10 @@ class CallFailed(Exception):
         self.message = message
 
 
+class ExportTooLarge(CallFailed):
+    """The files of an export are above the guest's limit: the same files stay too large however often it is tried."""
+
+
 class CommandLost(CallFailed):
     """The device of a placed VM gave no answer about the start of a command, or about one that had started (ML-18): the
     tool error says once whether it ran, did not run or may have run, and never asks to try again what may have run.
@@ -7969,7 +7973,8 @@ async def _export(
         if missing_ok and error.error == "not_found":
             return
         code = "params_invalid" if error.error == "path_invalid" else "unavailable"
-        raise CallFailed(code, _guest_text(error.error)) from None
+        failed = ExportTooLarge if error.error == "size_exceeded" else CallFailed
+        raise failed(code, _guest_text(error.error)) from None
     except (GuestError, snapshot.NoGuest):
         raise CallFailed("unavailable", "The workspace could not be read. Try again.") from None
 

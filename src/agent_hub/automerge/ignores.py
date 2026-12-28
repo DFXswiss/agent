@@ -90,8 +90,9 @@ LIGHT_KEY = "light"
 """Beside `KEY`: `red` and `checks` of the light checks alone, as the build had them before the verdict."""
 KEPT = f"'{check_details.KEY}' -> '{KEY}'"
 """The path of the rows in the kept facts, for a statement."""
-SHOWN = 100
-"""The most rows one head keeps."""
+SHOWN = 99
+"""The most rows one head keeps: with the ID of its order their marks are the at most 100 `covers` of one notice
+(`agent_hub.notices.pull`)."""
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
 """The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task or
 overrun it names; None for a file of another form. A blob SHA names its content, so no later build reads one again."""
@@ -289,11 +290,13 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
 
 def refused(found: object) -> tuple[tuple[str, str], ...]:
     """The rows the pull request may not ignore, each with its reason, of the kept value of `KEY`; without an entry that
-    did not read, which is the hub's to read again and no session's to repair."""
+    did not read, which is the hub's to read again and no session's to repair. At most `SHOWN`, also of facts built
+    while a head kept more."""
     if not isinstance(found, Sequence) or isinstance(found, str):
         return ()
     pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
-    return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    rows = tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    return rows[:SHOWN]
 
 
 def shown(row: str) -> str:
@@ -324,10 +327,18 @@ def told(rows: Sequence[tuple[str, str]]) -> str:
     )
 
 
+def _mark(row: str, reason: str) -> str:
+    """The first 16 bytes of the SHA-256 of the row and its reason with the version and variant bits of a UUIDv7, the
+    form of an ID in the `covers` of a notice, as 32 hex digits."""
+    value = int.from_bytes(sha256(f"{reason} {row}".encode()).digest()[:16])
+    value = value & ~(0xF << 76) | 7 << 76
+    return UUID(int=value & ~(0x3 << 62) | 2 << 62).hex
+
+
 def marks(rows: Sequence[tuple[str, str]]) -> list[str]:
     """A mark for each refused row with its reason (`refused`), by which the guard of open pull requests knows what an
     earlier order had (`hub.core_pull_order.refused`): the same row refused for another reason has another one."""
-    return sorted({sha256(f"{reason} {row}".encode()).hexdigest()[:32] for row, reason in rows})
+    return sorted({_mark(row, reason) for row, reason in rows})
 
 
 def judged(built: Built) -> bool:

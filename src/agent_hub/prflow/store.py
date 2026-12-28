@@ -412,7 +412,8 @@ def read_done(
     # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
     # its newest statuses and transitions
     rows = connection.execute(_DONE, params).fetchall()[::-1]
-    if len(rows) == KEYS_LIMIT:  # the starts beyond them are all older
+    cut = len(rows) == KEYS_LIMIT
+    if cut:  # the starts beyond them are all older
         seen = {row[0] for row in rows}
         rows = [row for row in connection.execute(_STARTS, params).fetchall()[::-1] if row[0] not in seen] + rows
     rows = [(*row[:8], True, *row[9:]) if _outdated(row) else row for row in rows]
@@ -461,6 +462,7 @@ def read_done(
         unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
         rate_refused=frozenset(limited),
         tried=tuple(sorted({int(row[3][TRY]) for row in rows if TRY in row[3]})),
+        cut=cut,
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),

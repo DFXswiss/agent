@@ -98,6 +98,8 @@ STATE_TARGET = "/v1/device/state"
 NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
+FURTHER = "further"
+"""The hub holds the record, no longer as the primary one: its owner chose its use (ADR-1882)."""
 UNPROVEN = "unproven"
 KEPT = ("name", "note", "use", "mailbox")
 """Body fields a new login keeps from the record it replaces, alike for both kinds (`kept_fields`)."""
@@ -390,13 +392,19 @@ def shared_rows(desired: Mapping[str, Any] | None, kind: str | None) -> list[Any
     return [row for row in rows if not isinstance(row, Mapping) or row.get("kind", KIND) == wanted]
 
 
-async def held_at_hub(context: Any, owner: str, record_id: str, kind: str = KIND) -> str | None:
+async def held_at_hub(
+    context: Any, owner: str, record_id: str, kind: str = KIND, *, primary: bool = False
+) -> str | None:
     """None when the hub provably holds no record `record_id` of `owner` any more (module docstring); else why a pending
-    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read."""
+    renewal of it stays: `STORED`, the list names it, or `UNPROVEN`, no list was read. `FURTHER` for a renewal made of
+    the owner's `primary` record that the list names as a further one."""
     found = await sync_listed(context, owner, kind, proof=True)
     if found is None:
         return UNPROVEN
-    return STORED if record_id in found[0] else None
+    listed, marked = found
+    if record_id not in listed:
+        return None
+    return FURTHER if primary and record_id not in marked else STORED
 
 
 async def sync_listed(

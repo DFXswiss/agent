@@ -164,7 +164,7 @@ import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
-import { FreeCapacity } from './FreeCapacity';
+import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -857,10 +857,11 @@ function Landing(props: {
       <Truncated fleet={fleet} />
       {/* from `lg` every tile in one row: the four states of the hub, adding up to its devices, then the work and the
           inventory (six figures, C14) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
+      <Card title={t('platform-fleet.devices')} info={<FreeInfo fleet={fleet} />} testId="platform-fleet.tiles">
         {/* the first thing of the page: how much of the platform is still free, the hub's figure */}
         <FreeCapacity fleet={fleet} />
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
+        {/* on a phone the tiles stand 8 px apart, which makes up for the height of the figure above them (C2) */}
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:gap-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           {STATES.map((shown) => (
             <Tile
               key={shown}
