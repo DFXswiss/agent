@@ -35,9 +35,10 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
 The entries of Part 1 name only what differs from these rules.
 
 - **Before the cutover** (RA-01 to RA-04 and RA-08 deployed): records, assignments, the proposal, the repository rules and the requests exist, and every decision is still made from today's place.
-- **At the cutover** (the migration of RA-05): the proposal is applied in one transaction, the assignments decide from then on, and the repository rules replace the values of the workgroup.
+- **At the cutover** (the migration of RA-05): what an admin confirmed of the proposal is applied in one transaction, the assignments decide from then on, and the repository rules replace the values of the workgroup.
 - **After the cutover**: today's place decides nothing any more.
-  It stays as it was until RA-10, because it is the way back, and RA-10 then ends its writes and removes the code that read it.
+  It stays stored until RA-10, which ends its writes and removes the code that read it.
+  No revert opens what a deployed package closed, and none returns to the sealed list (section 10.5 of the specification).
 - **Items of RA-06, RA-07 and RA-09** keep today's behaviour until their own package is deployed.
   Until RA-10 the names in `repo` and the setting in `hub.pr_link_auto_merge` are written beside the new places, so the way back of RA-06 loses no change (section 10.5 of the specification).
 
@@ -188,12 +189,12 @@ Common to all of them today:
 - **Migration.**
   See "The cutover of the list" below.
 - **At the cutover.**
-  A workgroup whose list was empty holds one row per repository of its proposal, and an empty set means nothing from then on.
+  A workgroup whose list was empty holds one row per repository an admin confirmed from its proposal, and an empty set means nothing from then on.
 - **After.**
   From RA-05 on the runner asks the hub before its first request to GitHub and does not read the sealed list any more, so an older, narrower list refuses no assigned repository.
   An older runner is refused, and the release of RA-05 waits until every active device (one that served a session in the last 7 days) has the new one (section 10.2 of the specification).
   RA-05 also ends the commands `repos allow` and `repos disallow` (`src/agent_platform/wgsettings.py:386-412`): they answer with an error that names `repos assign` and `repos request`, and `repos list` reads the assignments.
-  The sealed list stays unchanged as the way back until RA-10 ends the field.
+  The sealed list stays unchanged until RA-10 ends the field, and no revert reads it again (section 10.5 of the specification).
 - **Package.**
   RA-02 for the table, RA-03 for the proposal, RA-05 for the decision and the end of the two commands, RA-10 for the end of the field.
 
@@ -310,8 +311,10 @@ Today's mechanism of item 7 is the model, and four of its properties need a chan
 3. **Unknown is a state of its own.**
    A list is empty, listed, unknown or disputed.
    A list nobody published is unknown: neither empty, which would open every repository, nor silently nothing, which would stop the workgroup's work.
-   An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed.
-   Should one remain, the migration assigns only what the workgroup verifiably used.
+   An admin may enter the list of such a workgroup by hand, and RA-05 waits until no list is unknown or disputed and an admin has confirmed the newest version of every workgroup (section 10.2 of the specification).
+   The migration assigns only what an admin confirmed in the newest confirmation of the workgroup, also when a list is unknown or disputed again by then.
+   It never assigns what an admin excluded later, what the newest published list no longer names, or anything new since the confirmation; section 10.3 of the specification defines how a changed list is handled.
+   Use alone assigns nothing, and assignments admins made independently stay.
 4. **An empty list is more than the reach of the App.**
    A workgroup with an empty list also works on repositories it reaches only through a person's own account (item 25), and the list of the organization's installations does not contain them.
    The proposal is therefore the union of the repositories the installations reach and the repositories the workgroup verifiably used.
@@ -336,6 +339,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   RA-01 therefore reads the installations itself and stores the ID of each repository.
 - The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
   The state of a workgroup's list and the counts of its entries are stored in `hub.repository_cutover_count`.
+  What an admin confirmed is kept in `hub.repository_cutover_confirmation`, one row per confirmed version, and the migration applies nothing else.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
 ### Items 8 to 14: merging, releasing and checks
@@ -1365,7 +1369,7 @@ The specification carries them out; where it goes further, its section 12 names 
 
 1. Any person with `wg:write` who holds the key, and any admin, may publish the list for the cutover, not only the author of the last settings event.
 2. A list nobody published is a state of its own, an admin may enter it by hand, and RA-05 waits for it.
-3. The proposal for an empty list also contains the repositories the workgroup verifiably used.
+3. The proposal for an empty list also contains the repositories the workgroup verifiably used; like every entry, they are assigned only when an admin confirmed them.
 4. Rules without an order of strictness are chosen by an admin before the cutover, and are never picked by the hub.
 5. Merge grants and merge orders are permissions, so every open one is kept, and its wider effect is named.
 6. `passed_verdicts` and `separate_duties` are marked as "the hub stops merging", and RA-05 waits for an admin's choice there.
