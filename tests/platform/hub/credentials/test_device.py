@@ -26,9 +26,13 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.scheduler import access_cases
+from tests.platform.hub.scheduler.test_capacity_refusal import mains
 from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.tasks.support import Desk as Tasks
 from tests.platform.kind_cases import each_kind
 
 NO_CONTRACT = {"contract": False}
@@ -132,7 +136,28 @@ def test_claude_login_follow_up_authorizes_the_subscription_write(desk: Desk) ->
     assert _device_put(desk.client(device), writer, record, 0, follow_up).json() == {"version": 1}
 
 
-PROGRAM_LOGIN = {"token": "t", "refresh_token": "r", "account_id": "acc-1", "kind": "oauth_login"}
+@pytest.mark.usefixtures("bound")
+def test_a_login_a_device_stores_continues_the_owners_failed_task(desk: Desk) -> None:
+    """The device's answer to `claude.login` starts the next attempt of the owner's task that failed for want of model
+    access, as the owner's own write does (`agent_hub.sessions.model_retry.after_credential`): the scheduler's worker
+    places it right after the answer, by the occupancy of the devices."""
+    writer, device = desk.scene.writer, desk.scene.device
+    tasks = Tasks(desk.scene)
+    tasks.online(device)
+    tasks.online(desk.scene.other_device)
+    task, first = access_cases.started(tasks, access_cases.FIRST_SUBSCRIPTION)
+    access_cases.fail_again(tasks, access_cases.FIRST_SUBSCRIPTION, task, first)
+    request_id = _request(desk, writer, device, "claude.login")
+    desk.hub.clock.advance(1)
+    record = desk.record(writer, "claude_subscription", author=device)
+    with counts_the_occupancy():
+        assert _device_put(desk.client(device), writer, record, 0, request_id).json() == {"version": 1}
+    [(lost, state, *_rest), (_attempt, _state, placed, reason)] = mains(tasks, task)
+    assert (lost, state, reason) == (first, "failed", model_retry.REASON)
+    assert placed in {device.id, desk.scene.other_device.id}
+
+
+PROGRAM_LOGIN ={"token": "t", "refresh_token": "r", "account_id": "acc-1", "kind": "oauth_login"}
 """The body of the second agent program's device-code login (contracts/credentials/openai_subscription.json)."""
 
 
