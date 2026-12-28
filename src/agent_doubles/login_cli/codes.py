@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 
 CLIENT_ID = "6f1c2a0e-5b3d-4e8a-9c7f-0d2b4e6a8c1f"
@@ -22,6 +23,14 @@ FULL_LIFETIME = 8 * 3_600
 CALLBACK_PATH = "/oauth/code/callback"
 AUTHORIZE_PATH = "/oauth/authorize"
 TOKEN_PATH = "/v1/oauth/token"
+DEVICE_PATH = "/codex/device"
+"""The page of the second program's device-code login, where a person enters the program's one-time code."""
+CONSENT_PATH = "/codex/consent"
+DEVICE_START_PATH = "/api/device/start"
+DEVICE_TOKEN_PATH = "/api/device/token"
+"""Where the login-CLI double gets its one-time code and asks for its login (JSON)."""
+DEVICE_EXPIRY = 4_102_444_800
+"""The `exp` of a device-code login's access token (2100-01-01), so a stored record is the same on every run."""
 TOKEN_LIFETIME = 365 * 86_400
 # Assembled, so no source file spells a complete token-shaped literal.
 TOKEN_PREFIX = "sk-" + "ant-oat01-"
@@ -81,6 +90,21 @@ def access_token(seed: str, n: int) -> str:
 def refresh_token(seed: str, n: int) -> str:
     """The n-th refresh token of a full login."""
     return REFRESH_PREFIX + derive(seed, "refresh", n, TOKEN_BODY) + "AA"
+
+
+def device_code(seed: str, n: int) -> str:
+    """The n-th one-time code of a device-code login, in the form of the real one (``ABCD-EFGHJ``)."""
+    digest = hmac.new(seed.encode(), f"device:{n}".encode(), hashlib.sha256).digest()
+    letters = "".join("ABCDEFGHJKLMNPQRSTUVWXYZ"[byte % 24] for byte in digest[:9])
+    return f"{letters[:4]}-{letters[4:]}"
+
+
+def device_token(seed: str, n: int, email: str) -> str:
+    """The access token of the n-th device-code login of `email`: an unsigned JWT that names its expiry and the
+    address, as the second provider's does."""
+    head = b64url(json.dumps({"alg": "none"}).encode())
+    claims = {"exp": DEVICE_EXPIRY, "https://api.openai.com/profile": {"email": email}}
+    return f"{head}.{b64url(json.dumps(claims).encode())}.{derive(seed, 'device-token', n)}"
 
 
 def account_uuid(seed: str, email: str) -> str:

@@ -13,6 +13,15 @@ account to the hub only as `account_ref`, and the hub compares it with records o
   (a token that names none, a logged-out login).
 - `token_address(token)`: the address in the payload of the token, a JWT that is only read - the record holding it was
   verified and opened before.
+
+These hold for a record of either program (the first one's token names nothing, its record keeps the `email`), and so
+do the two checks before the platform itself writes a login over a record, without a person who chose the account
+(`login.unattended`, an automatic login of `login.requests` and `login.program_login`):
+
+- `was_logged_in(body)`: the record holds a login or held one. Where such a record names no address, nobody can say
+  which account it is of, so only its own mailbox may sign it in, never the owner's general one.
+- `other_account(previous, fields)`: the new login is of another account than the record's former one: another address
+  than a known one, or another account ID. Such a login is never stored over it.
 """
 
 from __future__ import annotations
@@ -68,12 +77,30 @@ def address_of(body: Mapping[str, object]) -> str | None:
     return token_address(body.get("token")) or (str(kept) if is_address(kept) else None)
 
 
-def ref_of(body: Mapping[str, object]) -> str | None:
-    """The account's reference of an opened login (module docstring), None without an account or an address."""
-    account, address = body.get("account_id"), address_of(body)
+def _account(body: Mapping[str, object]) -> str | None:
+    account = body.get("account_id")
     if account is None:  # a token pasted by its owner: the record names no account
         auth = (claims(body.get("token")) or {}).get(AUTH_CLAIM)
         account = auth.get("chatgpt_account_id") if isinstance(auth, dict) else None
-    if not isinstance(account, str) or not account or address is None:
+    return account if isinstance(account, str) and account else None
+
+
+def was_logged_in(body: Mapping[str, object]) -> bool:
+    """The record holds a login or held one (module docstring); not one written before its first login."""
+    return any(body.get(name) is not None for name in ("token", "refresh_token", "account_id", "relogin"))
+
+
+def other_account(previous: Mapping[str, object], fields: Mapping[str, object]) -> bool:
+    """The login `fields` is of another account than the one the record `previous` held (module docstring)."""
+    address, account, new = address_of(previous), _account(previous), _account(fields)
+    if address is not None and address.casefold() != (address_of(fields) or "").casefold():
+        return True
+    return account is not None and new is not None and account != new
+
+
+def ref_of(body: Mapping[str, object]) -> str | None:
+    """The account's reference of an opened login (module docstring), None without an account or an address."""
+    account, address = _account(body), address_of(body)
+    if account is None or address is None:
         return None
     return hashlib.sha256(f"{PREFIX}{account}:{address.lower()}".encode()).hexdigest()

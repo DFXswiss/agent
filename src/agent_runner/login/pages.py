@@ -16,15 +16,24 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
   invisible (smaller than 16 CSS pixels) blocks nothing either; a challenge title, stage or heading, a visible unsolved
   widget, and another unsolved one before the address was sent stay `challenge`;
 - `code`: the code page of the OAuth callback (`code` = the shown `code#state`, else built from the address);
-- `authorize`: the OAuth authorize page with its allow button (marked `authorize`);
+- `authorize`: the OAuth authorize page with its allow button (marked `authorize`), or the consent page of a device-code
+  login (an address that ends in `/device` or `/consent`, without an input);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
   `birth-year`), consent boxes (`box-<n>`, each with its class `terms`, `age`, `marketing` or `other` from its label
-  and whether it is required) - and its button (`submit`);
+  and whether it is required) - and its button (`submit`); `implied` when its text says that going on accepts the terms
+  and no box asks for them;
 - `check_email`: the "check your e-mail" state (no e-mail input; a code input, or the provider's wording in English or
   German: "click the link sent to", "Verify email address", "Link, der an folgende Adresse gesendet wurde",
   "E-Mail-Adresse bestätigen", "Verifizierungscode" and the like); with the input for a code from the mail
   (`mail-code`) and its button (`submit`) when the page offers it;
 - `email`: an e-mail input (`email`) and its continue button (`continue`);
+- `password`: a page that asks for the account's password and offers a code by mail instead (`use-code`, the button that
+  sends it); the platform holds no password of an account;
+- `device_code`: the page of a device-code login (an address that ends in `/device`; the second agent program) with its
+  input for the one-time code (`device-code`, or one input per character: `device-code-0`, `device-code-1`, …) and its
+  button (`submit`);
+- `device_off`: that page refuses the code because the account does not allow device-code logins (a setting only its
+  holder or the administrator of its workspace changes);
 - `error` (an error page) or `unknown`.
 
 The elements to act on carry `data-agent-login="<mark>"`, so the automation addresses them with `target`. `view` is
@@ -39,7 +48,21 @@ import json
 import re
 from dataclasses import dataclass
 
-KINDS = frozenset({"challenge", "code", "authorize", "register", "check_email", "email", "error", "unknown"})
+KINDS = frozenset(
+    {
+        "challenge",
+        "code",
+        "authorize",
+        "register",
+        "check_email",
+        "email",
+        "password",
+        "device_code",
+        "device_off",
+        "error",
+        "unknown",
+    }
+)
 BOX_CLASSES = frozenset({"terms", "age", "marketing", "other"})
 WHYS = frozenset({"title", "stage", "heading", "widget"})
 """What makes a page a `challenge`: its title, a challenge stage, its heading, or a widget that waits for a person."""
@@ -76,7 +99,9 @@ CLASSIFY = r"""(() => {
   const sent = new RegExp('check your (e-?mail|inbox)|we sent|we\'ve sent|link sent to|verify (your )?e-?mail|' +
     'wir haben|prüfe dein|posteingang|gesendet wurde|e-mail-adresse bestätigen|verification code|' +
     'verifizierungscode|bestätigungscode|login code|anmeldecode', 'i');
-  const waiting = !email && (!!mailCode || sent.test(body));
+  // the pages of a device-code login (RFC 8628): the address the login program shows, after the sign-in
+  const device = /\/device\/?$/.test(url.pathname);
+  const waiting = !email && !device && (!!mailCode || sent.test(body));
   const challenge = /just a moment|sicherheitsüberprüfung|verify you are human|attention required/i;
   const widgetSelector = 'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], ' +
     'iframe[src*="recaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha';
@@ -126,6 +151,33 @@ CLASSIFY = r"""(() => {
     out.kind = 'authorize';
     return out;
   }
+  if (!email && (device || /\/consent\/?$/.test(url.pathname))) {
+    const cells = device
+      ? all('input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])') : [];
+    if (cells.length) {
+      if (cells.length === 1) mark(cells[0], 'device-code');
+      else cells.slice(0, 16).forEach((el, i) => mark(el, 'device-code-' + i));
+      mark(button(/^(continue|weiter|submit|next|verify|confirm|bestätigen)\b/i) ||
+        one('button[type=submit], input[type=submit]'), 'submit');
+      out.kind = 'device_code';
+      return out;
+    }
+    if (/(enable|turn on|aktiviere\S*) device[- ]code/i.test(body) ||
+        /device[- ]code \S+( \S+)? (is |are )?(disabled|not enabled|turned off)/i.test(body)) {
+      out.kind = 'device_off';
+      return out;
+    }
+    const agree = /^(authori[sz]e|autorisieren|allow|zulassen|erlauben|continue|weiter|confirm|bestätigen)\b/i;
+    if (mark(button(agree), 'authorize')) {
+      out.kind = 'authorize';
+      return out;
+    }
+  }
+  const byCode = /(one-time|login|sign-in|e-?mail) code|einmalcode|anmeldecode/i;
+  if (one('input[type=password]') && mark(button(byCode), 'use-code')) {
+    out.kind = 'password';
+    return out;
+  }
   const name = one('input[autocomplete=name], input[name*=name i]:not([type=email]):not([type=hidden]), ' +
     'input[id*=fullname i]');
   const birth = one('input[type=date], input[autocomplete=bday], input[name*=birth i]:not([name*=day i])');
@@ -151,6 +203,8 @@ CLASSIFY = r"""(() => {
       mark(el, 'box-' + i);
       return { mark: 'box-' + i, kind: consent(el), required: !!el.required, checked: !!el.checked };
     });
+    out.implied = !out.boxes.some((box) => box.kind === 'terms') &&
+      /\bby (clicking|continuing|creating|signing up)\b.{0,120}\b(agree|accept)\b/i.test(body);
     mark(button(/continue|weiter|create|erstellen|sign up|registrieren|agree|zustimmen|submit|fertig|done/i) ||
       one('button[type=submit], input[type=submit]'), 'submit');
     return out;
@@ -193,6 +247,8 @@ class Page:
     marks: frozenset[str] = frozenset()
     why: str | None = None
     """What made a `challenge` one (`WHYS`), for the runner log; None for every other kind."""
+    implied: bool = False
+    """A `register` page whose button accepts the terms without a box of its own."""
 
 
 UNKNOWN = Page("unknown", "", 0.0, 0.0, None, ())
@@ -241,7 +297,8 @@ def _form(data: object) -> Page | None:
         return None
     shown = code if isinstance(code, str) and CODE_RE.fullmatch(code) else None
     why = str(data["why"]) if data["kind"] == "challenge" and data.get("why") in WHYS else None
-    return Page(str(data["kind"]), url, width, height, shown, found, frozenset(str(item) for item in marks), why)
+    marked = frozenset(str(item) for item in marks)
+    return Page(str(data["kind"]), url, width, height, shown, found, marked, why, data.get("implied") is True)
 
 
 def parse(text: str) -> Page:

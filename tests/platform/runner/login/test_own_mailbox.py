@@ -1,10 +1,9 @@
 """U-RUN-login (KOR-73, ADR-100 sections 1 and 3): the login VM path of `LOGIN_SANDBOX=vm` (a device with work VMs;
 the sandbox is closed on every path, a failing close is only logged) and `mailbox.check {subscription_id}` against the
-subscription's own mailbox."""
+subscription's own mailbox; both for either provider (`conftest.Provider`)."""
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 from collections.abc import Callable
@@ -18,7 +17,7 @@ from agent_runner.login.sandbox import Picture, SandboxError
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
-from .conftest import FAST, Login, Run, cli_argv, code_for, mailbox_body, run_request
+from .conftest import FAST, Login, Provider, Run, mailbox_body, run_request
 
 RECORD = "01930099-0000-7000-8000-0000000000c1"
 
@@ -61,6 +60,8 @@ def test_a_device_with_work_vms_drives_the_login_in_a_login_vm(
     tmp_path: Path,
     doubles: Callable[..., Login],
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    provider: Provider,
     case: tuple[Exception, str],
 ) -> None:
     error, reason = case
@@ -82,17 +83,15 @@ def test_a_device_with_work_vms_drives_the_login_in_a_login_vm(
         assert made == [(workvms, run.root)]
         assert blank.closed
         assert f"runner.login sandbox_close_failed reason={reason}" in run.env.log()
-        follow = await run.follow({"code": await asyncio.to_thread(code_for, login, bodies[-1]["url"])})
-        await run.settle()
-        assert run.bodies(follow) == [{"step": "done"}]
+        await provider.by_hand(run, login, bodies[-1])
 
     run_request(
         store_dsn,
         tmp_path,
-        "claude.login",
-        {"mode": "automatic", "extended": True},
+        provider.request,
+        provider.root(mode="automatic", extended=True),
         check,
-        argv=cli_argv(login),
+        **provider.primary(login),
         automation=True,
         records={"mailbox": mailbox_body(login)},
         opts=dataclasses.replace(FAST, page_timeout=0.5),
@@ -114,6 +113,7 @@ def test_the_own_mailbox_of_a_subscription_is_checked(
     store_dsn: str,
     tmp_path: Path,
     doubles: Callable[..., Login],
+    provider: Provider,
     case: tuple[dict[str, Any], bool, dict[str, Any]],
 ) -> None:
     body, own, expected = case
@@ -126,6 +126,6 @@ def test_the_own_mailbox_of_a_subscription_is_checked(
     def install(env: Any) -> None:
         hub = SubscriptionHub(env.hub).install()
         record = subscription_body(mailbox=mailbox_body(login)) if own else subscription_body()
-        hub.add(record, owner=ALICE, record_id=RECORD)
+        hub.add(record, owner=ALICE, kind=provider.record, record_id=RECORD)
 
     run_request(store_dsn, tmp_path, "mailbox.check", body, check, before=install)
