@@ -174,7 +174,7 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
   `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
   The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
-  Beside the ownership only the served sessions are named, never a use of the record that also names the organization: an owned record counts without a use, and an owned `claude_subscription` record can have one, which changes no value of the answer.
+  The ownership is named alone, whether or not a use of the record also names the organization: an owned record counts without a use, and an owned `claude_subscription` record can have one, which changes no value of the answer.
   The two fields already tell the ownership and the assignment apart, so `counted_by` gets no further value, which an older client would not know.
   `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
   It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
