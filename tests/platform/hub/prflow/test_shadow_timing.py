@@ -12,11 +12,13 @@ the heads the view left, read through `core_pull_change_head`. Every open one ha
 so the read whether a task leads it (`prflow.unled`) walks them all through `core_pull_task_pull`. Measured: both
 candidate statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads
 of the start of the light checks (`prflow.start`), with a clean Review 1 on every open pull request, its records and its
-starts (`_records`) - every call, never an average.
+starts (`_records`) - every call, never an average. The test marked `timing` measures; the test of every run holds
+the same answers and plans at the volumes `PLANNED` without a clock.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -70,6 +72,9 @@ LINKS = 5
 to look at every one."""
 TASKS = 1_000
 """The closed tasks these links share: the trigger of a link takes a lock per task, and one statement links them all."""
+PLANNED = {"OPEN": 300, "ENDED_OLD": 2_000, "CLOSED": 2_000 + ENDED_NEW, "TASKS": 200}
+"""The volumes of the test of every run, each of the constant of its name: more than a page of open pull requests, and
+enough rows that the planner reads by the same indexes. Each pull request keeps its `CHANGES` and `HEAD_CHANGES`."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -203,6 +208,20 @@ def _records(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -> N
     )
 
 
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
+
+
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     for index in range(CALLS):
@@ -212,10 +231,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_shadow_job_stays_within_100_ms(
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every statement of the job on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
@@ -292,3 +311,17 @@ def _start_calls(
     assert row is not None
     assert row[1:] == (True, False)
     _each_call("started", lambda: writer.execute(start._STARTED, started).fetchone())
+
+
+@pytest.mark.usefixtures("planned")
+def test_every_statement_of_the_shadow_job_answers_rightly_and_reads_by_its_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_shadow_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
