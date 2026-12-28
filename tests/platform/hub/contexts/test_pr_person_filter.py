@@ -14,7 +14,10 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.contexts.test_pr_stale_people import linked, owner, path, put_person
+from tests.platform.hub.contexts.test_merge_obligations import merged
+from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.contexts.test_pr_outcomes import report
+from tests.platform.hub.contexts.test_pr_stale_people import linked, owner, path, put_person, tag
 
 ONE_PAGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_ONE_PAGE})
 """A hub with every feature on but `pulls_one_page`: the person of every row and `stale_people` stay."""
@@ -130,6 +133,41 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
     for query in ({"task": plain}, {}, {"task": plain, "state": "open"}):
         refused = reader.get(path(checkpoints), params={**query, "person": opener}, extensions=NOT_CONTRACT)
         assert error(refused) == (400, {"error": "request_invalid"}), query
+
+
+def test_the_open_obligations_split_by_their_responsible_person(checkpoints: Checkpoints) -> None:
+    """`state=obligation` with `person`: the lists of the persons are exactly the whole list split by the hub's rule,
+    read one row a page - the person who opened two tasks whose merges owe a review, the one a third task is set to and
+    a user without a task -; a merge that owes nothing is in none of them."""
+    scene = checkpoints.scene
+    sessions = [checkpoints.outbox.session() for _ in range(4)]
+    opener = owner(checkpoints, sessions[0][0])
+    other = scene.reader.id if opener != scene.reader.id else scene.writer.id
+    checkpoints.outbox.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", other, sessions[2][0])
+    for number, (_task, session) in enumerate(sessions):
+        assert device_link(checkpoints, session, tag=tag(number))[0] == 200
+    reviews = ("missing", "missing", "missing", "clean")
+    status, body = report(
+        checkpoints,
+        *(
+            merged(session, review2=review2, tag=tag(number))
+            for number, ((_task, session), review2) in enumerate(zip(sessions, reviews, strict=True))
+        ),
+    )
+    assert status == 200, body
+    states = [entry.get("obligation", {}).get("state") for entry in body["items"]]
+    assert states == ["review", "review", "review", None]
+    whole = pages(checkpoints, state="obligation")
+    assert sorted(row["tag"] for row in whole) == sorted(tag(number) for number in range(3))
+    nobody = str(uuid7())
+    split = {person: pages(checkpoints, state="obligation", person=person) for person in (opener, other, nobody)}
+    assert {person: sorted(row["tag"] for row in rows) for person, rows in split.items()} == {
+        opener: sorted([tag(0), tag(1)]),
+        other: [tag(2)],
+        nobody: [],
+    }
+    for person, rows in split.items():
+        assert rows == [row for row in whole if row["person_id"] == person]
 
 
 def test_a_malformed_person_is_refused(checkpoints: Checkpoints) -> None:
