@@ -56,8 +56,9 @@ API = 10
 """10: the hub takes a reading of the second program's quota for exactly the record it names (`quota.family` with
 `quota.subscription_id`), so a runner reads every such record of an owner only towards such a hub
 (`agent_runner.quota.program_quota.RECORDS_API`). 9: the hub serves an organization's subscriptions of the second
-program to its devices by record ID - the list with `kind`, each record, its renewal and its need of a login
-(`agent_hub.subscriptions.routes`, ADR-1882) -, so a runner lists, renews and reports them by ID only towards such a hub
+program to its devices by record ID - the list with `kind`, each record, its renewal and its need of a login -
+and keeps the need of a person's record by its ID alike (`agent_hub.subscriptions.routes`, ADR-1882) -, so a runner
+lists, renews and reports them by ID only towards such a hub
 (`agent_runner.credentials.program_records.API`)."""
 FIRST_PROGRAM_API = 6
 """`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7), the

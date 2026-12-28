@@ -115,7 +115,7 @@ class Runs:
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
         # nothing kept and nothing left by a runner before this one
         self.keep = None
-        self.placed_known = asyncio.Event()
+        self.placed_known, self.placed_news = asyncio.Event(), asyncio.Event()
         self.placed_here: dict[str, Any] = {}
         self.carrying: set[str] = set()
 
@@ -461,7 +461,7 @@ def test_a_result_nobody_takes_is_offered_until_the_hubs_time_passed_and_then_dr
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer=until))
     assert logs == [f"runner.runplace result_expired placement_id={PLACEMENT}"]
     assert made.kept == set()
-    assert made.runs.store.db.statements == ["UPDATE", "DELETE"]
+    assert made.runs.store.db.statements == ["UPDATE", "UPDATE", "DELETE"]  # the hub's time, its end, the row
 
 
 @pytest.mark.parametrize("state", ["cancelled", "lost", "refused", "gone"])
@@ -473,7 +473,7 @@ def test_a_result_the_hub_gave_up_is_dropped_without_another_offer(tmp_path: Pat
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": state, "go": False}))
     assert logs == [f"runner.runplace result_dropped placement_id={PLACEMENT} state={state}"]
     assert made.kept == set()
-    assert made.runs.store.db.statements == ["DELETE"]
+    assert made.runs.store.db.statements == ["UPDATE", "DELETE"]
 
 
 def test_an_end_without_the_hubs_time_is_reported_again_and_never_offered_on_a_default(tmp_path: Path) -> None:
@@ -515,6 +515,7 @@ def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Pa
     starts twice; an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
     made, _logs = make(tmp_path, Hub([{"state": "cancelled"}]))
     made.runs.placed_known.set()
+    made.runs.placed_news.set()
 
     async def body() -> list[str]:
         made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
@@ -756,8 +757,49 @@ def test_a_start_removes_the_files_of_results_it_no_longer_keeps(tmp_path: Path)
     kept, gone = (tmp_path / f"{placement}.{TASK}.parts" for placement in (PLACEMENT, OPERATION))
     for path in (kept, gone):
         path.write_bytes(b"x")
-    target._remove_parts(tmp_path, None, {PLACEMENT})
+    target._sweep_parts(tmp_path, {PLACEMENT}.__contains__)
     assert (kept.exists(), gone.exists()) == (True, False)
+
+
+def test_the_removal_of_left_files_spares_those_of_a_run_that_ends_meanwhile(tmp_path: Path) -> None:
+    """A new run has sealed its files but not kept its result yet while the files of before are removed: only that it is
+    carried (`Target.tasks`) says that they are needed."""
+    archive = tmp_path / "files.tar"
+    with sealfile.open_write(archive) as out:
+        out.write(b"archive")
+    made, _logs = make(tmp_path, Hub([{}]))
+    made.scratch = tmp_path / "tmp"
+    root = resultfiles.directory(made.scratch)
+    root.mkdir(parents=True)
+    (root / f"{OPERATION}.{TASK}.parts").write_bytes(b"x")
+    result: dict[str, Any] = {}
+
+    async def body() -> None:
+        sealed, swept = asyncio.Event(), asyncio.Event()
+
+        async def carry(order: Mapping[str, Any]) -> None:
+            await made._seal_files(order, archive, result)
+            sealed.set()
+            await swept.wait()
+
+        made.carry = carry  # type: ignore[method-assign]
+        made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
+        made.resumed.set_result(None)
+        made.follow([{**ORDER, "state": "accepted"}])
+        await sealed.wait()
+        made.runs.placed_known.set()
+        made.runs.placed_news.set()
+        assert made.taking is not None
+        await made.taking
+        assert made.sweeping is not None
+        await made.sweeping
+        assert made.kept == set()
+        swept.set()
+        await made.tasks[PLACEMENT]
+
+    asyncio.run(body())
+    assert "files_transfer" in result
+    assert [path.name for path in root.iterdir()] == [f"{PLACEMENT}.{TASK}.parts"]
 
 
 def test_an_archive_that_does_not_open_leaves_no_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

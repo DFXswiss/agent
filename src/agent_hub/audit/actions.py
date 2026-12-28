@@ -565,6 +565,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.waiting",
         "read.platform.ui_health",
         "read.platform.fleet",
+        "read.platform.fleet_series",
+        "read.platform.fleet_device_series",
         "read.scope.events",
         "read.scope.removed_events",
         "read.session",

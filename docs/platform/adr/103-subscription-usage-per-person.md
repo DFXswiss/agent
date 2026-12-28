@@ -100,6 +100,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
   ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  Corrected on 2026-12-27: `primary` says the same for the subscriptions of both programs.
+  It is true for a person's own one of either program, also another person's, and false for every one an organization holds.
+  Before, the use per person named another person's own one of the second program as a further one, and the use per session named an organization's primary record of that program as a person's own one.
   The overview of this section
   is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
   title only where the caller reads the workgroup.
@@ -297,15 +300,37 @@ Reading 20 subscriptions per statement brought it to 141.7 ms; what was left was
   Every other request gets the same figures as before without the lists; `sessions` still counts them.
 - **The figures come from the sums per hour** (§6), with the five-minute rows only at the edges of a span, so they stay exact to five minutes.
   The sums name no organization, so whose use a member sees (ADR-896) is decided by the session's organization, from which the hub writes that of the five-minute rows.
-- **Open: a long span over all subscriptions.**
+- **A long span over all subscriptions** is ordered since §9.
   At the volume of production the running windows, one subscription and one task are answered within 100 ms.
-  `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 60.6 ms for 91 days.
-  With `task` or `session` such a span is not measured; it reads every subscription those sessions used.
-  It needs sums per day and a count of distinct sessions that does not read each of them; that repair follows on its own.
+  `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([M-PR3339](../hub-call-inventory/M-PR3339.md)); one subscription took at most 60.6 ms for 91 days.
 - **The clients**: the page of a subscription asks for its subscription, `subscriptions usage --subscription <id>` as well.
   Without one of the three the tool shows `by_session` as null and says how to get it.
 - **Mixed versions**: an older hub refuses the unknown parameter, and both clients ask once more without it.
   An older client shows no list of sessions unless it asks with `session` or `task`; every figure stays (SUB-USAGE-SESSIONS).
+
+### 9. Change 2026-12-27: a chosen span is ordered and its answer fetched
+
+`period=range` covers up to 92 days, so its figures grow with every session of the span and cannot be made inside one request within 100 ms (§8, ADR-1191).
+Sums per day would shorten the reads but not the distinct sessions of each person over all subscriptions, which are counted from the sessions themselves.
+So the request accepts and returns, as the summary does ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md), point 10).
+
+- **`order=new`** leaves an order and is answered at once with `order {id, state}` and without figures (`subscriptions`, `people` and `people_total` null).
+  The client asks again with that ID and its other parameters unchanged until the answer holds the figures (SUB-USAGE-ORDER).
+- **The orders are those of the summary** (`agent_hub.subscriptions.orders`): one thread makes them, and those of the token use per hour ([ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md), point 9), in the order of arrival, so a long span delays an order after it by its own time, and the other way round.
+  An order belongs to its user and to the read it was left for (`Scope`); named on another route it is unknown.
+- A span without `until` ends when the work of its order begins, so nothing between the request and its work is left out, but at most 92 days after `since`.
+  It is checked against the clock when its order is left and not again for a request that asks for that order: a span of almost 92 days would otherwise be refused while its client waits for it.
+- An order answers the parameters it was left for; named with others it is unknown.
+- **Every filter works the same way**: `subscription`, `session` and `task` are part of the order.
+- **The clients** order the period `range` only; the running windows are answered within the request, as before.
+- **Measured**: with 92 days of the use of production no request took over 47.5 ms and no statement over 77.1 ms ([M-PR3339](../hub-call-inventory/M-PR3339.md)).
+- **A client from before this change** names no `order`, and its span is not made inside the request either: every request holds the bound, whatever the client's version (the owner's order of 2026-12-27).
+  Its request leaves an order as well and is answered at once with `429 rate_limited` and `Retry-After: 1`; the same request again fetches the figures (`orders.repeated`).
+  An answer without figures would break the contract such a client checks (`response_invalid`, as ADR-2721 accepted for the summary), and a `503` is not repeated by the agent tool.
+  A `429` with `Retry-After` it has waited out by itself since 2026-12-09 (#783), up to 30 seconds, so its commands go on working and take about a second more.
+  The figures of such an order are given once and are kept a minute at most, so a later request asks for its own time.
+  A page opened before the change and an agent tool from before 2026-12-09 do not repeat by themselves: they show the refusal for a chosen span until they ask again.
+- **Mixed versions, the other way round**: an older hub refuses the unknown parameter, and both clients ask once more without it.
 
 ## Consequences
 

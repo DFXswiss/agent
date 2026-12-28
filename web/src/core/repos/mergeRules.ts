@@ -9,8 +9,12 @@ import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { OverviewError } from './overview';
 
-export const MERGE_AFTER = ['review1', 'both'] as const;
+const MERGE_AFTER = ['review1', 'both', 'release_gate'] as const;
 export type MergeAfter = (typeof MERGE_AFTER)[number];
+/** What a rule of the base may say: a release into `main` waits for its release gate or, without that, merges as before
+ *  (amendment of 2026-12-27); every other base merges after one review or both. */
+export const mergeAfterOf = (base: string): readonly MergeAfter[] =>
+  base === 'main' ? ['both', 'release_gate'] : ['review1', 'both'];
 export const PULLS = ['all', 'admins'] as const;
 export type Pulls = (typeof PULLS)[number];
 
@@ -19,8 +23,10 @@ export interface MergeRule {
   readonly repo: string;
   readonly base: string;
   readonly mergeAfter: MergeAfter;
-  /** For whose pull requests `review1` holds; `all` with `both`. */
+  /** For whose pull requests `review1` holds; `all` with every other value. */
   readonly pulls: Pulls;
+  /** Whether a test run a pull request ignores must name its repair or its overrun (ADR-3374). */
+  readonly repairIgnores: boolean;
 }
 
 export interface StoredRule extends MergeRule {
@@ -49,6 +55,7 @@ function rule(value: unknown): StoredRule {
     !isRecord(value) ||
     typeof value.repo !== 'string' ||
     typeof value.base !== 'string' ||
+    typeof value.repair_ignores !== 'boolean' ||
     typeof value.set_at !== 'string'
   )
     invalid();
@@ -57,6 +64,7 @@ function rule(value: unknown): StoredRule {
     base: value.base,
     mergeAfter: one(MERGE_AFTER, value.merge_after),
     pulls: one(PULLS, value.pulls),
+    repairIgnores: value.repair_ignores,
     setAt: value.set_at,
   };
 }
@@ -75,6 +83,12 @@ export async function loadMergeRules(context: TasksContext, org: string, limit?:
 
 /** Saves one rule (an admin); the rules as the hub stored them. */
 export async function saveMergeRule(context: TasksContext, org: string, value: MergeRule): Promise<MergeRules> {
-  const body = { repo: value.repo, base: value.base, merge_after: value.mergeAfter, pulls: value.pulls };
+  const body = {
+    repo: value.repo,
+    base: value.base,
+    merge_after: value.mergeAfter,
+    pulls: value.pulls,
+    repair_ignores: value.repairIgnores,
+  };
   return answer(await context.client.request('PUT', path(org), { body }));
 }

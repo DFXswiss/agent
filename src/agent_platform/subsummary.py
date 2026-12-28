@@ -149,36 +149,46 @@ def token_files(account: Account) -> bool:
 
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER)."""
+ORDER_SECONDS = 60.0
+"""How long the figures are asked for again, from the first request on, however long the answers take."""
 ORDER_ASKS = 120
-"""How often the figures are asked for again: for about a minute."""
+"""How often they are asked for again at most: the pauses of about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
+ELAPSED: Callable[[], float] = time.monotonic
 
 
-def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
-    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
-    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
-    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+def ordered(account: Account, route: str, params: dict[str, str], *, waiting: str) -> dict[str, Any]:
+    """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
+    `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
+    they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
+    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times."""
     order: dict[str, str] = {}
+    end = ELAPSED() + ORDER_SECONDS
     for turn in range(ORDER_ASKS + 1):
         if turn:
-            SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
+            pause = ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1]
+            if ELAPSED() + pause > end:
+                break
+            SLEEP(pause)
+            if ELAPSED() > end:  # a pause may end late, as on a suspended machine
+                break
         query = urlencode({**params, **order})
         # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-        answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{query}" if query else ""))
+        answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))
         if "order" not in answer:
             return answer
         placed = answer["order"]
         if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
             raise unverified("response_invalid")
         order = {"order": placed["id"]}
-    raise PlatformError("hub_refused", reason="summary_waiting")
+    raise PlatformError("hub_refused", reason=waiting)
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer = _ordered(account, {**found, **(span or {})})
+    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting")
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer

@@ -16,11 +16,10 @@ in a core repository; a person may switch it off.
 - You cannot switch `coordinator` off while the task has an open pull request: the hub refuses it (`rights_denied`,
   `mode_rule=mode_stays_on`).
   Work on with the mode.
-- After the refusal `mode_not_instructed` work on without the mode, and name in your last answer that a person switches
-  it on in the task page.
+- After the refusal `mode_not_instructed` work on without the mode, and say in your last answer that it stayed off.
 - The refusal `mode_needs` names the modes that must be on first.
-  Switch them on only where the instruction asks for them too; else work on without the mode and name them in your last
-  answer.
+  Switch them on only where the instruction asks for them too; else work on without the mode and say in your last
+  answer that it stayed off and which mode it needs.
 - A mode may wake you with a prompt of the platform that names a finished operation: read it with `get_operation` and
   go on.
   Never poll and never wait for a mode.

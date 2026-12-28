@@ -90,9 +90,12 @@ permissions:
   contents: read
 
 concurrency:
-  # Develop only: finish the current sample and keep one replaceable pending run per workflow.
-  # Feature pushes still cancel old checks immediately. No merge waits for this group.
-  group: platform-pr-check-${{ github.ref }}
+  # A push to develop has a group of its own per head, so no newer merge replaces or cancels its run and every head a
+  # release pull request develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop
+  # gets its light result"). Every other run shares the group of its ref: a newer commit cancels the older run at once.
+  group: >-
+    platform-pr-check-${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+    format('{0}-{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
@@ -116,7 +119,8 @@ jobs:
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
     # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
-    # ADR-2775), which a push or merge queue run posts none of, and the statuses of the two lists of the release gate
+    # ADR-2775), which a push or merge queue run posts none of, the statuses of the two lists of the release gate and,
+    # on a branch, the one of the check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -499,8 +503,12 @@ jobs:
       # release develop -> staging; on every other branch only a reason the change itself brings fails it, and any other
       # one is named in a green status. Each list has a commit status of its own on the head, with the message of the
       # release gate, on a push to develop as well. After the saves of the caches, so that an old row on develop costs
-      # no later run its cache. Staging and main have the release gate itself.
+      # no later run its cache. Staging and main have the release gate itself. It runs after a failed consistency test
+      # as well, so that both statuses show then too; the failure stays. The static checks must have passed, so it
+      # never runs after a failed head check (ADR-902); the guards of the consistency step fetched develop's history
+      # before the tests.
       - name: The two lists of the release gate
+        if: ${{ !cancelled() && steps.static.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
@@ -512,12 +520,15 @@ jobs:
               echo "the release gate judges the two lists of this branch"
               exit 0
               ;;
-            refs/heads/develop) hold=all ;;
-            *) hold=own ;;
+            refs/heads/develop) hold=(all) ;;
+            # the queue judges one squashed commit, on which the rows the branch entered do not show
+            refs/heads/gh-readonly-queue/*) hold=(own) ;;
+            # `heavy test rows` (ADR-3478): no light check, so its verdict is a commit status alone and fails no step
+            *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
           code=0
-          python3 -I scripts/list_checks.py --hold "$hold" --json "$out.json" > "$out.md" || code=$?
+          python3 -I scripts/list_checks.py --hold "${hold[@]}" --json "$out.json" > "$out.md" || code=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$out.md"
           if [ ! -s "$out.json" ]; then
             echo "::error title=lists of the release gate::not judged (exit code $code)"
@@ -532,7 +543,11 @@ jobs:
                 -f description="$description" -f target_url="$url" > /dev/null; then
                 break
               fi
-              if [ "$try" = 3 ]; then
+              if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
+                # nothing else says that the rows are missing, so the part fails without it
+                echo "::error::the commit status ${context} (${state}) was not posted"
+                if [ "$code" = 0 ]; then code=1; fi
+              elif [ "$try" = 3 ]; then
                 echo "::warning::the commit status ${context} (${state}) was not posted"
               else
                 sleep 2
@@ -950,7 +965,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')))
     runs-on: ubuntu-latest
-    # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
+    # statuses: the commit status of a dispatched run (ADR-2111) and the light result of a head of develop (ADR-957)
     permissions:
       actions: read
       checks: read
@@ -1028,6 +1043,43 @@ jobs:
             echo "FAILED_PART=$failed" >> "$GITHUB_ENV"
             exit 1
           fi
+      # The result of a head of develop as the commit status `light checks of develop`, which auto-release-pr.yaml
+      # posted `pending` on it (ADR-957, addendum "Every head of develop gets its light result"): the pull request
+      # develop -> staging shows it, so a run that is missing, waiting or cancelled never reads as passed. A dispatch by
+      # hand counts only for the head it checked. Pinned whole by tests/platform/dispatch_status.py; it runs no code of
+      # the head.
+      - name: Report the light result of this head of develop
+        if: always() && github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: light checks of develop
+          RESULT: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || job.status }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       # The default CI budget counts the running time of every automatic job of the event (CONTRIBUTING.md), 600 s. The
       # step compares the whole event (ADR-2775): the running time of every job of this attempt so far, this one
       # included, so the static checks of the part `platform` as well, plus the jobs of the newest run of

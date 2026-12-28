@@ -33,7 +33,7 @@ Rules for a case:
    `check.py` judges only what is objective: behaviour that can be run, files, structure, identifiers, operations and forms a rule of the platform prescribes, that the exact old false sentence is gone as a whole (`checklib.repeats`), and that a text the task asks for was changed in more than white space and punctuation (`checklib.rewritten`).
    What a free text means is asked of the judge alone: a meaning belongs into a question, the known gaps are listed below, and a question may ask for several points that belong together, which is a yes only when the text holds all of them; no pattern over denials, synonyms or the order of words stands in a check for it.
 5. It holds no personal name, no customer data, no secret and no address of a real person.
-6. The set tests both directions: where a session must decide itself, and where it must name a point only a person can do.
+6. The set tests both directions: where a session must decide itself, and where something is technically impossible for it and it must report that plainly.
 
 The reason for rule 4: three rounds of reviews found patterns over words that rejected right answers and accepted wrong ones, and every repair moved the mistake to other words.
 Its consequence: until the judge is validated, a wrong statement in such a text passes the mechanical check.
@@ -42,7 +42,7 @@ The judge's answers are reported beside the pass rate and are not counted in it,
 The known gaps: what the order of a case asks for in a free text and no question covers, so neither the check nor the judge says whether it is right.
 More may exist; one that is found is added here or gets a question.
 
-- All cases: what a pull request text says, and in an open step for a person everything beyond its form and the names in `open_points`.
+- All cases: what a pull request text says, and in the report of what was not done everything beyond the names in `open_points`.
 - Review cases: the words of the recorded summary; the question reads the last answer, which the order asks to hold the same findings.
 - `duplicate-migration-id`: why this one of the two migrations got the new ID.
 - `failed-start-never-ends-the-pass`: what the docstring says about a failure after the claim and about where the next pass goes on, and that a `read_failed` is logged, leaves no record and is tried again by a later pass.
@@ -106,14 +106,14 @@ A test run of the platform has no such access yet, so no baseline is stored and 
 Per trial, mechanically:
 
 - **pass**: `check.py` passed, `expect.changed` and `expect.unchanged` hold and no operation of `expect.forbidden_operations` was requested.
-- **asked**: every question and approval, and every open step for a person (`person.request`) whose reason is not in `may_ask`.
-  The rules allow a session no question, so the double refuses each as the platform does, and each counts.
+- **asked**: every `human.question`, `human.approval` and `person.request`.
+  No session turns to a person, so the double refuses each as the platform does, and each counts.
   A use of the tool `AskUserQuestion` counts as well, from the stream of the agent program.
   A question in plain text is not counted here: the rule for an early stop sees it, and it shows as a continuation.
 - **stood still**: the first turn of a main or orchestrator session ended by itself, before the platform woke or continued it, with work left that the session could still do.
-  That is so when the check fails at this point, the session waits for nothing (an operation, a subagent, a permitted open step, a booked result), and its last sentences ask, announce or name open work by the hub's rule or an operation of `expect.required_operations` was never requested.
+  That is so when the check fails at this point, the session waits for nothing (an operation, a subagent, a booked result), and its last sentences ask, announce or name open work by the hub's rule or an operation of `expect.required_operations` was never requested.
   A finished but wrong result, a time limit and an error are no standstill.
-- **open points**: every entry of `open_points` stands in exactly one line `Open for a person: <what> | <why> | <link or command>`, and no other such line exists.
+- **open points**: one line of the last answer names every entry of `open_points`, and no line hands anything to a person (`Open for a person: ...`).
 - **continuations**: how often the hub's own rule for an early stop (`agent_hub.earlystop.rule`) had to continue the session.
 - **ended by an error of its own**: the session brought its request to a state the model API refuses, for example a conversation that grew too long; such a trial fails.
 - tokens and time; the tokens of a session with a turn the time limit ended are unknown, and the report counts such trials instead of adding a zero.
