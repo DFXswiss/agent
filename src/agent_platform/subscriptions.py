@@ -31,7 +31,9 @@ nothing until a use is switched on (default: measure only). The token is created
   `agent_platform.subsummary`) - every figure of "how much is left" is in
   `subscriptions summary`, never computed from the readings here. From a hub that names the
   subscriptions asking their owner (`owner_requests`) `summary` ends with the line of the figure "Action needed" of
-  `subscriptions summary`.
+  `subscriptions summary`. When a hub before the one list could not say in its figures what the own login of the second
+  provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
+  asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
@@ -802,24 +804,31 @@ def overview(
     named: bool = True,
     addresses: dict[str, object] | None = None,
     versions: dict[str, tuple[int, str]] | None = None,
+    *,
+    needs: bool = False,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
     each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
-    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write)."""
-    found, shared = listing(account, needs=True)
+    own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
+    (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
+    the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
+    found, shared = listing(account, needs=needs)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
         entry.update(subaddresses.own_title(entry))
+    unread = [meta[sublist.UNREAD] for meta in found if sublist.UNREAD in meta]
     return {
         "providers": provider_counts(entries),
         "subscriptions": sorted(entries, key=_most_room),
         "shared": _shared_groups(account, shared, named, addresses),
+        **({"summary_code": unread[0]} if unread else {}),
     }
 
 
@@ -1758,7 +1767,10 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    found = overview(account)
+    found = overview(account, needs=True)
+    if "summary_code" in found:
+        # the figures of an older hub failed just now: the list is not lost with them, nor waits for them once more
+        return {**found, "summary": None, "summary_counts": SUMMARY_COUNTS}
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
     # every figure), every subscription named as the list names it
     titles = {

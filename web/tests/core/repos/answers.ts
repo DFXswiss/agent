@@ -41,9 +41,21 @@ export function summaryRepo(extra: Record<string, unknown> = {}): Record<string,
   };
 }
 
-/** A summary of `repos`. */
+/** A summary of `repos`, with what the hub adds for a read with `limit`: the number of repositories, the names of the
+ *  blocked ones and the reader that does not read. */
 export function summary(repos: readonly unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { repos, totals: COUNTS, blocked: 1, ignored: 0, ...extra };
+  const rows = Array.isArray(repos) ? (repos as readonly Record<string, unknown>[]) : [];
+  const readers = rows.map((row) => row.reader as { readonly state?: string } | null);
+  return {
+    repos,
+    repos_total: rows.length,
+    totals: COUNTS,
+    blocked: 1,
+    blocked_repos: rows.filter((row) => row.blocked === true).map((row) => String(row.repo ?? row.alias)),
+    reader: readers.find((found) => typeof found?.state === 'string' && found.state !== 'ok') ?? null,
+    ignored: 0,
+    ...extra,
+  };
 }
 
 const review = { count: 0, result: null, head_sha: null, on_head: false };

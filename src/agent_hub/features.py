@@ -397,8 +397,8 @@ poll or close, and the job `workplace.switched_off` ends every running one, whos
 every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
 runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
 never strands a live placement. The session's calls reach a placed VM between two devices, and the runners announce
-`work.placed` (contracts/changes/ML-18-ANNOUNCED.md); it stays off until the acceptance run on `dev` with three devices
-has passed."""
+`work.placed` (contracts/changes/ML-18-ANNOUNCED.md). Its environments are in `src/agent_hub/features.json`; the
+acceptance run on `dev` with three devices is the condition for switching it on."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the

@@ -189,6 +189,7 @@ describe('registration', () => {
         labelKey: 'pullnav.nav',
         category: 'work',
         also: [
+          '/o/:org/pulls/open',
           '/o/:org/pulls/repos',
           '/o/:org/pulls/repos/:owner/:name',
           '/o/:org/open-pulls',
@@ -1215,7 +1216,7 @@ describe('situation view line', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1);
   });
 
-  it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {
+  it('names at most LINE_MAX links and links the task tab with the hub’s number of all', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, pr_links: 5, pr_open: 5 }) as TaskRow]);
     const refs = [1, 2, 3, 4, 5].map((number): PullRef => ({ repo: 'Org/App', number }));
@@ -1228,8 +1229,8 @@ describe('situation view line', () => {
     line(t, false);
     const more = await screen.findByTestId('attention.pulls.more');
     expect(screen.getAllByTestId('attention.pull')).toHaveLength(LINE_MAX);
-    expect(more).toHaveAttribute('data-count', '2');
-    expect(more).toHaveTextContent('2 more – all in the task');
+    expect(more).toHaveAttribute('data-count', '5');
+    expect(more).toHaveTextContent(/^Show all 5$/);
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 

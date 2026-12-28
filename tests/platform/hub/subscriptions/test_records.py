@@ -10,11 +10,13 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import candidate_rows
+from agent_hub.sessions import model_kinds, model_retry
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -305,7 +307,34 @@ def test_an_eligible_device_lists_and_reads_and_clears_its_notice(desk: Desk) ->
     assert client.get(f"/v1/device/subscriptions/{uuid7()}").status_code == 404
 
 
-def test_a_device_writes_while_answering_the_owners_login(desk: Desk) -> None:
+def _continued(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The kinds of the writes that continue the owner's tasks without a model access from now on (ADR-079)."""
+    found: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: found.append(kind))
+    return found
+
+
+def test_a_subscription_answers_a_failed_start_only_while_it_serves_the_owners_own_sessions(desk: Desk) -> None:
+    writer = desk.scene.writer
+    record = _created(desk, writer)
+    record_id = str(record["header"]["id"])
+
+    def serves() -> bool:
+        [(found,)] = desk.world.rows(f"SELECT {model_kinds.SERVES} FROM hub.credential c WHERE c.id = %s", record_id)
+        return bool(found)
+
+    assert serves() is False  # stored for organizations or nobody yet
+    assert _use(writer, _record(desk, writer, record_id=record_id, version=2), 1, own=True).json() == {"version": 2}
+    assert serves() is True
+    assert _use(writer, _record(desk, writer, record_id=record_id, version=3), 2, own=False).json() == {"version": 3}
+    assert serves() is False
+    key = desk.record(writer, "anthropic_api_key")
+    assert desk.put(writer, key, 0).status_code == 200
+    record_id = str(key["header"]["id"])
+    assert serves() is True  # no subscription: it has no such use
+
+
+def test_a_device_writes_while_answering_the_owners_login(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
     request_id = _request(desk, writer, device)
@@ -322,7 +351,9 @@ def test_a_device_writes_while_answering_the_owners_login(desk: Desk) -> None:
     assert desk.put(writer, legacy, 0).status_code == 200
     # the record a form without an ID means is logged in again by its ID like every other
     replaced = desk.record(writer, KIND, record_id=legacy["header"]["id"], version=2, author=device)
+    continued = _continued(monkeypatch)
     assert _device_put(client, writer, replaced, 1, _request(desk, writer, device)).json() == {"version": 2}
+    assert continued == [KIND]  # a login: the owner's tasks that failed without a model access continue
     stranger = desk.stranger_device()
     login = _request(desk, writer, device)
     foreign = desk.record(writer, KIND, author=stranger)
@@ -383,7 +414,7 @@ def _offline(desk: Desk, device: Actor) -> None:
     )
 
 
-def test_the_measuring_device_renews_a_further_subscription(desk: Desk) -> None:
+def test_the_measuring_device_renews_a_further_subscription(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
     record = _created(desk, writer)  # written by the owner, under the current epoch
@@ -402,7 +433,9 @@ def test_the_measuring_device_renews_a_further_subscription(desk: Desk) -> None:
     legacy = desk.record(writer, KIND)
     assert desk.put(writer, legacy, 0).status_code == 200
     own = desk.record(writer, KIND, record_id=legacy["header"]["id"], version=2, author=device)
+    continued = _continued(monkeypatch)
     assert _device_put(client, writer, own, 1, None).json() == {"version": 2}
+    assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     # once the owner wrote the newest version, a device that no longer measures the owner may not write it; the
     # device that wrote the stored version may (it finishes its renewal)
     by_owner = desk.record(writer, KIND, record_id=record_id, version=3)

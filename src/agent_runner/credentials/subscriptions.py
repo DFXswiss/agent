@@ -15,7 +15,9 @@ its ID. The hub names one of them for the forms that name no ID (`own_order`, fi
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
-  read again with the next reconcile (`cache.read_failed`).
+  read again with the next reconcile (`cache.read_failed`). A record in the place of a deleted one is another ID, so it
+  is fetched at any version, also when this device missed the `404` between them. That holds on every device, whether
+  it may renew the login or not, and for every login, also one without a refresh token.
 - `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
   `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
   that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read

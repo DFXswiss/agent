@@ -271,7 +271,13 @@ class SubscriptionPoller:
         item, facts = found
         if facts.expires is None or now < facts.expires - renewal.RENEW_BEFORE_S:
             return False
-        return await self.renewals().renew(item, now)
+        return await self.renewals().renew(item, now) or await self._moved(item)
+
+    async def _moved(self, item: Subscription) -> bool:
+        """Another version or record than `item` is cached now (the renewal read it at the hub)."""
+        async with store_session(self.context.pool) as conn:
+            current = await cache.cached(conn, item.owner, KIND)
+        return current is None or (current[1]["header"]["id"], current[0]) != (item.id, item.version)
 
     async def _token(self, owner: str) -> str | None:
         try:
@@ -335,13 +341,14 @@ class SubscriptionPoller:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid owner={owner} field={detail}")
             return
-        state.settled_at, state.refused_version, state.tries = now, None, 0
+        state.settled_at, state.tries = now, 0
+        if not windows:  # reported nowhere, so it ends no mark either (`quota.refusals`)
+            self.line(f"no_windows owner={owner}")
+            return
+        state.refused_version = None
         found = await self.facts_of(owner, version)
         if found is not None:
             await refusals.settled(self.context, found[0], version, now, refused=False)
-        if not windows:
-            self.line(f"no_windows owner={owner}")
-            return
         await self.report(owner, windows, now, self.ref(owner, version), version)
 
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:

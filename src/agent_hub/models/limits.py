@@ -86,16 +86,16 @@ that shows the access free). A newer fact sets `ended_at` and names itself in `e
 record). Nothing is deleted (E-66).
 
 **A new version of a subscription** ends its blocks (`renewed`). An `exhausted` mark made by an order of the source
-`own` names no version, so it outlives a renewal of the same login (`_limit`); it ends - of a streak and of a
-provider's `retry_after` alike, with `ended_by` `version`, in the transaction of the record's write (`renewed_marks`) -
-unless the hub can tell that the new version is a login of the same account (a renewal of the stored login by its
-device, or an upload that names the account the current version was named with,
-`agent_hub.subscriptions.accounts.same`): a new login of another account (a
-setup token above all, whose quota no reading shows) is tried at once instead of waiting until the former login's
+`own` names no version, so it outlives a renewal of the same login (`_limit`); only a login ends it - of a streak and
+of a provider's `retry_after` alike, with `ended_by` `version`, in the transaction of the record's write
+(`renewed_marks`): the owner's upload by kind, unless the hub can tell that it is of the same account
+(`agent_hub.subscriptions.accounts.same`), and a device's write that answers a login. No other write does (a device's
+renewal, the owner's write by the record's ID, a rotation of the owner's key, a move). So a new login of another account
+(a setup token above all, whose quota no reading shows) is tried at once instead of waiting until the former login's
 release. If it is used up too, the rules above mark it again: at once by a `429` whose `retry_after` is longer than
-`STREAK_WINDOW`, else by a streak of `STREAK` counted `429` within it. The automatic re-store of
-the same login (a device's renewal, the owner tool's sync every few hours) keeps the marks: ending them would place
-every waiting session of the owner on it again at each re-store, for nothing.
+`STREAK_WINDOW`, else by a streak of `STREAK` counted `429` within it. The automatic re-store of the same login (a
+device's renewal, the owner tool's sync every few hours) keeps the marks: ending them would place every waiting session
+of the owner on it again at each re-store, for nothing.
 
 **A record that works again.** A block of a subscription record ends by itself, without a person,
 when the record's current version is shown to work after the block (measured 2026-12-11 to 2026-12-14: 54 blocks, each

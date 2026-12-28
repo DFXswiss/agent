@@ -1039,7 +1039,8 @@ async def put_device_subscription(
             # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
             # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
-        _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
+        if body.request_id is not None:  # a renewal or a re-seal is no login and starts nothing (ADR-079)
+            _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change, effects
 

@@ -952,7 +952,7 @@ def situation(answer: dict[str, Any]) -> str:
         return f"The task waits for a place to run ({tasks.waiting_reason(row)}): {task_next(row)}"
     if state == "failed":
         reason = row.get("state_reason") or "no reason given"
-        return f"The session failed ({reason}): {task_next(row)} A prompt starts it again."
+        return f"The session failed ({reason}): {task_next(row, tasks.main_session(answer))} A prompt starts it again."
     said = None if state == "closed" else _record(row, answer.get("attention"))
     if said is not None:
         return said

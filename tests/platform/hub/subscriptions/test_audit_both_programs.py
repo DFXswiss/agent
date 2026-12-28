@@ -10,8 +10,8 @@ kind fails. No row holds anything of the sealed content.
 order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
 hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
 to the same rows. `UNCONTRACTED` holds the path whose request the contract does not allow for the second program yet, as
-strictly. The next attempt of a task after a stored login is missing for the second program as well;
-`tests/platform/hub/scheduler/test_model_retry.py` holds that gap.
+strictly. The next attempt of a task after a stored login exists for both programs;
+`tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
 from __future__ import annotations
