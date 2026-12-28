@@ -30,6 +30,12 @@
       "minLength": 1,
       "maxLength": 255
     },
+    "head": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "the head branch"
+    },
     "head_sha": {
       "type": "string",
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
@@ -106,6 +112,7 @@
     "state",
     "draft",
     "base",
+    "head",
     "head_sha",
     "right",
     "acts",

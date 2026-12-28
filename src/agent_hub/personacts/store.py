@@ -471,6 +471,7 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
         "state": found.state,
         "draft": found.draft,
         "base": found.base,
+        "head": found.head,
         "head_sha": found.head_sha,
         "right": shown_right(right),
         "acts": acts,
