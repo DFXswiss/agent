@@ -6665,6 +6665,7 @@
    "/properties/checks/maxItems": "answer"
   },
   "contracts/api/device-ci-starts.response.json": {
+   "/properties/automatic/maxItems": "page",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },
