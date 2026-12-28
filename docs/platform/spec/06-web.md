@@ -414,6 +414,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
   - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
   - Right: user (every repository: org:member)
+- Route: `/github/:owner/ignored/repositories`
+  - Screen: every maintained repository of that owner with its ignored measurements and tests, with a search over the names and two orders (§5.6c, ADR-3234)
+  - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3727,14 +3730,14 @@ Until the setting names a task no run can start, and the page says so.
   off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent).
-  That the platform never merges into staging or main nor a change of a protected path stands behind the i symbol beside the heading of the settings (C15).
+  That an agent merges the release of develop into staging and a person everything else the platform does not merge, also every change of a protected path and every merge into the production branch, stands behind the i symbol beside the heading of the settings (C15).
   "Save" sends `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` and
   the row shows the hub's answer; a refusal is shown in words.
   The browser computes neither `effective` nor the state
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
-  The field's one preselection is `coordinator`, while the hub has `coordinator_default` on ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): ticked, the person may untick it.
+  The field's one preselection is `coordinator`, while the organization's setting `default_modes` names it (§8.6, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The default is a setting"): ticked, the person may untick it.
 - **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
   the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
   The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a
@@ -3852,6 +3855,7 @@ Until the setting names a task no run can start, and the page says so.
 - **Volume** (ADR-086 §1): the landing page and the task's tab show the first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
   The rows of the list pages are windowed lists (lists `pulls` and `task.pulls`, rows added per move; only rendered rows read their state) over the hub's cursor pages, read while scrolling.
   A list page renders at most 100 rows (`.../pulls/all` for the workgroup's), since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  The task's tab "Pull requests" has the same window, moved by 25 rows (`PULLS_STEP`): 200 of its rows measured 7 436 elements.
   On the one page `/o/:org/pulls` this list and every other one has at most ten rows (§12.3c C3).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
@@ -4026,7 +4030,8 @@ Until the setting names a task no run can start, and the page says so.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table of the first ten maintained repositories in the order of the hub, the most ignored entries first, then "Show all {n}" to `/github/:owner/ignored/repositories?org=<id>`, the list of all of them.
+  Its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
   Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
   A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
 - Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
@@ -4038,6 +4043,9 @@ Until the setting names a task no run can start, and the page says so.
   Each count of the test runs and endpoints is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
+- The list of the repositories (list `github-owner.ignored-repos`) shows the same numbers and links per repository and reads the answer of the overview, which holds every row.
+  It has a search over the names and two orders in the address (`?sort=`): the hub's, the most ignored entries first (the default), and by name.
+  Its organization comes with the link (`?org=`); without one it is the first organization of the user that maintains a repository of the owner.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
@@ -4054,9 +4062,10 @@ Until the setting names a task no run can start, and the page says so.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`, `.all.show-all`),
   `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
+- Test IDs of the list of the repositories: `github-owner.ignored-repos` (`.back`, `.rows`), `github-owner.ignored-repo`, and `github-owner.by-repo.repo`, `.count` and `.state` of the table.
 - Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications
@@ -4415,8 +4424,9 @@ The measured values open by themselves only for the warnings of the host beside 
   no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known.
   An admin's client writes the proposal once as the label of every device without one
-  when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
+  when it opens this page (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in).
+  No other page of the organization starts it, because it reads the whole device list and a page asks the hub only for what it shows (ADR-796); until then every list shows the proposal.
   A label a person
   set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
   (`ref`), whatever the reader made of it – verified, unverifiable or still pending.
@@ -4429,7 +4439,7 @@ The measured values open by themselves only for the warnings of the host beside 
   It is written only while the device has no label: directly before each write the client reads every page of the profile events again and writes only while no event names the device; a rename in the short moment between that read and the write is not excluded, as with the first label before.
   A label that exists is never replaced, also one that is only the hardware name (an earlier proposal): this list and the fleet page (§7.6) name a platform device whose label is missing or exactly its hardware name by its host name instead, without any write.
   A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows the name once and not again as hardware.
-  The client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
+  The client also runs it when an admin opens the full device list `/platform/fleet/all` (once per org and sign-in, a failure at the next open; no other page of the fleet overview, for the same reason as above), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -4843,9 +4853,11 @@ logged-in ones with the most room first); "Show all {n}" leads to the full list 
 "most room", and the filters provider, use and state.
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): one list of the hub (`GET /v1/me/subscriptions?list=one`), which holds the ChatGPT login of the person while the hub has `multi_agent` on (`core/subscriptions/ownmanage.ts`).
 Whether a login has to be renewed is the hub's answer (`need` of the row in that list).
-The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list.
+The check of the record comes before that need, for either provider: one that does not verify is "Not verifiable" and is not named by what it claims.
+The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
+The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4858,6 +4870,8 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
+A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
+"Name and note" opens with what the record holds now, and saving writes only the field the person changed there.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -5325,7 +5339,9 @@ The core is
   An item that does not open is "not
   verifiable" with its code.
   "Details" names the first ten workgroups of the policy; "Show all" leads to
-  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them.
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them, with a search and two orders in the address (`?sort=`): the policy's (the default) and by name.
+  There an item that does not open says "not verifiable" with its code above its workgroups, and is read again once the log or the keys of its organization arrive.
+  Its way back leads to the full list of the item's collection, and to the vault's page while the item is not known.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
@@ -5365,6 +5381,7 @@ the client shows nothing of this section and sends no `handling`.
   the capture dialog captures a plain to-do (only `task.meta`, no `handling`) while no option is chosen, so no agent
   starts.
   A failed read is said below the options with "Try again", which reads it again.
+  The same read names the preselected working modes (`default_modes`): "New task" ticks `coordinator` where it is named; before the read and after a failed one none is ticked, and the failure says so.
   A choice of the person
   always wins and is sent.
   "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the
@@ -5386,13 +5403,13 @@ the client shows nothing of this section and sends no `handling`.
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
-  four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
-  and preselected handling (the three options) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
+  five fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`),
+  preselected handling (the three options) and preselected working modes (none or the coordinator, by the title of `GET /v1/modes`; not shown for a hub that does not answer them) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
   model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
   runs that model; an orchestrator session always runs Claude Code) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
   ID only while that list cannot name it); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered.
-  A calm page (§12.3c): four fields, no list.
+  A calm page (§12.3c): five fields, no list.
 
 ## 9. Monitoring and audit
 
@@ -5730,9 +5747,15 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   The subscription view offers no order by tokens, because the hub's subscription value gives the same order.
   The search filters the rows the page holds (tasks by "Task #N" and the responsible person, people by name, models by name).
 - **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
-  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
+  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers`.
+  They stand in one card table (`ResponsiveTable`) per provider under its name (`PLANS` of `core/costs/value.ts` in the order of `PROGRAMS`); a provider without a tier in the answer has no group.
+  The columns are the tier, its subscriptions, its active days, its monthly price at the end of the period, its cost and the hub's share as a `UsageBar`.
+  The price says "No price" while null, with "{n} other prices in the period" beside it while `price_changes` is above 0.
+  On a phone a tier is its name and its subscriptions, price and cost with their names beside each other, which keeps the page within its height with every plan of both providers priced (C2).
+  Every plan of a provider is shown, in the tables as in the price fields, because no provider has more than ten (C3); a test fails with the eleventh.
+  With the eleventh plan of a provider comes the page of all its plans with a route of its own, a search and a sort (C4).
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
-  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise" of the one provider, "ChatGPT Plus", "ChatGPT Pro 100", "ChatGPT Pro 200", "ChatGPT Pro 500", "ChatGPT Business Standard", "ChatGPT Business Premium", "ChatGPT Enterprise", "ChatGPT Edu" of the other).
   "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
   Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
 - **Stored settings.**
@@ -5740,17 +5763,20 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
   A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
 - **Prices per tier.**
-  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price), one group of fields per provider under its name as in the tables of the tiers.
+  The fields are closed until asked for (`?prices=1`, C6); what was typed stays while they are closed.
+  The assumptions page and the subscriptions page belong to one organization: a change of the organization in the address starts them anew, so nothing typed, saved or refused for one is shown or sent for the next.
   "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
   A field that holds no price is marked and stops the save; a refused save names its reason.
-  Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
+  Every other member reads the prices in the tables of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
-  The hub's `subscriptions` (`?part=subscriptions`, page by page; the hub refuses it to every other member, so only an admin's page asks for it).
-  Each is named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  A record the organization itself holds (`owner_id` is the organization of the page) is named by the organization's name, "Organization" while the name is not known, for either kind of record.
+  The hub's `subscriptions` (`?part=subscriptions`, page by page; the hub refuses it to every other member, so only an admin's page asks for it) are otherwise each named by the owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
   Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name and the provider.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The select offers the plans of the subscription's provider only (`offered_tiers`); an older hub names none and counts subscriptions of the first provider only, so its six plans are offered.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
 - **Overlap with the cost monitoring.**
@@ -7367,6 +7393,13 @@ A choice that can grow with the organization is no list but a searched field, on
   A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
   The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
   Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+A search ranks its matches, because only the first ten are shown: the entry whose whole text is the search first, then an entry that holds it as whole words, then one with a word that starts with it, then any other; within a rank the order of the source stays (`ui/lists/choices.ts`).
+So "Team 1" can be chosen beside "Team 10" to "Team 19".
+Entries of the same text are told apart by a number, counted in the order of their IDs, that is shown with the name and found by the search ("Team 1 – no. 2"); it is never a part of an ID (§12.3c C9).
+A number that would give an entry the name another one really has is left out: beside an entry called "Ops – no. 1", two called "Ops" are "Ops – no. 2" and "Ops – no. 3".
+The people of a mention in a prompt (ADR-906 section 9) follow both rules, and the candidates for a parent task the ranking alone, since each shows its key or number.
+The custom fields of a topic in "Capture task" are rows of the `Picker` as well: at most ten at a time, and the line of the chosen ones names every field that holds a value.
 
 Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
 The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, reads the next page by itself while its search finds no more rows than the `Picker` shows; until the list is whole the note says that there are more and names no number.

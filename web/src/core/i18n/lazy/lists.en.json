@@ -16,6 +16,7 @@
   "picker.none": "Nothing matches the search",
   "picker.count": "Matches: {count}",
   "picker.chosen": "Chosen ({count}): {names}",
+  "picker.number": "no. {number}",
   "picker.choices": "Choices",
   "picker.workgroups": "Search workgroups",
   "picker.orgs": "Search organizations"

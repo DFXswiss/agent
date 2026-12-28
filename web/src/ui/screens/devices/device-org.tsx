@@ -8,6 +8,7 @@
 import '../../../core/i18n/lazy/devices';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keyRing, submitBatch } from '../../../core/org/batch';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import {
   canAssignToOrg,
   canManageDevices,
@@ -82,7 +83,10 @@ export function useDeviceOrg(org: string) {
   const verified = useStore((s) => s.orgs.platform?.state ?? null, app.store);
   const ready = state !== null;
   useEffect(() => {
-    if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    if (!ready) return;
+    pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
+    // an admin's client labels the devices without a label here, once per org and sign-in
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, ready]);
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const platformMissing = ready && verified === null;

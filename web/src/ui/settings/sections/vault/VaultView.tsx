@@ -37,15 +37,13 @@ import { useAppEnv } from '../../../shell/context';
 import { BUTTON } from '../credentials/DevicePicker';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 import { useReason } from '../github/reason';
-import { ALL_PATH } from './paths';
+import { ALL_PATH, COLLECTION_KEY, collectionPath } from './paths';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
 /** The items the landing page shows: the first rows of the design's vault table (ADR-796 C2/C3, the calm overview's
  *  ten); every item is on the sub-page. */
 export const LANDING = 10;
-/** The address key of the collection on the sub-page. */
-export const COLLECTION_KEY = 'collection';
 
 /** A row of the lists: the item and what its card needs of the view. */
 interface Row {
@@ -80,9 +78,8 @@ function useCollections(): Collection[] {
 /** The items of `current`, read again on `reload`; a state read for another collection is never shown: another key
  *  starts reading `current` (the chosen collection changed, or left the user's collections). Every `reload` starts a
  *  read of its own (`generation`), keeps the items while they are known - also during an earlier re-read - and an
- *  older answer is discarded, so a second action during a re-read is shown once its own read arrives. With `first` only
- *  that many items are read, the newest. */
-function useVault(current: Collection | undefined, first?: number) {
+ *  older answer is discarded, so a second action during a re-read is shown once its own read arrives. */
+function useVault(current: Collection | undefined) {
   const { app } = useAppEnv();
   const key = current === undefined ? '' : collectionKey(current);
   const [held, setState] = useState<State>({ kind: 'loading', key, read: null });
@@ -103,14 +100,14 @@ function useVault(current: Collection | undefined, first?: number) {
     let live = true;
     const stamp = request.current;
     const inForce = (): boolean => live && stamp === request.current;
-    readVault(app.tasks, current, first).then(
+    readVault(app.tasks, current).then(
       (read) => inForce() && setState({ kind: 'ready', key, read }),
       (error: unknown) => inForce() && setState({ kind: 'error', key, code: requestErrorCode(error) }),
     );
     return () => {
       live = false;
     };
-  }, [app, current, first, key, loading, generation]);
+  }, [app, current, key, loading, generation]);
   const read = state.kind === 'error' ? null : state.read;
   const rows = useMemo(
     () =>
@@ -194,7 +191,7 @@ export function VaultSection() {
   const options = useCollectionOptions(found);
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
-  const { state, reload, rows, counts } = useVault(current, LANDING);
+  const { state, reload, rows, counts } = useVault(current);
   // a new round of the inline form after a save or "Cancel": its fields start empty again
   const [formRound, setFormRound] = useState(0);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
@@ -283,12 +280,7 @@ export function VaultSection() {
             </p>
           )}
           {counts !== null && rows.length > 0 && (
-            <Overview
-              total={counts.items}
-              limit={LANDING}
-              allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
-              testId="vault.overview"
-            >
+            <Overview total={counts.items} limit={LANDING} allTo={collectionPath(current)} testId="vault.overview">
               {/* the design's card table: the head of its columns from `md`, the rows across the card's width */}
               <div className="-mx-4 min-w-0 border-t border-gray-200" data-testid="vault.table">
                 <div

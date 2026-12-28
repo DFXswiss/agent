@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import gc
 import json
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -28,7 +29,7 @@ from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
-from agent_runner.workvm import lifetime, resultfiles, runkeep, service, tasks, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, service, sync, tasks, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -358,6 +359,29 @@ def test_a_placed_run_is_never_sent_another_workspace_after_the_restart(
         assert (found.retryable, found.message) == (True, GONE)
         assert scene[DEVICE_B].world.started == []
     assert any(f"snapshot_mismatch operation_id={OP}" in line for line in scene[DEVICE_A].world.logs)
+
+
+def test_a_placed_run_is_sent_its_kept_workspace_that_could_not_be_read_for_a_moment(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: one read that failed took the workspace for another one, and the attempt failed for want of it."""
+    hub = FakeHub(choose=lambda refused: None)
+    read, failures = sync.read_export, [OSError("away")]
+
+    def fails(path: Any) -> sync.Export:
+        if failures:
+            raise failures.pop()
+        return read(path)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        monkeypatch.setattr(sync, "read_export", fails)
+        hub.choose = lambda refused: DEVICE_B
+        await new.reconcile()
+        return await new.execute(again())
+
+    assert restarted(scene, hub, at=None, then=then)["state"] == "passed"
+    assert failures == []
+    assert not any("snapshot_mismatch" in line for line in scene[DEVICE_A].world.logs)
 
 
 def test_a_placed_run_of_an_operation_that_ended_over_the_restart_goes_with_its_attempt(
@@ -1626,6 +1650,78 @@ def test_a_record_that_is_slow_to_read_never_holds_the_lease_of_another_run(
         return result
 
     assert carried(scene, hub, then)["state"] == "passed"
+
+
+@pytest.mark.parametrize("ends_as", ["cancelled", "cancelled with its pass", "failed"])
+def test_a_look_no_pass_waits_for_ends_quietly_and_leaves_the_attempts_unknown(
+    scene: dict[str, Device], ends_as: str
+) -> None:
+    """The look at one attempt failed, the one at another still goes on: the shutdown cancels it, alone or with the
+    next pass that waits for it, or it fails as well."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def main() -> None:
+        async with stores(scene):
+            runs = carrier(scene, hub).runs
+            goes = asyncio.Event()
+            unread: list[Any] = []
+            asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unread.append(context))
+
+            async def listed() -> list[tuple[str, str]]:
+                return [(TASK, OP), (TASK, OLD)]
+
+            async def looks(_task_id: str, placement: str) -> None:
+                if placement == OLD:
+                    await goes.wait()
+                raise MemoryError
+
+            runs.keep.placed, runs._placed_goes_on = listed, looks
+            with pytest.raises(MemoryError):
+                await runs._placed_go_on()
+            assert list(runs.looking) == [OLD]
+            if ends_as == "cancelled with its pass":
+                untaken(runs, OP)  # found by now, so the next pass waits for the other alone
+                passing = asyncio.create_task(runs._placed_go_on())
+                await asyncio.sleep(0.01)
+                passing.cancel()
+                await asyncio.wait({passing})
+                assert passing.cancelled()
+            if ends_as == "failed":
+                goes.set()
+            else:
+                runs.looking[OLD].cancel()
+            await until(lambda: not runs.looking)
+            gc.collect()
+            assert (unread, runs.placed_known.is_set()) == ([], False)
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("failing", ["_names", "_read"])
+def test_a_kept_file_that_cannot_be_read_for_a_moment_loses_no_run(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Red before: a directory that could not be read had no record, and a record that could not be read was removed."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    read, failures = getattr(runkeep, failing), [OSError("busy"), OSError("busy")]
+
+    def busy(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return read(*args)
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await follows(scene)
+        await stop(first)
+        monkeypatch.setattr(runkeep, failing, busy)
+        await judged(following())
+        assert not failures
+        await ends(scene)
+        return await run
+
+    assert carried(scene, hub, then)["state"] == "passed"
+    assert not any("keep_failed" in line for line in scene[DEVICE_B].world.logs)
 
 
 def test_an_attempt_that_cannot_be_looked_at_holds_no_other_and_is_looked_at_again(scene: dict[str, Device]) -> None:

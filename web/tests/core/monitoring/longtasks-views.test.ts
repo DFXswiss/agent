@@ -49,6 +49,7 @@ describe('viewOf', () => {
     ['/subscriptions/usage/all/extra', '', 'other'],
     ['/subscriptions/manage/all', '?state=login_needed', 'settings'],
     ['/settings/connections/vault', '?collection=cred%3Ax', 'settings'],
+    ['/settings/connections/vault/workgroups', '?item=0190f000-0000-7000-8000-000000000501', 'settings'],
     ['/subscriptions/all', '?fable=1', 'settings'],
     ['/subscriptions/orgs', '?sort=name', 'settings'],
     ['/subscriptions/elsewhere', '', 'other'],

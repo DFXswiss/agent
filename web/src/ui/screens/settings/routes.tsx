@@ -1,8 +1,9 @@
 // The category "Account" (06-web.md section 2.4, ADR-642; right `user`): `/settings` (the profile),
 // `/settings/preferences`, `/settings/connections` and the agent vault, each a page of the settings registry
-// (`ui/settings/`), with the list pages of its cards. The vault's page (the tab "Vault" of the DFX Work design)
-// and the full list of a collection share the address `/settings/connections/vault`
-// (ADR-796, ADR-904 S1e): with `?collection=` or `?all` it is the full list, without them the page.
+// (`ui/settings/`), with the list pages of its cards. The vault's page (the tab "Vault" of the DFX Work design) and the
+// full list of a collection share the address `/settings/connections/vault` (ADR-796, ADR-904 S1e): with
+// `?collection=` or `?all` it is the full list, without them the page. Below it stands the list page of the workgroups
+// one item may be used in.
 import { type RouteObject, useSearchParams } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';
 

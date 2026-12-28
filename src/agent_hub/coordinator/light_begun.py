@@ -9,7 +9,11 @@ says that the checks have begun only when it was posted after the head's first c
 carried to it (then the time it was carried counts): before it, no light check is released, so an older status,
 `pending` or final, says nothing about them. After it
 
-- a final status says the checks ran;
+- a final status says the checks ran, or that the controller gave the head up: it posts `error` for a head whose checks
+  it ends because a newer head or a changed definition of the base superseded them (`agent_runner.ci.controller`,
+  `_end_head`). A head that is no longer the pull request's is owed nothing. One that is checked again, as after a
+  changed definition, gets a new `pending`, which then counts; until then, also if the controller stops in between, the
+  `error` counts as begun;
 - a `pending` one says so while it is younger than `PENDING_FOR_S`.
 
 A controller starts no check again that passed or failed on the head, so where all of them ended before the review, an
@@ -56,6 +60,7 @@ def begun(records: bool) -> str:
         f" AND j.created_at > {review} AND j.head_sha = p.head_sha AND j.state = 'taken' AND j.actor_id IS NULL"
         " LIMIT 1)"
     )
+    # `<> 'pending'` is every final state, also the `error` of a head the controller gave up (module docstring)
     return (
         "(SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
         " AND c.kind = 'status' AND c.name = %(status)s"

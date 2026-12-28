@@ -1,15 +1,17 @@
-"""The working mode `coordinator` as the chosen default of `task create` (ADR-1417, addendum "The chosen default",
-contracts/changes/COORDINATOR-DEFAULT.md).
+"""The working mode `coordinator` as the organization's default of `task create` (ADR-1417, addenda "The chosen default"
+and "The default is a setting", contracts/changes/COORDINATOR-DEFAULT.md).
 
-While the hub has `coordinator_default` on (`features` of its signed `GET /v1/config`), `task create` names the mode
-`coordinator` with the task unless the person gives `--no-coordinator`: the person's own command chooses it, and the
-answer names it among the task's modes (`tasks.task_create`), as the web client's field "Working modes" shows it ticked.
-The hub switches it on as that person's choice (way `tool`, ADR-098 sections 2 and 3); nothing is chosen for a person
-by the hub. While the switch is off, or the hub is older than it, only the modes given are named.
+While the setting of the workgroup's organization names it (`default_modes` of `GET /v1/orgs/{org}/task-handling`,
+`handling.default_modes`; empty until an admin sets it), `task create` names the mode `coordinator` with the task unless
+the person gives `--no-coordinator`: the person's own command chooses it, and the answer names it among the task's modes
+(`tasks.task_create`), as the web client's field "Working modes" shows it ticked. The hub switches it on as that
+person's choice (way `tool`, ADR-098 sections 2 and 3); nothing is chosen for a person by the hub. While the setting is
+empty, or the hub does not serve it, only the modes given are named.
 
-Every `task create` without `--no-coordinator` reads the switch first, also while it is off: one more request to the
-hub. A failed read never fails the creation: the task is created with the modes given, without the default, and the
-answer says so (`warning` `coordinator_default_unread` with the read's error code, and one line on stderr, `UNREAD`).
+Every `task create` without `--no-coordinator` reads the setting first, also while it is empty: two requests to the hub,
+the organization of the workgroup (`orgs.find_org`) and its setting.
+A failed read never fails the creation: the task is created with the modes given, without the default, and the answer
+says so (`warning` `default_modes_unread` with the read's error code, and one line on stderr, `UNREAD`).
 
 The default never makes a `task create` fail that succeeds without it (`optional`): an agent that acts as a platform
 session - a main orchestrator made from a session, ADR-082 section 6 - may not choose a mode, and the hub refuses the
@@ -27,55 +29,48 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from agent_platform import work
+from agent_platform import handling
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.orgs import find_org
 
-FEATURE = "coordinator_default"
 MODE = "coordinator"
-WARNING = "coordinator_default_unread"
+WARNING = "default_modes_unread"
 UNREAD = (
-    "agent-platform: the hub's switch coordinator_default could not be read ({code});"
-    " the task is created without the default coordinator"
+    "agent-platform: the organization's default working modes could not be read ({code});"
+    " the task is created without them"
 )
-"""The line on stderr when the switch could not be read (module docstring)."""
+"""The line on stderr when the setting could not be read (module docstring)."""
 
 
 @dataclass(frozen=True)
 class Named:
-    """The modes `task create` names, and the error code of a failed read of the switch (None: it was read, or not
+    """The modes `task create` names, and the error code of a failed read of the setting (None: it was read, or not
     asked because the person declined the default)."""
 
     modes: list[str] | None
     unread: str | None = None
 
 
-def enabled(account: Account) -> bool:
-    """Whether the hub has the coordinator as the chosen default switched on (module docstring); a failed read raises
-    its `PlatformError`."""
-    features = account.call("GET", work.CONFIG).get("features")
-    return isinstance(features, dict) and features.get(FEATURE) is True
-
-
-def with_coordinator(account: Account, modes: list[str] | None, declined: bool) -> Named:
-    """The modes of `task create` with `coordinator` added once while the switch is on and the person did not decline
-    it (`--no-coordinator`, which asks the hub nothing); a failed read of the switch names only the modes given, with
-    its error code (module docstring)."""
+def with_coordinator(account: Account, wg: str, modes: list[str] | None, declined: bool) -> Named:
+    """The modes of `task create` in `wg`, with `coordinator` added once while its organization names it and the person
+    did not decline it (`--no-coordinator`, which asks the hub nothing); a failed read of the setting names only the
+    modes given, with its error code (module docstring)."""
     if declined:
         return Named(modes)
     try:
-        on = enabled(account)
+        defaults = handling.default_modes(account, find_org(account, wg))
     except PlatformError as error:
         refused = error.fields.get("hub_error")  # the hub's code where it answered, else the tool's own
         return Named(modes, str(refused) if isinstance(refused, str) else error.code)
-    if not on:
+    if MODE not in defaults:
         return Named(modes)
     chosen = list(modes or [])
     return Named(chosen if MODE in chosen else [*chosen, MODE])
 
 
 def warned(created: dict[str, Any], named: Named) -> dict[str, Any]:
-    """The answer of `task create` with the warning of a switch that could not be read, and its line on stderr (module
+    """The answer of `task create` with the warning of a setting that could not be read, and its line on stderr (module
     docstring); unchanged otherwise."""
     if named.unread is None:
         return created
