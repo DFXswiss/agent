@@ -2,10 +2,11 @@
 // production logs through the hub, who released it and since when, whether the hub holds a login at the log store,
 // and the record of its sessions' log queries newest first - the LogQL text and metadata, never a log line.
 //
-// - `loadLogs`: `GET /v1/workgroups/{wg}/logs?limit=…[&before=…]`, checked by `parseLogs` (anything outside the
-//   contract is `response_invalid`).
+// - `loadLogs`: `GET /v1/workgroups/{wg}/logs?limit=…[&before=…]` (ten beside anything else), checked by `parseLogs`
+//   (anything outside the contract is `response_invalid`).
 // - `setLogsRelease`: `PUT /v1/workgroups/{wg}/logs {enabled}` (an admin of the organization; the hub answers `403`
 //   to anybody else); the release as it is now.
+import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
 
@@ -40,6 +41,8 @@ export interface LogsView extends LogsRelease {
   readonly configured: boolean;
   readonly queries: readonly LogQuery[];
   readonly nextBefore: string | null;
+  /** The log queries of the workgroup as the hub counted them; absent where it names no number (`pageTotal`). */
+  readonly total?: number;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string';
@@ -100,13 +103,19 @@ export function parseLogs(body: unknown): LogsView {
     configured: body.configured,
     queries: body.queries.map(parseQuery),
     nextBefore: next,
+    ...pageTotal(body),
   };
 }
 
-export async function loadLogs(context: RequestsContext, wg: string, before: string | null = null): Promise<LogsView> {
+export async function loadLogs(
+  context: RequestsContext,
+  wg: string,
+  before: string | null = null,
+  limit = PAGE,
+): Promise<LogsView> {
   const page = before === null ? '' : `&before=${encodeURIComponent(before)}`;
   return parseLogs(
-    await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/logs?limit=${PAGE}${page}`),
+    await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/logs?limit=${limit}${page}`),
   );
 }
 

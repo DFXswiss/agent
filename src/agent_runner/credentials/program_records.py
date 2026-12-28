@@ -36,8 +36,9 @@ that record:
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
-  written as that device writes a renewal.
-  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
+  written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
+  A login of a further record, and one a request asks for, is stored with its account's address (`addresses`, ADR-1892
+  section 6e); the platform's own login of a primary record sends none, and the hub keeps the one of the same account.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """
@@ -241,11 +242,13 @@ async def _store_primary(
     *,
     request_id: str | None,
     same_account: bool,
+    started: int | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one, and with
-    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`)."""
+    """The login of an owner's primary record; with `record_id` only while the primary record is that one, with
+    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and with
+    `started` only over that version (`subscriptions.check_started`)."""
     kind = KIND
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
@@ -268,9 +271,10 @@ async def _store_primary(
                 raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
             # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
             version, current = await cache.current_slot(context, owner, kind)
+        subscriptions.check_started(started, version)
         if other:
             raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
-        if record_id is not None and current != record_id:
+        if record_id is not None and current != record_id:  # also a new one at the version of `started`
             raise CredentialUnavailable("refused", "not_found")
         return version, current, {**kept, **fields}
 
@@ -293,14 +297,16 @@ async def store_login(
     request_id: str | None,
     *,
     same_account: bool = False,
+    started: int | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
     one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
     address of the record stay unless `fields` names them. With `same_account` a login of another account than the
-    record's former one is refused (`subscriptions.OTHER_ACCOUNT`)."""
-    how: dict[str, Any] = {"same_account": same_account, "delays": delays, "sleep": sleep}
+    record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
+    the version the login began with (`subscriptions.check_started`)."""
+    how: dict[str, Any] = {"same_account": same_account, "started": started, "delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
             return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)

@@ -17,6 +17,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
 
+from agent_hub.automerge import ignores
+from agent_hub.automerge.rules import database_notice
 from agent_hub.automerge.rules.checks import HEAVY_ROWS
 
 from . import light, machine
@@ -448,6 +450,14 @@ ROWS_STEP = (
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
 entry, not for a fix of the code."""
+NOTICE_STEP = (
+    "1d. The hub judges the check Database change notice of this repository itself, and no run of it lies on GitHub:"
+    " when the change touches a migration (migration/*.js, not below migration/seed/), or its list of files may be cut,"
+    f" put the exact line {database_notice.MARKER} on its own line into the visible text of the pull request (not"
+    " into details, a comment or code). That edit needs no push; the hub judges the text again."
+)
+"""Step 1d of a `fix_checks` job of a repository whose control check the hub judges (`database_notice.CHECKS`,
+ADR-3826): the check fails on the text of the pull request, not on its code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
@@ -747,11 +757,13 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
 
 
 def _red(order: Order, repo: str) -> list[str]:
-    """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
-    findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467), and with
-    the review that may still run (its run, ADR-1478)."""
+    """The steps of a red head: `fix_checks` - with the rows the hub refuses (`ignores.told`), first ending a Review 1
+    that may still run (run 1, ADR-1478), with the findings of a Review 1 with defects (its comment, ADR-1478) - or
+    `rerun` with the runs it names (ADR-1467), and with the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
+        if repo.lower() in database_notice.CHECKS:
+            steps.insert(steps.index(ROWS_STEP) + 1, NOTICE_STEP)
         if light.platform_runs(repo):
             steps[-1] = PLATFORM_FIX_STEP
         elif light.manual_retry(repo):
@@ -763,6 +775,8 @@ def _red(order: Order, repo: str) -> list[str]:
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
         elif order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
+        if order.refused:
+            steps.insert(0, ignores.told(order.refused).rstrip("\n"))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     if light.platform_runs(repo):
         return [PLATFORM_RERUN_STEP]  # a re-run job ordered before the hub knew `light.PLATFORM`

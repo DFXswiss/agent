@@ -1,21 +1,27 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
-// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its e-mail
-// address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row carries), below it
-// its owner from the organization's member list, the organization when it holds the record itself, the operator's pool
-// or that no member of the organization owns it, the ID on request - its provider, its stored tier, when its record was
-// created, its active days and cost, and why it is counted: it belongs to the organization, is assigned to it or
-// served its sessions.
-// The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it,
-// the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the
-// answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member
-// is told so, asks for no settings and finds the sums per tier on the assumptions page. The client cannot read a
-// subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// period, as the hub answers it to an organization admin (`?part=subscriptions`, most cost first, read on page by page)
+// - named by its e-mail address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row
+// carries), below it its owner from the organization's member list, the organization when it holds the record itself, the
+// operator's pool or that no member of the organization owns it, the ID on request - its provider, its stored tier, when
+// its record was created, its active days and cost, and why it is counted: it belongs to the organization, is assigned
+// to it or served its sessions. The tier of each comes from the stored settings (`GET
+// /v1/orgs/{org}/costs/value/settings`); the admin chooses it, the choice is saved at once (`PUT
+// /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the answer again, so every figure
+// stays the hub's. The hub sends the subscriptions to an admin only: every other member is told so, asks for neither and
+// finds the sums per tier on the assumptions page. The client cannot read a subscription's plan (it is sealed in the
+// record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
-import { saveValueSettings, type Tier, type ValueSubscription } from '../../../../core/costs/value';
+import {
+  readValueSubscriptions,
+  saveValueSettings,
+  subscriptionsTarget,
+  type Tier,
+  type ValueSubscription,
+} from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { FullListPage } from '../../../calm/FullListPage';
@@ -24,11 +30,12 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
-import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
-import { useCostPeriod } from '../useCosts';
+import { useOrgView } from '../../tasks/hooks';
+import { PeriodBar, ReadState, StaleFailure, useMoney } from '../parts';
+import { useCostList, useCostPeriod } from '../useCosts';
 import { QUIET, type SubscriptionLabel, tierName, useDays, useSubscriptionLabel, ValueInfo } from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
-import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+import { useStoredSettings, useValueView, valuePath, viewSearch } from './useValue';
 
 /** What a row needs beside its subscription: the organization that counts it, its name, the stored tiers (null while not
  *  read), and the save. */
@@ -109,6 +116,8 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   );
 }
 
+const idOf = (row: ValueSubscription): string => row.subscriptionId;
+
 /** The page keyed by its organization: what was saved or refused for one is not shown for the next. */
 export function ValueSubscriptionsScreen() {
   const { org } = useParams() as { org: string };
@@ -121,11 +130,21 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
   const reason = useReason();
   const period = useCostPeriod();
   const { view } = useValueView();
-  const read = useValueRead(org, period.query, view);
   const admin = useOrgAdmin(org);
+  // the hub refuses the list to every member who is no admin: known only once the organization's log is read
+  const { state, userId } = useOrgView(org);
+  const member = state !== null && userId !== null && !admin;
+  // "Reload" and a save keep the rows shown until the new ones are read
+  const read = useCostList(
+    admin ? period.query : null,
+    (query, before) => subscriptionsTarget(org, query, before),
+    readValueSubscriptions,
+    idOf,
+    true,
+  );
   const stored = useStoredSettings(org, admin);
   const answer = read.answer;
-  const { label, listed } = useSubscriptionLabel(org, answer?.subscriptions ?? []);
+  const { label, listed } = useSubscriptionLabel(org, read.rows);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -156,7 +175,7 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
         back={{ to: back, label: t('value.assumptions.title') }}
         listId="value.subscriptions"
         items={listed}
-        getKey={(row) => row.subscriptionId}
+        getKey={idOf}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
         text={(row) => {
@@ -165,16 +184,17 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
         }}
         searchLabel={t('value.subscriptions.search')}
         localSearch
-        ready={answer !== null}
+        ready={answer !== null || member}
         page={50}
+        hasMore={read.hasMore}
+        loading={read.loadingMore}
+        failed={read.error !== null}
+        onLoadMore={read.loadMore}
         intro={
           <>
-            <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+            <PeriodBar state={period} bucket={null} refused={read.refused} />
             <StaleFailure read={read} area="value" />
             {admin && <ReadState read={stored} asked area="value.settings" />}
-            {answer?.subscriptionsTruncated === true && (
-              <Truncated cap={answer.limits.subscriptions} testId="value.subscriptions.truncated" />
-            )}
             {saved && (
               <p role="status" className="text-sm text-gray-700" data-testid="value.subscriptions.saved">
                 {t('value.saved')}
@@ -193,11 +213,11 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
           </>
         }
         empty={
-          answer === null ? (
+          answer === null && !member ? (
             <ReadState read={read} asked={period.query !== null} area="value" />
           ) : (
             <p className="text-gray-700" data-testid="value.subscriptions.none">
-              {t(answer.subscriptions === null ? 'value.subscriptions.admin-only' : 'value.subscriptions.none')}
+              {t(member ? 'value.subscriptions.admin-only' : 'value.subscriptions.none')}
             </p>
           )
         }

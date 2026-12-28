@@ -55,7 +55,7 @@ test('shows the browser card and the record newest first without pictures', asyn
   const task = await sendPrompt(page, 'Sign in on the test page');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
-  // 23 entries: more than the newest page of 20, so the older ones are read on demand
+  // 23 entries: more than the ten the tab shows, so the older ones stand on the list page alone
   await sessionEvents(main.session_id, [
     opened,
     ...Array.from({ length: 19 }, (_, index) => action(index + 1, 'browser_scroll', 'scroll')),
@@ -94,6 +94,6 @@ test('shows the browser card and the record newest first without pictures', asyn
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('browser.kbps')).toHaveValue('sharp');
-  await expect(rows).toHaveCount(20);
+  await expect(rows).toHaveCount(10);
   await expect(rows.first()).toHaveAttribute('data-tool', 'browser_press');
 });

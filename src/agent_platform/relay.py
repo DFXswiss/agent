@@ -14,7 +14,8 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
   target, headers, body}}` (`body` b64u, `headers` only the `Agent-*` request headers and `Content-Type`) and builds
   the response from `{"ok": true, "result": {status, headers, body}}`. A refusal of the guest or the runner
   (`{"ok": false, "error": <code>}`), a broken socket or an answer of the wrong shape is an `httpx.TransportError`,
-  which the signed client reports as `hub_unreachable`.
+  which the signed client reports as `hub_unreachable`, also when the guest or the runner did not answer in time: the
+  tool cannot tell whether the request reached the hub, so it never claims `hub_timeout` here (`hub.no_answer`).
 - `refused_in_session(argv)`: the commands of the deny-list `SESSION_REFUSED` (the steps that stay with the person and
   the commands that act on this computer, ADR-1528), but the guest's own (`guest_command`: `pair --session`, `mcp
   --socket`, `telegram-prompt --session`), and every command with an option that writes or reads a path

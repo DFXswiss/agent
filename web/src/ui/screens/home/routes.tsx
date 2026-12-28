@@ -3,7 +3,8 @@
 // sub-pages `/o/:org/situation` with every task of one situation (below it `/organizations`: the other organizations
 // with such tasks) and `/o/:org/people` with every person of the view "By person" (below it `/:person`: every open main
 // agent of one person; calm pages, ADR-796), and `/o/:org/deploys` with every open deploy request that waits for
-// the user (ADR-849 section 7). While the hub has the start page of net free on (`start_net_free`, ADR-1189) the
+// the user (ADR-849 section 7), and `/o/:org/github-quota` with the free share of every GitHub identity of the platform
+// (platform admins only). While the hub has the start page of net free on (`start_net_free`, ADR-1189) the
 // route shows that page instead (`NetFreeScreen.tsx`, a chunk of its own); the sub-pages stay.
 import type { RouteObject } from 'react-router-dom';
 import { startNetFreeOn } from '../../../core/work/features';
@@ -18,6 +19,7 @@ const HomePeopleScreen = lazyScreen(() => import('./people/PeopleScreen'), 'Home
 const HomePersonScreen = lazyScreen(() => import('./people/PersonAgentsScreen'), 'HomePersonScreen');
 const HomeElsewhereScreen = lazyScreen(() => import('./ElsewhereScreen'), 'HomeElsewhereScreen');
 const DeploysScreen = lazyScreen(() => import('./DeploysScreen'), 'DeploysScreen');
+const GitHubQuotaScreen = lazyScreen(() => import('./GitHubQuotaScreen'), 'GitHubQuotaScreen');
 
 /** The start page the hub's switch names: only the chosen one's chunk is loaded. */
 export function StartScreen() {
@@ -32,4 +34,5 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/people', element: <HomePeopleScreen /> },
   { path: '/o/:org/people/:person', element: <HomePersonScreen /> },
   { path: '/o/:org/deploys', element: <DeploysScreen /> },
+  { path: '/o/:org/github-quota', element: <GitHubQuotaScreen /> },
 ];

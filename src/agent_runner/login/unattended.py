@@ -19,7 +19,10 @@ runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`
   or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`,
   `ProgramLogin.finish`), and neither is one of another account than the record's former login
   (`program_account.other_account`, compared with the record as it stands when the login is stored); the address is
-  sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e);
+  sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e), but for a primary
+  record, whose stored address the hub keeps;
+- the write is bound to the record's ID and the version the login began with (`subscriptions.check_started`): a record
+  logged out, deleted or changed meanwhile stays as it is (`store_refused`), and the next round judges it anew;
 - the address is the one the record or its token names (`program_account.address_of`). Where neither does and the
   record had a login, only the record's own mailbox may sign it in: the owner's single one could be another account's,
   so nothing starts (`mailbox_missing`) and a person logs it in;
@@ -169,7 +172,9 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
-            await subscriptions.store_login(context, item.owner, item.id, fields, None, same_account=True)
+            await subscriptions.store_login(
+                context, item.owner, item.id, fields, None, same_account=True, started=item.version
+            )
         finally:
             fields.clear()
     finally:
@@ -187,7 +192,9 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
         await _drive(context, item, job, confirm, url=url, plan=plan, workdir=login.workdir)
         fields = await login.finish(opts.token_wait, time.time(), plan.email)
         try:
-            await program_records.store_login(context, item.owner, item.id, fields, None, same_account=True)
+            await program_records.store_login(
+                context, item.owner, item.id, fields, None, same_account=True, started=item.version
+            )
         finally:
             fields.clear()
     finally:

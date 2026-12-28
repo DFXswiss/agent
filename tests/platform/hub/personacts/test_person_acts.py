@@ -8,17 +8,21 @@ only on github.com."""
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.personacts import rights, store
+from agent_hub.personacts import offers, rights, store
 from agent_hub.workflowruns import store as runs
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
+from tests.platform.hub.model_credentials.test_store import executor as central_executor
 from tests.platform.hub.model_credentials.test_store import runner
 from tests.platform.hub.personacts.support import (
     ACCOUNT,
@@ -120,8 +124,76 @@ def test_an_act_nobody_answers_is_shown_unanswered(checkpoints: Checkpoints) -> 
     acts = Acts(checkpoints)
     acts.ordered("close")
     acts.hub.clock.advance(store.ANSWER_WITHIN.total_seconds() + 1)
+    created = acts.desk.rows("SELECT created_at FROM hub.person_act")[0][0]
     [shown] = acts.page()[1]["newest"]
-    assert (shown["state"], shown["outcome"], shown["outcome_at"]) == ("failed", "act_unanswered", None)
+    ended = format_time(created + store.ANSWER_WITHIN)
+    assert (shown["state"], shown["outcome"], shown["outcome_at"]) == ("failed", "act_unanswered", ended)
+    assert acts.audit()[-1] == ("failed", "ended", "close", "[]", "write", "act_unanswered")
+
+
+def test_an_act_the_previous_hub_ended_is_no_longer_waiting(checkpoints: Checkpoints) -> None:
+    """During a rollout it writes the outcome and knows no state."""
+    acts = Acts(checkpoints)
+    acts.ordered("close")
+    acts.desk.execute("UPDATE hub.person_act SET outcome = 'act_refused', outcome_at = now()")
+    assert acts.page(fresh=False)[1]["newest"][0]["state"] == "waiting"
+    assert acts.page()[1]["newest"][0]["state"] == "failed"
+
+
+def test_an_answer_for_an_older_head_is_not_shown(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks"])
+    assert acts.shown("merge") == (None, ["checks"])
+    acts.set_pull(head_sha="9" * 40)
+    assert {item["refusal"] for item in acts.page(fresh=False)[1]["acts"]} == {"facts_missing"}
+    assert acts.shown("merge")[0] is None
+
+
+def test_the_page_shows_what_the_jobs_stored(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the request only selects; until the first pass every act is refused `facts_missing`, a right that
+    became too old counts until the job marked it, and an unchanged answer is not written again."""
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks"])
+    unread = {item["refusal"] for item in acts.page(fresh=False)[1]["acts"]}
+    assert unread == {"facts_missing"}
+    assert acts.shown("merge") == (None, ["checks"])
+    [written] = acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts")
+    conditions_of(checkpoints, ["checks", "text"])
+    stored = {item["act"]: item["conditions"] for item in acts.page(fresh=False)[1]["acts"]}
+    assert stored["merge"] == ["checks"]
+    acts.hub.clock.advance(5)
+    assert acts.shown("merge") == (None, ["checks", "text"])
+    [moved] = acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts")
+    assert moved > written
+    acts.hub.clock.advance(5)
+    acts.page()
+    assert acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts") == [moved]
+    acts.hub.clock.advance(rights.MAX_AGE.total_seconds() + 1)
+    assert acts.page(fresh=False)[1]["right"]["reason"] is None
+    assert acts.page()[1]["right"]["reason"] == "right_unread"
+    # the order is judged from the tables themselves, whatever the page showed
+    assert reason(acts.ask("merge", "checks", "text"))[2] == "right_unread"
+
+
+def test_a_page_that_fails_holds_back_no_other(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    acts = Acts(checkpoints)
+    context = SimpleNamespace(pool=acts.hub.pool, clock=acts.hub.clock, config=acts.hub.config)
+    kept = store.pulls
+
+    def broken(*asked: Any, **named: Any) -> Any:
+        raise ValueError("a pull request that does not read")
+
+    monkeypatch.setattr(store, "pulls", broken)
+    assert offers.run_job(context) == 0
+    monkeypatch.setattr(store, "pulls", kept)
+    assert offers.run_job(context) == 1
+
+    def gone(*asked: Any, **named: Any) -> Any:
+        raise psycopg.OperationalError("the connection is lost")
+
+    monkeypatch.setattr(store, "pulls", gone)
+    with pytest.raises(psycopg.OperationalError):
+        offers.run_job(context)
 
 
 def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -> None:
@@ -146,6 +218,8 @@ def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -
         (["checks_red"], ["text"], True, False),
         (["checks", "text"], ["checks"], True, True),
         (["release_reviews"], ["checks_red"], True, True),
+        (["checks_unread"], ["checks_red"], True, False),
+        (["checks_red"], ["checks_unread"], False, False),
         ([], [], False, False),
     ],
 )
@@ -188,15 +262,17 @@ def test_an_unread_head_is_a_condition_like_any_other(checkpoints: Checkpoints) 
 
 
 @pytest.mark.parametrize(("state", "code"), [("blocked", "github_blocked"), ("behind", "github_behind")])
-def test_what_githubs_own_rule_holds_only_an_administrator_passes(
+def test_what_githubs_own_rule_holds_github_judges_at_the_write(
     checkpoints: Checkpoints, state: str, code: str
 ) -> None:
-    acts = Acts(checkpoints, role="maintain")
+    """A ruleset's bypass list names others than administrators, and the hub does not see it."""
+    acts = Acts(checkpoints, role="triage")
     conditions_of(checkpoints, [], state=state)
     assert acts.shown("merge") == ("right_missing", [code])
     assert reason(acts.ask("merge", code)) == (409, "conflict", "right_missing")
-    right(checkpoints, "admin")
+    right(checkpoints, "write")
     assert acts.shown("merge") == (None, [code])
+    assert reason(acts.ask("merge"))[2] == "conditions_changed"
     assert acts.ask("merge", code)[0] == 200
 
 
@@ -233,6 +309,64 @@ def test_the_author_readies_closes_and_reopens_without_a_role_and_approves_nothi
     assert acts.shown("reopen") == (None, [])
 
 
+def test_the_authors_own_right_ages_out_as_every_other(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    named(checkpoints, acts.writer.id, AUTHOR)
+    assert acts.shown("close")[0] == "right_unread"
+    assert reason(acts.ask("close")) == (409, "conflict", "right_unread")
+
+
+def test_two_acts_run_side_by_side_and_the_same_one_replaces_itself(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    first, other = acts.ordered("close"), acts.ordered("approve")
+    states = "SELECT id::text FROM hub.device_request WHERE state NOT IN ('failed', 'expired')"
+    assert {row[0] for row in acts.desk.rows(states)} == {first, other}
+    again = acts.ordered("close")
+    assert {row[0] for row in acts.desk.rows(states)} == {other, again}
+
+
+def test_the_same_act_ends_the_unwritten_one_of_another_executor(checkpoints: Checkpoints) -> None:
+    """Red before: only a request to the same device was replaced, and its act stayed waiting without an end."""
+    acts = Acts(checkpoints)
+    first = acts.ordered("close")
+    former, acts.device = acts.device, central_executor(acts.sealer)
+    acts.announce(["central.requests", store.KIND])
+    second = acts.ordered("close")
+    assert acts.may(first, device=former)[0] == 403
+    states = "SELECT request_id::text, state, outcome FROM hub.person_act ORDER BY created_at, id"
+    assert acts.desk.rows(states) == [(first, "failed", "act_stale"), (second, "waiting", None)]
+    assert [(row[1], row[5]) for row in acts.audit()] == [("ordered", None), ("ended", "act_stale"), ("ordered", None)]
+    # one that has its permission may have been written, so the next one leaves it to its executor
+    assert acts.may(second)[1]["state"] == "write"
+    acts.device = former
+    third = acts.ordered("close")
+    assert acts.desk.rows(states)[1:] == [(second, "waiting", None), (third, "waiting", None)]
+
+
+def test_an_act_offered_for_another_account_is_refused(checkpoints: Checkpoints) -> None:
+    """The person connected another account in another window since the page named theirs."""
+    acts = Acts(checkpoints)
+    named(checkpoints, acts.writer.id, 303)
+    right(checkpoints, "admin", 303)
+    assert reason(acts.ask("close", account_id=ACCOUNT)) == (409, "conflict", "account_changed")
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+    assert acts.ask("close", account_id=303)[0] == 200
+
+
+def test_who_left_the_organization_writes_nothing(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("close")
+    left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1000 WHERE principal_id = %s"
+    acts.desk.execute(left, acts.writer.id)
+    # the request of a person who left reaches no executor, and the act itself refuses it too
+    assert acts.may(request) == (404, {"error": "not_found"})
+    switches = runs.Switches(records=False, mirror=False)
+    with acts.hub.pool.connection() as connection:
+        answer = store.ask(connection, UUID(request), ACCOUNT, switches, acts.hub.clock())
+    assert answer["reason"] == "rights_lost"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
 def test_without_a_known_right_nothing_is_offered(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints, role=None)
     assert acts.shown("close")[0] == "account_unknown"
@@ -248,11 +382,15 @@ def test_the_executor_judges_the_account_it_opened(checkpoints: Checkpoints) -> 
     acts = Acts(checkpoints, role="admin")
     request = acts.ordered("merge")
     right(checkpoints, "read", 303)
-    assert acts.may(request, account=303)[1]["reason"] == "right_missing"
+    assert acts.may(request, account=303)[1]["reason"] == "account_changed"
     assert acts.page()[1]["right"]["account_id"] == 303
+    assert reason(acts.ask("merge")) == (409, "conflict", "right_missing")
     right(checkpoints, "write", 303)
-    assert acts.may(request, account=303)[1]["state"] == "write"
-    assert acts.desk.rows("SELECT account_id, role FROM hub.person_act") == [(303, "write")]
+    # the act stays bound to the account the person confirmed it for, also now that the other one has the right
+    assert acts.may(request, account=303)[1]["reason"] == "account_changed"
+    assert acts.may(acts.ordered("merge"), account=303)[1]["state"] == "write"
+    written = "SELECT account_id, role FROM hub.person_act WHERE written_at IS NOT NULL"
+    assert acts.desk.rows(written) == [(303, "write")]
 
 
 def test_ready_names_the_missing_reviews_and_the_draft(checkpoints: Checkpoints) -> None:

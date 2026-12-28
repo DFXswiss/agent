@@ -184,11 +184,13 @@ The review does not change files.
   What counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
 - **Every chart fills the full width** ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): at every viewport width every chart of `web/src` fills the full width of its content area, and two charts never stand side by side.
   A chart is every use of the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), every component that renders one, and anything else that draws a series of values.
+  For the rule of side by side one chart is one distinct rendered drawing: a component that renders a `Chart` or `LineChart` (such as `HoursChart`) is no second chart beside the drawing it renders, and it must still fill the full width.
   Its content area is the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column: a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
-  Several charts stand one below the other, each in the full width; two charts whose boxes share any horizontal line of the page at any width stand side by side.
+  Several charts stand one below the other, each in the full width; two charts (two distinct rendered drawings) whose boxes share any horizontal line of the page at any width stand side by side.
   Between a chart and the content column there is no grid with more than one column at any breakpoint, no CSS columns, no flex row with other content beside the chart, no table cell or column shared with other content, no fraction or percentage of the width below the full, no maximum width but the page's own, and no width that does not stretch (ADR-3757 point 6).
-  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed.
-  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding; the own horizontal padding of a container (the card's inset, the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table) is allowed.
+  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed; the shorthands for all sides (`m-…`, `p-…`, `margin` or `padding` on all sides in a style) count for their left and right part.
+  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding.
+  The own horizontal padding of a container is allowed: the card's inset (also its own `p-4`, as the card of `web/src/ui/charts/Chart.tsx`), the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table.
   The chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows, one row of controls shared by charts one below the other, and text above or below it stay allowed.
   The heights of "Every chart spans its card" stay as they are.
   The rule has no exception by page, breakpoint or feature, and it takes precedence over the height of calm-page criterion C2 as ADR-3757 point 9 says.
@@ -415,9 +417,10 @@ The review does not change files.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
     Such an act needs no merge grant.
-  - What GitHub's own rules hold, a head that is blocked or behind its base, needs the role `admin` of the account in that repository.
+  - What GitHub's own rules hold, a head that is blocked or behind its base, is named in the same way, and GitHub refuses the write of an account that may not pass them.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
-  - The head is pinned, the act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+  - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
+    GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
   - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
@@ -428,7 +431,7 @@ The review does not change files.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-  The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
+  The hub dispatches both for every ordinary pull request, whatever it changes (the CI start rule above).
   `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
@@ -644,6 +647,8 @@ Where it does not today, that is a bug.
 Every page of agent.dfx.swiss loads within 100 ms.
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
@@ -672,6 +677,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
+    `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
+  - A figure of the hub that no endpoint row gives, such as a statement of a job or routes at a backlog, has a row `WORK <name>` when [`measured-work.csv`](docs/platform/measurements/measured-work.csv) names it with the test that measures it; `python scripts/measure_response_time.py "WORK <name>"` runs that test and enters its slowest figure (`tests/platform/hub/measured.py`).
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
@@ -764,6 +771,10 @@ The figures hold for the machine the run was on: on head 8286b60 run 1 ran every
 So an overrun in the report names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; an overrun means the code only on a dedicated machine.
 A run of this test in CI on a dedicated runner is no longer owed: under ADR-3753 the separate measurement of the response times takes the place of the CI test of ADR-1191 section 7.
 The separate measurement must also cover routes outside the test's table, calls listed in `KNOWN_OVER`, cold cells with an empty page cache and the tables the test leaves empty.
+That measurement is `python scripts/measure_response_time.py --volume`: it runs the scenes of `tests/platform/hub/volume` as one measuring run and enters every route they answer with the slowest of its requests in the list of the response times, the calls of `KNOWN_OVER` included.
+In that run a scene fails for every statement over 100 ms, of a request or of a job, and for every overrun its report names (`overrun.py`: a request, a step of a job, a lock hold, a run's maximum).
+It does not yet cover cold cells with an empty page cache, the tables the scenes leave empty or a route no scene calls, and a step of a job or a statement outside a request has no row of the list: the failed run names it.
+Like the test, it builds millions of rows and needs the machine alone, so a person starts it.
 A call is listed when `docs/platform/hub-call-inventory.md` names it a violation and a run of the test, on the path the call's row measures, showed it over; some went over only on a machine that was slow overall, and the inventory says for each what is not known (the code or the machine).
 Which calls are listed is in `KNOWN_OVER` and the inventory.
 Every call reads a scene that is production-like for the tables the copy fills, the workgroup and the devices, by the table in the test's module docstring of what each call writes and reads, and at which scope; the tables the scene leaves empty are listed per call with the kind of read in `scene.py`, and the inventory's entries name them.
@@ -949,6 +960,9 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
+What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+`tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.
 Where the run of `platform-static` cannot be read, the figure of its job for that event counts; the merge queue, which is off and so unmeasured, takes the figure of a dispatch.

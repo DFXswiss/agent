@@ -832,6 +832,18 @@ describe('who started whom', () => {
     await waitFor(() => expect(screen.getByTestId('starts.empty')).toBeTruthy());
   });
 
+  it('says "more than" where the hub stopped counting the tasks it left out', async () => {
+    const { t, hub } = await setup();
+    const rest = 'tasks are not shown; the 200 pinned or most recently active ones are.';
+    hub.more = 1000;
+    mount(t);
+    await waitFor(() => expect(screen.getByTestId('starts.more').textContent).toBe(`1,000 more ${rest}`));
+    // the hub's bound: 1,001 means that many or more
+    hub.more = 1001;
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(screen.getByTestId('starts.more').textContent).toBe(`More than 1,000 further ${rest}`));
+  });
+
   it('shows a failure of the read and keeps the last tree, but drops it when the hub denies the read', async () => {
     const { t, hub } = await setup();
     hub.failure = new HubError('unavailable', 503);

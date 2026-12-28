@@ -6,9 +6,10 @@ owner that is due:
 
 - **who**: owners named in `quota_poll_owners` of the last desired state (the hub names this device only when it is
   the online eligible device with the newest runner; the election is authoritative - the owner's sessions may run on
-  another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
-  once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
-  refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
+  another device); an owner whose `claude_subscription` record is not cached here, or was refused when it was last
+  fetched, is fetched from the hub (at most once per `POLL_S`; `404` or a failed fetch of a record that is not cached
+  skips the owner until then) after the desired state and the logs were refreshed (the owner may be ahead of the
+  device's log copy; while the refresh fails nothing is fetched);
 - **when**: every 900 s per owner, a new record version (a new login) or another record at once; after `429` not before
   `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts as 24 h);
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
@@ -66,7 +67,7 @@ from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, refusals, renewal
+from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
@@ -158,6 +159,10 @@ class SubscriptionPoller:
         state = self.owners.get(owner)
         return state is not None and state.hasten(now)
 
+    def owner_of(self, record_id: str) -> str | None:
+        """The owner whose primary record this poller reads now, None for a record it does not read."""
+        return next((owner for owner, state in self.owners.items() if state.record_id == record_id), None)
+
     def settled(self, owner: str) -> float:
         """The time of the owner's last read the usage endpoint answered, `-inf` without one."""
         state = self.owners.get(owner)
@@ -180,18 +185,16 @@ class SubscriptionPoller:
         for owner in sorted(named):
             async with store_session(self.context.pool) as conn:
                 current = await cache.cached(conn, owner, KIND)
-            if current is None and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
+            unread = current is None or (owner, KIND) in cache.refused(self.context)
+            if unread and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
                 if refreshed is None:
                     refreshed = await self._refresh_logs()
-                if not refreshed:
-                    continue
-                self.fetched[owner] = now
-                try:
-                    if await cache.fetch(self.context, owner, KIND) is not None:
-                        async with store_session(self.context.pool) as conn:
-                            current = await cache.cached(conn, owner, KIND)
-                except Exception as exc:
-                    self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
+                if refreshed:  # else fetched at the next tick; a version cached here is read meanwhile
+                    self.fetched[owner] = now
+                    try:
+                        current = await cache.again(self.context, owner, KIND)
+                    except Exception as exc:
+                        self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
             if current is not None:
                 polled.append((owner, current[0]))
         return polled
@@ -255,7 +258,7 @@ class SubscriptionPoller:
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
-        self.renewer.client = self.client
+        self.renewer.client, self.renewer.desired = self.client, self.desired
         return self.renewer
 
     async def renewable(self, owner: str, version: int) -> tuple[Subscription, need.Facts] | None:
@@ -317,7 +320,12 @@ class SubscriptionPoller:
             version, token = await self._token(owner)
         except cache.CredentialUnavailable:
             await self.failed(owner, outcome.UNOPENED, now, version)
+            if state.record_id is not None:
+                await unopened.failed(
+                    self.context, self.desired, owner=owner, record_id=state.record_id, version=version, now=now
+                )
             return
+        unopened.opened(self.context, self.facts[owner][1], version)
         self._begins(state, version)
         if token is None:
             await self.signed_out(owner, state, now, version)

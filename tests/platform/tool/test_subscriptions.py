@@ -5,7 +5,8 @@ a device that runs it), `rename`, `note`, `logout` (sealed again by the user) an
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -14,7 +15,7 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub.subscriptions import outcomes
-from agent_platform import cli, devicereq, subaddresses, subscriptions, subsummary
+from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
@@ -24,6 +25,8 @@ from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import seal_address
+from agent_runner.quota import program_account
+from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, wait_for
 from .fakes import onelist
@@ -282,7 +285,7 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
         "use": use,
         "login": "setup_token",
         "expires_at": None,
-        "plan": None,
+        "plan": {"type": "unknown", "tier": None},
         "mailbox": None,
         # the one name of a subscription, its address (owner order of 2026-12-23)
         "title": "team@example.com",
@@ -1015,6 +1018,23 @@ def test_the_help_of_a_list_of_both_programs_names_both() -> None:
         assert "ChatGPT" in text, text
 
 
+def test_no_help_and_no_next_step_speaks_of_a_first_or_a_second_program() -> None:
+    """A subscription is named by its provider, everywhere in the help and in the step after an error (owner order of
+    2026-12-27)."""
+
+    def helps(parser: Any) -> Iterator[str]:
+        for action in parser._actions:
+            yield str(action.help)
+            if isinstance(action.choices, dict):
+                yield from (str(found.help) for found in action._choices_actions)
+                for child in action.choices.values():
+                    yield from helps(child)
+
+    steps = [*errors.NEXT.values(), *errors.NEXT_FOR_ORG.values(), *errors.NEXT_FOR_REASON.values()]
+    named = re.compile(r"\b(first|second) (agent )?program\b")
+    assert [text for text in [*helps(cli.build_parser()), *steps] if named.search(text)] == []
+
+
 def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
@@ -1136,6 +1156,56 @@ def login_of(kind: str, **extra: Any) -> Json:
     if kind == PROGRAM_KIND:
         del found["kind"]
     return found
+
+
+def naming_plan(kind: str) -> Json:
+    """The fields with which a login of the provider names its plan: Claude's record holds it, a ChatGPT login's access
+    token does (a JWT whose signature nothing here verifies)."""
+    if kind == KIND:
+        return {"subscription_type": "max", "rate_limit_tier": "default_claude_max_20x"}
+    claims = {program_account.AUTH_CLAIM: {"chatgpt_plan_type": "pro"}}
+    return {"token": f"header.{b64u_encode(json.dumps(claims).encode())}.signature"}
+
+
+@each_kind()
+def test_the_list_names_the_plan_of_a_login_and_says_when_it_is_not_known(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    login = body_of(subscription_kind) | {"email": "team@example.com"}
+    silent = {key: value for key, value in login.items() if key not in ("subscription_type", "rate_limit_tier")}
+    named, unknown = (
+        add(hub, account.id, sealed(hub, account, content, kind=subscription_kind))
+        for content in (silent | naming_plan(subscription_kind), silent)
+    )
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    plans = {item["id"]: item["plan"] for item in listed["subscriptions"]}
+    assert (
+        plans[named]
+        == {
+            KIND: {"type": "max", "tier": "default_claude_max_20x"},
+            PROGRAM_KIND: {"type": "pro", "tier": None},
+        }[subscription_kind]
+    )
+    assert plans[unknown] == {"type": "unknown", "tier": None}
+
+
+@each_kind()
+def test_a_plan_is_read_only_where_the_provider_names_it(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The same token under both kinds: only a ChatGPT login names its plan there; a stored tier is kept."""
+    login = body_of(subscription_kind) | {"email": "team@example.com"} | naming_plan(PROGRAM_KIND)
+    login.pop("subscription_type", None)
+    login.pop("rate_limit_tier", None)
+    tier = "default_claude_max_20x" if subscription_kind == KIND else None
+    if tier is not None:
+        login["rate_limit_tier"] = tier
+    held = add(hub, account.id, sealed(hub, account, login, kind=subscription_kind))
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    [plan] = [item["plan"] for item in listed["subscriptions"] if item["id"] == held]
+    assert plan == {"type": {KIND: "unknown", PROGRAM_KIND: "pro"}[subscription_kind], "tier": tier}
 
 
 @pytest.mark.parametrize("kind", KINDS)

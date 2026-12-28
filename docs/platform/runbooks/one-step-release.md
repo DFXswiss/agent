@@ -60,7 +60,7 @@ An administrator of the organization on the platform may release although checks
 A person whose GitHub account may merge into `main` releases with any open condition, without a release grant and without section 3 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
 
 - It needs the right to write in the workgroup of the target, a GitHub account connected in the settings, a role on `DFXswiss/agent` that may write, and a passkey on the device's allowlist.
-  What GitHub's own rules hold needs the role `admin` there.
+  What GitHub's own rules hold is an open condition too; GitHub refuses the merge of an account that may not pass them.
 - The page names every open condition, for example a failed check, a missing review or the merge freeze.
   The person reads them, confirms them and approves with the passkey as in section 4.
 - The central executor merges with the person's account, and the rollout follows by itself.

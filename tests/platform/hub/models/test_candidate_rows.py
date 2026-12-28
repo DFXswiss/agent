@@ -23,6 +23,7 @@ from agent_hub.crypto.encoding import P, b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import hkdf
 from agent_hub.db.pool import transaction
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.models import access, candidate_rows, jobs, verdict_key
 from agent_hub.models.verdict_key import VerdictKey
 from agent_hub.orgs.logs import platform_state
@@ -575,16 +576,17 @@ def test_the_job_finds_an_organization_that_holds_only_the_second_program(
         assert candidate_rows.known(connection) == []
 
 
-def test_a_members_subscription_of_the_second_program_is_in_the_list_and_no_session_gets_it_yet(keys: Keys) -> None:
-    """One rule releases both programs, so a member's released subscription of the second one is a row of the list; the
-    decision gives a session only the ones the organization holds (`Release.orderable`), so nothing that counts what
-    is left counts it."""
+def test_a_members_subscription_of_the_second_program_is_in_the_list_with_the_feature_it_needs(keys: Keys) -> None:
+    """One rule releases both programs, so a member's released subscription of the second one is a row of the list like
+    the organization's; which device opens each is said by `Release.needs`, which every reader asks."""
     [lent] = seed(keys, owners(keys, 1), 1)
     keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", PROGRAM, lent)
     [held] = programs(keys, 1)
     found = _read(keys)
     assert found.releases == []
-    assert {program.id: program.release.orderable() for program in found.programs} == {lent: False, held: True}
+    [(primary,)] = keys.rows("SELECT is_primary FROM hub.credential WHERE id = %s", held)
+    needs = {program.id: program.release.needs() for program in found.programs}
+    assert needs == {lent: PROGRAM_PERSONAL, held: None if primary else PROGRAM_RECORDS}
     assert found == _current(keys)
 
 

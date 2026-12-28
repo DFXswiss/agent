@@ -289,6 +289,7 @@ A person starts both reviews, the release review and the security review, on the
   While the newest review the pull request has at that head has no result, its state is shown.
   Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
+  Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
@@ -410,6 +411,7 @@ This part is built and active without a switch.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
+  One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
   DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
@@ -510,6 +512,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 ### Who sees a record
 
 - Records are visible to members only (decided by the owner on 2026-12-23).
+  Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), rule [E-103](KONZEPT.md#e-103), not built yet): from its package RA-07 on, only to members of a workgroup the repository is assigned to and to admins of the organization.
+  This holds wherever this file says "members only".
 - This holds for public repositories too: a visitor without an account sees on GitHub the code, the title and the text with the link, and the page behind the link asks for a sign-in.
 - Until the last step of the work, the review of a pull request outside the core repositories is still a comment on GitHub, in a public repository visible to everyone; `KONZEPT.md` keeps this as an open deviation.
 

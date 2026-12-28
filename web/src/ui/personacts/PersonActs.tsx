@@ -4,7 +4,8 @@
 // - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
 //   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once.
+//   to the hub from the person's sealed record once each time it is opened (`nameAccount`), so another account the
+//   person connected since takes the place of the old one, whose right is then offered no more.
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
@@ -100,16 +101,21 @@ function useActs(org: string, pull: PullRef) {
     const timer = setInterval(reload, WAITING_MS);
     return () => clearInterval(timer);
   }, [waiting, reload]);
-  // the hub does not know the account: the page names it once, and the hub reads its right in the background
-  const unknown = answer?.right.reason === 'account_unknown';
+  // the page names the account once, and the hub reads its right in the background
+  const named = useRef(false);
+  const known = answer?.right.account_id;
   useEffect(() => {
-    if (!unknown) return;
+    if (known === undefined || named.current) return;
+    named.current = true;
     nameAccount(app.tasks).then(
-      (found) => (found ? reload() : setConnected(false)),
+      (found) => {
+        if (found === null) setConnected(false);
+        else if (found !== known) reload();
+      },
       // a record that does not open here says nothing: the line of the right keeps saying that it is unknown
       () => undefined,
     );
-  }, [app, unknown, reload]);
+  }, [app, known, reload]);
   return { read, reload, connected };
 }
 
@@ -353,7 +359,8 @@ function OrgActs({
         </div>
       </section>
     );
-  const { repo, number, base, head_sha: head, acts, newest } = answer;
+  const { repo, number, base, head_sha: head, node_id: node, acts, newest } = answer;
+  const account = answer.right.account_id;
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),
@@ -380,7 +387,9 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target })}
+              onClick={() =>
+                setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })
+              }
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
@@ -409,7 +418,7 @@ function OrgActs({
           key={newest[0]?.id}
           org={org}
           answer={answer}
-          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account })}
         />
       </Disclosure>
       {asked !== null && (

@@ -20,7 +20,9 @@ the one hold of a send (`agent_hub.vault.hold`): a `telegram.send` with a vault 
 `mail.send` with a mailbox record, whose `{id}` is then the mailbox (the caller must own it).
 
 `device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
-executor that serves its workgroup asks, never the runner device; for one on a device of an organization that device.
+executor that serves its workgroup asks, never the runner device; for one on a device of an organization that device,
+and for the items of a placed `test.run` also the target of its running attempt (`agent_hub.runplace.store.opens_item`,
+ADR-1776, amendment of 2026-12-28).
 
 Every answer carries only ciphertext and routing metadata (ADR-003). A refused use is audited before the refusal
 (`403 forbidden` with `detail.reason`), so the audit keeps it although the answer is an error.

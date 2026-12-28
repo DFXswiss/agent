@@ -36,11 +36,14 @@ the outbox (`Link.audit`: the job, the item's scope, the count of the owner's ho
 key's signatures and refusals and the result - never the key, a host or a command) and one log line
 `runner.workvm ssh_agent_ended`.
 
-For a VM on another device the relay is a `remote.RemoteProcess`: the keys and every decision stay here, only the
-helper's frames travel, sealed; a stream that breaks ends the forwarding like a channel to the VM that breaks (`stopped`
-while the job runs). The device that holds the VM ends the seal, so while the relay is open it can ask this module for
-signatures like the VM's root and read the agent's messages; it never sees a key, and the hub's decision on each use,
-the hosts of a key and the end of the relay bound it like the VM's root (ADR-101, "Residual, stated plainly").
+A VM on another device gets a relay only when that device is an own device of the organization, never on a platform
+device (`manager.WorkVms.credentials_allowed`, rule E-62). That is asked again whenever the hub is (`Link.may_use`), so
+the forwarding ends (`refused`) once the device is no proven own one any more. The relay is a `remote.RemoteProcess`
+then: the keys and every decision stay here, only the helper's frames travel, sealed; a stream that breaks ends the
+forwarding like a channel to the VM that breaks (`stopped` while the job runs). The device that holds the VM ends the
+seal, so while the relay is open it can ask this module for signatures like the VM's root and read the agent's messages;
+it never sees a key, and the hub's decision on each use, the hosts of a key and the end of the relay bound it like the
+VM's root (ADR-101, "Residual, stated plainly").
 """
 
 from __future__ import annotations
@@ -101,6 +104,9 @@ class Link:
     job_over: Callable[[WorkVm, str], Awaitable[bool]] | None = None
     """Whether the job reached its end (VM, job); False also for a VM that no longer answers. None: not known, the end
     of the relay's stream counts as the job's end."""
+    may_use: Callable[[WorkVm], bool] = lambda vm: vm.remote_placement is None
+    """Whether the device that runs the VM may use an SSH key (`manager.WorkVms.credentials_allowed`, rule E-62); by
+    default only this device may."""
     clock: Callable[[], float] = time.monotonic
     backoff: Callable[[], Backoff] = Backoff
     """The transport backoff of a forwarding while the hub cannot be reached (`agent_runner.sync.backoff`)."""
@@ -234,12 +240,20 @@ class Forwarding:
         (`valid_seconds` of its answers), or the hub decides each key again now - a refusal drops the key, no key left
         ends the forwarding (`refused`), a hub out of reach closes the connection (False) and holds every further
         question until `hold_until` (its `Retry-After`, else the transport backoff): within the hold a message is
-        refused without asking the hub."""
+        refused without asking the hub. Before the hub is asked again, a VM whose device may no longer use a key
+        (`Link.may_use`) ends the forwarding like a refusal of every key."""
         now = self.link.clock()
         if self.valid_until is not None and now < self.valid_until:
             return True
         if self.hold_until is not None and now < self.hold_until:
             await self._send(channel, b"")
+            return False
+        if not self.link.may_use(self.vm):
+            for key in self.keys:
+                if key.private is not None:
+                    key.refused += 1
+                    key.forget()
+            self.result = "refused"
             return False
         unreachable = False
         for key in [key for key in self.keys if key.private is not None]:

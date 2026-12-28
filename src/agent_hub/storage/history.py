@@ -1082,6 +1082,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the counts of the removed terminal and browser events and of the stored event contents of before"
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
         ),
+        "renewal_claim": (
+            "3c",
+            "a claim of 15 min on the renewal of a subscription login, replaced by the device's next one; what it"
+            " renewed is a version of the record, kept in credential's own history (migration"
+            " 20261228114003_renewal_claim)",
+        ),
+        "quota_unopened": (
+            "3c",
+            "the newest version of a record a device could not open, counted for an hour by the election of the"
+            " measuring device alone (migration 20261228114003_renewal_claim)",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "access_pending": (
             "3c",
@@ -1305,6 +1316,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
             " own history",
+        ),
+        "core_pull_acts": (
+            "3c",
+            "what a person may do on a pull request as its page shows it, replaced when the job personacts.offers works"
+            " out another answer (20261228164000_person_offers); derived from tables that keep their own history",
+        ),
+        "release_own": (
+            "3c",
+            "what a person may do with a release as its page shows it, replaced as core_pull_acts"
+            " (20261228164000_person_offers); derived from tables that keep their own history",
         ),
         "fleet_answer": (
             "3c",
@@ -1770,8 +1791,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_quota_scarcest": (
             "3c",
-            "the identity with the smallest current share of a GitHub quota left, computed anew from the kept words by"
-            " the job github_budgets.quota (20261227150750_github_quota_shares)",
+            "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
+            " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
+            " 20261228161000_github_quota_free)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

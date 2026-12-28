@@ -70,7 +70,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import outcome, program_account
+from agent_runner.quota import outcome, program_account, unopened
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -261,6 +261,8 @@ class ProgramQuotaPoller:
     client: ClientFactory = default_client
     records: dict[str, RecordState] = field(default_factory=dict)
     """Record ID -> its schedule."""
+    desired: Mapping[str, Any] | None = None
+    """The desired state of the last `tick`."""
     named: bool = False
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
     told: bool = False
@@ -305,7 +307,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named, self.accounts = by_id(desired), by_account(desired)
+        self.desired, self.named, self.accounts = desired, by_id(desired), by_account(desired)
         self.told = outcome.accepted(desired)
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
@@ -331,16 +333,15 @@ class ProgramQuotaPoller:
 
     async def _held(self, owner: str, now: float) -> list[Subscription]:
         """The owner's records this device caches: the one under the owner and the kind, fetched from the hub at most
-        once per `POLL_S` when it is not cached here, and - towards a hub that takes their readings (`by_id`) - every
-        one by its ID (module docstring)."""
+        once per `POLL_S` when it is not cached here or its last fetch was refused, and - towards a hub that takes their
+        readings (`by_id`) - every one by its ID (module docstring)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
-        if current is None and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
+        unread = current is None or (owner, KIND) in cache.refused(self.context)
+        if unread and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
             self.fetched[owner] = now
             try:
-                if await cache.fetch(self.context, owner, KIND) is not None:
-                    async with store_session(self.context.pool) as conn:
-                        current = await cache.cached(conn, owner, KIND)
+                current = await cache.again(self.context, owner, KIND)
             except Exception as exc:
                 self.line(f"program_credential_fetch_failed owner={owner} error={type(exc).__name__}")
         found: dict[str, Subscription] = {}
@@ -376,8 +377,12 @@ class ProgramQuotaPoller:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             state.unopened = told
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
+            )
             return None
         state.unopened = None
+        unopened.opened(self.context, item.id, item.version)
         if state.read != item.version:
             state.read, state.failures = item.version, 0
         if token is None or account is None:

@@ -32,20 +32,17 @@ export { isAddress };
 const IN_TOKEN: Readonly<Record<Subscription['family'], boolean>> = { claude: false, openai: true };
 /** The claim of the provider's access token that names the account's profile (`{email}`), beside a plain `email`. */
 export const PROFILE_CLAIM = 'https://api.openai.com/profile';
+/** The claim of the provider's access token that names the account it is for (`{chatgpt_account_id}`). */
+export const AUTH_CLAIM = 'https://api.openai.com/auth';
 
 /** The refusal of a write without the account's address: the hub's `detail.reason`, and this client's own code. */
 export const ADDRESS_REQUIRED = 'address_required';
 /** An organization that must read the address has no current member key in this browser: nothing is sent. */
 export const ADDRESS_KEY_MISSING = 'address_key_missing';
 
-/**
- * The address the access token of the second program's login names (decision of 2026-12-23: no contract change): the
- * stored record (`openai_subscription`) holds the program's access token, a JWT whose payload names the account in
- * `https://api.openai.com/profile`.`email` (else a plain `email` claim). Its payload is only read, not verified: the
- * record itself is verified and opened with the owner's key before, and nothing but the address is taken from it. Null
- * for a token that is no JWT or names no address in the form of the record (a token pasted by hand may be neither).
- */
-export function tokenAddress(token: unknown): string | null {
+/** The claims in the payload of the access token, a JWT; null for a token that is none. The payload is only read, not
+ *  verified: the record that holds the token is verified and opened with the owner's key before. */
+function tokenClaims(token: unknown): Record<string, unknown> | null {
   if (typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3 || parts[1]!.length > 16384) return null;
@@ -55,13 +52,32 @@ export function tokenAddress(token: unknown): string | null {
       Uint8Array.from(atob(base + '='.repeat((4 - (base.length % 4)) % 4)), (char) => char.charCodeAt(0)),
     );
     const claims: unknown = JSON.parse(text);
-    if (!isRecord(claims)) return null;
-    const profile = claims[PROFILE_CLAIM];
-    const email = isRecord(profile) && isAddress(profile.email) ? profile.email : claims.email;
-    return isAddress(email) ? email : null;
+    return isRecord(claims) ? claims : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The address the access token of the second program's login names (decision of 2026-12-23: no contract change): the
+ * stored record (`openai_subscription`) holds the program's access token, whose payload names the account in
+ * `https://api.openai.com/profile`.`email` (else a plain `email` claim). Null for a token that is no JWT or names no
+ * address in the form of the record (a token pasted by hand may be neither).
+ */
+export function tokenAddress(token: unknown): string | null {
+  const claims = tokenClaims(token);
+  const profile = claims?.[PROFILE_CLAIM];
+  const email = isRecord(profile) && isAddress(profile.email) ? profile.email : claims?.email;
+  return isAddress(email) ? email : null;
+}
+
+/** The account of a login of the second program: the `account_id` its opened record names, else - for a token pasted
+ *  by hand, whose record names none - the one the token names; null without one. The twin of
+ *  `agent_runner.quota.program_account.account_of`. */
+export function programAccount(body: Readonly<Record<string, unknown>>): string | null {
+  const auth = tokenClaims(body.token)?.[AUTH_CLAIM];
+  const account = body.account_id ?? (isRecord(auth) ? auth.chatgpt_account_id : null);
+  return typeof account === 'string' && account !== '' ? account : null;
 }
 
 /**

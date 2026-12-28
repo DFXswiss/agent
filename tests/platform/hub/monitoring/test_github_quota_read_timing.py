@@ -10,7 +10,8 @@ requests of other authors, among which the hub looks for the logins. The rows re
 bound. The figures are printed (`pytest -s`).
 
 The figures of all identities are kept: `KEPT` fills them as the migration does, for the rows this test writes and
-renames in bulk, and the pass of the job that keeps the scarcest identity holds the bound as well.
+renames in bulk, and the pass of the job that keeps the scarcest identity and the free share holds the bound as well,
+with a live word of every identity (`WORDS`).
 """
 
 from __future__ import annotations
@@ -57,6 +58,12 @@ KEPT = (
     "INSERT INTO hub.github_quota_identity (resource, identity, last_hour) SELECT resource, identity, max(hour)"
     " FROM hub.github_budget_hour GROUP BY 1, 2",
 )
+WORDS = """
+INSERT INTO hub.github_hub_word (identity, resource, rate_limit, remaining, reset_at, written_at)
+SELECT identity, resource, 6750, 3375, %(now)s::timestamptz + interval '30 minutes', %(now)s
+FROM hub.github_quota_identity WHERE resource = 'core'
+"""
+"""A live word of every identity, so a pass of the job adds up all of them and the free share is on every page."""
 ACCOUNTS = (
     # half of the identities are accounts, so the read looks for their logins
     "UPDATE {0} SET identity = 'account:' || split_part(identity, ':', 2)"
@@ -109,6 +116,7 @@ def test_every_request_of_every_period_holds_the_bound(
         connection.execute(SEED_PULLS, (PULLS,))
         for statement in KEPT:
             connection.execute(statement)
+        connection.execute(WORDS, {"now": watch.now()})
     quiet(migrated_db, *tables, "hub.gh_pull", "hub.github_held_total", "hub.github_quota_identity")
     passes = []
     for _run in range(RUNS):
@@ -133,6 +141,7 @@ def test_every_request_of_every_period_holds_the_bound(
             # as many lines as a page has at most, each full: a day of minutes, 90 days of hours
             assert (len(found["lines"]), found["next_after"] is None) == (LISTED, False)
             assert any(value is not None for value in found["lines"][0]["values"])
+            assert (found["free"]["percent"], found["free"]["live"]) == (50, volume.BUDGETS)
         first = list(hub_time.seconds)
         hub_time.seconds.clear()
         following = {"range": range_id, "after": found["next_after"], "to": found["to"]}

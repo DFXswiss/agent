@@ -1,7 +1,7 @@
 // How "Manage subscriptions" presents the subscriptions of both providers (`core/credentials/subscriptions.ts`, KOR-69,
-// ADR-090) as a calm page (ADR-796): which ones need their owner first (a login, then the ones the page could not
-// verify), the counts the page opens with, and the use of a subscription in one word. Only presentation: status and
-// use are what the loader read.
+// ADR-090) as a calm page (ADR-796): the short list of the landing page, which ones need their owner first on the list
+// page (a login, then the ones the page could not verify), and the use of a subscription in one word. Only
+// presentation: status and use are what the loader read.
 import type { Subscription, SubscriptionStatus } from '../credentials/subscriptions';
 
 /** A subscription whose owner has to log it in: it holds no token, or the provider no longer reads it. */
@@ -26,10 +26,11 @@ export const attention = (a: Pick<Subscription, 'status'>, b: Pick<Subscription,
 
 /** The first `room` of `rows` for a short list, in their order. One with an open form (`open`, by ID) stays among them
  *  until it is closed, whatever comes before it now, and the last ones without a form make way. Only where more forms
- *  are open than there is room is `limit`, the rows to show, above `room`. */
+ *  are open than there is room is `limit`, the rows to show, above `room` - never above ten, since a form opens only in
+ *  a row that is shown. */
 export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>(
   rows: readonly T[],
-  open: ReadonlySet<string>,
+  open: Pick<ReadonlySet<string>, 'has'>,
   room: number,
 ): { readonly shown: readonly T[]; readonly limit: number } {
   const isOpen = (row: T): boolean => open.has(row.item.id);
@@ -49,18 +50,4 @@ export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>): UseKind 
   if (item.primary) return 'own';
   if (item.use === null) return null;
   return item.use.pool || item.use.orgs.length > 0 ? 'shared' : 'measure';
-}
-
-/** The counts the page opens with (rule E-58: numbers of rows only, no rule of the page's own): every listed
- *  subscription, and per status the ones that carry exactly that status. */
-export interface ManageCounts {
-  readonly all: number;
-  readonly status: Readonly<Record<SubscriptionStatus, number>>;
-}
-
-export function manageCounts(items: readonly Subscription[]): ManageCounts {
-  const status = Object.fromEntries(
-    MANAGE_STATUSES.map((wanted) => [wanted, items.filter((item) => item.status === wanted).length]),
-  ) as Record<SubscriptionStatus, number>;
-  return { all: items.length, status };
 }

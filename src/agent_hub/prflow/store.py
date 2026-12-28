@@ -85,6 +85,7 @@ from .plan import (
     RECORDS,
     RECORDS_WRITES,
     TIME_LIMIT,
+    TRY,
     Done,
     Intent,
     hub_starts,
@@ -98,7 +99,7 @@ ENDED_WINDOW = timedelta(hours=1)
 """How long after its close a pull request is still planned, so its runs are cancelled once."""
 KEYS_LIMIT = 500
 """The most keys `read_done` reads for one pull request, its newest: a head gets a few dozen intents at most, and one
-with more keeps its newest statuses and transitions."""
+with more keeps its newest statuses and transitions, and as many of its newest starts of light checks (`_STARTS`)."""
 SHADOW = "shadow"
 """The mode of an intent that stays a record (ADR-1661 step 2)."""
 LIVE = "live"
@@ -176,9 +177,10 @@ _DONE = (
     "   ELSE COALESCE(r.ran_at, CASE WHEN i.recorded_at <= %(expired)s::timestamptz THEN i.recorded_at END) END,"
     " i.mode = 'shadow' OR COALESCE(r.good,"
     "   %(expired)s::timestamptz IS NULL OR i.recorded_at > %(expired)s::timestamptz), i.mode,"
-    " COALESCE(r.unsent, false), COALESCE(r.again, false), COALESCE(r.limited, false)"
+    " COALESCE(r.unsent, false), COALESCE(r.again, false), COALESCE(r.limited, false), COALESCE(r.stale, false)"
     " FROM hub.core_pull_intent i"
     " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome LIKE 'refused:unsent%%') AS unsent,"
+    "   bool_or(x.outcome = 'stale') AS stale,"
     "   bool_or(x.outcome LIKE 'refused:again%%') AS again, bool_or(x.outcome LIKE 'refused:limited%%') AS limited,"
     "   bool_or(x.outcome = 'claimed') AND NOT bool_or(x.outcome LIKE 'refused:unsent%%') AS good"
     "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
@@ -189,8 +191,13 @@ _DONE = (
 docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
 its outcome but `UNSENT`, which says that nothing left the hub), or while it has not run and can still run; a `stale`
 one never holds. A status that does not hold is not what its head carries. Then its mode, whether it provably never left
-the hub (`UNSENT`), whether it may have reached GitHub and may be repeated (`AGAIN`, `_lost_again`), and last whether
-GitHub's rate limit refused it (`LIMITED`, `_lost_limited`)."""
+the hub (`UNSENT`), whether it may have reached GitHub and may be repeated (`AGAIN`, `_lost_again`), whether GitHub's
+rate limit refused it (`LIMITED`, `_lost_limited`), and last whether it ended `stale` (`_outdated`)."""
+_STARTS = _DONE.replace(
+    " ORDER BY i.recorded_at DESC", " AND i.kind IN ('ci_dispatch', 'ci_recover') ORDER BY i.recorded_at DESC"
+)
+"""`_DONE` of the starts of the light checks alone, read as well once a head has more intents than `KEYS_LIMIT`: a start
+the planner no longer saw would be planned under its old key, which the unique key refuses for ever."""
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
@@ -299,6 +306,13 @@ def _marked(row: Any) -> bool:
     return bool(row[7] == LIVE and row[1] in RECORDS_WRITES and row[3].get(RECORDS) == "true")
 
 
+def _outdated(row: Any) -> bool:
+    """The row of `_DONE` is a start of the light checks that ended `stale`: the check before its claim refused it, so
+    it never left the hub. The second start after a time limit is none: once its attempts are used up the red head is
+    fixed (`plan._restarted`)."""
+    return bool(_marked(row) and row[11] and row[3].get("reason") != TIME_LIMIT)
+
+
 def _carried(row: Any) -> bool:
     """The row of `_DONE` is a write of `prflow.live`; the start of the light checks `prflow.dispatch` carries out is
     none."""
@@ -344,7 +358,8 @@ def _waits(rows: Sequence[Any], again: frozenset[str], limited: Mapping[str, int
     `prflow.live` never left the hub or is repeated (`again`), how long the next one waits after it
     (`plan.unsent_wait`); a start `prflow.dispatch` carries out (`_marked`) under a name of its own
     (`plan.wait_name`). After one the rate limit refused (`_lost_limited`) the wait is at least that of its number in
-    the budget: a start of another kind or outcome before it does not begin the waits anew."""
+    the budget: a start of another kind or outcome before it does not begin the waits anew. After one that ended `stale`
+    (`_outdated`) the wait is that of the failure before it, so the first is followed at once."""
     failed: dict[tuple[str, str], int] = {}
     found: dict[tuple[str, str], datetime] = {}
     for row in rows:
@@ -353,7 +368,8 @@ def _waits(rows: Sequence[Any], again: frozenset[str], limited: Mapping[str, int
         place = (str(row[2]), wait_name(str(row[1]), marked=_marked(row)))
         if row[8] or str(row[0]) in again:
             failed[place] = failed.get(place, 0) + 1
-            found[place] = row[5] + unsent_wait(max(failed[place], limited.get(str(row[0]), 0)))
+            count = max(failed[place], limited.get(str(row[0]), 0)) - _outdated(row)
+            found[place] = row[5] + (unsent_wait(count) if count else timedelta(0))
         else:
             failed.pop(place, None)
             found.pop(place, None)
@@ -376,7 +392,8 @@ def read_done(
     start of a run that only its time limit ended is no recovery and has its own time (`plan.Done.restarted_at`).
     `live`: the pass records for the hub's writer (`plan.Done.live`): a `shadow` record of a write `prflow.live` carries
     out (`plan.CARRIED`) was never written, so it stands for nothing - its key is another one (`plan.standing_key`) -
-    and the lost writes are named (`plan.Done.lost`), with those that never left the hub (`plan.Done.unsent`) and those
+    and the lost writes are named (`plan.Done.lost`), with those that never left the hub (`plan.Done.unsent`, a start
+    of the light checks that ended `stale` among them, `_outdated`) and those
     that may have reached GitHub and are repeated (`_lost_again`): such a dispatch or recovery of the light checks
     starts no wait for its run, unlike one `prflow.dispatch` carries out (`records`); the shadow `ready` and
     `draft_hold`, which are only ever records, count as before, and `transitions` counts every row, so an attempt's
@@ -395,6 +412,10 @@ def read_done(
     # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
     # its newest statuses and transitions
     rows = connection.execute(_DONE, params).fetchall()[::-1]
+    if len(rows) == KEYS_LIMIT:  # the starts beyond them are all older
+        seen = {row[0] for row in rows}
+        rows = [row for row in connection.execute(_STARTS, params).fetchall()[::-1] if row[0] not in seen] + rows
+    rows = [(*row[:8], True, *row[9:]) if _outdated(row) else row for row in rows]
     limited = _lost_limited(rows)
     again = frozenset(limited) | (_lost_again(rows) if live else frozenset())
     rows = [(*row[:6], False, *row[7:]) if str(row[0]) in again else row for row in rows]
@@ -439,6 +460,7 @@ def read_done(
         lost=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and not row[6]),
         unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
         rate_refused=frozenset(limited),
+        tried=tuple(sorted({int(row[3][TRY]) for row in rows if TRY in row[3]})),
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),

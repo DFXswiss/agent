@@ -19,6 +19,7 @@ export const nav: NavEntry[] = [
       '/o/:org/people',
       '/o/:org/people/:person',
       '/o/:org/deploys',
+      '/o/:org/github-quota',
     ],
   },
 ];

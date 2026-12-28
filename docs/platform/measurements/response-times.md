@@ -5,6 +5,14 @@ A row renewed since the last measuring run stands in an entry of the folder [res
 A measurement in a test VM is a log of one request.
 This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
 
+## Rows of measured work
+
+- A row `WORK <name>` holds a figure of the hub that a test measured before ADR-3753 took the bound out of the tests and that no endpoint row gives: a statement of a job, a step of the read log, a read beside a held lock, or routes measured in a state their own rows' tests do not build, such as the counter routes at a backlog (`WORK tasks.counts_backlog`).
+- [measured-work.csv](measured-work.csv) names each such work with the one test that measures it, and `python scripts/measure_response_time.py "WORK <name>"` enters the slowest figure that test wrote (`tests/platform/hub/measured.py`).
+- The row is judged like a route's: 72 hours and the bound of 100 ms, and the measuring run of develop renews it.
+- The test fills its own data, mostly less than production holds, so its figure can lie below production's, as for a route.
+- The first rows came with #3804 for the checks #3764 took out of the tests.
+
 ## A fed log of the hub
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.
@@ -16,6 +24,14 @@ This page says what a row means where the row alone does not tell it; a note hol
 - A release replaces the container and ends its log, so the window starts after the release and ends before the next one.
 - A short feed after a long one replaces its rows and its counts: a window of a few minutes is no proof that a violation is gone.
 - The rows entered before #3182 (2026-12-27) hold the newest request alone, until the next feed or measurement replaces them.
+
+## A row of the volume scenes
+
+- `python scripts/measure_response_time.py --volume` runs the scenes of `tests/platform/hub/volume` as one measuring run and enters each route they answered with the slowest of its requests, like a fed log (ADR-3753 takes over what #3763 took out of those tests).
+- Its rows are measured at a volume like production's for the tables the scenes fill; every request a scene sends counts, those of its seed included, and a production value over 100 ms stays unless the scene was slower.
+- A statement over 100 ms runs inside its request, so the request's row is over the bound as well.
+- A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
+- Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 
 ## A slow value of production stays
 

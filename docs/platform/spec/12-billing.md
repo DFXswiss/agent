@@ -293,10 +293,11 @@ sessions on own access there are never touched.
   section `/settings#billing`, which leads there) (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit.
   Own devices with own model access keep working."), the customer prices of the price list in force as
-  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (newest first,
-  on its list page the newest 100 with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
+  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (newest first),
+  consumption per day, per workgroup and per person with the hub's total of
   each row (the one place of the consumption per person; "Who used how much" links here, ADR-642).
-  Each of these lists, the prices included, shows its first ten rows, and "Show all {n}" leads to its list page ([06-web.md section 12.3c](06-web.md#123c-calm-pages), C3).
+  Each of these lists, the model prices and the market prices included, shows its first ten rows (`?limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/billing/<credits|days|workgroups|people|prices|market-prices>`, which reads on while it is scrolled ([06-web.md section 12.3c](06-web.md#123c-calm-pages), C3).
+  The chart of the days shows every day (`series`); a table's heads order its rows only while it shows the whole list.
   No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its

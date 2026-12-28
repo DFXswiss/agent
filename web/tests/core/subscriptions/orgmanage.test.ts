@@ -35,7 +35,18 @@ import {
   setSubscriptionMailbox,
   setSubscriptionUse,
 } from '../../../src/core/credentials/subscriptions';
-import { fill, manageWorld, MINE, P1, P2, P3, programBody, PROGRAM_TOKEN, SEAT } from '../credentials/manage-hub';
+import {
+  fill,
+  manageWorld,
+  MINE,
+  P1,
+  P2,
+  P3,
+  pastedToken,
+  programBody,
+  PROGRAM_TOKEN,
+  SEAT,
+} from '../credentials/manage-hub';
 import { A, B, body, TOKEN } from '../credentials/sub-hub';
 import { actor, T0, TS } from '../log/world';
 import { ownedEntry } from '../../ui/addresses-world';
@@ -90,7 +101,7 @@ describe("the organization's subscriptions of both providers", () => {
   it('says of each row when the read that brought it was started', async () => {
     const w = await manageWorld();
     await fill(w);
-    const { items } = await loadOrgManaged(w.t.context, w.t.org, 3);
+    const { items } = await loadOrgManaged(w.t.context, w.t.org, false, { shown: null, live: () => true, readAt: 3 });
     expect(items.map((item) => item.readAt)).toEqual([3, 3, 3, 3]);
   });
 
@@ -106,6 +117,51 @@ describe("the organization's subscriptions of both providers", () => {
     expect(listed[1]).toEqual(listed[0]);
     const path = `/v1/orgs/${older.t.org}/subscriptions?records=sealed`;
     expect(older.t.client.of(list(older.t.org)).map((call) => call.target)).toEqual([`${path}&list=one`, path]);
+  });
+
+  it('reads the first ones alone for the landing page, with the numbers of all', async () => {
+    const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (const w of [now, older]) {
+      for (let index = 0; index < 11; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+      // the oldest one, so no row of the first ten names it
+      await w.put(P1.replace('00f1', '0001'), programBody(), { program: true, primary: true });
+      w.needs.set(seat(2), { cause: 'token_refused', blocker: 'manual', since: '2026-12-01T00:00:00.000Z' });
+    }
+    const path = `/v1/orgs/${now.t.org}/subscriptions?records=sealed&list=one`;
+    const found = await loadOrgManaged(now.t.context, now.t.org, true);
+    expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
+    expect(found).toMatchObject({ numbers: { total: 12, waiting: 1, unlisted: [] } });
+    expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
+    // a hub without the pages names every one, and the first ones of its list are shown
+    const before = await loadOrgManaged(older.t.context, older.t.org, true);
+    expect(before.items).toHaveLength(10);
+    expect(before.items[0]!.id).toBe(seat(2));
+    expect(before.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+  });
+
+  it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {
+    const w = await manageWorld();
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    for (let index = 1; index <= 10; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
+    const shown = await loadOrgManaged(w.t.context, w.t.org, true);
+    await w.put(seat(11), body());
+    await w.put(seat(1), body({ name: 'Anew', email: 'anew@example.com' }));
+    const read = (open: readonly string[]) =>
+      loadOrgManaged(w.t.context, w.t.org, true, { shown, live: () => true, readAt: 2 }, () => new Set(open));
+    const found = await read([seat(1), seat(5)]);
+    // also that one says when its read was started, else no write of it would ever be proved
+    expect(found.items.map((item) => item.readAt)).toEqual(Array(11).fill(2));
+    expect(found.items.map((item) => item.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(seat));
+    expect(found.items.at(-1)).toMatchObject({
+      name: 'Anew',
+      status: 'logged_in',
+      owned: { org: w.t.org, sameAs: null },
+    });
+    expect((await read([])).items).toHaveLength(10);
+    // moved to the user meanwhile: it is none of the organization's any more
+    await w.put(seat(1), body(), { own: true });
+    expect((await read([seat(1)])).items).toHaveLength(10);
   });
 
   it.each(BOTH)('names a login of one account, and compares none without an address ($provider)', async (which) => {
@@ -244,6 +300,17 @@ describe('two logins of one account', () => {
     // a login of the first provider names no account and its token no address: the stored address alone tells
     const first = { token: 't', email: 'Team@example.com', account_id: 'one' };
     expect(accountOf(first, 'claude')).toEqual({ email: 'team@example.com', account: null });
+    // the record of a pasted token names no account: the token does; the record's own comes first
+    const named = pastedToken('Team@example.com', 'two');
+    for (const [login, account] of [
+      [{ token: named }, 'two'],
+      [{ token: named, account_id: 'one' }, 'one'],
+      [{ token: pastedToken('team@example.com', '') }, null],
+      [{ token: pastedToken('team@example.com', 7) }, null],
+      [{ token: 'not-a-jwt', email: 'team@example.com' }, null],
+    ] as const)
+      expect(accountOf(login, 'openai')).toEqual({ email: 'team@example.com', account });
+    expect(accountOf({ token: named, email: 'team@example.com' }, 'claude').account).toBeNull();
     for (const provider of ['claude', 'openai'] as const)
       for (const nothing of [null, {}, { email: null }])
         expect(accountOf(nothing, provider)).toEqual({ email: null, account: null });
@@ -352,7 +419,7 @@ describe('changing a managed subscription', () => {
       await setSubscriptionUse(w.t.context, id, nobody, use);
       expect((await w.opened(id)).use).toEqual(use);
       await setSubscriptionUse(w.t.context, id, use, null);
-      expect(await w.opened(id)).not.toHaveProperty('use');
+      expect((await w.opened(id)).use).toEqual(nobody);
     }
     expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
       [SEAT, use],
@@ -491,6 +558,51 @@ describe.each(BOTH)('a login that ended ($provider)', ({ provider, login, place,
     // logged out it holds no login: nothing more to compare, also not with one that does not open
     await w.put(P3, login(), { ...place, key: Secret.random() });
     expect(await check(w, P1)).toEqual(STAYS);
+  });
+
+  it.each([
+    ['a new record', 0],
+    ['a record that existed', 1],
+  ])('is compared again when another write reached %s after the comparison', async (_what, writes) => {
+    const w = await manageWorld();
+    await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    for (let write = 0; write <= writes; write += 1) await w.put(P2, login({ email: 'one@example.com' }), place);
+    const other = { email: 'two@example.com', name: 'Newer' };
+    w.hub.meanwhile = () => w.put(P2, login(other), place);
+    // the login written since is of another account: it stays as it is
+    expect(await check(w, P2)).toEqual(STAYS);
+    expect(await w.opened(P2)).toEqual(login(other));
+    // a new name since: the same login, which is taken back in its newest version, with that name
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    w.hub.meanwhile = () => w.put(P2, login({ email: 'one@example.com', name: 'Named' }), place);
+    expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
+    expect(await w.opened(P2)).toEqual({ name: 'Named', ...out, email: 'one@example.com' });
+    // gone since: nothing is left to compare
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    w.hub.meanwhile = async () => void w.hub.rows.delete(P2);
+    expect(await check(w, P2)).toEqual(STAYS);
+    // one that changes every time is left alone, and the check says so
+    await w.put(P3, login({ email: 'one@example.com' }), place);
+    const again = async () => {
+      w.hub.meanwhile = again;
+      await w.put(P3, login({ email: 'one@example.com' }), place);
+    };
+    w.hub.meanwhile = again;
+    await expect(check(w, P3)).rejects.toMatchObject({ code: 'version_conflict' });
+    expect(await w.opened(P3)).toEqual(login({ email: 'one@example.com' }));
+  });
+
+  it('is logged out instead of removed at a hub that cannot remove one state alone; its refusals are passed on', async () => {
+    const w = await manageWorld({ older: true });
+    await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
+    expect(await w.opened(P2)).toEqual({ ...out, email: 'one@example.com' });
+    const now = await manageWorld();
+    await now.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await now.put(P2, login({ email: 'one@example.com' }), place);
+    now.hub.failDelete = new HubError('forbidden', 403);
+    await expect(check(now, P2)).rejects.toMatchObject({ code: 'forbidden' });
   });
 
   it('stays when no other one is of its account, and names the ones that do not open', async () => {

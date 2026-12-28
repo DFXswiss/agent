@@ -15,7 +15,9 @@ that the placement ended.
 - **Calls** (`shell`): one `PlacedShell` per VM, with the target's keys from this runner's own verified logs. A target
   whose runner restarted takes no call of the placement any more (`placed_target`), so no call runs there twice; a call
   that lost its stream asks the hub meanwhile, ends once the placement did, and ends its VM here (`lost`). The tool says
-  once whether the command ran, did not run or may have run (`manager.CommandLost`).
+  once whether the command ran, did not run or may have run (`manager.CommandLost`). The target reads what a call
+  carries, so vault items and SSH keys go only to a target that is an own device of the organization (`own_target`,
+  rule E-62).
 - **Stop** (`stop`): what stops a session's or task's VM of this device - idle, a paused session, no credit - stops this
   one as well: the hub holds the placement `stopped`, and the target keeps the disk for its keep time. The next call
   starts it again (`resume`) on that device or says why not, never on another one and never with a new disk. The
@@ -373,6 +375,13 @@ class PlacedSource:
 
             found = self.shells[vm.id] = PlacedShell(connect, log, ended)
         return found
+
+    def own_target(self, vm: WorkVm) -> bool:
+        """Whether this device's own verified logs prove that the VM's target is an own device of the VM's organization
+        (`Keys.own`); a target they do not know, or that they know as a platform device, is none."""
+        party = self.party()
+        keys = None if party is None else party.peer_keys(str(vm.remote_target), vm.org_id)
+        return keys is not None and keys.own
 
     async def lost(self, vms: WorkVms, vm: WorkVm) -> bool:
         """After a call that got no answer: whether the hub said that the VM's placement ended. The VM ends here then,

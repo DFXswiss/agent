@@ -304,6 +304,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
+        "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
+        "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
             "record",
@@ -732,6 +734,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
+        "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
@@ -919,7 +922,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
             " per `REPEAT_AFTER` (an hour, about 24 a day), plus one notice or start per head whose Review 2 names"
-            " another model (ADR-1517 section 7), and one `gave_up`, `waits` and `no_task` each; a new head"
+            " another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section 9),"
+            " and one `gave_up`, `waits` and `no_task` each; a new head"
             " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
@@ -1010,6 +1014,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
         "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
+        "release_own": ("entity", "one per release pull request and workgroup with a deploy target (ADR-3726)"),
         "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),

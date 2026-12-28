@@ -2,8 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-get.request.json",
   "title": "GET /v1/workgroups/{wg} request",
-  "description": "query parameters",
+  "description": "query parameters (03-api.md section 4.5): optional `outdated`, only the first outdated VMs with their number (LISTS-ADMIN)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "outdated": {
+      "description": "the most outdated VMs listed, and the most holds and sessions of each; the answer then holds their devices alone and no member",
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
   "additionalProperties": false
 }

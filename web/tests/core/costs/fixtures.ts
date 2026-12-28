@@ -172,6 +172,41 @@ export function shared(real = 12_340_000, computed = 56_780_000, overview = true
   };
 }
 
+/** The fields of a whole answer an answer to `?part=` keeps. */
+const SPAN = [
+  'org_id',
+  'user_id',
+  'currency',
+  'at',
+  'period',
+  'from',
+  'to',
+  'bucket',
+  'time_zone',
+  'recorded_since',
+  'egress_through',
+];
+/** The names the cost monitoring's overview gives the rows of a part. */
+const OVERVIEW_NAMES: Readonly<Record<string, string>> = { people: 'by_person', tasks: 'top_tasks' };
+
+/** What the hub answers at `target`: the whole answer `body`, or for `?part=` the one page of that list, its rows and
+ *  its cursor (`next`) taken from `body`. */
+export function answered(target: string, body: unknown): unknown {
+  const part = new URL(target, 'https://hub.example').searchParams.get('part');
+  if (part === null || typeof body !== 'object' || body === null) return body;
+  const whole = body as Record<string, unknown>;
+  const key = OVERVIEW_NAMES[part] ?? part;
+  const name = key in whole ? key : part;
+  const rows = whole[name];
+  return {
+    ...Object.fromEntries(SPAN.filter((field) => field in whole).map((field) => [field, whole[field]])),
+    part,
+    [name]: rows,
+    next_before: whole.next ?? null,
+    total: Array.isArray(rows) ? rows.length : 0,
+  };
+}
+
 /** The overview answer (`people`, `topTasks` replace its lists). */
 export function overview(
   options: {

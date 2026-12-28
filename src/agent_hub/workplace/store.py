@@ -18,6 +18,13 @@ placements (`PARTICIPANT_SQL`: an active certified platform device or an own dev
 keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
 (`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
+**A session on an own device stays with its organization** (rule E-62, ADR-101): a start whose caller is an own device
+goes only to own devices of that organization, each judged alike (`eligible`). A command of its session may name vault
+items or SSH keys, which such a device opens, and that is known only after the VM was placed; a platform device never
+gets a credential in a form it can use. The runner that opens the item checks the target itself
+(`agent_runner.workvm.manager.WorkVms.credentials_allowed`) and does not rely on this choice. A start of a session on a
+platform device, which gets no item for a VM, may take every device as before.
+
 **The life of a placement** (each step one guarded `UPDATE`; a repetition or a race changes nothing twice):
 
 - `placed`: the target lists it in `work_placements` of its desired state (`orders`) and gets the hint `reconcile`.
@@ -35,7 +42,8 @@ keys the source reads from its own verified logs) and have a known class. Every 
   end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
   ended or its task closed; before the start also its ticket's time lapsed), or because the source no longer knows it
   (`held`), or `withdrawn` before its start when its ticket comes back on the path of today's answers (the switch went
-  off, or the source no longer announces `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
+  off, or the source no longer takes part; `withdraw`, called by `agent_hub.capacity.starts.dispatch`) or when its
+  target's runner fell below the version (`settle`, "The runner version").
 
 **A stopped VM keeps its disk**, by the rules of a stopped VM on its session's own device (13-work-vm.md section 7):
 
@@ -47,7 +55,7 @@ keys the source reads from its own verified logs) and have a known class. Every 
 - `resume` turns it back into `placed` on the same target, never on another one, and leaves `kept_until` set until the
   VM runs: a `placed` or `accepted` placement with `kept_until` is a resume, and its target starts the kept disk, never
   a new one. As for a local resume no admission runs before it: the target's physical check decides about the room. A
-  target the hub does not see online, whose runner is below the minimum version or that no longer announces
+  target the hub does not see online, whose runner is below `KEPT_DISK_VERSION` or that no longer announces
   `work.placed` is answered at once (`TARGET_OFFLINE`, `TARGET_OUTDATED`), nothing changes.
 - A resume ends: a refusal, a lease that ran out before the VM ran, or `RESUME_WITHIN` since its begin without a VM
   (`settle`) puts the placement back to `stopped` with the reason and the original `kept_until`. The time holds also
@@ -90,6 +98,22 @@ serve every placement that exists, so one made while it was on is settled after 
 call then, and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`; a resume ends it
 the same way at once.
 
+**The runner version.** The runner of the caller and of the target must be at least
+`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which may delete a disk the hub still keeps, and one
+of an unknown version count as without `work.placed` for every new start and for a resume on their device, so the
+switch waits for no device's update. A target that falls below it, or whose version is no longer known, keeps what runs
+or is stopped there: its orders still list it, since a disk they do not list is deleted, and its reports count as
+before. What has not started yet does not start on it (`Placement.withheld`), also after it was delivered or accepted:
+
+- its orders leave out a first start and list a resume as `stopped` with its `kept_until`, so the disk stays (`orders`);
+- the source's next request (`settle`) or the target's next report (`report`), whichever comes first, ends the first
+  start `cancelled` with `WITHDRAWN` and gives the ticket back, so another device is judged, and puts the resume back to
+  `stopped` with `TARGET_OUTDATED` and its first `kept_until`. The report, a late `started` as well, is answered with
+  that state, as every report of a placement that ended or was stopped: the target deletes that VM, or stops it and
+  keeps the disk. No call reached it, since the source opens the calls only once the hub says `running`.
+
+A target that is of the version again before either came goes on with the start.
+
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
 (rule E-67); the stream that carries them between the devices is not part of this module.
@@ -116,7 +140,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import decisions, runner_version
-from agent_hub.device.features import WORK_PLACED, announced
+from agent_hub.device.features import WORK_PLACED, features_and_version
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
 from agent_hub.runplace import store as runplace
@@ -133,6 +157,8 @@ REASON_CANCEL = frozenset({"released", "stopped", "session_ended", "task_closed"
 """Why the source ends its placement (`cancel`): the VM's release or stop, the end of its session or task, or the
 source's restart."""
 LIVE = ("placed", "accepted", "running")
+STARTING = ("placed", "accepted")
+"""The states of a first start or a resume whose VM does not run yet."""
 STOPPED = "stopped"
 """The state of a placement whose VM the source stopped and whose disk its target keeps until `kept_until`."""
 KEEP_FIELD = "idle.workvm_keep_stopped_s"
@@ -146,8 +172,10 @@ SWITCHED_OFF = "switched_off"
 TARGET_OFFLINE = "device_offline"
 """The reason in the answer to a resume whose target the hub does not see online; the placement stays `stopped`."""
 TARGET_OUTDATED = "device_outdated"
-"""The reason in the answer to a resume whose target may get no work VM now: its runner is below the minimum version
-(`agent_hub.device.runner_version`) or no longer announces `work.placed`; the placement stays `stopped`."""
+"""The reason in the answer to a resume whose target may get no work VM now: its runner is below
+`agent_hub.device.runner_version.KEPT_DISK_VERSION` or no longer announces `work.placed`; the placement stays
+`stopped`. Also the reason of a placement that is `stopped` again because its target's runner fell below that version
+before the resumed VM ran (`settle`)."""
 RESUME_WITHIN = timedelta(minutes=5)
 """How long a resume may take from `resumed_at` until its VM runs: longer than a source waits for it (180 s), so it ends
 only a resume nobody waits for. A hub that was away meanwhile ends it as well; the disk stays, and the source resumes
@@ -180,14 +208,22 @@ work VM uses the same reason)."""
 PARTICIPANT_SQL = "d.state = 'active' AND (d.kind = 'platform' OR (d.kind = 'org' AND d.owner_org = %s))"
 """The devices that may take part in the placed work VMs of an organization's task: active certified platform devices
 (their keys are in every runner's verified platform log) and active own devices of that organization (their keys are in
-its verified membership log, which every device of its workgroups holds) - each judged alike."""
+its verified membership log, which every device of its workgroups holds) - each judged alike; `eligible` leaves the
+platform devices out for a caller that is an own device."""
+PLATFORM = "platform"
+"""`hub.device.kind` of a platform device; `eligible` takes every other kind of a caller for an own device."""
+OWN = "org"
+"""`hub.device.kind` of an organization's own device."""
 
 
 def anywhere(db: Connection, switches: Switches | None, device: UUID) -> bool:
     """Whether a start of kind `work` of `device` is placed on any eligible device (module docstring, "Who takes
-    part"): the switch is on and the caller announced `work.placed`. No statement while the switch is off, one while it
-    is on."""
-    return switches is not None and switches.enabled(WORK_VM_ANYWHERE) and announced(db, device, WORK_PLACED)
+    part"): the switch is on, the caller announced `work.placed` and its runner keeps the disks of placed VMs
+    (`runner_version.keeps_disks`). No statement while the switch is off, one while it is on."""
+    if switches is None or not switches.enabled(WORK_VM_ANYWHERE):
+        return False
+    features, version = features_and_version(db, device)
+    return WORK_PLACED in features and runner_version.keeps_disks(version)
 
 
 @dataclass(frozen=True)
@@ -207,6 +243,13 @@ class Placement:
     resumed_at: datetime | None = None
     """When its newest resume began, or the name a repeated stop gave the attempt (`GIVEN_UP_SQL`); None before
     either."""
+    outdated: bool = False
+    """Whether its target's runner was below `runner_version.KEPT_DISK_VERSION` or unknown when it was read."""
+
+    @property
+    def withheld(self) -> bool:
+        """Whether its VM may not start on its target any more (module docstring, "The runner version")."""
+        return self.outdated and self.state in STARTING
 
     @property
     def started(self) -> bool:
@@ -220,8 +263,10 @@ class Placement:
 
 
 _COLUMNS = (
-    "id, work_start, session_id, task_id, source, target, cpus, state, expires_at, accepted_at, kept_until, resumed_at"
+    "id, work_start, session_id, task_id, source, target, cpus, state, expires_at, accepted_at, kept_until, resumed_at,"
+    f" (SELECT NOT {runner_version.keeps_disks_sql('d')} FROM hub.device d WHERE d.id = target)"
 )
+"""The columns of a `Placement`; its target's runner version comes with the row (one probe of `device_pkey`)."""
 
 
 def _placement(row: Sequence[Any]) -> Placement:
@@ -230,11 +275,13 @@ def _placement(row: Sequence[Any]) -> Placement:
 
 ELIGIBLE_SQL = (
     "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = %s"
-    " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
+    " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s), d.kind FROM hub.device d"
     f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
+    f" AND {runner_version.keeps_disks_sql('d')}"
 )
 """The devices that may take a placed work VM of the ticket (`eligible`): one statement over the device's primary key
-and the ticket's placements (`work_placement_ticket`)."""
+and the ticket's placements (`work_placement_ticket`); a runner that may delete a kept disk is none
+(`runner_version.keeps_disks`)."""
 
 
 def eligible(
@@ -243,12 +290,15 @@ def eligible(
     """`device -> vm_class` of the devices of `devices` and the caller a work VM of the ticket may be placed on - the
     caller among them, judged like every other (rule E-92) - and of those left out only by a refusal or loss of this
     ticket within `REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
-    `org`, of a known class, that announced `work.placed`. Empty while the caller itself is no such device. One
-    statement."""
+    `org`, of a known class, that announced `work.placed`, and for a caller that is an own device only own devices
+    (module docstring). Empty while the caller itself is no such device. One statement."""
     wanted = sorted({str(item) for item in devices} | {caller})
     rows = db.execute(ELIGIBLE_SQL, (work_start, now - REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
-    if caller not in {str(row[0]) for row in rows}:
+    kinds = {str(row[0]): row[3] for row in rows}
+    if caller not in kinds:
         return {}, {}
+    if kinds[caller] != PLATFORM:
+        rows = [row for row in rows if row[3] == OWN]
     known = [row for row in rows if row[1] is not None and row[1] in CLASSES]
     held = {str(row[0]): str(row[1]) for row in known if row[2]}
     return {str(row[0]): str(row[1]) for row in known if not row[2]}, held
@@ -462,14 +512,21 @@ def live(db: Connection, work_start: int, *, locked: bool = True) -> Placement |
 def settle(db: Connection, found: Placement, now: datetime) -> Placement | None:
     """The live placement as it stands at `now`: one whose lease ran out ends `lost` (before its start the ticket's
     grant goes back, so the next poll places the start again; while running the VM is lost and its ticket stays
-    closed). A resume whose lease ran out, or that took longer than `RESUME_WITHIN`, is `stopped` again. Returns it
-    while it lives."""
+    closed). A resume whose lease ran out, or that took longer than `RESUME_WITHIN`, is `stopped` again. A placement
+    whose VM may not start on its target any more (`Placement.withheld`) is over as well: a first start ends
+    `cancelled` with `WITHDRAWN` and its grant goes back, a resume is `stopped` again with `TARGET_OUTDATED`. Returns
+    it while it lives."""
     silent = lapsed(found.expires_at, now)
     if found.kept_until is not None:
         assert found.resumed_at is not None  # a live placement with `kept_until` is a resume
-        if not silent and now < found.resumed_at + RESUME_WITHIN:
+        if not found.withheld and not silent and now < found.resumed_at + RESUME_WITHIN:
             return found
-        _stopped(db, found.id, found.kept_until, REASON_LOST if silent else START_TIMEOUT)
+        why = TARGET_OUTDATED if found.withheld else REASON_LOST if silent else START_TIMEOUT
+        _stopped(db, found.id, found.kept_until, why)
+        return None
+    if found.withheld:  # before the lease: the device neither refused nor lost it, so nothing holds it back later
+        _end(db, found.id, "cancelled", WITHDRAWN, now)
+        _give_back(db, found.work_start, now)
         return None
     if not silent:
         return found
@@ -594,7 +651,9 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     is `404 not_found`. A stopped placement answers `stopped`, so the target ends the VM and keeps its disk; it ends
     when the target reports the disk gone (`ended`). `stopped` of a running placement stops it as its source's `stop`
     does (module docstring, "A stopped VM keeps its disk"). A report of an older attempt (`resumed_at`, there as well)
-    changes nothing and answers `stopped` until the placement ended."""
+    changes nothing and answers `stopped` until the placement ended. A start its target may not begin any more is over
+    with this report (`Placement.withheld`, `settle`): a first start answers `cancelled`, a resume `stopped`; only a
+    first start the target itself reports `refused` or `ended` ends by that word."""
     if event not in EVENTS:
         raise HubError("request_invalid")
     served(now)
@@ -610,6 +669,9 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
         return _cancelled(db, found, gone, now)
     if found.kept_until is not None and event != "ended" and settle(db, found, now) is None:
         return _told(STOPPED, found.kept_until)  # the resume is over: whatever its target did, the VM must not run
+    if found.withheld and event not in {"refused", "ended"}:
+        settle(db, found, now)
+        return {"state": "cancelled"}  # a VM that booted all the same is deleted; no call reached it
     if event == STOPPED:
         if found.state != "running":
             raise HubError("request_invalid")  # a start that is still going on is refused, never stopped
@@ -713,11 +775,11 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
 
 TARGET_SQL = (
     "SELECT d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s,"
-    f" {runner_version.meets_sql('d')} AND %s = ANY(d.features)"
+    f" {runner_version.keeps_disks_sql('d')} AND %s = ANY(d.features)"
     " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = %s"
 )
-"""Whether the hub sees the target online, and whether it may get a placed work VM now: its runner meets the minimum
-version and announces `work.placed` (two primary keys)."""
+"""Whether the hub sees the target online, and whether it may get a placed work VM now: its runner keeps the disks of
+placed VMs (`runner_version.KEPT_DISK_VERSION`) and announces `work.placed` (two primary keys)."""
 RESUME_SQL = (
     "UPDATE hub.work_placement SET state = 'placed', reason = NULL,"
     " resumed_at = greatest(%s, resumed_at + interval '1 millisecond'), expires_at = %s WHERE id = %s"
@@ -939,8 +1001,8 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     after the savepoint is rolled back, so the request takes the placement lock while it holds no row. While another
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
     it, under the task's and the session's rows and only to a request of the ticket's cores (`starts.same`);
-    `starts.Ended` when the session is over then, the placement's lease ran out and it waits to be settled, or one of
-    those two rows is held as well and the placement lives.
+    `starts.Ended` when the session is over then, the placement waits to be settled (its lease ran out, or it is
+    `withheld`), or one of those two rows is held as well and the placement lives.
 
     A closed ticket answers its placement for every session that has not ended, a suspended one as well: another
     session of the task may use the VM meanwhile, and its device asks with the ticket of the session that requested it.
@@ -961,7 +1023,7 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""
         starts.same(req, cpus=cpus)
         found = live(db, seq, locked=False)
-        if found is not None and (not owned or lapsed(found.expires_at, now)):
+        if found is not None and (not owned or found.withheld or lapsed(found.expires_at, now)):
             raise starts.Ended from met
         if found is not None:
             return answer(found)
@@ -1021,7 +1083,8 @@ holds the ticket's row."""
 
 WITHDRAWN = "withdrawn"
 """The reason of a placement ended before its start because the hub no longer places its start: the switch
-`work_vm_anywhere` went off, or its source no longer announces `work.placed` (`withdraw`)."""
+`work_vm_anywhere` went off, its source no longer takes part (`anywhere`, `withdraw`), or its target's runner fell below
+the version (`settle`)."""
 
 
 def withdraw(db: Connection, work_start: int, now: datetime) -> None:
@@ -1141,9 +1204,14 @@ def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     and stopped placements with what it needs to hold the VM - the source to serve and to read the call key from, the
     session and task the VM is billed to, the cores; never a command, a workspace or a credential. `kept_until` is there
     only while the disk is kept: the VM is stopped, or its start resumes that disk and never makes a new one.
-    `resumed_at` is there from the first resume on; the target's reports name it (module docstring)."""
-    if not announced(db, device, WORK_PLACED):
+    `resumed_at` is there from the first resume on; the target's reports name it (module docstring). A device whose
+    runner is below the version or unknown gets no start (module docstring, "The runner version"): a first one is left
+    out, a resume is listed `stopped`. This read writes nothing; the next request or report settles them. The version
+    comes with the features, so no statement is added."""
+    features, version = features_and_version(db, device)
+    if WORK_PLACED not in features:
         return None
+    keeps = runner_version.keeps_disks(version)
     return [
         {
             "placement_id": str(row[0]),
@@ -1153,10 +1221,11 @@ def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
             "wg_id": str(row[4]),
             "source": str(row[5]),
             "cpus": int(row[6]),
-            "state": str(row[7]),
+            "state": str(row[7]) if keeps or row[7] not in STARTING else STOPPED,
             "expires_at": format_time(row[8]),
             **({} if row[9] is None else {"kept_until": format_time(row[9])}),
             **({} if row[10] is None else {"resumed_at": format_time(row[10])}),
         }
         for row in kept.rows(db, orders_read(device))
+        if keeps or row[7] not in STARTING or row[9] is not None
     ]

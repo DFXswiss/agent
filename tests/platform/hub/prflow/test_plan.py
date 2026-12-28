@@ -430,7 +430,7 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
             if planner.hub_starts(intent):
                 limited = len(started) < refused
                 row = (intent.key, intent.kind, HEAD, dict(intent.detail), now, now, True, store.LIVE)
-                kept.rows.append((*row, False, False, limited))
+                kept.rows.append((*row, False, False, limited, False))
                 started.append(minute)
     assert started == minutes
     assert len(started) <= planner.LIMITED_TRIES + 2
@@ -451,7 +451,7 @@ def _recorded(attempts: list[Attempt], now: datetime) -> Any:
         ran = at if end != "expired" or late else None
         good = end in ("limited", "done") or (end == "expired" and not late)
         row = (intent.key, intent.kind, HEAD, dict(intent.detail), at, ran, good, store.LIVE)
-        kept.rows.append((*row, end == "unsent", False, end == "limited"))
+        kept.rows.append((*row, end == "unsent", False, end == "limited", end == "stale"))
     return kept
 
 
@@ -486,8 +486,9 @@ BOTH = pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/app"])
 def test_every_sequence_of_lost_starts_ends_in_a_start_a_recovery_or_the_question(
     monkeypatch: pytest.MonkeyPatch, repo: str
 ) -> None:
-    """Every sequence there is, with smaller budgets and at most one unsent start, which uses up nothing. Red before: a
-    refusal by the limit as the last of `TRIES`, and `TRIES` starts that expired, left the head in silence."""
+    """Every sequence there is, with smaller budgets and at most one unsent and one stale start, which use up nothing.
+    Red before: a refusal by the limit as the last of `TRIES`, and `TRIES` starts that expired, left the head in
+    silence."""
     tries, limited = 2, 2
     monkeypatch.setitem(planner.standing_key.__kwdefaults__ or {}, "tries", tries)
     monkeypatch.setattr(store, "LIMITED_TRIES", limited)
@@ -500,13 +501,25 @@ def test_every_sequence_of_lost_starts_ends_in_a_start_a_recovery_or_the_questio
         if intent.kind == "ask":
             asked.add(ends)
             continue
-        assert len(ends) < 2 * tries + limited + 2, ends  # one spent start of each kind, one unsent
-        waiting += [[*attempts, (intent, at, end)] for end in ENDS if end != "unsent" or end not in ends]
-    assert {("expired", "stale"), ("expired", "limited", "unsent", "stale")} <= asked
+        assert len(ends) < 2 * tries + limited + 3, ends  # one spent start of each kind, one unsent, one stale
+        free = ("unsent", "stale")
+        waiting += [[*attempts, (intent, at, end)] for end in ENDS if end not in free or end not in ends]
+    assert {("expired", "expired"), ("expired", "limited", "unsent", "stale", "expired")} <= asked
+    assert ("expired", "stale") not in asked
     recovers = repo == "DFXswiss/app"
     assert (("done",) in asked, ("done", "done") in asked) == (not recovers, recovers)
     assert (("done", "expired", "limited", "limited", "expired") in asked) is recovers
     assert (("limited",) * 3 in asked, ("limited",) * 4 in asked) == (not recovers, recovers)
+
+
+@BOTH
+def test_a_start_that_ended_stale_uses_up_nothing_and_the_first_is_followed_at_once(repo: str) -> None:
+    """Review 2 of #3780. Red before: `TRIES` of them ended in the question `ci_lost` for ever."""
+    attempts, follows = _after(repo, *["stale"] * (planner.TRIES + 1))
+    assert follows == "ci_dispatch"
+    waits = [(after[1] - at) / timedelta(minutes=1) for (_, at, _), after in pairwise(attempts)]
+    assert waits == [0, 1, 2, 4, 8, 16, *[30] * (planner.TRIES - 6)]
+    assert _after(repo, "stale", "stale", *["expired"] * planner.TRIES)[1] == "ask"
 
 
 @BOTH

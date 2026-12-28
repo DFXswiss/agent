@@ -6,6 +6,7 @@
   "base": "main",
   "head": "staging",
   "head_sha": "2222222222222222222222222222222222222222",
+  "node_id": "PR_kwDOexample41",
   "right": {
     "account_id": 101,
     "role": "write",
