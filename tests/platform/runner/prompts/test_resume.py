@@ -17,6 +17,7 @@ from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
+from agent_runner.sessions import records
 from agent_runner.sessions.desired import Program, vm_choice
 from agent_runner.sessions.extensions import RequestAmender
 
@@ -359,6 +360,42 @@ def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
         pk.kit.vms.ensure_vm = stopped_meanwhile  # type: ignore[method-assign]
         assert await resumer.resume(await pk.session(late)) == "ended"
         assert not [name for name, _ in pk.guest.calls if name == "create_session"][1:]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("reason", sorted(records.WAKE_REASONS))
+def test_a_wake_without_a_prompt_that_finds_no_room_waits(rig: Rig, reason: str) -> None:
+    """The device has no room for the stopped VM of a suspended session (`capacity_exhausted`). A wake brings no
+    prompt, so the hub would place no next attempt and the failure would end the task (2026-12-28): the session stays
+    `suspended` without any transition, and a later wake resumes it. A resume for a prompt still fails, so that the hub
+    places the next attempt on another device."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        before = await pk.kit.transitions(sid)
+        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
+        resumer = Resumer(pk.kit.session_env)
+        for _ in range(resume.MAX_ATTEMPTS + 1):
+            assert await resumer.wake(await pk.session(sid), reason=reason) == "retry"
+        assert (await pk.session(sid)).state == "suspended"
+        assert await pk.kit.transitions(sid) == before
+        assert (sid in resumer.attempts, sid in resumer.waiting) == (False, False)
+        assert any(f"resume_deferred session_id={sid} reason=capacity_exhausted" in line for line in pk.lines)
+        assert "create_session" not in pk.guest.names()
+        pk.kit.vms.error = None  # room again: the next wake resumes it
+        assert await resumer.wake(await pk.session(sid), reason=reason) == "resumed"
+        # another failure of the VM's choice still ends a woken session, and so does no room for one left `resuming`
+        pk.kit.vms.error = RunnerError("lima_failed", "x")
+        broken = await pk.add_session(2, state="suspended")
+        assert await resumer.wake(await pk.session(broken), reason=reason) == "vm_start_failed"
+        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
+        left = await pk.add_session(3, state="resuming")
+        assert await resumer.wake(await pk.session(left), reason=reason) == "capacity_exhausted"
+        prompted = await pk.add_session(4, state="suspended")
+        assert await resumer.resume(await pk.session(prompted)) == "capacity_exhausted"
+        assert (await pk.session(prompted)).state == "failed"
 
     run(rig, body)
 

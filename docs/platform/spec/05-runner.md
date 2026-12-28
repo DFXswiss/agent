@@ -1116,6 +1116,8 @@ the clone failed) is refused with that code (`capacity_exhausted` …; the hub p
 a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
 (`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
 as before.
+A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`: for a prompt the session fails with it and the hub places the next attempt on a device with room.
+A wake of a suspended session without a prompt (`terminal_wake`, `telegram_wake`, `platform_wake`) has no such next attempt, so it waits: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt), and the next round of the wake's caller, or the next prompt, resumes it.
 Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
 New tasks and new subagents avoid a full VM by the rule above; a

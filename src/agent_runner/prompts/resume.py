@@ -11,7 +11,8 @@
    addendum 1) unless the VM has room for the session itself: the placement - made before step 1 for this reason -
    answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt)
    without any transition, so the session stays `suspended` (not working on the VM) and the prompt waits for room
-   while the hub's watchdog of undelivered prompts bounds the wait. On a VM other than
+   while the hub's watchdog of undelivered prompts bounds the wait. A wake without a prompt that finds no room for any
+   VM (`capacity_exhausted`) waits the same way (`NO_ROOM`), and its caller's next round wakes it. On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -152,7 +153,12 @@ RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
 UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside", VM_FULL})
+NO_ROOM = "capacity_exhausted"
+"""The device has no room for any VM of the session, its own stopped one included. A resume for a prompt fails with it,
+and the hub places the next attempt on a device with room (03-api.md section 4.6). A wake of a `suspended` session
+without a prompt (`records.WAKE_REASONS`) waits instead, as with `VM_FULL`: with no prompt pending the hub places no next
+attempt, so the failure would end the task."""
+VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 
 
@@ -483,6 +489,11 @@ class Resumer:
                 # the hub - whose watchdog of undelivered prompts keeps bounding the wait (second review) -, and the
                 # wait is not counted as an attempt
                 env.line(f"resume_deferred session_id={sid} reason=vm_full")
+                return RETRY
+            if exc.reason == NO_ROOM and session.state == "suspended" and reason in records.WAKE_REASONS:
+                # a wake without a prompt waits the same way: its failure would be final, because the hub places a next
+                # attempt only where a prompt is pending (`NO_ROOM`)
+                env.line(f"resume_deferred session_id={sid} reason={NO_ROOM}")
                 return RETRY
             placed = exc
         except PoolTimeout:
