@@ -268,6 +268,19 @@ def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
         assert order_of(again).id != order_of(given).id
 
 
+@pytest.mark.parametrize("unread", [{"hold_read": False, "requests": None}, {"requests": None}])
+def test_a_job_that_lost_its_request_during_the_turn_ends_without_another_read(unread: dict[str, object]) -> None:
+    """Review 2 of #3677. Red before: the job was empty by then, but it stayed until the reviews could be read again."""
+    given = delivered(step(ended(machine.CHANGES_REQUESTED), DONE))
+    gone = State.of(step(ended(turn_ended=False), given, MINUTE).json(NOW))
+    assert (gone.step, order_of(gone).requests) == ("asked", ())
+    over = step(ended(**unread), gone, 2 * MINUTE)
+    assert (over.step, over.waiting, over.wait_reason, over.changes) == ("done", False, "ready_pending", ())
+    # one whose request nobody took back stays while the reviews cannot be read
+    kept = step(ended(**unread), given, 2 * MINUTE)
+    assert (kept.step, order_of(kept).id, order_of(kept).requests) == ("asked", order_of(given).id, (11,))
+
+
 def test_a_job_whose_own_request_was_taken_back_ends_beside_a_handled_one() -> None:
     """Review 2 of #3652. Red before: the handled request still held the merge, so the job for the other one stayed."""
     hold = machine.CHANGES_REQUESTED

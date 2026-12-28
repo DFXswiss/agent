@@ -1590,7 +1590,8 @@ def _cause_over(facts: Facts, state: State) -> bool:
             stand = set(facts.requests or ())
             another = stand - {*order.requests, *state.changes}
             read = read and facts.requests is not None  # reviews nobody could read take no request back
-            back = read and not stand & set(order.requests)
+            # a job without a request left lost it in an earlier pass (`_requested`), whatever this one could read
+            back = not order.requests or (read and not stand & set(order.requests))
             if another or back or (order.delivered_at is not None and order.rested >= REOFFERS):
                 return True
         now_held = read and facts.hold != (None if order.reason == NOT_MERGED else order.reason)
