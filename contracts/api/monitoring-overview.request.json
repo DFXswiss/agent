@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-overview.request.json",
   "title": "GET /v1/monitoring/overview request",
-  "description": "query parameters: the organization; `part=unassigned` reads only the entries assigned to no listed device or VM, one page with `before`/`limit` (03-api.md section 4.11); `before` and `limit` only together with `part`",
+  "description": "query parameters: the organization; `part=unassigned` reads only the entries assigned to no listed device or VM, `part=device` with `device` only the VMs on that device and `part=vm` with `vm` only the sessions on that VM (LISTS-ADMIN), one page with `before`/`limit` (03-api.md section 4.11); `before` and `limit` only together with `part`, `device` and `vm` only with the part of that name",
   "type": "object",
   "properties": {
     "org": {
@@ -10,7 +10,17 @@
     },
     "part": {
       "type": "string",
-      "const": "unassigned"
+      "enum": [
+        "unassigned",
+        "device",
+        "vm"
+      ]
+    },
+    "device": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "vm": {
+      "$ref": "../common.json#/$defs/vm_id"
     },
     "before": {
       "$ref": "../common.json#/$defs/q_before"

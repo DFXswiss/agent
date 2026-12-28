@@ -8,7 +8,8 @@ script would post (none: the gate starts no suite). A double of the heavy result
 one test runs the committed check on a real commit. Every run ends green unless it breaks (owner's choice "c" of
 2026-12-16): a superseded run stops green, the required run is never cancelled and never red on a pending or failed
 verdict, which only the status `release gate` carries. The gate creates one status, the overall `release gate`, which
-the hub's merge waits for, and shows every item - each light check, the results of the heavy tests, each record kind
+the hub's merge waits for (exception: ADR-1821 section 12), and shows every item - each light check, the results of the
+heavy tests, each record kind
 (`release gate / release review`, `release gate / Cloudflare security review`) - as a row of its job summary (user
 request on DFXswiss/agent#1560); a former item status that already stands on a head is kept up to date. Owner decision
 of 2026-12-14, observed on DFXswiss/agent#1079: a check that is not started or still running and a record not posted yet
@@ -774,14 +775,14 @@ def test_a_run_that_breaks_sets_only_its_own_commit_pending(tmp_path: Path) -> N
     assert run.final(head=HEAD) == "missing"
 
 
-# --- the required run: always green, the status holds the merge ------------------------------------------------------
+# --- the run: always green, the hub's merge waits for the status -----------------------------------------------------
 
 
 def test_the_required_run_is_green_on_success_and_posts_the_statuses(tmp_path: Path) -> None:
     run = run_release_gate(tmp_path)
     assert run.final() == "success"
     assert run.cancels == []
-    assert "release gate: judged; the status release gate holds the merge" in run.output
+    assert "release gate: judged; the hub's merge waits for the status release gate" in run.output
 
 
 def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(tmp_path: Path) -> None:
@@ -913,7 +914,7 @@ def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
 def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
     """The case of the staging head 6a6c2fdc (DFXswiss/agent#1434): the required run cancelled itself while the gate was
     pending, which left a cancelled, red check run on the newest staging commit. Now it ends green, and the status
-    `release gate` stays `pending`, which blocks the merge."""
+    `release gate` stays `pending`, and the hub does not merge."""
     runs, jobs = green_runs()
     comments = passing_records()
     if case == "running":
@@ -1773,7 +1774,7 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
 
 
 def test_a_read_error_of_the_pull_request_sets_pending(tmp_path: Path) -> None:
-    """The commit is known from the event, so the run holds the merge without reading anything."""
+    """The commit is known from the event, so the run stops the hub's merge without reading anything."""
     run = run_release_gate(tmp_path, fail=["/pulls/7"], expect="red")
     assert run.final() == "pending"
     assert run.description() == "could not judge this head; re-run this check"

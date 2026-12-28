@@ -5,8 +5,8 @@
 // GitHub identity the agent acts as ("Automatic" without a choice), its active and total subagents, "Rename" for
 // writers of the workgroup and the agent tree on demand.
 import { memo, useState } from 'react';
-import { selectAgentAttention } from '../../../../core/agents/people';
-import { type OrgState, WG } from '../../../../core/log/state';
+import { selectAgentAttention } from '../../../../core/agents/ofPerson';
+import type { OrgState } from '../../../../core/log/state';
 import type { Directory } from '../../../../core/tasks/directory';
 import { RenameAgent } from '../../../agents/AgentName';
 import { RoleBadge } from '../../../profiles/RoleBadge';
@@ -36,12 +36,11 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
   const task = useStore((store) => store.tasks.tasks[id]!, app.store);
   const attention = useStore((store) => selectAgentAttention(id)(store), app.store);
   const [open, setOpen] = useState(false);
-  // a task of a workgroup the verified log does not let the user read is never shown (the hub does not send one)
-  if (!state.canRead(userId, WG, task.wg_id)) return null;
   const writer = state.canWriteWg(userId, task.wg_id);
   const identity = task.github_identity ?? null;
   return (
     <TaskEntry
+      as="div"
       org={org}
       row={task}
       directory={directory}
@@ -95,5 +94,5 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
   );
 }
 
-/** An agent renders again only when its own props change (the window of a long list stays cheap). */
+/** An agent renders again only when its own props change (a long list stays cheap). */
 export const AgentItem = memo(Item);

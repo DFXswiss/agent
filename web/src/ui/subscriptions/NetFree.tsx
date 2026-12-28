@@ -35,7 +35,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const { rows, error, reload, addresses } = useSubscriptions(!named && !figured);
   const now = useNow(true, TICK_MS);
   // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', true, error);
+  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', error);
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)

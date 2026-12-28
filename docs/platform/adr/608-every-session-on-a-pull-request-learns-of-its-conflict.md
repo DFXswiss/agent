@@ -219,11 +219,11 @@ the head of every assignment of at most 500.
 The hub keeps the sealed notice for the task (one per link; a newer conflict replaces it; it goes when told or when the
 conflict ends) and, when the task is open and its newest main session ended `failed` or `stopped` without a person's
 stop, for a failure only where HOT-51 itself would start an attempt (`recovery._applies`: a reason of
-`recovery.CAUSES`, a model access failure only while the owner holds a model credential; credit, budget or a refused
-prompt wait for a person) and only while HOT-51 has not given up on the task (`recovery.MAX_ATTEMPTS`: an exhausted task
-stays `failed` for a person's "Retry"), not when the closing of the task ended that session (also when the task was
-reopened since without a session, by a change of its status, ADR-108), and not when that session was itself started
-for a notice (no restart loop),
+`recovery.CAUSES`, a model access failure only while the owner holds a credential that serves the task; credit, budget
+or a refused prompt wait for a person) and only while HOT-51 has not given up on the task (`recovery.MAX_ATTEMPTS`: an
+exhausted task stays `failed` for a person's "Retry"), not when the closing of the task ended that session
+(also when the task was reopened since without a session, by a change of its status, ADR-108), and not when that
+session was itself started for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch` - one of the hub's attempts
 (`prompts.RETRY_REASONS`): like HOT-51's attempt it takes over the prompts its predecessor did not deliver, and
 HOT-51's count of attempts goes on across it, so the watch and HOT-51 never restart a task in turn without end - in the

@@ -63,6 +63,24 @@ describe('a read by its order', () => {
     await read;
     expect(asked).toBeLessThan(65); // 121 without the limit of time
   });
+
+  it('asks for nothing more when its pause ends after the minute', async () => {
+    let asked = 0;
+    const context = {
+      client: {
+        request: async () => {
+          asked += 1;
+          return { order: { id: 'a'.repeat(22), state: 'waiting' } };
+        },
+      },
+    } as never;
+    const read = expect(ordered(context, '/v1/figures', () => true)).rejects.toMatchObject({ code: 'unavailable' });
+    await vi.advanceTimersByTimeAsync(50); // the first answer is there, the read pauses for 100 ms
+    vi.setSystemTime(Date.now() + 90_000);
+    await vi.advanceTimersByTimeAsync(5000);
+    await read;
+    expect(asked).toBe(1);
+  });
 });
 
 describe('the reads of every refresh', () => {

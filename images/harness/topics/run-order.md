@@ -20,20 +20,22 @@ A person's order to start a run means its place in this order, not an earlier on
   No light check asks for the row of a heavy run, so there is no exception to "fully green".
   Where a repository has a check of the rows, such as `heavy test rows` in `DFXswiss/agent`, it is no light check: it is
   red until each touched heavy run has a renewed row that passed or is ignored, and holds Ready and the merge through
-  the hub.
+  the hub, also while nobody has judged the rows yet.
   A branch whose workflow file is older than that check takes the base branch in first: its light checks still ask for
   the rows and cannot turn green before the heavy runs.
-- Review 1 carries over to a new head in three cases only, and in each the light checks must be green again there before
+- Review 1 carries over to a new head in four cases only, and in each the light checks must be green again there before
   a heavy run starts:
-  - the head only takes the base branch in, also with a conflict in nothing but CSV files, and the reviews are records
-    (topic `reduced-review`);
+  - the reviews are records and the head only takes the base branch in, also with a conflict in nothing but Markdown and
+    CSV files (topic `reduced-review`);
+  - the reviews are records and its new commits change nothing but CSV files, such as the rows of a run;
   - it changes only screenshot baselines that a visual review approved;
   - the hub recorded the carry in the working mode `coordinator`.
-- Every other head needs its own Review 1, also one that only enters rows or changes only Markdown.
+- Every other head needs its own Review 1, also one with a commit that changes only Markdown.
   The reduced review of a conflict resolution is such a Review 1.
-- So the rows of the heavy runs make a new head that carries nothing over.
-  Do all heavy runs at the reviewed head, one after the other, and push their rows together in one commit.
-  The new head needs Review 1 and green light checks again, then Review 2; the heavy runs do not run again for it.
+- The rows of the heavy runs make a new head that needs the light checks again; the reviews are carried.
+  Do all heavy runs at the reviewed head, one after the other, and push their rows together in one commit that changes
+  nothing else.
+  Order no new Review 1 for it; the heavy runs do not run again for it, and a Review 2 not given yet follows there.
 - Where nobody orders a Review 1, the light checks start without one: a release pull request that a bot opened, the
   pull request of a measuring run, and one that no task leads.
   A heavy run waits for green light checks there too.

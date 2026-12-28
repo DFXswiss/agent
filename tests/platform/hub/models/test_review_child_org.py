@@ -26,7 +26,7 @@ from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
 from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current
+from tests.platform.hub.models.test_access import T0, _candidates, _current, _decide, _further, _session
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -386,15 +386,12 @@ def _pinned_main(keys: Keys) -> tuple[str, str]:
     return session, record
 
 
-def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_first_programs_pool(
-    keys: Keys,
-) -> None:
-    """Review 1 of #1979: the order of a second-program session on its organization's subscription is `shared`, which
-    the rules of the first program's subscriptions of the organization read as theirs. The hold by urgency never holds
-    such a session by their figure (`access._subject` names no source: `Subject.pooled` is false although it is a main
-    session that obeys), and its decision is no moment those subscriptions served again (the decision log names no
-    source, so `notifications.rules._SERVED` over the partial index `access_decision_served` finds nothing and a
-    running outage of the organization is not ended or told again)."""
+def test_a_main_session_on_the_organizations_subscription_is_judged_as_one_of_the_first_program(keys: Keys) -> None:
+    """ADR-1148 section 1: the order of a second-program session on its organization's subscription is `shared`, and
+    the hold by urgency may hold it like one of the first program (`Subject.pooled`), by the figure of the second
+    program's subscriptions (`Subject.variant`). Its decision names the source in the log, so it is a moment the
+    organization's subscriptions served (`notifications.rules._SERVED` over the partial index
+    `access_decision_served`): it ends a running outage of the organization, which counts both programs."""
     from agent_hub.notifications import rules  # noqa: PLC0415
 
     session, record = _pinned_main(keys)
@@ -406,19 +403,62 @@ def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_f
         order = access.Order("subscription", access.SHARED, record)
         subject = access._subject(connection, facts, reader, None, order)
         assert (subject.depth, subject.hosted, subject.obeys) == (0, False, True)
-        assert not subject.pooled
-        assert connection.execute(rules._SERVED, (facts.org,)).fetchone() is None
+        assert (subject.pooled, subject.variant) == (True, "openai")
+        assert connection.execute(rules._SERVED, (facts.org,)).fetchone() is not None
     assert keys.rows("SELECT source, chosen FROM hub.access_decision WHERE session_id = %s ORDER BY seq", session) == [
-        (None, record)
+        ("shared", record)
     ]
     assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
         ("shared", record)
     ]
 
 
-def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(keys: Keys) -> None:
-    """Review 2 of #1979 at 56955b9: the log row of a second-program session on its organization's record keeps no
-    `source` (the end of an outage never counts it), yet `GET /v1/sessions/{session}` reports it as that subscription
+@pytest.mark.parametrize("program", ["first", "second"])
+@pytest.mark.parametrize(("reason", "device"), [("missing", True), ("unreadable", True), ("token_expired", False)])
+def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_device(
+    keys: Keys, program: str, reason: str, device: bool
+) -> None:
+    """The runner of the session's device refused the only subscription of the organization: the decision after it
+    names no access and logs the subscription as `runner_refused`, for either agent program, so the start counts for
+    the device when the reason lies with it (`health.DEVICE_ACCESS`) and not for a reason of the record."""
+    from agent_hub.scheduler import health  # noqa: PLC0415
+
+    if program == "first":
+        record = _further(keys, keys.bill.scene.writer.id, 20)
+        session = _session(keys)
+        assert _decide(keys, session, keys.hub.clock(), applied=True) == access.Order("subscription", "shared", record)
+    else:
+        session, record = _pinned_main(keys)
+        assert _candidates(keys, session) == {}  # its only record serves it: nothing else was compared
+    _refuse(keys, session, keys.device.id, reason)
+    _again(keys, session)
+    assert _current(keys, session)[1] is None
+    found = _candidates(keys, session)
+    assert {key: (item["eligible"], item["reason"]) for key, item in found.items()} == {
+        record: (False, access.RUNNER_REFUSED)
+    }
+    with keys.hub.pool.connection() as connection:
+        assert health.device_access(connection, session) is device
+
+
+def test_a_record_that_is_not_released_to_the_device_is_no_refusal_of_its_runner(keys: Keys) -> None:
+    """The device lost the organization's key: the record is not usable there, but no runner refused it - nothing is
+    logged as `runner_refused`, and the start does not count for the device."""
+    from agent_hub.scheduler import health  # noqa: PLC0415
+
+    session, _record_id = _pinned_main(keys)
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
+    _again(keys, session)
+    assert _current(keys, session)[1] is None
+    assert _candidates(keys, session) == {}
+    with keys.hub.pool.connection() as connection:
+        assert health.device_access(connection, session) is False
+
+
+@pytest.mark.parametrize("logged", ["shared", None])
+def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(keys: Keys, logged: str | None) -> None:
+    """Review 2 of #1979 at 56955b9: a log row written before the second program's orders named their source has none
+    (`logged` None), yet `GET /v1/sessions/{session}` reports it as that subscription
     of the organization - `source` `shared`, `chosen` the record without a figure - and never as the owner's own
     subscription (`kind` `subscription`, `source` null, `chosen` null). The record carries its ID where the reader may
     see it (`explain.Shown`): since the amendment of 2026-12-23 the list of "My subscriptions" of every member names
@@ -426,8 +466,17 @@ def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(
     task's owner, a member, sees it by its ID."""
     session, record = _pinned_main(keys)
     assert keys.rows("SELECT source, chosen FROM hub.access_decision WHERE session_id = %s", session) == [
-        (None, record)
+        ("shared", record)
     ]
+    # the log is append-only: the newest row is the one of the hub the parameter names
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, seq + 1, org_id, device_id, trigger, kind,"
+        " %s, chosen, wait, reason, candidates, applied, decided_at FROM hub.access_decision WHERE session_id = %s",
+        new_id(),
+        logged,
+        session,
+    )
     response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
     assert response.status_code == 200, response.text
     found = response.json()["subscriptions"]["decision"]

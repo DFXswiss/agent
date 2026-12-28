@@ -151,6 +151,15 @@ def test_a_marker_in_a_comment_or_a_docstring_counts_not() -> None:
         (SPEC, "[=/]"),
         (SPEC, "=/["),
         (SPEC, "(\n"),
+        (SPEC, "`"),
+        (SPEC, "`${"),
+        (SPEC, "`${`}"),
+        (SPEC, "{"),
+        (SPEC, "}"),
+        (SPEC, "/*"),
+        (SPEC, "x/*"),
+        (SPEC, "x/**/"),
+        (SPEC, "=/a//**/"),
         (PY, '\\"""\n'),
         (PY, "\\'''\n"),
         (PY, "\\'"),
@@ -190,6 +199,13 @@ def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
         r"const a = /https?:\/\/'/;",
         "const a = /[/;",  # nothing closes it, so the comment behind it is one
         "const a = b / c;",
+        "const a = /'//* don't */;",
+        "const a = /foo//*note*/;",
+        "const a = /`/g;",
+        "const a = b - /'/;",
+        "f(/'/, b! / 3); /* c */ f(/'/);",
+        "const a = `${/`/}'`;",
+        "const a = `${{ b: `}` }.b}'` / 2;",
     ],
 )
 def test_a_quote_in_a_regular_expression_opens_no_string(line: str) -> None:
@@ -206,6 +222,10 @@ def test_a_quote_in_a_regular_expression_opens_no_string(line: str) -> None:
         "const a = b.return / 2;",
         "const a = $return / 2;",
         'const a = b.return / "/".length;',  # a property, so the `/` in the string closes nothing
+        'const a = $return / "/".length;',
+        "const a = `http://x`;",
+        "const a = b/* ` */;",
+        "const a = <p>src/*</p>;",
     ],
 )
 def test_a_comment_closes_no_regular_expression(line: str) -> None:
@@ -214,7 +234,23 @@ def test_a_comment_closes_no_regular_expression(line: str) -> None:
     assert found(f'{line} /* "why{marker}*/{marker}') == [(4, SKIP)]
 
 
+def test_a_comment_directly_behind_a_regular_expression_is_one() -> None:
+    marker = "\nit.skip('a', () => {});"
+    assert found(f"const a = /'/// don't /*{marker}\n/**/") == [(2, SKIP)]
+    assert found(f"const a = /foo//*note*/; /*{marker}\n*/{marker}") == [(4, SKIP)]
+
+
+def test_a_marker_in_a_template_literal_or_a_comment_of_jsx_counts_not() -> None:
+    marker = "\nit.skip('a', () => {});"
+    assert found(f"const a = `{marker}\n`;{marker}") == [(4, SKIP)]
+    assert found(f"const a = `${{b(`x`)}}{marker}\n${{c}}{marker}`;{marker}") == [(5, SKIP)]
+    assert found(f"const a = (\n  <p>\n    {{/* don't{marker}\n    */}}\n  </p>\n);{marker}") == [(8, SKIP)]
+
+
 def test_the_lines_of_a_string_enclose_nothing() -> None:
+    script = "describe('g', () => {\n  const a = `\nif (b) {\n`;\n  it.skip('a', () => {});\n});"
+    assert found(script) == [(5, SKIP)]
+    assert found(script.replace("describe('g', () =>", "if (c)")) == []
     text = 'if a:\n    B = """\nx\n"""\n\n    @pytest.mark.skip\n    def test_a(): ...'
     assert found(text, PY) == []
     assert found(text.replace("if a:", "class A:"), PY) == [(6, SKIP)]

@@ -37,7 +37,7 @@ def _needs_message(detail: dict[str, object]) -> str:
     named = ", ".join(str(name) for name in names) if isinstance(names, list) else "another mode"
     return (
         f"The mode needs {named} to be on first: switch it on only where the instruction asks for it too; otherwise"
-        " work on without the mode and name in your last answer which modes a person switches on together."
+        " work on without the mode and say in your last answer that it stayed off and which modes it needs."
     )
 
 

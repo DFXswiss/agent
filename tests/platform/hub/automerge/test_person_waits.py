@@ -55,6 +55,35 @@ def test_the_migration_keeps_every_hold_and_adds_none(
     assert seed(checkpoints) == ([] if login is None else [(pull, login)])
 
 
+@pytest.mark.parametrize(
+    ("facts_kept", "state", "kept"),
+    [
+        ('{"waits_for": true}', "open", True),
+        ('{"waits_for": true}', "closed", True),  # it may be opened again
+        ('{"waits_for": true}', None, True),  # the hub never read its state
+        ('{"waits_for": true}', "merged", False),
+        ('{"waits_for": false}', "open", False),
+        ("{}", "open", False),
+        (None, None, False),
+    ],
+)
+def test_the_migration_keeps_the_hold_of_an_outside_pull_request(
+    checkpoints: Checkpoints, facts_kept: str | None, state: str | None, kept: bool
+) -> None:
+    """Outside the core repositories the hub kept only that the label stood there: the wait names no login."""
+    switched(checkpoints, facts())
+    named(checkpoints, "pull_record_pull")
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.pull_record_pull SET facts = %s::jsonb, state = %s, read_at = CASE WHEN %s THEN now() END",
+        facts_kept,
+        state,
+        state is not None,
+    )
+    [(pull,)] = desk.rows("SELECT id::text FROM hub.pull_record_pull")
+    assert seed(checkpoints) == ([(pull, None)] if kept else [])
+
+
 @pytest.mark.parametrize(("value", "ends"), [("on", True), ("inherit", True), ("off", False)])
 def test_only_a_person_who_lets_it_merge_ends_the_wait(checkpoints: Checkpoints, value: str, ends: bool) -> None:
     switched(checkpoints, facts())
@@ -98,6 +127,19 @@ def named(checkpoints: Checkpoints, table: str) -> None:
         repo,
         NUMBER,
     )
+
+
+def test_a_setting_ends_a_wait_in_an_overview_only_repository(checkpoints: Checkpoints) -> None:
+    """The migration carried such a wait over and the situation of a task names it, so a person can end it."""
+    switched(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    named(checkpoints, "core_pull")
+    desk.execute("UPDATE hub.core_repo SET coordinated = false")
+    person_waits.wait(desk, number=NUMBER)
+    assert setting(checkpoints, "off")[0] == 200
+    assert desk.rows("SELECT ended_at IS NOT NULL FROM hub.pull_person_wait") == [(False,)]
+    assert setting(checkpoints, "on")[0] == 200
+    assert desk.rows("SELECT ended_at IS NOT NULL, ended_by IS NOT NULL FROM hub.pull_person_wait") == [(True, True)]
 
 
 def test_a_setting_ends_the_wait_of_one_pull_request_only(checkpoints: Checkpoints) -> None:

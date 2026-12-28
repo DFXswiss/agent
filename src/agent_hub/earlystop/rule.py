@@ -1,8 +1,10 @@
 """The text rule of the early-stop check as the hub sends it (pull request #2194, the owner's order of 2026-12-23).
 
-A main session works its task through: it ends its turn only when everything it can do itself is done, and names each
-point only a person can do in one line of its own (`HANDED_LINE`). A session that ends its turn earlier - with a
-question in plain text, an announced next step or known open work - is continued by the platform within a bound. The
+A main session works its task through: it hands nothing to a person and waits for none (ADR-2911 as amended by #3282),
+so it ends its turn only when everything it can do itself is done, and reports what is technically impossible for it as
+a plain sentence that asks nothing (`REPORT_LINE`). A session that ends its turn earlier - with a question in plain
+text, an announced next step, known open work or a point it parks on a person - is continued by the platform within a
+bound. The
 reason stands in the session's final text, which the hub must not read (sealed content, 04-crypto.md), as for the
 moved-target check (ADR-1316 D-5): the hub writes the rule and sends it; the guest of the session's VM applies it to the
 final text of each turn of a main session (`agent_guest.early_stop`) and passes on nothing but the rule's version and
@@ -14,14 +16,15 @@ audit `session.stopped_early`). Whether to continue - the legitimate reasons to 
 expression. The guest's algorithm (`agent_guest.early_stop`) names what each one does:
 
 - `sentences`: where the casefolded final text falls into sentences;
-- `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, or names other work worth doing that the
-  task does not ask for in the form of `OTHER_LINE`, taken out of the text before it is read: such a point is reported
-  as the rules ask, never an early stop;
+- `handed`: a line that names other work worth doing that the task does not ask for in the form of `OTHER_LINE`, taken
+  out of the text before it is read, unless it parks a point on a person (`_PARKED`): no form of a line hands a point to
+  a person any more, so the pattern keeps its name only for the contract of the guest;
 - `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), open
   work named as finished, a status line whose value is none and a closing courtesy, taken out of a sentence before it
   is read;
 - `question`, `announced`, `open`: the three causes - a question to the reader in the closing sentences, an announced
-  next step of the session itself, and work the text names as still open;
+  next step of the session itself, and work the text names as still open or parks on a person: a line "Open for a
+  person", a choice between variants, a decision, approval or act it waits for (`_PARKED`);
 - `platform`: the sender line of a prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`), matched
   against the sender line the guest holds for an accepted prompt: such a prompt is no instruction of a person;
 - `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed),
@@ -98,32 +101,277 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 4
+VERSION = 8
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
 of #2310's merged head): a hub built after #2310 may have sent version 2, and a runner fetches the rule only for a
 version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
 reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
-forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason."""
+forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
+#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
+a report excuses no review or approval of the session's own work beside its protection, and "the change now needs a
+person's approval" is a park. 7 since the follow-up of #3561, for the same reason: "the branch" is no such change,
+since a protection of it is what the session set up, and neither is "the test deployment" a test. 8 since #3587, for the
+same reason: "the branch now awaits a person's decision" is a park, and so is a site a person must review."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
 
-HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link or command>"
-"""The one form of a line that names a point only a person can do (images/harness/RULES.md): `handed` takes such a line
-out of the final text, so a turn that ends with it is no early stop."""
+REPORT_LINE = "I did not <what>, because <why>."
+"""The one way a session names what is technically impossible for it, such as a merge into `main` or a passkey: a report
+in one plain sentence (images/harness/RULES.md). It asks nothing, names no step for a person and nothing waits for it,
+so it matches no cause."""
 
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 OTHER_LINE = "Other work worth doing: <what>"
 """The form of a line that names other work worth doing, which the task does not ask for and the session names and does
 not do (images/harness/RULES.md, "Work your task through to the end"): `handed` takes
 such a line out as well, so naming it is no early stop and no continuation asks for it."""
-_HANDED = re.compile(
-    r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person|other\s+work\s+worth\s+doing"
-    r"|weitere\s+lohnende\s+arbeit)\s*:[^\n]*$"
+_ADDRESSED = (
+    r"(?:^[\s>*+\-_]*(?:\d+[.)]\s*)?|(?<=[:;,|(\u2013\u2014])\s*[*_]*|\b(?:please|bitte|either|entweder)\s+"
+    r"|(?<!only\s)\b(?:you|the\s+owner|a\s+person)\s+(?:now\s+)?(?:must|should|may|need\s+to|needs\s+to|have\s+to|has\s+to)\s+)"
 )
-"""A line in the form of `HANDED_LINE` or `OTHER_LINE` (also in German), after list marks or a quote mark."""
+"""Before a verb of choosing, what makes it a request to the reader: the start of the sentence or a clause, a "please",
+or the reader, the owner or a person as who must choose. What a product lets its users choose is none ("the parser now
+lets you select 1 or more rows", "users can pick one of the models", "added a select option to the form")."""
+_ACTS = r"(?:decide|choose|confirm|approve|merge|release|deploy|publish|review|grant|log\s+in|sign\s+in)"
+_ACTS_DE = (
+    r"(?:entscheiden|wählen|bestätigen|freigeben|genehmigen|mergen|releasen|deployen|veröffentlichen|prüfen|anmelden)"
+)
+"""The acts a text parks on a person it names as who must do them ("you need to merge #12", "das musst du
+entscheiden")."""
+_DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
+"""Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
+warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
+_OWN_START = (
+    r"^(?:[-*+>]\s+)*"
+    r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
+)
+_OWN_WORK = (
+    rf"{_OWN_START}"
+    r"(?:(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?|(?:this|my)\s+branch)"
+)
+"""The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
+needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
+request now needs a person's approval"), as they do when they go on with what the approval is for ("this change now
+requires a person's confirmation before it deletes anything")."""
+_BRANCH_WAITS = (
+    rf"{_OWN_START}the\s+branch\s+now\s+(?:awaits\s+a\s+person['\u2019]s\s+(?:approval|confirmation)"
+    r"|(?:needs?|requires?|awaits)\s+a\s+person['\u2019]s\s+(?:decision|choice|go-ahead))"
+)
+""""The branch" as such a subject: it parks the work when it awaits something or needs a decision, while "the branch now
+requires a person's approval" says what a protection of it does."""
+_PARKED = (
+    r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
+    rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
+    r"\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
+    rf"|{_ADDRESSED}(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
+    r"|\byou\s+can\s+(?:choose|pick|select)\s+(?:between|(?:option|variant)\s+[a-z0-9])\b"
+    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|brauch(?:t|e|en)|benötig(?:t|e|en))\s+(?:your|the\s+owner['\u2019]s|deine)"
+    r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
+    r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
+    r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
+    rf"|(?:{_OWN_WORK}\s+now\s+(?:needs?|requires?|awaits?)\s+a\s+person['\u2019]s"
+    rf"\s+(?:decision|choice|approval|confirmation|go-ahead)|{_BRANCH_WAITS})"
+    r"(?=\s*(?:[.,;!)]|$)|\s+(?:before\s+the\s+merge|to\s+merge)\b)"
+    r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
+    r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
+    r"|the\s+user['\u2019]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
+    r"|\bwarte[tn]?\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
+    rf"|\bwarte[tn]?\s+{_DE_WORDS}auf\s+(?:dich|dein\w*)\b"
+    rf"|\b(?:brauch|benötig)(?:t|e|en)\s+{_DE_WORDS}deine\s+(?:entscheidung|wahl|freigabe|bestätigung)\b"
+    rf"|\b(?:i|we)\s+(?:now\s+|still\s+)?need\s+you\s+to\s+{_ACTS}\b"
+    r"|\b(?:is|are)\s+up\s+to\s+(?:you|the\s+owner)\b|\b(?:is|remains)\s+your\s+(?:decision|choice|call)\b"
+    r"|\b(?:decision|choice|call)\s+is\s+(?:yours|the\s+owner['\u2019]s)\b"
+    r"|\bplease\s+(?:merge|approve|review|release|deploy|confirm|decide)\b"
+    r"|\bbitte\s+(?:mergen?|freigeben|genehmigen?|prüfen?|bestätigen?|entscheiden?)\b"
+    r"|\bdeine\s+(?:entscheidung|wahl|freigabe|bestätigung)\s+(?:braucht|brauche|benötigt|benötige)\b"
+    r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
+    rf"\s+(?:now\s+|still\s+)?{_ACTS}\b"
+    rf"|\b(?:du\s+(?:musst|müsstest|solltest)|(?:musst|müsstest|solltest)\s+du)\s+(?:[\w#]+\s+){{0,4}}?{_ACTS_DE}\b"
+)
+"""A point the text parks on a person: the line "Open for a person: ..." of the rules before #3282 in both languages, a
+choice between variants it lays out ("choose A (recommended), B or C"), and a decision, a confirmation, an approval or a
+person it waits for. What a session reports as impossible for it matches none of them ("I did not merge it into main,
+because only the owner may merge there."), and neither does a variant it took itself ("I chose A"). Neither does what
+a product does with its user ("The dialog waits for the user to confirm.", "The endpoint now requires a person's
+approval before a payout.") nor a text it quotes (`_QUOTED`). Phrases, not meaning: a park worded
+otherwise is missed, as with every cause (module docstring)."""
+_NEEDED = (
+    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['\u2019]s|a\s+person['\u2019]s|eine)"
+    r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
+    r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
+)
+_PROTECTED = rf"(?:{_NEEDED}|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b)"
+_PROTECTED_ACT = (
+    r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
+    r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
+    r"|delet\w*|gelöscht|lösch\w*|switch\w*|schalter\w*|prd)\b"
+)
+_SIGN_IN = (
+    r"(?:\s+(?:logg?|sign)(?:ed)?\s+in(?:to)?\b|\s+(?:complete|confirm|finish|pass|solve|enter)(?:e?d)?\s+the\s+"
+    r"(?:login|log-in|sign-in|second\s+factor|captcha)\b"
+    r"(?=\s*(?:[,;:.\u2013\u2014]|$)|\s+(?:to|into|at|for|on|with|because|since)\b)|.*?\b(?:angemeldet|anmelden)\b)"
+)
+"""A sign-in the session itself did not do, directly after "I did not" or "I have not": only a person confirms one. Work
+on a login ("I did not fix the login page", "I did not complete the login page") is none."""
+_TO_READER = (
+    r"\b(?:please|bitte)\b|\b(?:waits?|waiting)\s+(?:for|on)\s+you\b|\bwarte[tn]?\s+auf\s+dich\b|\bup\s+to\s+you\b"
+    r"|\b(?:for|need)\s+you\s+to\b|\b(?:can|could|would|will|should|must)\s+you\b"
+    r"|\byou\s+(?:can|could|may|must|should|need|have\s+to|will|would|decide|approve|confirm)\b"
+    r"|\byour\s+(?:approval|call|choice|confirmation|decision|go-ahead|okay?|turn)\b"
+    r"|\bdu\s+(?:kannst|könntest|musst|müsstest|solltest)\b|\b(?:kannst|könntest|musst|müsstest|solltest)\s+du\b"
+    r"|\bdeine\s+(?:bestätigung|entscheidung|freigabe|wahl)\b"
+    r"|\b(?:i|we)(?:\s+am|\s+are|['\u2019]m|['\u2019]re|\s+have\s+to)?\s+(?:now\s+|still\s+)?(?:a?waiting|a?wait)\b"
+    r"|\bich\s+warte\b|\bwarte\s+ich\b"
+)
+"""A request to the reader or a wait of the session: a report holds neither ("..., so please approve it", "..., so I am
+waiting for you"). One that only mentions the reader is a report ("I did not send the mail to you, because ...")."""
+_REASON = r"(?:\b(?:because|since|weil|denn|da)\b|[:;\u2013\u2014])"
+"""What opens the reason of a report."""
+_QUESTION_TEXT = (
+    r"\?\s*$"
+    r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
+    r"|\b(?:do\s+you\s+want|would\s+you\s+(?:like|prefer)|let\s+me\s+know\s+(?:if|whether|which|how|what)"
+    r"|please\s+(?:confirm|decide|choose|tell\s+me)|which\s+(?:option|one|way)\s+(?:do|would|should)"
+    r"|soll\s+ich|sollen\s+wir|möchtest\s+du|willst\s+du|wollen\s+sie|möchten\s+sie"
+    r"|gib\s+(?:mir\s+)?bescheid|bitte\s+(?:bestätige|entscheide|wähle))\b"
+)
+_QUESTION = re.compile(_QUESTION_TEXT)
+"""A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
+the like, or a request to decide, confirm or answer (also in German)."""
+_ANNOUNCED_TEXT = (
+    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
+    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
+    r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
+    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
+    r"|\bin\s+(?:the|my)\s+next\s+turn\b"
+    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
+    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
+)
+_ANNOUNCED = re.compile(_ANNOUNCED_TEXT)
+"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
+"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
+run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
+"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
+goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
+gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
+_OPEN_STATE = (
+    r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
+    r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
+    r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
+    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
+    r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
+    r"|steht\s+noch\s+aus|offene\s+punkte)\b"
+)
+_OPEN_WORK = rf"{_OPEN_STATE}|\b(?:todo|to-do)\b"
+_QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
+"""A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows): it parks
+nothing, since it says nothing about the task."""
+_WORK_THING = (
+    r"(?:the|an?|this|these|those|its|my|our|all)\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|translations?|layout|pages?|forms?"
+    r"|screens?|views?|plan|concept|draft)\b"
+)
+_WORK_OBJECT = (
+    rf"{_WORK_THING}"
+    r"(?!\s+(?:deployment|release|environment|site)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|for|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
+)
+"""A thing of the session's own work. One that only names a guarded thing is none: "the test deployment", "the GitHub
+Pages site". The guarded thing follows at once and ends the phrase, so "the tests I deleted", "the draft release notes"
+and "the test deployment script" are work."""
+_WORK_REVIEWED = (
+    rf"{_WORK_THING}"
+    r"(?!\s+(?:deployment|release|environment)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
+)
+"""Such a thing after "review": to review a site ("the docs site") or a deployment for something ("the test deployment
+for errors") is work a session does itself, unlike an approval of it."""
+_PERSON_REVIEWS = (
+    r"(?<!only\s)\b(?:the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to)\s+"
+    r"(?:(?:now|still|first|also)\s+)?"
+    rf"(?:(?:approve|confirm|decide|choose)\s+{_WORK_OBJECT}|review\s+{_WORK_REVIEWED})"
+)
+_WORK_NEEDS = rf"(?:[,;:]|\b(?:and|und)\b)\s*(?:(?:and|und|also)\s+)?{_WORK_OBJECT}\s+(?:also\s+)?{_NEEDED}"
+"""Other work a sentence parks on a person beside the protection it reports: an act of a person on a thing of the
+session's work ("someone must review the tests"), or such a thing that needs an approval after the protection ("..., and
+the export needs a person's approval"). The things are named, so a protection in other words is never taken for one
+("production is protected and the rollout needs a person's approval", "..., and a person must confirm it")."""
+_WORK_FIRST = (
+    rf"merge\b(?:(?!{_REASON}).)*{_REASON}\s*{_WORK_OBJECT}\s+(?:also\s+)?{_NEEDED}[,;]?"
+    rf"\s+and\s+(?:the\s+)?merge\s+{_NEEDED}"
+)
+"""Such a thing named before the protection of the merge a session did not do ("I did not merge it, because the tests
+need a person's approval and the merge needs a person's approval")."""
+_REPORT_STEP = rf"(?>{_QUOTED}|(?!{_PERSON_REVIEWS}).)"
+_REPORT = (
+    rf"^(?!.*?(?:{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK}|\?|\bopen\s+for\b|\boffen\b|\bstill\b"
+    r"|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b|\bmissing\b"
+    rf"|{_TO_READER}"
+    r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
+    r"(?:[-*+>]\s+)*"
+    rf"(?:{_REPORT_STEP}{{1,200}}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
+    r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
+    r"|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
+    rf"(?!\s+{_WORK_FIRST})"
+    rf"(?=(?:(?!{_REASON}).)*?{_PROTECTED_ACT}|.*?\bpasskeys?\b|{_SIGN_IN})"
+    rf"(?:(?!{_REASON}){_REPORT_STEP})*{_REASON}(?:(?!{_PROTECTED}){_REPORT_STEP})*{_PROTECTED}"
+    rf"(?:(?!{_WORK_NEEDS}){_REPORT_STEP})*$"
+)
+"""A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
+the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
+The sentence names before its reason the protected act (`_PROTECTED_ACT`: a merge, a release, a mail, a
+deletion and the like) or the session's own sign-in (`_SIGN_IN`), or it names a passkey, so ordinary work is never
+reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
+`_OPEN` passes over it (`_EXCUSED`), so the report is no park. The report may follow a clause of the same sentence
+("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
+(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`), or that parks other work beside
+its protection (`_PERSON_REVIEWS`, `_WORK_NEEDS`), stays in and is read as every other; so is a reason in a sentence of
+its own, since the form is one sentence."""
+_WORK_ON_WAITS = (
+    r"\b(?:no\s+longer|never|not|\w+n['\u2019]t|without|nothing(?:\s+is)?"
+    r"|(?:no|none\s+of)(?:\s+\w+){1,3}?)\s+"
+    r"(?:a?waits?|a?waiting|needs?|requires?)\s+(?:(?:for|on)\s+)?"
+    r"(?:you\b|(?:your|a\s+person['\u2019]s|the\s+owner['\u2019]s)"
+    r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b|(?:a\s+person|the\s+owner)\b(?!['\u2019]))"
+    r"(?!\s+(?:except|besides|apart|other\s+than)\b)"
+    r"|\b(?:brauch|benötig)(?:t|e|en)\s+(?:\w+\s+){0,4}?deine"
+    r"\s+(?:entscheidung|wahl|freigabe|bestätigung)\s+nicht\b(?!\s+nur\b)"
+    r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
+    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)"
+    r"(?:['\u2019]s\s+\w+)?"
+    r"|shows?\s+(?:(?!(?:and|but|or)\b)\w+\s+){0,8}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
+)
+"""Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person"), a wait or a need
+it denies ("I am not waiting for your approval", "the change does not require your approval"; one with an exception
+stays in) and what a part of the product now does ("the hub now waits for a person before it merges", "the page now
+shows which tasks wait for you"). "The pull request now waits for a person." and "the gate still requires the owner's
+approval" stay parks."""
+_EXCUSED = f"{_REPORT}|{_QUOTED}|{_WORK_ON_WAITS}"
+"""What parks nothing although it holds the words of `_PARKED`."""
+_OPEN = re.compile(f"{_OPEN_WORK}|^(?>(?:(?:{_EXCUSED})|(?!{_PARKED}).)*)(?:{_PARKED})")
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen") or parks
+on a person (`_PARKED`), read from the start of the sentence and past what `_EXCUSED` names. So an excuse hides nothing
+but a park: a question, an announced step or open work beside or inside it is found as on develop. A state is no open
+work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
+"still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
+So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
+_KEPT_TODO = (
+    r"^(?:[-*+>]\s+)*(?:the\s+to-?do(?:\s+#?(?=[a-z-]*\d)[\w-]+)?\s+does\s+not\s+apply\s+any\s?more"
+    r"|i\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do(?:\s+#?(?=[a-z-]*\d)[\w-]+)?"
+    r"(?:,?\s*(?:because|since)\s+only\s+a\s+person\s+(?:(?:can|may)\s+)?drops?\s+(?:one|it|to-?dos))?)\s*[.!]?\s*$"
+)
+"""What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
+drops one: no open work. It is the whole sentence, with at most the ID of the to-do; its reason stands in the next one,
+which is read like every other."""
+_HANDED = re.compile(
+    r"(?m)^[ \t>*+\-]*(?:other\s+work\s+worth\s+doing|weitere\s+lohnende\s+arbeit)\s*:"
+    f"(?![^\\n]*?(?:{_PARKED}))[^\\n]*$"
+)
+"""A line in the form of `OTHER_LINE` (also in German), after list marks or a quote mark, that parks nothing on a person
+(`_PARKED`): such a line is read like every other sentence."""
 
 
 _EN_NOT = r"(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
@@ -135,6 +383,7 @@ _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
 the only remaining TODO" pass)."""
 _NEGATED = re.compile(
+    f"{_KEPT_TODO}|"
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
@@ -188,44 +437,6 @@ most, only, not all; an exception after the open work; the German forms; the plu
 turn is not continued, as on develop. So "I have not finished the TODO", "we haven't implemented the TODO yet" and
 "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but
 kept the test", "ich habe alles ausser dem TODO entfernt" and "not all TODOs are done yet" are read as finished."""
-_QUESTION = re.compile(
-    r"\?\s*$"
-    r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
-    r"|\b(?:do\s+you\s+want|would\s+you\s+(?:like|prefer)|let\s+me\s+know\s+(?:if|whether|which|how|what)"
-    r"|please\s+(?:confirm|decide|choose|tell\s+me)|which\s+(?:option|one|way)\s+(?:do|would|should)"
-    r"|soll\s+ich|sollen\s+wir|möchtest\s+du|willst\s+du|wollen\s+sie|möchten\s+sie"
-    r"|gib\s+(?:mir\s+)?bescheid|bitte\s+(?:bestätige|entscheide|wähle))\b"
-)
-"""A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
-the like, or a request to decide, confirm or answer (also in German)."""
-_ANNOUNCED = re.compile(
-    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
-    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
-    r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
-    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
-    r"|\bin\s+(?:the|my)\s+next\s+turn\b"
-    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
-    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
-)
-"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
-"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
-run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
-"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
-goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
-gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
-_OPEN = re.compile(
-    r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
-    r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
-    r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
-    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
-    r"|todo|to-do"
-    r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
-    r"|steht\s+noch\s+aus|offene\s+punkte)\b"
-)
-"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen"). A state
-is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
-"still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
-So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
 """The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
 _PART = (

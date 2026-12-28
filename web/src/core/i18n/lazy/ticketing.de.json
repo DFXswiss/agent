@@ -70,6 +70,7 @@
   "custom.no-topic": "Wähle ein Thema, um seine eigenen Felder zu nutzen.",
   "custom.none": "Dieses Thema hat noch keine eigenen Felder.",
   "custom.elsewhere": "Felder eines anderen Themas",
+  "custom.search": "Felder durchsuchen",
   "field.archived": "{name} (archiviert)",
   "field.unknown": "Unbekanntes Feld",
   "option.unknown": "Unbekannte Option",

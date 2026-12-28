@@ -291,11 +291,10 @@ a limit per program" points 5 to 7. The owner lifted the condition of point 7 fo
 section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
-"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
-column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
-the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
-it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
-as before. No route is behind it."""
+"""Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves
+the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch says, and
+the fleet page shows them whatever it says (06-web.md section 7.6). No route is behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
@@ -365,12 +364,6 @@ most the batch of index entries), and ends each `stopped` - with the reason `cap
 -, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
-COORDINATOR_DEFAULT = "coordinator_default"
-"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
-owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
-the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
-mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
-empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 VM_LAUNCHER = "vm_launcher"
 """The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
 docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
@@ -388,7 +381,8 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 `runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
-V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are no condition for `stg` or `prd` since the amendment of
+2026-12-27 of ADR-1776."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
@@ -399,11 +393,12 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
-an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
-cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
-stays off until the session's calls can reach a placed VM between two
-devices (the stream of #1776, the runner's wiring)."""
+poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more,
+every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
+runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
+never strands a live placement. The session's calls reach a placed VM between two devices, and the runners announce
+`work.placed` (contracts/changes/ML-18-ANNOUNCED.md). Its environments are in `src/agent_hub/features.json`; the
+acceptance run on `dev` with three devices is the condition for switching it on."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -590,15 +585,14 @@ tool and the web client carry this change (ADR-418 as amended) - a tool from bef
 readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
-the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `person.request` of a
-main session whose `reason` is not one of the rule's reasons with `question_needs_reason`. That no session asks a
-question (`human.question`, `human.approval`, `AskUserQuestion`; ADR-2911) holds whatever the switch. The
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), which only runners and guests before #3282
+read. That no session turns to a person (`human.question`, `human.approval`, `person.request`, `AskUserQuestion`;
+ADR-2911) holds whatever the switch. The
 continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
 `GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
-writes nothing and no notice of the kind is listed: the reason of a `person.request` is not checked and every turn end
-is left as before."""
+writes nothing and no notice of the kind is listed: every turn end is left as before."""
 CI_START_ACTION = "ci_start_action"
 """The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
 "The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with
@@ -646,8 +640,8 @@ HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
 `coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
-(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
-and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+(`agent_hub.coordinator.enrol`), and the machine orders Review 1 of a finished head and a conflict at once
+(auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
 a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
 the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
 when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person
@@ -705,7 +699,6 @@ FEATURES = (
     GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
     CHILD_ANYWHERE,
-    COORDINATOR_DEFAULT,
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,

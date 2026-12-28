@@ -50,8 +50,9 @@
 - `src/agent_runner/quota/operator.py` | MQ-48
 - `src/agent_runner/quota/parsers.py` | none - parsing only
 - `src/agent_runner/quota/reader.py` | MQ-47
-- `src/agent_runner/quota/renewal.py` | MQ-51
-- `src/agent_runner/quota/subscription.py` | MQ-28, MQ-47, MQ-49
+- `src/agent_runner/quota/refusals.py` | MQ-49, MQ-51
+- `src/agent_runner/quota/renewal.py` | MQ-47, MQ-51
+- `src/agent_runner/quota/subscription.py` | MQ-28, MQ-47, MQ-49, MQ-51
 - `src/agent_runner/quota/tasks.py` | MQ-47
 
 ## Items
@@ -438,7 +439,7 @@
 - risk: high
 
 ### MQ-30  Which model runs, and what the gateway allows
-- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+- where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
 - names: `agent_runner.model.selection:choose_model`, `agent_runner.model.selection:platform_env`, `agent_runner.model.selection:CONTEXT_ASSUMED`, `agent_runner.model.selection:OUTPUT_ASSUMED`, `agent_runner.model.access:serves`, `agent_runner.model.access:refusal`, `agent_runner.model.catalog:load_catalog`, `agent_runner.model.catalog:PACKAGED`, `agent_runner.model.provision:platform_credential`
 - kind: choose, fallback, local-state, policy-check
 - decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
@@ -451,7 +452,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
@@ -661,8 +662,9 @@
 - risk: medium
 
 ### MQ-47  When subscriptions and the platform key are measured
-- where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
-- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.subscription:POLL_S`, `agent_runner.quota.subscription:UNAVAILABLE_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.further:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
+- where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
+  `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
+- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.subscription:POLL_S`, `agent_runner.quota.subscription:UNAVAILABLE_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.renewal:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
 - kind: schedule, threshold, retry-policy, local-state
 - decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
 - inputs: the hub's `quota_poll_owners` (the hub elects the device, `src/agent_hub/usage/polling.py`), the device's clock.
@@ -693,7 +695,7 @@
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
-- two devices differ: the blocker of a failed login is memory of one device; after an election move it is gone and the login is tried again.
+- two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried again.
 - verdict: moves
 - why: needs the opened record, so the central executor judges.
 - adr538: P2
@@ -704,7 +706,7 @@
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.further:FurtherPoller.can_sign_in`, `agent_runner.quota.further:RETRY_S`, `agent_runner.quota.further:FurtherPoller.logins`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
-- inputs: MQ-49, the mailbox record, memory.
+- inputs: MQ-49, the mailbox record, memory, the failure kept in `runner.login_refusal`.
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves
@@ -713,10 +715,11 @@
 - risk: high
 
 ### MQ-51  Renewing refresh tokens and resolving write conflicts
-- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `Renewer.waits`, `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (714)
+- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `Renewer.waits`, `_fields` (346);
+  `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/quota/refusals.py` `Known.settles`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`; `src/agent_runner/model/gateways.py` `hand_over` (714)
 - names: `agent_runner.quota.renewal:Renewer.renew`, `agent_runner.quota.renewal:RENEW_BEFORE_S`, `agent_runner.quota.renewal:RETRY_S`, `agent_runner.quota.renewal:DEFAULT_EXPIRES_IN`, `agent_runner.quota.renewal:flush`, `agent_runner.quota.renewal:_rebase`, `agent_runner.quota.renewal:Renewer._refused`, `agent_runner.model.gateways:hand_over`
 - kind: schedule, retry-policy, choose, local-state
-- decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
+- decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; renews one version once after a `401` and keeps that version in `runner.login_refusal`; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
 - inputs: the opened record, the provider's answer, the device's clock and store.
 - hub knows today: the new record version once written.
 - two devices differ: the only copy of a rotated refresh token sits on one device until the write succeeds: a lost device loses the login; sessions on other devices run with a revoked token until their pool refreshes.
@@ -760,7 +763,7 @@
   - MQ-47 to MQ-52: the content of ADR-538 P2.
   - MQ-01 to MQ-14: the content of ADR-538 P4, plus three things P4 does not name: MQ-02 (repository list and release rules as central settings), MQ-08/MQ-16 (placement), MQ-15 (merge-gate setting).
 - **Not covered by any ADR-538 package:** MQ-02, MQ-08, MQ-09, MQ-15, MQ-16, MQ-18, MQ-37, MQ-44, and the pause logic of MQ-34.
-- **Local tables that hold decision state** and need a central home or a hand-over on a move: `runner.access_limit`, `runner.operator_binding`, `runner.operator_origin`, `runner.model_pause`, `runner.turn_retry`, `runner.subscription_renewal`, `runner.usage_pending`, `runner.dfx_key`, `runner.session.model_label`/`model_key`.
+- **Local tables that hold decision state** and need a central home or a hand-over on a move: `runner.access_limit`, `runner.operator_binding`, `runner.operator_origin`, `runner.model_pause`, `runner.turn_retry`, `runner.subscription_renewal`, `runner.login_refusal`, `runner.usage_pending`, `runner.dfx_key`, `runner.session.model_label`/`model_key`.
   Memory-only state lost at every restart: the pool's readings and deferrals, the model refusals, the revocation marks, `Provisions`, all quota schedules, the whole CI controller and CI area.
 - **Device settings met in this group** that change behaviour per device:
   - runner settings: `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, `_OPERATOR_SUBSCRIPTION_ORGS`, `_MODEL_CATALOG`, `_MODEL_UPSTREAM_ANTHROPIC`, `_MODEL_UPSTREAM_OPENROUTER`, `_OPENROUTER_KEY_FILE`, `_ANTHROPIC_USAGE_URL`, `_CLAUDE_TOKEN_URL`, `_CLAUDE_OAUTH_CLIENT_ID`;

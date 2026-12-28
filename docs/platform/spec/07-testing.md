@@ -377,8 +377,8 @@ and the agent tool.
 - ID: E2E-58
   - Name: Situation view (KOR-39, ADR-076)
   - Topology: T1
-  - Steps (summary): A session tries `human.question` and is refused (ADR-2911), then records an open step with `person.request` for the task owner and ends its turn → the step stands under the open steps of Home with its title opened in the browser, one `task.attention` notification;
-    the person closes the step → it leaves Home and the platform wakes the same session, which finishes;
+  - Steps (summary): A session tries `human.question` and `person.request` and is refused both times (ADR-2911), decides itself and finishes; its last answer names what it did not do in one sentence → no task is captured, nothing waits and the task ends;
+    a person assigns a task to another → it stands under "Tasks assigned to you" of that person's Home with its title opened in the browser, one `task.attention` notification, and leaves it when it is closed;
     a main agent whose subagent still works → "Running" with "Helpers are working" and the subagent in the tree; plaintext scan
 - ID: E2E-59
   - Name: GitHub with every repository (rule E-29, KOR-65, ADR-077)
@@ -1078,7 +1078,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
-    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head, so the release pull request shows a missing or cancelled run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
+    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head and the part `platform` again when the run started, so the release pull request shows a missing or cancelled run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
     A push and a dispatch on `staging` do not need it: the part says so in one line and ends green within seconds, without checkout or Node (ADR-1998).
     Its web checks and its release build checks each compare with the merge base with `develop` over their own paths ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)), with one merge base for both; the release build checks run `npm run build:check` on the `node_modules` the web checks installed.
@@ -1135,7 +1135,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-release-gate.yml` (`release gate`)
   - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires; it starts no suite and no measurement
-    An administrator of the organization may approve the release past a failed or missing gate ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+    An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)

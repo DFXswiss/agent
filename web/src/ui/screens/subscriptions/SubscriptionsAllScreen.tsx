@@ -15,7 +15,7 @@
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's opens on "Model access".
+//   subscription's, of either provider, opens on "Model access".
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms).
@@ -28,6 +28,7 @@ import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../c
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
+  onAccessPage,
   opening,
   ownerAsks,
   providerName,
@@ -77,9 +78,8 @@ function useListPage() {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // the own subscription and the second agent program's login log in on "Model access" (`startLoginPath`: the own
-      // subscription's login opens there at once)
-      if (row.primary || row.source === 'program') {
+      // these log in on "Model access" (`startLoginPath`: the own subscription's login opens there at once)
+      if (onAccessPage(row)) {
         void navigate(startLoginPath(row));
       } else {
         setLoginKey(row.key);
@@ -105,10 +105,10 @@ function useListPage() {
   }, [wanted, search, setSearch]);
   // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
   const login =
-    rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
-  // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
-  // ID) goes there and opens its login at once ("Log in again")
-  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !onAccessPage(row) && !opening(row)) ?? null;
+  // one that logs in on "Model access": a link to it (the hub's notification names its ID) goes there and, for the own
+  // subscription of either provider, opens its login at once ("Log in again")
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && onAccessPage(row)) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);

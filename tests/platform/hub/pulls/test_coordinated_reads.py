@@ -35,6 +35,9 @@ READER = {
     "pulls/review_carry.py": "the reviews carried over outside the core list (`DUE_OUTSIDE`, ADR-2930): the rule of"
     " `records/outside.py`, a listed repository, also an overview-only one, is never outside it; `DUE`, the core list's"
     " own statement, reads `coordinated`",
+    "personwaits.py": "the end of a pull request's wait for a person: the migration filled it for every listed"
+    " repository and the situation of a task names it there, so a person's setting ends it in an overview-only one"
+    " too (ADR-1517 section 8)",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

@@ -46,7 +46,7 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const named = useNamedSummary();
   const { rows, error, reload } = useSubscriptions(false, named);
   const now = useNow(true, TICK_MS);
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', false, error);
+  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general', error);
   const { summary } = read;
   const variant = (fable ? summary?.fable : summary?.general) ?? null;
   // while a variant just switched to is read, the page holds the other one: it lists subscriptions all the same

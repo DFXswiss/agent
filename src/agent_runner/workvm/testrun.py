@@ -87,8 +87,10 @@ A placed run (below) goes on as well when the device of its session restarts: th
 hub before the first ask (`_run_placed`), a runner that stops leaves the attempt alone, and the next one follows it by
 the same ticket (`_go_on_placed`). A run whose record is gone ends `restart` and its attempt is cancelled; one it gives
 up is cancelled and its ticket closed (`_give_up_placed`). The operation's next attempt places it again, unless its
-command had started - that never runs twice (`source.STARTED`). It goes on as well when the device it runs on restarts:
-`reconcile` finds that device's attempts whose VM still runs (`_placed_go_on`), and its target takes them up.
+command had started - that never runs twice (`source.STARTED`). When the hub places no more runs of this device, a run
+it had named an attempt for may have started: it ends `vm_lost`, also one that ended `restart` first, and nothing starts
+here (`_go_on_placed`, `_may_have_run`). It goes on as well when the device it runs on restarts: `reconcile` finds that
+device's attempts whose VM still runs (`_placed_go_on`), and its target takes them up.
 
 The end of the output is kept as well while a run goes (`_checkpoint`), so a run whose VM did not outlive the restart
 still tells its last lines. That is written beside the polls, which never wait for it.
@@ -152,7 +154,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_runner import bulkio, sealfile, vm_size
+from agent_runner import bulkio, failplace, sealfile, vm_size
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
 from agent_runner.operations import contentfree
@@ -527,10 +529,18 @@ class TestRuns:
     carrying: set[str] = field(default_factory=set)
     """The attempts of other devices' runs whose job this runner started or took up."""
     placed_known: asyncio.Event = field(default_factory=asyncio.Event)
-    """`reconcile` looked at the attempts of the runner before this one (`placed_here`): the target takes them up at
-    once, since their leases go on while the device's own runs are still judged."""
+    """`reconcile` looked at every attempt of the runner before this one (`placed_here`)."""
+    placed_news: asyncio.Event = field(default_factory=asyncio.Event)
+    """`placed_here` has a new attempt, or `placed_known` is set: the target takes each up at once, since its lease goes
+    on while the other attempts and the device's own runs are still judged."""
+    looking: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    """Per attempt of the runner before this one the look at it that still goes on (`_placed_go_on`)."""
     forgetting: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
     """Per attempt nobody can go on with the removal of its record (`_forget_aside`)."""
+    removing: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    """Per attempt nobody took up in time the deletion of its VM (`untaken_pass`)."""
+    undeleted: dict[str, str] = field(default_factory=dict)
+    """Per attempt whose VM is still there the last unexpected failure of its deletion (`_delete_aside`)."""
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
@@ -636,11 +646,33 @@ class TestRuns:
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 
+    async def _may_have_run(self, operation_id: str) -> dict[str, Any] | None:
+        """The end `vm_lost` of an operation that would now run on this device although the hub had named an attempt for
+        an earlier run of it that a restart ended or that was lost: its command may have started on that attempt's
+        device, and only the hub could tell (`source.STARTED`). None without such a run. A run that failed before its
+        command can have started ended `start_failed`, so its operation still runs here."""
+        from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
+
+        async with self.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT run_id, result FROM runner.test_run WHERE operation_id = %s AND placement_id IS NOT NULL"
+                " AND result ->> 'reason' IN (%s, %s) ORDER BY started_at DESC LIMIT 1",
+                (operation_id, RESTART, VM_LOST),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        self.store.log(f"runner.testrun may_have_run run_id={row[0]} operation_id={operation_id}")
+        return {**row[1], "reason": VM_LOST, "tail": MAY_HAVE_RUN}
+
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
         ask, policy = self._asked(params)
         source = self._source(ctx)
+        lost = await self._may_have_run(ctx.operation.id) if source is None else None
+        if lost is not None:
+            return await self._for_guest(session, lost)
         if source is None and params.get("model") is not None:  # only a placed run has the attempt a grant hangs on
             raise OperationFailed("params_invalid", message=MODEL_UNPLACED)
         if source is not None:
@@ -713,11 +745,11 @@ class TestRuns:
         record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
         kept = self.keep is not None and await self.keep.take_workspace(session.task_id, operation_id, exported)
         digest, given = "", None
-        if kept:
+        if kept and self.keep is not None:
             try:
-                digest = await _digest_of(exported)
+                digest = await _digest_of(exported, self.keep)
                 if record is None and runs:
-                    given = await bulkio.run(resultfiles.merged, exported, runs)
+                    given = await self.keep.again(resultfiles.merged, exported, runs)
             except (OSError, RunnerError, CryptoError):
                 digest, record = "", record or {}
             if record is not None and digest and record.get("digest") == digest:
@@ -1276,6 +1308,7 @@ class TestRuns:
                 record=record,
                 ticket=str(begun["ticket"]),
                 goes_on=run.begun is not None,
+                begun=run.placement is not None,
             )
         except BaseException as error:
             stopped = isinstance(error, asyncio.CancelledError)
@@ -1291,6 +1324,8 @@ class TestRuns:
 
     async def _end_placed(self, run: Run, reason: str, *, state: str = "error", answer: bool = True) -> None:
         """End a placed run without a result of a target."""
+        from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
+
         run.result = {
             "run_id": run.run_id,
             "state": state,
@@ -1299,7 +1334,7 @@ class TestRuns:
             "ready_ms": 0,
             "summary": None,
             "log": None,
-            "tail": "",
+            "tail": MAY_HAVE_RUN if reason == VM_LOST else "",
             "reason": _result_reason(reason),
             "resources": run.resources,
         }
@@ -1308,7 +1343,10 @@ class TestRuns:
     async def _go_on_placed(self, ctx: OperationContext, survivor: Survivor, scratch: Path) -> None:
         """Go on with a placed run of the runner before this one: its attempt at the hub is followed by the kept
         ticket, whatever became of it meanwhile. A record this runner cannot read, or a hub that places none of this
-        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it."""
+        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it. Such a hub had
+        named an attempt already: its command may have started, so the run ends `vm_lost` and is not started again."""
+        from agent_runner.runplace.source import VM_LOST  # noqa: PLC0415 - the placed path imports this module
+
         run, active, begun = survivor.run, survivor.active, survivor.begun
         try:
             files = _placed_files_of(begun, scratch)
@@ -1328,14 +1366,14 @@ class TestRuns:
             except OperationFailed:
                 await self.workvms.deps.sleep(self.poll_seconds)
         if source is None:
-            await _to_end(self._give_up_placed(run, begun, RESTART))
+            await _to_end(self._give_up_placed(run, begun, RESTART if run.placement is None else VM_LOST))
             return
         exported = scratch / "export.tar"
         assert self.keep is not None  # the run's record came from it
         # without the workspace the run was requested on only one whose workspace still has to be sent ends
         # (`source.GONE`); the result of every other one is taken
         kept = await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
-        if kept and not await _has_digest(exported, begun["digest"]):
+        if kept and not await _has_digest(exported, begun["digest"], self.keep):
             self.store.log(f"runner.testrun snapshot_mismatch operation_id={run.operation_id}")
             await bulkio.run(os.unlink, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
@@ -2063,26 +2101,51 @@ class TestRuns:
         still runs, or whose end was kept (`_keep_end`), waits in `placed_here` for the target to take it up
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
         and the last output that was kept, so its session hears of it at once. Without a record that can be read it
-        goes (`_forget_aside`), and the hub's lease ends the attempt."""
-        for task_id, placement in [] if self.keep is None else await self.keep.placed():
-            if placement in self.placed_here or placement in self.carrying or placement in self.forgetting:
-                continue
-            assert self.keep is not None
-            begun = await self.keep.get(runkeep.PLACED, task_id, placement)
-            workvm_id = "" if begun is None else str(begun.get("workvm_id"))
-            vm = await self._still_runs(workvm_id)
-            survived = vm is not None
-            if begun is not None and vm is None:
-                vm = await records.get(self.store.db, workvm_id)
-                begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
-            if begun is None or vm is None:
-                self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
-                self._forget_aside(task_id, placement)
-                continue
-            self.placed_here[placement] = PlacedHere(task_id, vm, begun, self.store.now())
-            state = "survived" if survived else "attempt_ended"
-            self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
+        goes (`_forget_aside`), and the hub's lease ends the attempt. All are looked at side by side and handed over one
+        by one (`placed_news`): a record that is slow to read holds no other attempt's lease. The first look that fails
+        is raised at once, so the daemon task asks again and that attempt gets a new look, while the others go on
+        (`looking`)."""
+        listed = [] if self.keep is None else await self.keep.placed()
+        known = {*self.placed_here, *self.carrying, *self.forgetting, *self.looking}
+        for task_id, placement in listed:
+            if placement not in known:
+                self._look(task_id, placement)
+        if self.looking:
+            done, _ = await asyncio.wait(self.looking.values(), return_when=asyncio.FIRST_EXCEPTION)
+            for look in done:
+                look.result()
         self.placed_known.set()
+        self.placed_news.set()
+
+    def _look(self, task_id: str, placement: str) -> None:
+        """Begin the look at one attempt (`_placed_goes_on`) as a task of its own."""
+
+        def looked(look: asyncio.Task[None]) -> None:
+            del self.looking[placement]
+            if not look.cancelled():
+                look.exception()  # read here: `_placed_go_on` may be over, and the next one looks again
+
+        self.looking[placement] = look = asyncio.create_task(self._placed_goes_on(task_id, placement))
+        look.add_done_callback(looked)
+
+    async def _placed_goes_on(self, task_id: str, placement: str) -> None:
+        """One attempt of `_placed_go_on`."""
+        assert self.keep is not None
+        begun = await self.keep.get(runkeep.PLACED, task_id, placement)
+        workvm_id = "" if begun is None else str(begun.get("workvm_id"))
+        vm = await self._still_runs(workvm_id)
+        survived = vm is not None
+        if begun is not None and vm is None:
+            vm = await records.get(self.store.db, workvm_id)
+            begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
+        if begun is None or vm is None:
+            self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
+            self._forget_aside(task_id, placement)
+            return
+        self.placed_here[placement] = PlacedHere(task_id, vm, begun, self.store.now())
+        self.placed_news.set()
+        state = "survived" if survived else "attempt_ended"
+        self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
 
     def _forget_aside(self, task_id: str, placement: str) -> None:
         """Remove the record of an attempt nobody can go on with, in a task of its own: a disk that does not answer
@@ -2095,28 +2158,50 @@ class TestRuns:
         """Delete the VM of an attempt in `placed_here` whose time is over (`_time_over`): the hub names no attempts to
         this device any more, so its target never took it up. The daemon task `workvm_untaken`, which waits for no other
         pass. The attempt itself stays, with the end that was kept or `vm_lost`, as if its VM had not outlived the
-        restart: a target that comes later still reports it. It is forgotten `LOST_SECONDS` after it was found, when its
-        lease is long over. A deletion that fails is tried again in the next round. No VM goes while a fresh look finds
-        the volume of the slot homes away: the deletion would count as done while the VM's disk stays (`reconcile`)."""
-        due = [placement for placement, here in self.placed_here.items() if not here.gone and self._time_over(here)]
+        restart: a target that comes later still reports it. It is forgotten once its VM is gone, `LOST_SECONDS`
+        after it was found at the earliest, when its lease is long over. Each deletion is a task of its own
+        (`removing`), so one that takes long holds neither another nor the next look, and one that fails is tried again
+        in the next round; until its VM is gone every round counts as failed for the alarm (`undeleted`). No VM goes
+        while a fresh look finds the volume of the slot homes away: the deletion would count as done while the VM's
+        disk stays (`reconcile`)."""
+        due = {placement: here for placement, here in self.placed_here.items() if not here.gone}
+        self.undeleted = {key: cause for key, cause in self.undeleted.items() if key in due}
+        failplace.again(self.undeleted.values())
+        due = {key: here for key, here in due.items() if key not in self.removing and self._time_over(here)}
         if due and await self.workvms.volume_pass():
-            for placement in due:
-                here = self.placed_here.get(placement)
-                if here is None:  # the target took it up meanwhile
-                    continue
-                if here.begun.get("ended") is None:  # from now on nobody follows its job
-                    here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
-                    self.placed_here[placement] = here
-                deletion = self.workvms.delete(here.vm, reason="restart")
-                if not await self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion):
-                    continue
-                self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
-                if self.placed_here.get(placement) is here:
-                    self.placed_here[placement] = replace(here, gone=True)
+            for placement, here in due.items():
+                self.removing[placement] = asyncio.create_task(self._delete_aside(placement, here))
         for placement, here in list(self.placed_here.items()):
             if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
                 del self.placed_here[placement]
                 self._forget_aside(here.task_id, placement)
+
+    async def _delete_aside(self, placement: str, here: PlacedHere) -> None:
+        """`_delete_untaken` in a task of its own (`removing`). The pass that started it is over by the time it fails,
+        so its failure is kept for the rounds after it (`undeleted`), also when the next try fails in Lima, which notes
+        nothing: only `untaken_pass` drops it, once the VM is gone or the target took the attempt up."""
+        try:
+            deletion = self._delete_untaken(placement, here)
+            step = self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
+            if failures := await failplace.noted(step):
+                self.undeleted[placement] = failures[-1]
+        finally:
+            del self.removing[placement]
+
+    async def _delete_untaken(self, placement: str, here: PlacedHere) -> None:
+        """Delete the attempt's VM unless the target took the attempt up meanwhile. It counts as gone only once it is: a
+        deletion that fails in Lima raises nothing, it answers False and leaves the row `deleting`. False is also the
+        answer for a VM somebody else deleted (`gone`)."""
+        if self.placed_here.get(placement) is not here:
+            return
+        if here.begun.get("ended") is None:  # from now on nobody follows its job
+            here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
+            self.placed_here[placement] = here
+        if not (await self.workvms.delete(here.vm, reason="restart") or await self.workvms.gone(here.vm.id)):
+            return
+        self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
+        if self.placed_here.get(placement) is here:
+            self.placed_here[placement] = replace(here, gone=True)
 
     def _time_over(self, here: PlacedHere) -> bool:
         """Whether the time of the attempt's command is over, with a lifetime also when its teardown window began
@@ -2440,18 +2525,19 @@ def _gone(saved: Any) -> dict[str, Any]:
     return _ended(outcome, tail, log)
 
 
-async def _digest_of(exported: Path) -> str:
-    """The digest of an exported workspace (module docstring, step 2)."""
-    manifest = (await bulkio.run(sync.read_export, exported)).manifest
+async def _digest_of(exported: Path, keep: runkeep.Folder | None = None) -> str:
+    """The digest of an exported workspace (module docstring, step 2); one that `keep` gave is read as its files are."""
+    reading = bulkio.run(sync.read_export, exported) if keep is None else keep.again(sync.read_export, exported)
+    manifest = (await reading).manifest
     # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
     values = {path: sync.mirror_value(entry) for path, entry in manifest.items()}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-async def _has_digest(exported: Path, digest: object) -> bool:
+async def _has_digest(exported: Path, digest: object, keep: runkeep.Folder) -> bool:
     """The kept workspace can be read and is the one with `digest` (`_digest_of`)."""
     try:
-        return await _digest_of(exported) == digest
+        return await _digest_of(exported, keep) == digest
     except (OSError, RunnerError, CryptoError):
         return False
 

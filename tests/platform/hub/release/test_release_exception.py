@@ -23,6 +23,7 @@ from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
+from agent_hub.mergepolicy.inputs import GATE_ASKED, KEY
 from agent_hub.merging import executor
 from agent_hub.merging.policy import FACTS_PENDING, REVIEW_PENDING, Assessment, Pinned
 from agent_hub.release import exception, gate
@@ -582,6 +583,34 @@ def test_an_excepted_check_that_runs_again_stays_excepted(release: Release) -> N
     check(release.checkpoints, "unit", None, status="in_progress")
     keep(release.checkpoints)
     assert [row[0] for row in release.run()[1]] == ["merged"]
+
+
+def test_a_gate_the_setting_took_back_is_no_missing_check() -> None:
+    """ADR-1153, amendment of 2026-12-28: the gate is owed by the setting alone, so the state `none` of the facts adds
+    nothing, while a gate that did not pass, or whose state did not read, is missing without its status."""
+    owed = {
+        gate: [(item.name, item.state) for item in exception.completed([], [], HEAD, {}, gate=gate, required=())]
+        for gate in ("success", "none", "missing", None)
+    }
+    missing = [("release gate", "missing")]
+    assert owed == {"success": [], "none": [], "missing": missing, None: missing}
+
+
+@pytest.mark.parametrize("gate", ["missing", "pending", "failure", None])
+def test_a_check_only_a_ruleset_requires_names_no_missing_gate(gate: str | None) -> None:
+    """Red before: with the gate taken back, a check of a ruleset that did not pass named a missing release gate that
+    nobody asks for. Facts kept before the hub said whether the gate is asked for name it as before."""
+    named = {
+        asked: [
+            item.name
+            for item in exception.completed(
+                [], [], HEAD, {KEY: {"release_gate": gate, **kept}}, gate=gate, required=("another gate",)
+            )
+        ]
+        for asked, kept in ((False, {GATE_ASKED: False}), (True, {GATE_ASKED: True}), (None, {}))
+    }
+    assert named[False] == ["another gate"]
+    assert sorted(named[True]) == sorted(named[None]) == ["another gate", "release gate"]
 
 
 def _missing_gate(release: Release, owner: psycopg.Connection[Any]) -> None:

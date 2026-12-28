@@ -1,0 +1,7 @@
+{
+  "part": "subscriptions",
+  "provider": "claude",
+  "need": "1",
+  "state": "unknown",
+  "sort": "attention"
+}

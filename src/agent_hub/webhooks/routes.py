@@ -28,7 +28,8 @@ body is parsed only after its signature verified, so a forged delivery costs its
    - for the App webhook's own `ping` when the App it names (`hook.app_id`, `deliveries.ping_app_of`) is the hook's;
      the stored row's owner is then the hook's, the account the App belongs to;
    - else for the App installation the delivery names (`deliveries.installation_of`; `installation` when it names
-     none: `github_app_authorization`, `security_advisory`, a `ping` of another App) when a public organization of the
+     none: `github_app_authorization`, `security_advisory`, a `ping` of another App, each only when it names an
+     owner, which is checked first) when a public organization of the
      platform has bound it to the hook's App - checked after the signature, in the store transaction's first statement
      with the order's lock (`store.bound`, `store.BOUND_LOCK`, an unverified binding), and refused and counted
      `installation` in that same transaction when it is not. The owner it names is for the installation events

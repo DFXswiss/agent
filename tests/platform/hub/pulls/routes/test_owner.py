@@ -561,13 +561,15 @@ def test_a_passed_gate_and_a_repository_without_one_hold_nothing(desk: Desk, see
 
 
 @pytest.mark.parametrize(("conclusion", "state"), [(None, "missing"), ("failure", "failed")])
-def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
+def test_a_named_gate_without_items_is_named_beside_every_other_reason(
     desk: Desk, seed: Seed, conclusion: str | None, state: str
 ) -> None:
     """This repository posts the gate as one status: only the gate knows all it waits for, so a red row of a list does
     not stand for it."""
     one = repo(seed, "dfxswiss/agent")
     release(seed, one)
+    rule = {"repo": "dfxswiss/agent", "base": "main", "merge_after": "release_gate", "pulls": "all"}
+    seed.insert("core_merge_rule", {**rule, "org_id": seed.org, "set_at": seed.now})
     for name in lists.LISTS:
         held(seed, one, name, "staging")
     if conclusion is not None:
