@@ -487,6 +487,7 @@ async def get_subscriptions_usage_hours(
         # only the pool's use of a shared subscription depends on the platform log
         return hours.still_shown(connection, user, shown, platform_state(connection, root) if shown.shared else None)
 
+    asked = await _durable(context, asked)
     if asked.made and not await _checked(context, still):
         asked = asked.anew()
     return await _hours(context, request, user, asked, read)
@@ -518,6 +519,9 @@ class Asked:
     unnamed: Kept | None = None
     """A request of a page from before SUB-HOURS-ORDER (`partial` without `order`, `_unnamed`): its own span as checked
     now. It is told to repeat its request (`429`) until an answer is made, and then gets that one."""
+    others: tuple[orders.Order, ...] = ()
+    """For such a page: the older made answers it could take as well, the newest first, for when `order` still waits
+    for the disk (`_durable`)."""
 
     def anew(self) -> Asked:
         """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
@@ -574,9 +578,23 @@ def _unnamed(
         return isinstance(order.about, Kept) and _near(order.about, query)
 
     found = orders.unnamed(context, user, _start(named), scope=scope, fits=fits)
-    if found is None:
+    if not found:
         return Asked(scope, named, figures, None, Kept(query), unnamed=Kept(query))
-    return Asked(scope, named, figures, found, found.about, True, unnamed=Kept(query))
+    newest = found[0]
+    return Asked(scope, named, figures, newest, newest.about, True, unnamed=Kept(query), others=tuple(found[1:]))
+
+
+async def _durable(context: HubContext, asked: Asked) -> Asked:
+    """The read with the made answer it may take now: the one it names, or for a page that names no order the newest of
+    its answers, once the reads of that order are on the disk (`orders.first_durable`, one short read); while none is,
+    the read of an answer not made yet. Its route checks after this that the caller may see the answer it takes."""
+    if asked.order is None or not asked.made:
+        return asked
+    found = (asked.order, *asked.others)
+    taken = await _checked(context, lambda connection: orders.first_durable(connection, found))
+    if taken is None:
+        return replace(asked, made=False, others=())
+    return replace(asked, order=taken, kept=taken.about, others=())
 
 
 def _asked(
@@ -626,18 +644,14 @@ async def _hours(
     asked: Asked,
     read: Callable[[Any, hours.Query, Kept], bytes],
 ) -> Response:
-    """The answer of the order the request names, once it is made and its reads are on the disk (`orders.durable`),
-    else the state of that order or of the new one the request leaves (`agent_hub.subscriptions.orders`,
-    SUB-HOURS-ORDER). Its route has checked in this request that the caller may see the answer. The figures are those
-    of the time the work begins, so also a request that shares a waiting order gets none older than itself. A page that
-    names no order (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the
-    order of its own span is left for its next read. No answer of these holds a figure whose read is not on the disk,
-    so none waits for the disk (`ANSWERED`)."""
+    """The answer of the order the request names, once it is made and its reads are on the disk (`_durable`), else the
+    state of that order or of the new one the request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its
+    route has checked in this request that the caller may see the answer. The figures are those of the time the work
+    begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
+    (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the order of its own
+    span is left for its next read. No answer of these holds a figure whose read is not on the disk, so none waits for
+    the disk (`ANSWERED`)."""
     found, kept = asked.order, asked.kept
-    if found is not None and asked.made:
-        made = found
-        if not await _checked(context, lambda connection: orders.durable(connection, made)):
-            asked = replace(asked, made=False)
     if found is not None and asked.made:
         if asked.unnamed is not None:
             # the next read of the page takes the answer of this one's span
@@ -690,6 +704,7 @@ async def get_workspace_usage_hours(
     user, found = user_id(principal), path_id(org)
     scope = orders.Scope("org.usage.hours", found)
     asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
+    asked = await _durable(context, asked)
     await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
     return await _hours(
         context, request, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun)

@@ -415,11 +415,12 @@ def test_a_page_that_names_no_order_gets_its_figures(meter: Meter, monkeypatch: 
     meter.sum_hours()
     for path, fields in ((_org(meter), ("total", "hours")), (ME, ("hours", "lines"))):
         start = meter.hub.clock()
+        hour = (start - timedelta(hours=3)).replace(minute=0, second=0, microsecond=0)
         asked = {**_since(meter), "until": format_time(start), "minute": "0", "partial": "true"}
         told = _first(writer, path, **asked)
         assert (told.status_code, told.json(), told.headers["retry-after"]) == (429, {"error": "rate_limited"}, "1")
         found = _figures(_repeated(writer, path, **asked), fields)
-        assert (found["since"], found["until"]) == (asked["since"], asked["until"])
+        assert (found["since"], found["until"]) == (format_time(hour), asked["until"])
         if path == ME:
             assert [hour["tokens"] for hour in found["hours"]] == [0, 0, 0, 0]
         else:
@@ -481,9 +482,9 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
         again = _first(writer, path, **asked, order=order).json()
         assert again["order"] == {"id": order, "state": "working"}, path
         placed[path] = (asked, order)
-    texts = [entry.shape.text for entry in found.snapshot().statements]
-    assert any(text.startswith(readlog.NO_WAIT) for text in texts)
-    assert any(text.startswith(readlog.LAZY_MARK[:40]) for text in texts)
+    shapes = {entry.shape.digest for entry in found.snapshot().statements}
+    assert timing.shape_of(readlog.NO_WAIT).digest in shapes
+    assert timing.shape_of(readlog.LAZY_MARK).digest in shapes
     told = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
     assert _first(writer, ME, **told).status_code == 429
     monkeypatch.undo()

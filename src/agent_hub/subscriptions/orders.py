@@ -49,7 +49,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
@@ -265,11 +265,12 @@ def repeated(
 
 def unnamed(
     context: Any, user: UUID, start: tuple[Any, ...], *, scope: Scope, fits: Callable[[Order], bool]
-) -> Order | None:
-    """For a page of the hours that names no order (module docstring): the newest made answer of `user` for `scope`
-    that a request without an order left (`asked` begins with `UNNAMED` and `start`) and that `fits` the span of this
-    request; None while there is none. It stays kept for further repetitions: the page may be open in several tabs, and
-    each repetition that takes it leaves the order of its own span (`place` with `(UNNAMED, *start, ...)`)."""
+) -> list[Order]:
+    """For a page of the hours that names no order (module docstring): the made answers of `user` for `scope` that a
+    request without an order left (`asked` begins with `UNNAMED` and `start`) and that `fits` the span of this request,
+    the newest first; empty while there is none. They stay kept for further repetitions: the page may be open in several
+    tabs, and each repetition that takes one leaves the order of its own span (`place` with `(UNNAMED, *start, ...)`).
+    The newest one may still wait for the disk (`first_durable`), so the older ones are named as well."""
     with _LOCK:
         _tidy()
         made = [
@@ -283,8 +284,7 @@ def unnamed(
             and order.answer.done()
             and order.ended is not None
         ]
-    found = [order for order in sorted(made, key=lambda order: order.ended or 0.0, reverse=True) if fits(order)]
-    return found[0] if found else None
+    return [order for order in sorted(made, key=lambda order: order.ended or 0.0, reverse=True) if fits(order)]
 
 
 def forget(order: Order) -> None:
@@ -322,17 +322,30 @@ def durable(connection: Any, order: Order) -> bool:
     """Whether the order's answer may leave (module docstring): every request that left or shared it has its read
     recorded, at least one did, and the log is on the disk past each of their rows. One short read while that is not
     known yet, none afterwards; never a wait for the disk."""
-    with _LOCK:
-        if order.leaving or not order.recorded:
-            return False
-        wanted = max(order.marks, default=0)
-        if wanted <= order.flushed:
-            return True
-    ((text,),) = connection.execute(FLUSHED).fetchall()
-    flushed = wal_position(text)
-    with _LOCK:
-        order.flushed = max(order.flushed, flushed)
-    return flushed >= wanted
+    return first_durable(connection, (order,)) is order
+
+
+def first_durable(connection: Any, found: Sequence[Order]) -> Order | None:
+    """The first of `found` whose answer may leave (`durable`), None while none may. A failed answer holds no figure and
+    leaves at once. At most one short read for all of them; never a wait for the disk."""
+    flushed: int | None = None
+    for order in found:
+        if order.answer.done() and order.answer.exception() is not None:
+            return order
+        with _LOCK:
+            if order.leaving or not order.recorded:
+                continue
+            wanted = max(order.marks, default=0)
+            if wanted <= order.flushed:
+                return order
+        if flushed is None:
+            ((text,),) = connection.execute(FLUSHED).fetchall()
+            flushed = wal_position(text)
+        with _LOCK:
+            order.flushed = max(order.flushed, flushed)
+        if flushed >= wanted:
+            return order
+    return None
 
 
 def stop(context: Any) -> None:

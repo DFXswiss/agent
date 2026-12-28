@@ -398,13 +398,13 @@ def test_the_request_that_leaves_an_order_names_it_also_when_its_answer_is_there
     writer = keys.bill.meter.scene.writer
     place = orders.place
 
-    def at_once(context: Any, user: UUID, asked: Any, work: Callable[[], bytes]) -> orders.Order:
+    def at_once(context: Any, user: UUID, asked: Any, work: Callable[[], bytes], **named: Any) -> orders.Order:
         def run() -> bytes:
             if fails:
                 raise HubError("unavailable")
             return work()
 
-        order = place(context, user, asked, run)
+        order = place(context, user, asked, run, **named)
         wait([order.answer], WAIT)
         return order
 
@@ -413,10 +413,12 @@ def test_the_request_that_leaves_an_order_names_it_also_when_its_answer_is_there
     assert placed.status_code == 200, placed.text
     order = placed.json()["order"]
     assert (placed.json()["general"], order["state"]) == (None, "working")
-    fetched = _first(writer, order=order["id"])
-    assert fetched.status_code == (503 if fails else 200)
-    if not fails:
-        assert fetched.json()["general"]["subscriptions"] == []
+    if fails:
+        # a failure holds no figure, so it leaves at once (PR-3672)
+        assert _first(writer, order=order["id"]).status_code == 503
+    else:
+        # the figures leave once the read of the request that left the order is on the disk (ADR-063 section 3)
+        assert _fetched(writer, order["id"])["general"]["subscriptions"] == []
 
 
 def test_the_figures_are_never_older_than_the_request(keys: Keys, held: _Held) -> None:
