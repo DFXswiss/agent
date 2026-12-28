@@ -413,6 +413,25 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body.use).toEqual(stored);
   });
 
+  it('keeps the own sessions of a use beside its organizations, and says when a write gives them', async () => {
+    const { t, hub } = await world();
+    const me = t.me.id;
+    await hub.add(A, body({ use: orgs(ORG, me) }));
+    // the user is no organization: no address is asked for it, and a write that carries the use says nothing new
+    const both = held(orgs(ORG, OTHER, me), t.org);
+    expect(await setSubscriptionUse(t.context, A, orgs(ORG, me), both)).toEqual(both);
+    expect(hub.puts.at(-1)!.body).toMatchObject({ addresses: [{ org_id: t.org }] });
+    expect(hub.puts.at(-1)!.body.use).toEqual(both);
+    await labelSubscription(t.context, A, { name: 'Kept' });
+    expect(hub.puts.at(-1)!.body.use).toEqual(both);
+    expect(await setSubscriptionUse(t.context, A, both, null)).toEqual(NOBODY);
+    expect(await setSubscriptionUse(t.context, A, NOBODY, orgs(me))).toEqual(orgs(me));
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...orgs(me), own: true });
+    expect(hub.puts.at(-1)!.body.addresses).toBeUndefined();
+    // the mark of the write is no part of the sealed use
+    expect((await hub.opened(A)).use).toEqual(orgs(me));
+  });
+
   it.each([
     { what: 'an organization', now: orgs(ORG, OTHER) },
     { what: 'the pool', now: { pool: true, orgs: [ORG] } },

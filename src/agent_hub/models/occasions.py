@@ -84,7 +84,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions.shared import KINDS as SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.shared import admin_orgs_of, admin_private_of, released_in
+from agent_hub.subscriptions.shared import SERVES_OWNER, admin_orgs_of, admin_private_of, released_in
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -117,6 +117,11 @@ _WAITING_ORGS = (
 """The organizations with a live session that waits or has no access (bounded by the sessions the devices run)."""
 _WITHOUT_IN = _ORDERED + "a.kind IS NULL AND s.org_id::text = ANY(%s) ORDER BY s.id"
 _WITHOUT_OF = _ORDERED + "a.kind IS NULL AND s.owner_id::text = ANY(%s) ORDER BY s.id"
+_OWN_USE_OF = (
+    "SELECT DISTINCT c.owner_id::text FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND c.owner_kind = 'user' AND "
+    + SERVES_OWNER.format(c="c")
+)
+"""The persons that use one of some records for their own sessions (`shared.own_used`), by the records' primary key."""
 _WITHOUT_ORGS = (
     "SELECT DISTINCT s.org_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
     " WHERE s.state NOT IN ('stopped', 'failed') AND a.kind IS NULL"
@@ -267,16 +272,19 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
     by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
     the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
-    (`released_in`, as `_waiting_for`). An order without an access is no placement and names no access key
-    (`access.applies`), so no reading of an access leads to its session by that key. The platform log is verified only
-    when a session without an access exists and a key needs it."""
+    (`released_in`, as `_waiting_for`), and those of its owner while its use names the own sessions (`_OWN_USE_OF`). An
+    order without an access is no placement and names no access key (`access.applies`), so no reading of an access leads
+    to its session by that key. The platform log is verified only when a session without an access exists and a key
+    needs it."""
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
     # `own:<owner>` and a further program's `own:<family>:<owner>` alike: the owner (`limits.owned`)
     owners = sorted({limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)})
-    found = set(_sessions(connection, _WITHOUT_OF, owners))
     records = {key for key in keys if limits.RECORD_RE.fullmatch(key)}
+    if records:
+        owners += [str(row[0]) for row in connection.execute(_OWN_USE_OF, (sorted(records),)).fetchall()]
+    found = set(_sessions(connection, _WITHOUT_OF, owners))
     if records:
         platform = platform_state(connection, config.platform_root_key)
         asked = _asked(connection, orgs, config)

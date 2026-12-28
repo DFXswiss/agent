@@ -794,6 +794,31 @@ def test_a_released_record_opens_only_by_the_hubs_list_and_its_sealed_use(store_
     run(store_dsn, body)
 
 
+def test_a_record_of_the_own_sessions_opens_for_its_owner_everywhere(store_dsn: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use", for the second program as `Pool.allowed` for the first one: the
+    row and the sealed use name the session's owner, in whatever organization; one without a use never serves so."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ALICE]}
+        own = hub.add(login("own", use=use), owner=ALICE, kind=PROGRAM_KIND)
+        plain = hub.add(login("plain"), owner=ALICE, kind=PROGRAM_KIND)
+        service = released(env, [(own, ALICE, [ALICE]), (plain, ALICE, [ALICE])])
+
+        async def opened(record: str, owner: str) -> Any:
+            session = session_of(uuid7())
+            session.owner_id = owner
+            try:
+                return await ordered._released_opened(service, session, PROGRAM_KIND, record)
+            except ordered.Refused as refused:
+                return refused.reason
+
+        assert await opened(own, ALICE) == (ALICE, ("own", "account-own", 1))
+        assert await opened(own, BOB) == orders.NOT_RELEASED
+        assert await opened(plain, ALICE) == orders.SEALED_USE
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("case", ["gone", "primary", "elsewhere", "refused", "lost", "no_account"])
 def test_a_released_record_of_a_person_that_does_not_open_is_refused(
     store_dsn: str, case: str, monkeypatch: pytest.MonkeyPatch

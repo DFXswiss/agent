@@ -66,6 +66,7 @@
   "use.own": "Deine eigenen Sessions nutzen es jetzt. Sobald du eine andere Verwendung wählst, nutzen es deine eigenen Sessions nur noch in den Organisationen, die du auswählst; das lässt sich nicht rückgängig machen.",
   "use.measure": "Nur messen",
   "use.shared": "Für Sessions von …",
+  "use.own-sessions": "Deine eigenen Sessions",
   "use.pool": "Gemeinsamer Pool von DFX",
   "use.doubt": "Unklar: {names}. Hier ist nicht bekannt, ob ein früheres Speichern gelungen ist. Was du hier nicht änderst, bleibt, wie es gespeichert ist; „Nur messen“ entzieht es.",
   "use.save": "Verwendung speichern",

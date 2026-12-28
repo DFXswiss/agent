@@ -105,7 +105,9 @@ measure only). The token is created on the device and never printed here.
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
-  the record was not released to before brings the account's address sealed for its members (`_released`).
+  the record was not released to before brings the account's address sealed for its members (`_released`). A record
+  whose use also names the user itself serves the user's own sessions (ADR-1882, "Built: the own sessions as a use"):
+  it is shown as `own` true, never as an organization, and stays so until `--measure`.
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
@@ -759,7 +761,9 @@ def _entry(
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
+        use="own_sessions"
+        if meta["primary"]
+        else shown_use(account, body.get("use") or meta["use"] or {"pool": False, "orgs": []}),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -1086,6 +1090,14 @@ def _check_email(entry: dict[str, Any]) -> None:
 def org_use(org: str) -> dict[str, Any]:
     """The use of a record that serves the organization `org` alone, the default of an organization's subscription."""
     return {"pool": False, "orgs": [org]}
+
+
+def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
+    """A use of the user's own subscription as the tool shows it: `own` true and the organizations alone when it names
+    the user itself, the use for the own sessions; every other one as it is."""
+    if account.user_id not in use["orgs"]:
+        return use
+    return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
 
 
 def _seal_put(
@@ -1658,8 +1670,9 @@ def _released(
     """`addresses` of a change that releases the record to organizations its use did not name `before`: their members
     see it from this write on, so its address comes with it (ADR-1892 section 6e). The account stays, so nothing else is
     sent and the addresses stored for other organizations stay. A record whose account nobody names is refused
-    (`address_unknown`): logging it in stores the address."""
-    new = [item for item in _used_orgs(body) if item not in before]
+    (`address_unknown`): logging it in stores the address. The user itself, the use for the own sessions, is no
+    organization: nobody else sees the record by it."""
+    new = [item for item in _used_orgs(body) if item not in before and item != account.user_id]
     if not new:
         return {}
     email = subaddresses.record_address(account, header, body, org)
@@ -1810,14 +1823,20 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
     if args.measure == bool(args.pool or orgs) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
-    wanted = {"pool": bool(args.pool), "orgs": orgs}
+    wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
+        # the own sessions stay a use of the record: only `--measure` ends them
+        keeps = not args.measure and account.user_id in _used_orgs(body)
+        named = sorted({*orgs, account.user_id}) if keeps else orgs
+        if len(named) > MAX_ORGS:
+            raise PlatformError("invalid_argument", reason="use")
+        wanted["orgs"] = named
         # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 
     result = change(account, uuid_argument(args.id), edit, released=True)
-    return {**result, "use": wanted}
+    return {**result, "use": shown_use(account, wanted)}
 
 
 def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:

@@ -177,6 +177,14 @@ class UseBody(BaseModel):
     orgs: list[Uuid] = Field(max_length=50)
 
 
+class OwnUseBody(UseBody):
+    """`use` of `PUT /v1/subscriptions/{id}`: the mirror, and the mark of a write that gives the own sessions."""
+
+    own: Annotated[bool, Field(strict=True)] = False
+    """This write makes the record one of the owner's own sessions: `orgs` names the owner itself
+    (`shared.own_used`). A hub from before that use refuses the field, so it stores no use it could not serve."""
+
+
 class PutBody(BaseModel):
     """Body of `PUT /v1/subscriptions/{id}` (the record form is checked by `records`)."""
 
@@ -185,7 +193,7 @@ class PutBody(BaseModel):
     expected_version: Version
     expected_sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] | None = None
     """The signature of the stored record the caller opened: another one of the same version is a conflict too."""
-    use: UseBody | None = None
+    use: OwnUseBody | None = None
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
     `org_subscriptions` on."""
@@ -986,6 +994,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
         owner = _write_owner(connection, record_id, user, body, enabled=enabled, kind=kind, create=create)
+        if body.use is not None and body.use.own and (owner.kind == records.ORG or str(user) not in body.use.orgs):
+            raise HubError("request_invalid", detail={"pointers": ["/use/own"]})
         change = records.put_identity(
             connection,
             owner=owner,

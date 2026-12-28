@@ -23,9 +23,9 @@ This is the only way a session of this device gets a model access:
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to or holds as its installed holder, `operator._installed` - a binding alone proves
     no delivery -, whose sealed use is checked while its gateway may hold the token); the row of `subscriptions.shared`
-    names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
-    one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
-    current;
+    names what the session may be served for (`hosted.served_for`: its organization, its owner's own sessions, for the
+    hosted orchestrator an organization of its owner), the sealed use of the record allows it, the record verifies and
+    its token is current;
   * `file`: refused `missing` - a token file is no subscription and no access (ADR-538); the hub decides again;
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
@@ -214,14 +214,15 @@ async def _released_opened(
 ) -> tuple[str, tuple[str, str | None, int]] | None:
     """`(owner, (secret, account, version))` of the record `record` of `kind` the hub's list releases (`_program_org`);
     None when the list does not name it. `Refused` as for the first program (`entry`): `not_released` when the list
-    releases it for none of the organizations the session may be served for, `sealed_use` when its sealed use allows
-    none of those it is released for."""
+    releases it for none of what the session may be served for (`hosted.served_for`), `sealed_use` when its sealed use
+    allows none of those it is released for."""
     rows = operator.listed_shared(getattr(env, "desired", None), kind) or []
     named = next(((owner, orgs) for found, owner, orgs in rows if found == record), None)
     if named is None:
         return None
     owner, orgs = named
-    released = sorted((orgs or frozenset()) & await hosted.of_desired(env, desired))
+    served = await hosted.of_desired(env, desired)
+    released = sorted(org for org in served if operator.listed_as(org) in (orgs or frozenset()))
     if not released:
         raise Refused(orders.NOT_RELEASED)
     if await program_records.is_org(env.context, owner):
@@ -293,7 +294,7 @@ async def _served_opened(
     switch in the desired state -, in the order of their IDs, whose record is exactly the ordered one; `(org, None)`
     without any."""
     served = await hosted.of_desired(env, desired)
-    for other in sorted(served - {org}):
+    for other in sorted(served - {org, operator.own(str(desired.owner_id))}):
         try:
             return other, await _org_opened(env.context, other, kind, record)
         except Refused:
