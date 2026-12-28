@@ -197,12 +197,21 @@ def _calls(
     return figures, took
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_the_calls_outside_the_core_repositories_answer_their_rows_without_the_core_list(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # more earlier records than one page, so the page after the first one holds the rest
     for name, small in {"PULLS": 3, "BUSY": 60, "ROUNDS": 1}.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _calls(ops, owner, migrated_db, monkeypatch)
 
 
