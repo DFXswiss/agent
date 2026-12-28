@@ -428,6 +428,7 @@
     "merge.tree.found.not_started_review1": "state",
     "merge.tree.found.not_started_sent": "state",
     "merge.tree.found.not_started_waits": "state",
+    "merge.tree.found.notice_missing": "state",
     "merge.tree.unjudged": "state",
     "merge.unavailable": "error",
     "model.consent.always.hint": "consent",
