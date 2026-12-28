@@ -128,8 +128,9 @@ from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 
-CHECK_KINDS = ("anthropic_api_key", "claude_subscription", "openai_subscription", "mailbox")
+CHECK_KINDS = ("anthropic_api_key", *(entry.kind for entry in SUBSCRIPTIONS), "mailbox")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
@@ -488,14 +489,18 @@ def set_cloudflare_pages(account: Account, args: Any, text: str) -> dict[str, An
 
 
 def credentials_check(account: Account, args: Any, environ: Any) -> dict[str, Any]:
+    from agent_platform import subscriptions  # noqa: PLC0415 - it builds on modules that import this one
+
     if args.request is not None:
         prepared = resume(account, args.request, ("credential.check", "mailbox.check"))
     elif args.kind is None:
         raise PlatformError("invalid_argument")
-    elif args.kind == PROGRAM_KIND:
+    elif args.kind in BY_KIND and subscriptions.login_form(args.kind).switched:
         if not multi_agent_on(account):
             raise PlatformError("hub_refused", reason="multi_agent_off")
-        chosen, keys, _can = serving_device(account, args.device, PROGRAM_PARALLEL, assign=True)
+        chosen, keys, _can = serving_device(
+            account, args.device, subscriptions.login_form(args.kind).purposes[1], assign=True
+        )
         prepared = submit(account, (chosen, keys), "credential.check", {"kind": args.kind})
     else:
         device = choose_device(account, args.device)
@@ -678,13 +683,13 @@ def ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org
     wrote (`subscription_id` of the request; an older hub names none, for the first program none at all, and the list
     alone marks such a record). The ones it could not compare are named in the result (`not_compared`), and so is why a
     stored address decided that the login stays (`address_fallback`)."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - they build on modules that import this one
 
     result = finish(prepared, found)
     if prepared["kind"] in LOGIN_KINDS and org is not None and found["step"] == "done":
         written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
         if isinstance(written, str):
-            kind = PROGRAM_KIND if prepared["kind"] == PROGRAM_LOGIN else orgsubs.KIND
+            kind = subscriptions.REQUESTED_KINDS[prepared["kind"]]
             result.update(orgsubs.refuse_same_account(account, org, written, kind))
     return result
 

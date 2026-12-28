@@ -481,12 +481,21 @@ class ProgramRenewer(OwnLogins):
                 async with subscriptions.opened(self.context, item) as body:
                     known = (item.version, need.facts(body))
             except cache.CredentialUnavailable:
+                self._replaced(item.id, item.version)
                 return  # perhaps a key not synced yet: read again at the next tick
             self.facts[item.id] = known
         self.items[item.id] = item
         found = known[1]
         if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
+
+    def _replaced(self, record_id: str, version: int) -> None:
+        """Forget what was judged of another version of the record than the stored one, also when that one does not open
+        here: a need of the login before, reported after the new one was stored, would count for the new one. The first
+        program's pollers judge no record that does not open either (`subscription.facts_of`, `further.facts_of`)."""
+        known = self.facts.get(record_id)
+        if known is not None and known[0] != version:
+            del self.facts[record_id]
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
@@ -624,6 +633,7 @@ class ProgramRenewer(OwnLogins):
                 if slot.record is None:
                     self.primary.pop(slot.owner, None)
                 return False
+            self._replaced(_record_id(record), int(record["header"]["version"]))
             body = await cache.open_record(self.context, slot.owner, KIND, record)
         except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
             _line(self.context, f"program_renew_failed {slot} stage=record error={type(exc).__name__}")
@@ -756,18 +766,20 @@ class ProgramRenewer(OwnLogins):
         renewed login already (an earlier write arrived, only its answer was lost), which only both tokens prove, as in
         `quota.renewal._rebase`. A record another device marked
         `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins. A record the hub does not
-        answer is no proof that it is gone: `_kept` decides."""
+        answer is no proof that it is gone, and neither is another record in its place, which never takes these tokens:
+        `_kept` decides."""
         slot = item.slot
         current = await self._fetch(slot)
         if current is None:
             raise cache.CredentialUnavailable("refused", "not_found")
+        if _record_id(current) != item.id:
+            raise cache.CredentialUnavailable("refused", renewal.REPLACED)
         base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
         now_body = await cache.open_record(self.context, slot.owner, KIND, current)
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
         try:
             version = int(current["header"]["version"])
-            written = all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS)
-            if written and _record_id(current) == item.id:
+            if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
             refused = now_body.get("relogin") == renewal.RELOGIN and "refresh_token" not in now_body

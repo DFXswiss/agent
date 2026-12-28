@@ -41,7 +41,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 - `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (a subscription login
   of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names -
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
-  family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
+  family's own step (`agent_hub.models.access.own_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
   their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
@@ -77,7 +77,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.shared import FIRST_PROGRAM, released_in
+from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -290,7 +290,7 @@ def rows_for(
     already (`owner_records`), so they are read once. Also the rows of an organization's records of both programs
     (`orgowned.org_records`), in the same statements: a record of the second program is judged as a further one, and the
     limits of its primary one are those under its ID and under the family's key of the organization, as the access
-    decision reads them (`agent_hub.models.access.org_program_step`). `held`: the limits that hold for the keys of
+    decision reads them (`agent_hub.models.access._program_reads`). `held`: the limits that hold for the keys of
     every record (`access_keys`) and for the owner's own one, when the caller read them already (`limits.active`).
     Nothing is read for no record."""
     if identities is not None and not identities:
@@ -510,7 +510,7 @@ def shared_for(
     orgs: list[str],
     platform: PlatformState | None,
     *,
-    kinds: Sequence[str] = FIRST_PROGRAM,
+    kinds: Sequence[str] | None = None,
     jit_off: bool = False,
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
@@ -519,12 +519,13 @@ def shared_for(
     and only those whose owner's credential key the device holds (a user's `CK`, or an organization's key for a
     subscription the organization owns, ADR-1892; the rule of `eligibility.eligible_owners` for every owner at once);
     ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
-    sealed `use` allows it as well. `kinds`: the programs whose releases the device reads - with those of the second one
-    (a device that announced `model.program_personal`) each row names its `kind`, so the runner opens it as a record of
-    that program; an older runner takes every row for one of the first program and gets no other, in the former form.
-    `jit_off` as in `shared.released_in`."""
-    releases = released_in(connection, orgs, platform, kinds=kinds, jit_off=jit_off)
-    named = tuple(kinds) != FIRST_PROGRAM
+    sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
+    `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
+    names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
+    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
+    asked = walk_kinds() if kinds is None else tuple(kinds)
+    releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
+    named = asked != walk_kinds()
     owners = {release.owner for release in releases}
     holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
     found = [

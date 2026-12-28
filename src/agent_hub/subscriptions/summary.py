@@ -119,7 +119,6 @@ from agent_hub.models.quotas import further_state, is_fable, unopened
 from agent_hub.subscriptions import coursepages, history, onelist, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
-    FIRST_PROGRAM,
     KINDS,
     Shared,
     admin_orgs_of,
@@ -1098,7 +1097,7 @@ def program_rows(
     for the primary one and for one its use releases, else `view`, as the first program's records. Its state is the rule
     of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`: the record's
     ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state the family's
-    own step of the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key;
+    own step of the decision reads, `agent_hub.models.access.own_step`), so a block of it is the block of that key;
     its need is `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the
     caller to act as an own record does. Its verdict is the one rule of the first program's own record
     (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed under the owner's `CK` like
@@ -1590,7 +1589,7 @@ def org_rows(
 
         opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
         # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in usable if item.kind not in FIRST_PROGRAM and not item.primary}
+        by_id = {item.id for item in releases if item.family() is not None and not item.primary}
         holders = {str(item.owner) for item in usable if item.id in by_id}
         keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
         usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]

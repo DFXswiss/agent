@@ -47,12 +47,12 @@ import psycopg
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
-from agent_hub.subscriptions.shared import FIRST_PROGRAM, OWNER_IN_ORG, RELEASABLE
+from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, walk_kinds
 
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
-FIRST = FIRST_PROGRAM[0]
-"""The kind a caller means that names none: the first program's."""
+FIRST = walk_kinds()[0]
+"""The kind a caller means that names none: the one the walk of the access decision reads."""
 
 # a subscription of the kind naming the account that the one rule releases for an organization of the user (module
 # docstring): its mirrored use lists an organization the user and its owner are both active members of

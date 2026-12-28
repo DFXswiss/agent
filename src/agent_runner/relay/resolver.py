@@ -160,8 +160,8 @@ class ExecutorResolver:
         record = (listed.access or {}).get("subscription_id")
         if not isinstance(record, str):
             return orders.ORDER_INVALID
-        if kind == ORG_KIND and not await self._of_person(listed, record):
-            found = await self._organization(listed.org_id, record)
+        if kind == ORG_KIND and not await self._of_person(listed, record, kind):
+            found = await self._organization(listed.org_id, record, kind)
             if not isinstance(found, str):
                 return found
             # for an admin's private organization the record of an organization its owner is an active admin of by
@@ -169,35 +169,35 @@ class ExecutorResolver:
             # only when its cached record is exactly the ordered one; the session's own organization comes first, and
             # nothing else is asked once it serves
             for org in sorted(self.served(listed.org_id, listed.owner_id)):
-                other = await self._organization(org, record)
+                other = await self._organization(org, record, kind)
                 if not isinstance(other, str):
                     return other
             # read by its ID meanwhile (`program_records.opened`): a person's released record goes on below
-            if not await self._of_person(listed, record):
+            if not await self._of_person(listed, record, kind):
                 return found
         return await self._shared(record, listed, kind)
 
-    async def _of_person(self, listed: books.Listed, record_id: str) -> bool:
+    async def _of_person(self, listed: books.Listed, record_id: str, kind: str) -> bool:
         """This executor caches the record of the second program for an owner that is none of the organizations the
         session may be served for: a person who released it (module docstring)."""
         async with store_session(self.context.pool) as conn:
-            found = await subscriptions.cached(conn, record_id, ORG_KIND)
+            found = await subscriptions.cached(conn, record_id, kind)
         return found is not None and found.owner not in {
             listed.org_id,
             *self.served(listed.org_id, listed.owner_id),
         }
 
-    async def _organization(self, org: str, record_id: str) -> families.Secret | str:
+    async def _organization(self, org: str, record_id: str, kind: str) -> families.Secret | str:
         """The organization's subscription of the second program (module docstring, ADR-1882 as amended on
         2026-12-21 and 2026-12-24): its `openai_subscription` record `record_id`, opened by that ID with the
         organization's credential key only when this executor holds it and only while its sealed use allows the
         organization (`sealed_use`; a record without a use allows it); anything else is `unreadable` - never another
         record, never the owner's own."""
         try:
-            async with program_records.opened(self.context, org, ORG_KIND, record_id) as (_header, body):
+            async with program_records.opened(self.context, org, kind, record_id) as (_header, body):
                 # a login without its account carries no secret (`provision.owner_secret`): its injection needs both
-                secret = provision.owner_secret(ORG_KIND, body)
-                account = provision.owner_account(ORG_KIND, body)
+                secret = provision.owner_secret(kind, body)
+                account = provision.owner_account(kind, body)
                 allowed = self.sealed(org, body.get("use"), org)
         except cache.CredentialUnavailable:
             return orders.UNREADABLE

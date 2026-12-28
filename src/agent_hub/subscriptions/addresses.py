@@ -47,8 +47,9 @@ The missing reasons the hub names (`MISSING`): `admins` - an organization's reco
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the
 same after a login with a new account cleared it (Limit 1); `outside` - a record of the operator's pool whose owner is
 no member of the row's organization (Limit 2), also when the owner left after storing one: only that owner can store
-it; `absent` - the writer's verified record names no address (a setup token). A client adds the reasons it finds
-itself (an address that does not open, records it has not loaded).
+it; the same for a record that served a session and went to another organization or to a person outside since;
+`absent` - the writer's verified record names no address (a setup token). A client adds the reasons it finds itself (an
+address that does not open, records it has not loaded).
 """
 
 from __future__ import annotations
@@ -180,29 +181,36 @@ def _members(connection: Connection, owners: Iterable[UUID | str], orgs: Iterabl
 @dataclass(frozen=True)
 class Wanted:
     """A row a reader sees: the record, its owner (a person or an organization) and the reader's organizations through
-    which the reader sees it, sorted."""
+    which the reader sees it, sorted. `holder` is the present owner where `owner` is the one at a use, which a transfer
+    keeps (the served subscriptions of a session); None: `owner` holds the record."""
 
     record: UUID | str
     owner: UUID | str
     orgs: Sequence[str]
+    holder: UUID | str | None = None
 
 
 def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str, Any]]:
     """The object `address` of each row (module docstring): `sealed` the current address sealed for the first of the
     row's organizations that holds one and where its writer still is - the owning organization itself, or one the owning
     person is an active member of -, else `missing` the reason. An address stored while a pool's owner was a member of
-    an organization the owner left is never shown: nobody there could replace it. Three statements for every row at
-    once."""
+    an organization the owner left is never shown: nobody there could replace it. A record that changed hands since the
+    use of the row (`Wanted.holder`) keeps the address its former owner stored, which the row's readers saw before and a
+    login with a new account clears; the reason goes by the present holder alone, who is the one to store an address,
+    and is `outside` when that one stores none in the row's organizations, without saying who it is. Two statements for
+    every row at once."""
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
-    members = _members(connection, (item.owner for item in wanted), orgs)
+    owners = {str(owner) for item in wanted for owner in (item.owner, item.holder) if owner is not None}
+    members = _members(connection, owners, orgs)
     found: list[dict[str, Any]] = []
     for item in wanted:
-        owner = str(item.owner)
+        former, owner = str(item.owner), str(item.owner if item.holder is None else item.holder)
         # the organizations of the row whose address the record's writer can keep current
         writable = [org for org in item.orgs if org == owner or (org, owner) in members]
         stored = held.get(str(item.record), {})
-        sealed = next((stored[org] for org in writable if org in stored and stored[org].sealed is not None), None)
+        readable = [org for org in item.orgs if org in writable or org == former or (org, former) in members]
+        sealed = next((stored[org] for org in readable if org in stored and stored[org].sealed is not None), None)
         if sealed is not None:
             found.append({"sealed": sealed.body(), "missing": None})
             continue

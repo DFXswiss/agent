@@ -47,6 +47,7 @@ from agent_runner.login.program_login import ProgramLogin
 from agent_runner.login.relay import LoginFailed, LoginSession, options
 from agent_runner.login.requests import _sandbox
 from agent_runner.login.sandbox import Sandbox, SandboxError
+from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 RENEWED, HUMAN_CHECK, LOGIN_FAILED, MAILBOX_MISSING = "renewed", "human_check", "login_failed", "mailbox_missing"
@@ -183,12 +184,16 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
         login.close()
 
 
+LOGINS = {"claude": _first, "openai": _second}
+"""The login of a record per provider family (`agent_runner.subscription_kinds`)."""
+
+
 async def _run(context: Any, item: Subscription, plan: Plan) -> str:
     """The login itself; `renewed` or the short reason of its failure."""
     job = Job(context, item.owner)
     _line(context, f"started id={item.id}")
     try:
-        await (_second if item.kind == subscriptions.PROGRAM_KIND else _first)(context, item, job, plan)
+        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:

@@ -1,7 +1,7 @@
 """A pull request that ignores a row of the list of test runs of its repository longer than its base does (ADR-3374).
 
 It is judged only where the organization's setting says so: the field `repair_ignores` of the merge rule of the
-repository and the base (`agent_hub.automerge.mergerules.repair_ignores`). An admin changes it, and the next build of
+repository and the base (`agent_hub.automerge.mergerules.repairing`). An admin changes it, and the next build of
 the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
@@ -18,7 +18,8 @@ check `heavy test rows` of the repository judges the time and the form of the re
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
   So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
   overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
-  Where no entry of the pull request has the run and the time of the base, the row is none of the pull request.
+  Where the run and the time that count come from the base alone, no entry of the pull request having both, the row is
+  none of the pull request, whatever its entries name for an older run.
   The reason is the one of the run that counts, and only where that one names none the task of another run, never the
   overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
@@ -44,7 +45,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from agent_hub.automerge import check_details, mergerules
+from agent_hub.automerge import check_details
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.migrations import contents
 from agent_hub.automerge.rules.read import is_holding
@@ -183,9 +184,12 @@ def _longer(
         old = list_entries.moment(held[-1])
         why = list_entries.reason_of(form, lines[name], values)
         ran = form.time
-        own = any((line[ran], line[-1]) == (values[ran], values[-1]) for _file, line, _why in lines[name])
+        counts = (list_entries.moment(values[ran]), until)  # as moments: a line may write one time in another form
+        own = any(
+            counts == (list_entries.moment(line[ran]), list_entries.moment(line[-1])) for _, line, _ in lines[name]
+        )
         near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
-        if old is None or until > old or (why and (near or values[ran] != held[ran])):
+        if old is None or until > old or (why and (near or counts[0] != list_entries.moment(held[ran]))):
             found[name] = values, why
     return found
 
@@ -260,17 +264,27 @@ def judged(built: Built) -> bool:
 
 
 async def with_ignores(
-    context: Any, read: Any, repo: str, number: int, built: Built, *, org_id: UUID, repo_id: UUID, now: datetime
+    context: Any,
+    read: Any,
+    repo: str,
+    number: int,
+    built: Built,
+    *,
+    org_id: UUID,
+    repo_id: UUID,
+    now: datetime,
+    repairing: Collection[str],
 ) -> Built:
     """The build with what does not hold of the rows its pull request ignores; unchanged when it changes no entry or
-    ignores no row longer than its base does, or where the setting asks for none of it (module docstring)."""
+    ignores no row longer than its base does, or where the setting asks for none of it (module docstring): `repairing`,
+    the bases it held for when the build began (`mergerules.repairing`), which a Ready compares as well
+    (`hubfacts._inputs`)."""
     from agent_hub.automerge import hubfacts  # noqa: PLC0415 - it imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     base = built.base_ref
-    with transaction(context.pool) as connection:
-        if not mergerules.repair_ignores(connection, org_id, repo, base):
-            return built
+    if base not in repairing:
+        return built
     pull = await read.get(f"/repos/{repo}/pulls/{number}")
     changed = pull.get("changed_files") if isinstance(pull, dict) else None
     files = await hubfacts.changed_files(read, repo, number, changed)

@@ -303,7 +303,7 @@ async def _plan(flow: Flow, target: Mapping[str, object]) -> Plan | None:
     owner's single one), None when the automation is switched off."""
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
-    stored = await requests._stored(flow, target.get("subscription_id"), KIND)
+    stored = await requests._stored(flow, target.get("subscription_id"), str(flow.body["kind"]))
     box = target.get("mailbox")
     if isinstance(box, dict):
         stored = requests.Stored(None if stored is None else stored.email, mailbox_fields(box))
@@ -345,7 +345,7 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
     automatic = flow.body.get("mode") == "automatic"
     plan = await _plan(flow, target) if automatic else None
     shown = await login.start(opts.url_wait)
-    _line(flow, f"started kind={KIND}" + (" mode=automatic" if automatic else ""))
+    _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
     reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
     if plan is None and automatic:
         _line(flow, "automation_failed reason=disabled")

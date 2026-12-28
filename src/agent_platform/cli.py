@@ -369,22 +369,23 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
     the token names goes with it (`account_ref`, `agent_runner.quota.program_account.ref_of`), so the hub refuses one
     that already is a subscription of the user's organization, as for the first program; a hub from before 2026-12-27
     takes the field for the first program alone, and the token is then stored without it."""
+    kind = "openai_subscription"
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
         body["expires_at"] = args.expires_at
-    if not valid_body("openai_subscription", body):
+    if not valid_body(kind, body):
         raise PlatformError("invalid_argument")
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
     try:
-        stored = put_record(account, "openai_subscription", body, plain=lambda: named)
+        stored = put_record(account, kind, body, plain=lambda: named)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
         if ref is None or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, "openai_subscription", body)
-    return {**stored, "kind": "openai_subscription"}
+        stored = put_record(account, kind, body)
+    return {**stored, "kind": kind}
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

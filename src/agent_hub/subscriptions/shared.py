@@ -126,6 +126,15 @@ ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 area)."""
 KINDS = (*FIRST_PROGRAM, *sorted(ORG_PROGRAM_FAMILIES))
 """The subscription kinds of both programs."""
+
+
+def walk_kinds() -> tuple[str, ...]:
+    """The kinds whose releases the walk of the access decision, the lists that show it and a device that named no
+    others read by the one rule (`released_in`). A person's released record of a further program is not among them yet
+    (ADR-1882, amendment of 2026-12-27, "Not built yet"); this is the one place that says so."""
+    return FIRST_PROGRAM
+
+
 RELEASABLE = "NOT ({c}.is_primary AND {c}.owner_kind = 'user')"
 """SQL over a subscription record `{c}`: every one but a person's primary one, which serves that person's sessions
 alone."""
@@ -781,12 +790,12 @@ def admin_records(
     """The primary records of `kind` the organizations `admin` hold - the organizations the private organization
     `private` is served for (ADR-1907, "The organization's own subscription of the second program") -, by organization;
     nothing is read without `admin`. The records served of the second program: the decision's walk
-    (`agent_hub.models.access._admin_records`), the model picker (`agent_hub.models.choice._admin_record`) and the
+    (`agent_hub.models.access._program_reads`), the model picker (`agent_hub.models.choice._family_pool`) and the
     Review 2 reviewer (`agent_hub.agents.review_child._access`) read them here. Like `released_in` with `private` the
     read judges the volume bound again in its own statement (`ADMIN_RECORDS`: the aggregate count of `CANDIDATES` over
     `private` and `admin`, both programs, and the records from one snapshot) and fails closed: above
     `ADMIN_PRIVATE_LIMIT` no record of `admin` is served (the private organization's own record is read on its own,
-    `access.org_program_step`)."""
+    `access.org_record`)."""
     return dict(_admin_held(connection, private, admin, kind, ADMIN_RECORDS))
 
 
@@ -823,7 +832,7 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: 
     (ADR-1882): an active one assigned to a workgroup of the organization whose runner announced `feature` - by default
     that it keeps the organization's records by ID, `model.program_personal` for a person's released one
     (`TAKES_FURTHER`, one statement for all of them, none without an organization). Without such a device no decision
-    could order the record (`access.org_program_steps`), so nothing that says what can start counts it - the reviewer,
+    could order the record (`access._program_reads`), so nothing that says what can start counts it - the reviewer,
     the live read of a task that cannot start the preferred model, the model picker -, and a list of the
     organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
     it already found a further record of."""

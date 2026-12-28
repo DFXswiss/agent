@@ -51,7 +51,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import FIRST_PROGRAM, released_in, serving
+from agent_hub.subscriptions.shared import released_in, serving, walk_kinds
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -92,7 +92,7 @@ def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, a
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
-    return bool(released_in(connection, served, platform, kinds=FIRST_PROGRAM, private=private))
+    return bool(released_in(connection, served, platform, kinds=walk_kinds(), private=private))
 
 
 def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes, *, admin_on: bool) -> str:
@@ -144,8 +144,8 @@ def within(
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access with the first program's default
-    model (module docstring) - a captured task and an analysis run the first and the second program
-    (`combinations.FULL_PROGRAMS`), a window of the agent tool only the first (`pinning.WINDOW_PROGRAMS`)."""
+    model (module docstring) - a captured task, an analysis, a window of the agent tool and a task handled by an
+    orchestrator session run the first and the second program (`combinations.FULL_PROGRAMS`)."""
     combination, model = of(connection, wg)
     if combination is not None and (programs is None or combination.program in programs):
         return combination, model

@@ -427,7 +427,7 @@
     },
     "placed_test_runs": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
@@ -676,8 +676,8 @@
     "hub_leads_pulls": {
       "environments": {
         "dev": true,
-        "stg": true,
-        "prd": true,
+        "stg": false,
+        "prd": false,
         "local": true
       }
     }

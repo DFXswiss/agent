@@ -105,6 +105,7 @@ from agent_runner.login.sandbox import (
 from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
 from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vnc.screens import Offer, screens_for
 from agent_runner.workvm.service import workvms_for
@@ -122,8 +123,7 @@ LABEL_LIMITS = {"name": 64, "note": 500}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 CHECK_KINDS = {
     "anthropic_api_key": ("api_key", "key"),
-    "claude_subscription": ("subscription", "token"),
-    program_login.KIND: ("subscription", "token"),
+    **{entry.kind: ("subscription", "token") for entry in SUBSCRIPTIONS},
 }
 """The kinds `credential.check` takes, each with its access kind and the field of its secret."""
 CHECK_MODEL = "claude-haiku-4-5"
@@ -639,7 +639,7 @@ async def _first_program(flow: Flow, kind: str, body: Mapping[str, Any]) -> tupl
     return answer, answer.status_code in (401, 403)
 
 
-async def _second_program(kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
+async def _second_program(_flow: Flow, kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
     """The same for the second program's subscription: the quota poller's read of the usage endpoint (module
     docstring)."""
     from agent_runner.quota import (  # noqa: PLC0415 - they read the platform's own login, which reads this module
@@ -655,7 +655,12 @@ async def _second_program(kind: str, body: Mapping[str, Any]) -> tuple[httpx.Res
     return answer, program_quota.refused(answer)
 
 
+CHECKS = {"claude": _first_program, "openai": _second_program}
+"""The check of a subscription's login per provider family (`agent_runner.subscription_kinds`)."""
+
+
 async def _probe(flow: Flow, kind: str) -> bool:
+    check = CHECKS[BY_KIND[kind].family] if kind in BY_KIND else _first_program  # an API key
     try:
         async with opened(flow.context, flow.user, kind) as body:
             stored = dict(body)
@@ -663,10 +668,7 @@ async def _probe(flow: Flow, kind: str) -> bool:
         _line(flow, f"credential_unavailable reason={unavailable.reason}")
         raise Failed("credential_missing") from None
     try:
-        if kind == program_login.KIND:
-            answer, refused = await _second_program(kind, stored)
-        else:
-            answer, refused = await _first_program(flow, kind, stored)
+        answer, refused = await check(flow, kind, stored)
     except httpx.HTTPError:
         raise Failed("upstream_unreachable") from None
     finally:

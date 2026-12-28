@@ -184,6 +184,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -228,6 +229,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 
 KIND = subaddresses.CLAUDE_KIND
 PROGRAM_KIND = subaddresses.PROGRAM_KIND
@@ -240,7 +242,6 @@ KEY_MISSING = "org_key_missing"
 REVOKE_AT = "https://claude.ai/settings"
 PROGRAM_REVOKE_AT = "https://chatgpt.com/"
 """Where the user ends the logins of a second-program account (its settings, reached from here)."""
-REVOKE_PAGES = {KIND: REVOKE_AT, PROGRAM_KIND: PROGRAM_REVOKE_AT}
 FULL = frozenset({"first_program_full", "second_program_full"})
 """The hub's reasons for a new further subscription beyond the program's limit (`size_exceeded`)."""
 PRIMARY_NAME = "own sessions"
@@ -271,11 +272,41 @@ LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parall
 """The purposes of `GET /v1/me/devices` for a login (03-api.md section 4.1; the hub computes which device `can`:
 `subscriptions`, with `subscriptions.parallel` - the device keys logins by slot, reads the record's mailbox and knows
 `account`, `verify`, `click` and `relay` - and with `vnc` as well)."""
-PURPOSES = {
-    KIND: (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN),
-    PROGRAM_KIND: (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN),
+
+
+@dataclass(frozen=True)
+class LoginForm:
+    """What the login of one provider's subscription needs; everything else is the same for every provider."""
+
+    request: str
+    """The kind of the device request that carries it."""
+    purposes: tuple[str, str, str]
+    """The purpose of a plain login, of one with the options (side by side), and with the screen."""
+    revoke_at: str
+    """Where the user ends a login of the account."""
+    stored_after: bool
+    """The device stores a new record once its login is done; else the record is written before it."""
+    switched: bool
+    """Only a hub with the feature `multi_agent` on takes it."""
+
+
+LOGIN_FORMS = {
+    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, False),
+    "openai": LoginForm(
+        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, True
+    ),
 }
-"""Per program: the purpose of a plain login, of one with the options (side by side), and with the screen."""
+"""The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
+REVOKE_PAGES = {entry.kind: LOGIN_FORMS[entry.family].revoke_at for entry in SUBSCRIPTIONS}
+REQUESTED_KINDS = {LOGIN_FORMS[entry.family].request: entry.kind for entry in SUBSCRIPTIONS}
+"""The kind of a login's request -> the kind of the record it fills."""
+
+
+def login_form(kind: str) -> LoginForm:
+    """The `LoginForm` of a record kind."""
+    return LOGIN_FORMS[BY_KIND[kind].family]
+
+
 OPTIONS = ("email", "account", "mailbox")
 """What a login of the second program names itself: it writes the record only once it is done."""
 CONSENTS = ("terms", "age", "marketing")
@@ -436,7 +467,7 @@ def contract_body(body: object) -> bool:
 
 FIRST_PROVIDER = sublist.FIRST_PROVIDER
 """The provider of the records of `KIND` (`provider` of the hub's lists)."""
-PROVIDERS = {KIND: FIRST_PROVIDER, PROGRAM_KIND: sublist.SECOND_PROVIDER}
+PROVIDERS = {entry.kind: entry.family for entry in SUBSCRIPTIONS}
 """The kind of a record -> its provider."""
 UNKNOWN_PROVIDER = "unknown"
 SUMMARY_COUNTS = (
@@ -867,11 +898,11 @@ def _device(
 ) -> Target:
     """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
     `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`, for the second
-    program the ones of the same meaning, `PURPOSES`; the default
+    program the ones of the same meaning, `LoginForm.purposes`; the default
     workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
     with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`, `login_cli_missing` or
     `device_outdated`)."""
-    plain, side, seen = PURPOSES[kind]
+    plain, side, seen = login_form(kind).purposes
     purpose = seen if screen else side if parallel else plain
     if org is not None:  # an organization's subscription (ADR-1892): a device that reads the organization's key
         found, keys, able = devicereq.org_serving_device(account, org, device, purpose)
@@ -949,7 +980,7 @@ def _used(account: Account, record_id: str, entry: dict[str, Any], kind: str, *,
     the use is sealed then; before that `then` names the command that does it. The first program's record is written
     with its use before the login (`_create`)."""
     orgs = entry.get("orgs")
-    if kind != PROGRAM_KIND or not orgs:
+    if not login_form(kind).stored_after or not orgs:
         return {}
     command = _use_command(record_id, orgs)
     if not done:
@@ -1124,7 +1155,7 @@ def _start_program(
     """Send the `program.login` of `record_id` (None: the organization's primary record, in the form every device
     takes). The request itself names what the new record holds: no record is written before its login is done."""
     device, keys, side = target
-    body: dict[str, Any] = {"kind": PROGRAM_KIND}
+    body: dict[str, Any] = {"kind": entry["kind"]}
     if org is not None:
         body["owner"] = org
     if record_id is not None:
@@ -1234,10 +1265,11 @@ def _run_login(
     ADR-1892; None: the organization's primary one of the second program) and follow it up to `--wait`; a failure after
     it was sent says what is running (`_resumable`)."""
     kind = entry["kind"]
-    if kind == PROGRAM_KIND:
+    form = login_form(kind)
+    if form.switched:
         _require_program(account)
     screen = getattr(args, "vnc", False) is True
-    wide = parallel or entry["extended"] or screen or (kind == PROGRAM_KIND and entry["mode"] == "automatic")
+    wide = parallel or entry["extended"] or screen or (form.stored_after and entry["mode"] == "automatic")
     target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind)
     prepared = _send(account, target, record_id, {**entry, "vnc": screen}, org)
     try:
@@ -1251,7 +1283,7 @@ def _run_login(
             show_in_browser(context.environ, found["url"], _browser_text(prepared, found))
         result = _result(record_id, prepared, found, org)
     except PlatformError as error:
-        raise _resumable(error, record_id, prepared, known or (entry["extended"] and kind == KIND)) from None
+        raise _resumable(error, record_id, prepared, known or (entry["extended"] and not form.stored_after)) from None
     if taken is not None:
         result["vnc"] = taken
     result.update(_checked(account, prepared, found, org))
@@ -1277,7 +1309,7 @@ def _send(
     account: Account, target: Target, record_id: str | None, entry: dict[str, Any], org: str | None = None
 ) -> dict[str, Any]:
     """The login of the entry's program."""
-    if entry["kind"] == PROGRAM_KIND:
+    if login_form(entry["kind"]).stored_after:
         return _start_program(account, target, record_id, entry, org)
     assert record_id is not None  # only the second program's primary record has no ID here (`_run_login`)
     return _start(account, target, record_id, entry, org)
@@ -1324,7 +1356,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if owner is not None:
         _ensure_key(account, owner)
     record_id: str | None = uuid7()
-    if owner is not None and entry["kind"] == PROGRAM_KIND and _plain(entry, args):
+    if owner is not None and login_form(entry["kind"]).stored_after and _plain(entry, args):
         record_id = record_id if orgsubs.has_primary_program(account, owner) else None
     return _run_login(account, args, context, record_id, entry, org=owner)
 
@@ -1463,7 +1495,7 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     _wait_option(args)
     entries = _entries(args, context)
     kinds = sorted({entry["kind"] for entry in entries})
-    if PROGRAM_KIND in kinds:
+    if any(login_form(kind).switched for kind in kinds):
         _require_program(account)
     targets = {kind: _device(account, args.device, parallel=True, kind=kind) for kind in kinds}
     started: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
@@ -1873,7 +1905,7 @@ class OwnNames:
             self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
         )
 
-    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+    def named(self, entry: dict[str, Any], org: str | None = None) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
@@ -1881,8 +1913,9 @@ class OwnNames:
         the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
         of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
         An entry without `own` (a session's) is the user's own when the user held it at the use and still holds it: the
-        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away or removed
-        since is named like every other shared one, by the address it carries."""
+        list holds it, or it is `primary`, which the hub says only while that owner holds it. One given away since is
+        named like every other shared one, by the address it carries. `org` is the organization of the session the entry
+        belongs to (`carried`)."""
         said = entry.get("own")
         own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
@@ -1902,19 +1935,25 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            title = self.carried(entry) if "address" in entry else self.title(str(entry["subscription_id"]))
+            title = self.carried(entry, org) if "address" in entry else self.title(str(entry["subscription_id"]))
             return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
-        return {**foreign_label(shown), **self.carried(entry)}
+        return {**foreign_label(shown), **self.carried(entry, org)}
 
-    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """The title by the address the hub returned with `entry`, else the reason it gives. Its repair names the owner
-        as the organization, never the user, who held the subscription at the use: who holds it now is not known."""
-        owner = entry.get("owner_id")
-        org = owner if isinstance(owner, str) and owner != self.account.user_id else None
-        return subaddresses.named(self.opener, str(entry["subscription_id"]), entry["address"], org)
+    def carried(self, entry: dict[str, Any], org: str | None) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry` of a session of the organization `org`, else the
+        reason it gives. The hub gives the reason by the present holder and `owner_id` is the owner at the use, so an
+        admin's step names `org`: the hub says `admins` only when that organization holds the record now. For an address
+        that does not open (`unopened`) the hub gives no reason, so the step names the organization that held it at the
+        use, which need not hold it now, and only when the address is sealed for it (`subaddresses.named`)."""
+        address, owner = entry["address"], entry.get("owner_id")
+        if isinstance(address, dict) and address.get("missing") is not None:
+            owner = org
+        return subaddresses.named(
+            self.opener, str(entry["subscription_id"]), address, owner if isinstance(owner, str) else None
+        )
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1982,11 +2021,11 @@ def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
     return str(entry["subscription_id"]), str(entry["owner_id"])
 
 
-def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+def session_served(block: object, names: OwnNames, org: str | None) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
     platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
-    from an older hub that sends none; a malformed one is `response_invalid`."""
+    from an older hub that sends none; a malformed one is `response_invalid`. `org` is the session's organization."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
@@ -1999,8 +2038,8 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
         current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named({"provider": None, **current}),
-        "served": [names.named({"provider": None, **item}) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}, org),
+        "served": [names.named({"provider": None, **item}, org) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:
