@@ -347,6 +347,7 @@ def test_a_subscription_the_caller_gave_away_keeps_the_own_use_alone(meter: Mete
     record = _second(meter, elsewhere, primary=False, organization=True, kind=kind)
     _used_under(meter, record, writer.id, *([elsewhere] if both else []))
     _used_under(meter, record, writer.id, elsewhere, person=reader)
+    meter.sum_hours()
     tokens = 20 if both else 10
     found = _usage(writer, "period=week")
     [entry] = found["subscriptions"]

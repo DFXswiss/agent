@@ -111,12 +111,12 @@ def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
     record = uuid7()
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     now = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "owner"}}
-    before = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "none"}}
+    before = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "absent"}}
     sessions_of(hub).served[session] = _block("subscription", _now(now), now, before)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
-    titles = [subaddresses.missing(reason, record)["title"] for reason in ("owner", "none")]
+    titles = [subaddresses.missing(reason, record)["title"] for reason in ("owner", "absent")]
     assert titles[0] != titles[1]
     assert [item["title"] for item in found["served"]] == titles
     assert found["now"]["title"] == titles[0]
