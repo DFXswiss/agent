@@ -6,8 +6,8 @@ an absent one or a time far back that is every row of the organization. `page` g
 instead:
 
 - **Runs.** A run is a set of index ranges that together hold every row the page can have: the rows of the
-  organization, a workgroup, a task, a session, an actor or a person, or of an organization or a workgroup by action (a
-  dotted group is one range per action there are rows of, `occurring_statement`). One statement (`_scan`) asks every run
+  organization, a workgroup, a task, a session, a target, an actor or a person, or of an organization or a workgroup by
+  action (a dotted group is one range per action there are rows of, `occurring_statement`). One statement asks every run
   that fits the filters for its next entries, from the indexes alone, with the filters the index holds already applied:
   at most `FIRST_ENTRIES` per run in the first step and twice as many in each further one, up to `ENTRIES`. The run that
   gets furthest down leads the step: it proves the most, so a rare action leads a long task and a short task a frequent
@@ -33,6 +33,11 @@ session is one range per workgroup its rows name (`places_statement`) and one of
 admin reads the rows of the workgroups the member reads and own actions, so every run is made of ranges of these
 workgroups and one of the member's own. What another row can still change is time alone: how long the database takes for
 a step decides whether a page takes a further one.
+
+**Target.** Only a member's list with `target` comes here: the rows of the target in each readable workgroup and the
+member's own actions on it, whose number `count_statement` also bounds for the total of a history. An admin reads every
+row of the target, so its newest ones are a window that tells nothing
+(`agent_hub.audit.query.target_window_statement`).
 
 **Jump.** For an admin `_jump` finds the newest row of the organization in the window below a position from the index
 `audit_org_day`, one probe per UTC day between the organization's first and last one, at most `DAYS` a statement; the
@@ -101,8 +106,8 @@ up."""
 DAY = "((at AT TIME ZONE 'UTC')::date)"
 """The UTC day of a row, as `audit_org_day` holds it."""
 PERSONS = "actor_kind NOT IN ('device', 'main_agent', 'subagent')"
-"""The rows of `audit_own_task` and `audit_own_session`: a person's own action is of no other kind, since a device and a
-session have IDs of their own."""
+"""The rows of `audit_own_task`, `audit_own_session` and `audit_own_target`: a person's own action is of no other kind,
+since a device and a session have IDs of their own."""
 _TEN_MINUTES, _ONE_DAY = timedelta(minutes=10), timedelta(days=1)
 _FIRST, _LAST = datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UTC)
 
@@ -112,8 +117,9 @@ class Kind:
     """A kind of index range: its index, whose key is the organization, the columns `key` and `seq`, newest first; the
     columns beside it by which its entries are filtered before a row is read from the table; the condition of a partial
     index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`. It does where another
-    index yields the order otherwise: `audit_wg` that of a session's or a task's workgroup, `audit_session` and
-    `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass."""
+    index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_session`
+    and `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass.
+    `audit_org_target_newest` yields that of own actions on a target, but holds `seq > 0`, which no search states."""
 
     index: str
     key: tuple[str, ...] = ()
@@ -134,9 +140,14 @@ TASK = Kind("audit_org_task", ("task_id", "wg_id"), _TIMED, negated=True)
 SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED, negated=True)
 OWN_TASK = Kind("audit_own_task", ("actor_id", "task_id"), _PLACED, PERSONS, negated=True)
 OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS, negated=True)
-_NARROW = {"task": (TASK, OWN_TASK), "session": (SESSION, OWN_SESSION)}
-"""The filters whose rows are ranges by workgroup, with those of a member's own actions."""
-_BY_ACTOR = (ACTOR, OWN_TASK, OWN_SESSION)
+TARGET = Kind("audit_org_target_wg", ("target_id", "wg_id"), _TIMED, negated=True)
+"""The rows of a target in a workgroup; those without one are in no such range."""
+OWN_TARGET = Kind("audit_own_target", ("actor_id", "target_id"), _PLACED, PERSONS, negated=True)
+_NARROW = {"task": (TASK, OWN_TASK), "session": (SESSION, OWN_SESSION), "target": (TARGET, OWN_TARGET)}
+"""The filters whose rows are ranges by workgroup, with those of a member's own actions; `target` for a member alone."""
+_TEXTS = frozenset({"action", "target_id"})
+"""The key columns that are text; every other one is an ID."""
+_BY_ACTOR = (ACTOR, OWN_TASK, OWN_SESSION, OWN_TARGET)
 """The ranges of a member's own actions, which no count of a workgroup holds (`_top`)."""
 
 Range = tuple[Kind, tuple[Any, ...]]
@@ -147,9 +158,9 @@ Run = tuple[Range, ...]
 
 @dataclass(frozen=True)
 class Asked:
-    """What a page asks for: the filters by name (`agent_hub.audit.query.FILTERS`, `target` excepted), the time window
-    `since <= at < until`, and every condition of a row in SQL (`clauses`, `params`). `reader`: None for an admin, else
-    the member and the workgroups of the organization the member reads."""
+    """What a page asks for: the filters by name (`agent_hub.audit.query.FILTERS`, `target` only with a `reader`), the
+    time window `since <= at < until`, and every condition of a row in SQL (`clauses`, `params`). `reader`: None for an
+    admin, else the member and the workgroups of the organization the member reads."""
 
     org: UUID
     filters: Mapping[str, Any]
@@ -230,8 +241,9 @@ def places_statement(org: UUID, kind: Kind, value: UUID) -> tuple[str, dict[str,
 
 
 def narrow_run(connection: Connection, asked: Asked, name: str) -> Run | None:
-    """The run of the filter `task` or `session`: its rows in each of the page's workgroups and a member's own, for an
-    admin those of every workgroup they name and those without one; None when they name more than `RANGES`."""
+    """The run of the filter `task`, `session` or, for a member, `target`: its rows in each of the page's workgroups and
+    a member's own, for an admin those of every workgroup they name and those without one; None when they name more than
+    `RANGES`."""
     kind, mine = _NARROW[name]
     value, places = asked.filters[name], list[UUID | None](asked.workgroups or [])
     if asked.workgroups is None:
@@ -244,9 +256,9 @@ def narrow_run(connection: Connection, asked: Asked, name: str) -> Run | None:
 
 
 def runs_of(asked: Asked, occurring: Sequence[tuple[UUID | None, str]] | None = None) -> list[Run]:
-    """The runs of a page but those of a task or a session (`narrow_run`), each complete by itself; one without a range
-    says that no row fits. `occurring`: the workgroups and actions of the filter `action` there are rows of
-    (`occurring_statement`), None without that filter."""
+    """The runs of a page but those of a task, a session or a target (`narrow_run`), each complete by itself; one
+    without a range says that no row fits. `occurring`: the workgroups and actions of the filter `action` there are rows
+    of (`occurring_statement`), None without that filter."""
     wgs, person = asked.workgroups, asked.filters.get("on_behalf_of")
     own: Run = () if asked.own is None else ((ACTOR, (asked.own,)),)
     runs: list[Run] = [(*own, *(((ORG, ()),) if wgs is None else ((WG, (wg,)) for wg in wgs)))]
@@ -294,7 +306,7 @@ def _key(kind: Kind, arm: int, *, nowhere: bool) -> tuple[str, str, str, list[st
             conditions.append(f"{column} IS NULL")
             continue
         names.append(f"key{arm}_{place}")
-        lists.append(f"%({names[-1]})s::{'text' if column == 'action' else 'uuid'}[]")
+        lists.append(f"%({names[-1]})s::{'text' if column in _TEXTS else 'uuid'}[]")
         value = f"k.v{place}"
         conditions.append(f"{column} >= {value} AND {column} <= {value}" if place == last else f"{column} = {value}")
     if kind.only:
@@ -565,6 +577,36 @@ def page(connection: Connection, asked: Asked, *, at: int, limit: int, columns: 
         found = _walk(connection, asked, runs, at, limit=limit, columns=columns, until=begun + PAGE_SECONDS)
         connection.execute(RELEASED)
     return found
+
+
+def count_statement(asked: Asked, run: Run, entries: int, most: int) -> tuple[str, dict[str, Any]]:
+    """The statement that counts the rows of a member's run of a target (`narrow_run`) that meet the filters and the
+    window, at most `most` + 1, and its parameters. It reads the first `entries` of all ranges together, from their
+    indexes alone, however many workgroups there are; NULL when these do not settle the number: there are more of them,
+    and at most `most` of the first ones fit. So only rows the member may read decide whether a number is named. An own
+    action in one of the run's workgroups is an entry of both ranges and counts in that of the workgroup."""
+    params = _named(asked) | {"entries": entries, "most": most}
+    params["known"] = [values[1] for kind, values in run if kind is TARGET]
+    arms = list[str]()
+    for kind in dict.fromkeys(kind for kind, _values in run):
+        ranges, fits = [values for of, values in run if of is kind], _fits(kind, asked)
+        if kind is OWN_TARGET:
+            fits += " AND (wg_id IS NULL OR wg_id <> ALL(%(known)s::uuid[]))"
+        source, conditions, last, names = _key(kind, len(arms), nowhere=False)
+        params.update({name: [values[place] for values in ranges] for place, name in enumerate(names)})
+        arms.append(
+            f"SELECT r.fits FROM {source} CROSS JOIN LATERAL (SELECT {fits} AS fits FROM hub.audit WHERE {conditions}"
+            f" ORDER BY {last}, (- seq) LIMIT %(entries)s::bigint + 1) AS r"
+        )
+    found = " UNION ALL ".join(arms)
+    return (
+        "SELECT CASE WHEN c.counted > %(most)s::bigint OR NOT EXISTS"
+        f" (SELECT 1 FROM ({found}) AS e LIMIT 1 OFFSET %(entries)s::bigint) THEN c.counted END AS total"
+        " FROM (SELECT count(*) AS counted FROM"
+        f" (SELECT 1 FROM (SELECT e.fits FROM ({found}) AS e LIMIT %(entries)s::bigint) AS h"
+        " WHERE h.fits LIMIT %(most)s::bigint + 1) AS f) AS c",
+        params,
+    )
 
 
 def task_run(connection: Connection, asked: Asked) -> Run | None:

@@ -269,52 +269,94 @@ def test_the_history_of_a_merge_request_names_its_total(watch: Watch, monkeypatc
 
 
 def test_the_total_of_a_history_counts_only_what_a_member_reads(watch: Watch) -> None:
-    """Of the rows of one history a member counts those of readable workgroups and the member's own, on every page."""
+    """Of the rows of one history a member counts those of readable workgroups and the member's own, each once, on every
+    page."""
     shown, hidden = watch.mine.default_wg, watch.hidden
     readable = add(watch, HISTORY, watch.admin, wg=shown)
     foreign = add(watch, HISTORY, watch.admin, wg=hidden)
+    placeless = add(watch, HISTORY, watch.member)
     own = add(watch, HISTORY, watch.member, wg=hidden)
+    both = add(watch, HISTORY, watch.member, wg=shown)
     newest = add(watch, HISTORY, watch.admin, wg=hidden)
-    assert history(watch, watch.member, limit="1") == ([own], 2)
-    assert history(watch, watch.member, limit="1", before=encode_before(own)) == ([readable], 2)
+    assert history(watch, watch.member, limit="1") == ([both], 4)
+    assert history(watch, watch.member, limit="1", before=encode_before(both)) == ([own], 4)
+    assert history(watch, watch.member, limit="9") == ([both, own, placeless, readable], 4)
     assert history(watch, watch.member, limit="9", wg=hidden) == ([own], 1)
-    assert history(watch, watch.member, limit="9", wg=shown) == ([readable], 1)
-    assert history(watch, watch.admin, limit="9") == ([newest, own, foreign, readable], 4)
+    assert history(watch, watch.member, limit="9", wg=shown) == ([both, readable], 2)
+    assert history(watch, watch.admin, limit="9") == ([newest, both, own, placeless, foreign, readable], 6)
 
 
 def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The count reads at most the newest `HISTORY_SCAN` rows; when they do not settle the total, none is named."""
+    """The count reads at most `HISTORY_SCAN` rows; when they do not settle the total, none is named. Rows a member may
+    not read never take the member's total away."""
     rows = [add(watch, HISTORY, watch.admin, wg=wg) for wg in (watch.mine.default_wg, watch.hidden, watch.hidden)]
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
     assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 3)
-    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
-    assert history(watch, watch.member, limit="9") == (rows[:1], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 1)
+    assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], None)
+    own = add(watch, HISTORY, watch.member, wg=watch.hidden)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 1)
-    assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
+    assert history(watch, watch.admin, limit="9") == ([own, *rows[::-1]], 2)
+
+
+def test_a_target_of_rows_a_member_may_not_read_answers_like_an_unknown_one(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More rows of the target than a page looks at, without a workgroup or in one the member does not read: the
+    member's page is empty and at its end, and a history of them has the total 0."""
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 2)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    for wg in (None, watch.hidden) * 3:
+        add(watch, HISTORY, watch.admin, wg=wg)
+    for query in ({}, {"action": HISTORY}, {"action": "pr"}, {"wg": watch.hidden}, {"wg": watch.mine.default_wg}):
+        answers = []
+        for target in (HISTORY, "no such target"):
+            params = {"target": target, "limit": "9", **query}
+            response = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+        assert answers[0] == answers[1], query
+        assert (answers[0]["rows"], answers[0]["next_before"]) == ([], None)
+        assert answers[0].get("total") == (0 if query == {"action": HISTORY} else None)
 
 
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
-    a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
+    """The count never reads a row from the table, whatever the reader and the filters (`history_count`,
+    `agent_hub.audit.walk.count_statement`). The history is a fifth of the audit: in a table of a few pages that holds
+    nothing else, reading all of it is the cheapest plan."""
     for _ in range(300):
         add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
         for _ in range(4):
             add(watch, "operation.accepted", watch.admin)
     _vacuum(owner, "hub.audit")
     org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
-    for member in (None, UUID(watch.member.id)):
-        for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
-            for window in (EVERY_TIME, parse_window(start, None)):
-                statement, params = history_count(
-                    org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
-                )
-                with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN {statement}", params).fetchall()
-                read = "\n".join(str(line[0]) for line in lines)
-                assert "Index Only Scan using audit_merge_history on audit" in read, read
-                assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
+    reader = (UUID(watch.member.id), frozenset({UUID(watch.mine.default_wg)}))
+
+    def scans(statement: str, params: Any, prepare: str = "SELECT 1") -> list[str]:
+        """The scans of the audit in the plan of a statement run behind `prepare`."""
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(prepare)
+            lines = [str(line[0]) for line in connection.execute(f"EXPLAIN {statement}", params).fetchall()]
+        return [line.split("->")[-1].split(" on audit")[0].strip() for line in lines if " on audit" in line]
+
+    for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
+        for window in (EVERY_TIME, parse_window(start, None)):
+            filters: dict[str, Any] = {"action": HISTORY, "target": HISTORY, **extra}
+            admin = scans(*history_count(org, filters=filters, window=window))
+            assert admin == ["Index Only Scan using audit_merge_history"] * 2
+            asked = walk.Asked(org, filters, window.since, window.before, [], [], reader)
+            with watch.hub.pool.connection() as connection:
+                run = walk.narrow_run(connection, asked, "target")
+            assert run is not None
+            member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
+            own = ["Index Only Scan using audit_own_target"] * (0 if extra else 2)
+            assert sorted(member) == ["Index Only Scan using audit_org_target_wg"] * 2 + own
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:

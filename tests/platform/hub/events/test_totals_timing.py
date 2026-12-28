@@ -11,10 +11,10 @@ before the newest `PAST` rows. One row in 500 waited for its place in the chain,
 than its neighbours' (`agent_hub.audit.readwait`).
 
 The history has more rows than the hub reads for its total (`HISTORY_SCAN`), scattered over the whole audit, half of
-them in a workgroup only the founder reads; `reader` reads the other half. Where the newest of them do not settle the
-total, none is named. The history's statement is also timed cold, as its very first execution, before any other
-statement read these rows, and may read no row it only counts from the table: how long a read of the disk takes is the
-machine's, how many there are is the statement's.
+them in a workgroup only the founder reads; `reader` reads the other half, still more rows than are read for a total.
+Where the rows read do not settle the total, none is named. The history's statement is also timed cold, as its very
+first execution, before any other statement read these rows, and may read no row it only counts from the table: how long
+a read of the disk takes is the machine's, how many there are is the statement's.
 
 The calls are measured at the hub (`HubTime`); the time at the client
 holds the harness's own check of every answer and is printed only."""
@@ -228,17 +228,18 @@ def _history(estate: Estate, measure: Measure) -> None:
     first = measure(estate.founder, path, "rows", 10, many, limit="10", **asked)
     measure(estate.founder, path, "rows", 200, many, limit="200", before=first["next_before"], **asked)
     first = measure(estate.reader, path, "rows", 10, many, limit="10", **asked)
-    # a page reads `TARGET_SCAN` rows of the target at most, and the reader may read every other one of them
-    half = audit_query.TARGET_SCAN // 2
-    measure(estate.reader, path, "rows", half, many, limit="200", before=first["next_before"], **asked)
+    # how many steps over rows this far apart a member's page takes is a matter of its time (`agent_hub.audit.walk`)
+    second = measure(estate.reader, path, "rows", None, many, limit="200", before=first["next_before"], **asked)
+    assert second["rows"]
     measure(estate.founder, path, "rows", 10, many, limit="10", wg=estate.draft.default_wg, **asked)
     since = {"from": format_time(estate.world.hub.clock() - timedelta(seconds=50_000))}
     measure(estate.reader, path, "rows", 10, None, limit="10", **asked, **since)
-    measure(estate.reader, path, "rows", 0, None, limit="10", wg=new_id(), **asked)
+    # of a workgroup the reader does not read only own actions count, and there are none
+    measure(estate.reader, path, "rows", 0, 0, limit="10", wg=new_id(), **asked)
 
 
 def _cold_history(estate: Estate) -> float:
-    """The seconds of the history's statement as its very first execution (module docstring); it counts from
+    """The seconds of an admin's statement of the history as its very first execution (module docstring); it counts from
     `audit_merge_history` without a row of the table."""
     org, filters = UUID(estate.draft.id), {"action": audit_query.HISTORY, "target": HISTORY}
     window, before = audit_query.target_window_statement(
@@ -249,7 +250,7 @@ def _cold_history(estate: Estate) -> float:
         params=[org],
         limit=10,
     )
-    count = audit_query.history_count(org, None, filters=filters, window=audit_query.Window())
+    count = audit_query.history_count(org, filters=filters, window=audit_query.Window())
     statement = audit_query.with_total(window, count[0])
     with estate.world.hub.pool.connection() as connection:
         started = time.perf_counter()
@@ -274,7 +275,8 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     monkeypatch.setattr(app, "middleware_stack", hub_time)
     figures = {"the history of a merge request, cold": _cold_history(estate)}
 
-    def measure(actor: Actor, path: str, rows: str, count: int, total: int | None, **query: str) -> Any:
+    def measure(actor: Actor, path: str, rows: str, count: int | None, total: int | None, **query: str) -> Any:
+        """`count`: the rows of the page, None where its time decides how many it holds."""
         answers: list[Any] = []
 
         def call() -> None:
@@ -288,7 +290,8 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
         name = f"GET {path} {shown} ({count} rows, total {total})"
         figures[name] = max(hub)
         print(f"{name}: at the hub {max(hub) * 1000:.1f} ms, at the client {max(client) * 1000:.1f} ms")
-        assert all((len(answer[rows]), answer.get("total")) == (count, total) for answer in answers), name
+        assert all(answer.get("total") == total for answer in answers), name
+        assert count is None or all(len(answer[rows]) == count for answer in answers), name
         return answers[-1]
 
     _invitations(estate, measure)

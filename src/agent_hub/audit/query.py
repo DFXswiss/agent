@@ -8,7 +8,7 @@ of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
 ADR-095 section 4), `target` (the row's `target_id`, printable ASCII up to 128 characters; ADR-1660, owner decision of
-2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target_newest`), and the time window
+2026-12-18, behind the switch `merge_requests`), and the time window
 `from`/`to` (header times, 03-api.md section 1; each optional, both bounds inclusive to the millisecond the row's
 `at` is shown with: the half-open period `from <= at < to + 1 ms` of `agent_hub.audit.period`, the rule of the
 process analysis' audit reads; `from` after `to` is an empty page answered without a
@@ -17,13 +17,14 @@ query; rule E-58: the hub applies it, the clients only send it). Rows are return
 verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent` actor of the page with its
 handles (`agent_hub.audit.agents.actors`).
 
-A list without `target` goes down the index that gets furthest in bounded steps (`agent_hub.audit.walk`, ADR-1191), for
-every combination of filters, reader and window. A page that ends by its time before it is full names the place it
-reached in `next_before`, as a target window does; null still means the end.
+A list goes down the index that gets furthest in bounded steps (`agent_hub.audit.walk`, ADR-1191), for every combination
+of filters, reader and window but an admin's with `target`. A page that ends by its time before it is full names the
+place it reached in `next_before`, as a target window does; null still means the end. A member's list with `target`
+reads ranges of the target that hold only rows this member may read, so neither its pages nor its total tell of others.
 
-**Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so a
-list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor, and
-applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
+**Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so an
+admin's list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor,
+and applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
 full and the page is not, `next_before` names the oldest row of the window, so the next page goes on where this one
 stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null still means the end. An
 `action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
@@ -36,10 +37,11 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 
 **Total of a history.** A page (`before` or `limit`) of the rows `pr.merge_request` of one target, the decision history
 of a merge request, also gets `total`: every row of it the reader may read in the time window, whatever the cursor, and
-bounded: `HISTORY_MAX` + 1 says "more than `HISTORY_MAX`". It is counted in the statement of the page from an index that
-holds only such rows (`history_count`, `audit_merge_history`). `action`, `target` and at most `wg` filter such a
-request; every other list of an org names no total, since its filters could throw away any number of rows. Here
-they throw away rows of one merge request alone, and the count reads at most the newest `HISTORY_SCAN` of them.
+bounded: `HISTORY_MAX` + 1 says "more than `HISTORY_MAX`". For an admin it is counted in the statement of the page from
+an index that holds only such rows (`history_count`, `audit_merge_history`), for a member in the page's snapshot from
+the ranges of the target the member may read (`agent_hub.audit.walk.count_statement`). `action`, `target` and at most
+`wg` filter such a request; every other list of an org names no total, since its filters could throw away any number of
+rows. Here they throw away rows of one merge request alone, and the count reads at most `HISTORY_SCAN` of them.
 
 **Total of a task.** `total=true` with `task`, without `target` and `before`, asks for the first page of a task with its
 `total`; no other request counts the rows of a task. The request finds the newest `TARGET_SCAN` rows of the task the
@@ -130,15 +132,16 @@ HISTORY_MAX = 1000
 `agent_hub.events.tally`, since on a cold cache the newest rows, which no VACUUM has seen yet, are read from the table:
 with 10,000 a first call took up to 87 ms on a work VM."""
 HISTORY_SCAN = 5000
-"""At most this many of the newest rows of a history are read for its total: a member or a filter may throw most of them
-away. When they hold fewer than the bound and the history is longer, the answer names no total, never a wrong one;
-without this bound a reader of nothing took up to 115 ms at 24,000 rows, uncached."""
+"""At most this many rows are read for the total of a history: for an admin its newest ones, for a member those of the
+target this member may read. A filter may throw most of them away: when they hold fewer than the bound and there are
+more, the answer names no total, never a wrong one; without this bound a count of nothing took up to 115 ms at 24,000
+rows, uncached."""
 TASK_MAX = 200
 """The most rows the total of a task counts exactly (module docstring, "Total of a task"); below `TARGET_SCAN`, so a
 window settles it for a task with a long history as well."""
 _HISTORY_FILTERS = ({"action", "target"}, {"action", "target", "wg"})
 TARGET_SCAN = 250
-"""At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
+"""At most this many rows of a target an admin's list with it reads (module docstring, "Target window"). On a cold cache
 every row of a scattered target is one random read of the table, so a page that stays short costs up to `TARGET_SCAN`
 random reads: 500 such rows took up to 180 ms cold on a disk with 0.1 ms per random 8 KiB read (Review 2 of #1755),
 250 at most 52 ms. The window still holds more than a page of `LIST_MAX + 1` rows, so a full page fits in it."""
@@ -306,17 +309,19 @@ def list_audit(
             params.append(value)
     window.apply(clauses, params)
     total: dict[str, int] = {}
-    if "target" in filters:
+    if member is None and "target" in filters:
         statement, values = target_window_statement(
             org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
         )
-        count = history_count(org, member, filters=filters, window=window) if counted else None
+        count = history_count(org, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
     else:
         reader = None if member is None else (member, _workgroups(connection, org, member))
         asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
         found, full_window_low, total = _plain(connection, asked, cursor, limit, counted_task=counted_task)
+        if counted:
+            total = _member_total(connection, asked)
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
         next_before: str | None = encode_before(rows[-1]["seq"])
@@ -335,19 +340,26 @@ def _readable(org: UUID, member: UUID) -> tuple[str, list[Any]]:
     )
 
 
-def history_count(
-    org: UUID, member: UUID | None, *, filters: Mapping[str, Any], window: Window
-) -> tuple[str, list[Any]]:
-    """The `SELECT` of a history's `total` and its parameters (module docstring, "Total of a history"): the conditions
-    of the page without its cursor, for an admin (`member` None) or a member, NULL when the newest `HISTORY_SCAN` rows
-    do not settle it. The action stands in the text, never as a parameter, so also a generic plan proves the predicate
-    of `audit_merge_history`; every column named here is one of that index, and the order is its own. `HIDDEN` names
-    another action."""
+def _member_total(connection: Connection, asked: walk.Asked) -> dict[str, int]:
+    """The `total` of a history for a member who is no admin (module docstring, "Total of a history"), counted from the
+    ranges the member may read; empty when `HISTORY_SCAN` entries of them do not settle it. `HIDDEN` names another
+    action."""
+    with connection.transaction():
+        connection.execute(walk.PINNED)
+        run = walk.narrow_run(connection, asked, "target")
+        assert run  # a member has one range at least: the readable workgroup asked for, or own actions
+        statement, params = walk.count_statement(asked, run, HISTORY_SCAN, HISTORY_MAX)
+        total = connection.execute(statement, params).fetchall()[0][0]
+        connection.execute(walk.RELEASED)
+    return {} if total is None else {"total": int(total)}
+
+
+def history_count(org: UUID, *, filters: Mapping[str, Any], window: Window) -> tuple[str, list[Any]]:
+    """The `SELECT` of a history's `total` for an admin and its parameters (module docstring, "Total of a history"): the
+    conditions of the page without its cursor, NULL when the newest `HISTORY_SCAN` rows do not settle it. The action
+    stands in the text, never as a parameter, so also a generic plan proves the predicate of `audit_merge_history`;
+    every column named here is one of that index, and the order is its own. `HIDDEN` names another action."""
     clauses, params = ["true"], list[Any]()
-    if member is not None:
-        readable, values = _readable(org, member)
-        clauses.append(readable)
-        params.extend(values)
     if "wg" in filters:
         clauses.append("wg_id = %s")
         params.append(filters["wg"])
@@ -360,7 +372,7 @@ def history_count(
         "SELECT CASE WHEN c.counted > %s OR NOT EXISTS"
         f" (SELECT seq {history} LIMIT 1 OFFSET %s) THEN c.counted END AS total"
         " FROM (SELECT count(*) AS counted FROM"
-        f" (SELECT seq FROM (SELECT seq, at, wg_id, actor_id {history} LIMIT %s) AS h"
+        f" (SELECT seq FROM (SELECT seq, at, wg_id {history} LIMIT %s) AS h"
         f" WHERE {' AND '.join(clauses)} LIMIT %s) AS f) AS c",
         [HISTORY_MAX, *key, HISTORY_SCAN, *key, HISTORY_SCAN, *params, HISTORY_MAX + 1],
     )
@@ -388,9 +400,9 @@ def with_total(statement: str, count: str) -> str:
 def _plain(
     connection: Connection, asked: walk.Asked, cursor: int | None, limit: int, *, counted_task: bool
 ) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:
-    """The records of a list without `target`, the `seq` the next page goes on below when the page is not full, None at
-    the end, and the `total` of a `counted_task`: from the window of the task (`_task_records`), else by the steps of
-    `agent_hub.audit.walk`, whose total is named when they reached the end."""
+    """The records of every list but an admin's with `target`, the `seq` the next page goes on below when the page is
+    not full, None at the end, and the `total` of a `counted_task`: from the window of the task (`_task_records`), else
+    by the steps of `agent_hub.audit.walk`, whose total is named when they reached the end."""
     records = _task_records(connection, asked, limit) if counted_task else None
     if records is not None:
         return _task_window(records)
@@ -429,7 +441,7 @@ def target_window_statement(
     params: list[Any],
     limit: int,
 ) -> tuple[str, list[Any]]:
-    """The one statement of a list with `target` and its parameters (`_target_window`).
+    """The one statement of an admin's list with `target` and its parameters (`_target_window`).
 
     The window orders by `(- seq)`, which only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`,
     `(- seq)`) and, for a leaf action, `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`)
@@ -473,7 +485,7 @@ def target_window_statement(
 
 
 def _target_window(records: list[tuple[Any, ...]], limit: int) -> tuple[list[tuple[Any, ...]], int | None]:
-    """The page of a list with `target` (module docstring, "Target window") from the records of
+    """The page of an admin's list with `target` (module docstring, "Target window") from the records of
     `target_window_statement`: the rows of the newest `TARGET_SCAN` rows of the target below the cursor that pass every
     clause, and the `seq` of the window's oldest row when the window was full (the next page's cursor when the page is
     not full), else None."""

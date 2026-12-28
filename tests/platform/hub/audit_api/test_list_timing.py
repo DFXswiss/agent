@@ -1,6 +1,7 @@
 """U-HUB-audit (list, timing; ADR-1191, V49.PR3723 of docs/platform/hub-call-inventory): every single request of
-`GET /v1/orgs/{org}/audit` without `target` and of the other reads of the commands `audit` and `org skills show`
-answers within 100 ms at the hub, and so does every statement the hub runs for them.
+`GET /v1/orgs/{org}/audit` and of the other reads of the commands `audit` and `org skills show` answers within 100 ms at
+the hub, and so does every statement the hub runs for them. The combinations of an admin's filter `target` are measured
+in `tests/platform/hub/merging/test_merge_managers_timing.py`, a member's lists with it here.
 
 **Volume** (`audit_rows`): `ROWS` audit rows, `PRODUCTION_ROWS` with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`, in 75
 days. The newest 3 percent belong to one other organization, a tenth of the rest to 200 others and everything else to
@@ -8,8 +9,10 @@ the measured one, so a read that walks the whole audit passes the others first. 
 rare (`session.skills`, three rows in 40,000 of the oldest third), old (`org.merge_freeze`, only among the oldest 2
 percent) or absent. Half of its rows are written by the sessions of `TASKS` tasks, one after the other, on behalf of 40
 people; a tenth is people's own actions on these tasks. One row in 5,000 waited for its place in the chain and keeps its
-old `at` (`agent_hub.audit.readwait`). The organization's scope holds `EVENTS` events, one in 5,000 of them a
-`settings.skills`; one task has a title.
+old `at` (`agent_hub.audit.readwait`). The rows of a task name it as their target, the others the organization, but for
+the history of one merge request (`MERGE`): one row in 2,000 in the default workgroup and one in 500 in the hidden one,
+so far more rows a member may not read than the hub reads for a total. The organization's scope holds `EVENTS` events,
+one in 5,000 of them a `settings.skills`; one task has a title.
 
 **Requests** (`CASES`): each case is read page by page until `limit` rows are held or the list ends, `RUNS` times and
 at most `PAGES` pages each: what the four commands ask for, each filter alone, combinations that match nothing, old and
@@ -56,8 +59,14 @@ COUNTS = ("hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_co
 SKILLS = "settings.skills"
 ENDLESS = {"from": "1970-01-01T00:00:00.000Z", "to": "2999-12-31T00:00:00.000Z"}
 """A window far longer than the audit: only the days of the organization's rows are looked at."""
-MIGRATIONS = ("20261228123116_audit_org_reads", "20261228173254_audit_readable_ranges")
-"""The migrations that build the indexes of the list; the later one replaces what the earlier one built."""
+MIGRATIONS = (
+    "20261228123116_audit_org_reads",
+    "20261228173254_audit_readable_ranges",
+    "20261228204042_audit_target_ranges",
+)
+"""The migrations that build the indexes of the list; a later one replaces what an earlier one built."""
+MERGE = "01930001-00ee-7000-8000-000000000000"
+"""The merge request with a history."""
 
 
 def _id(kind: str, number: str) -> str:
@@ -67,6 +76,7 @@ def _id(kind: str, number: str) -> str:
 
 _TASK, _SESSION = _id("00dd", "(i / 700) %% %(tasks)s"), _id("00aa", "(i / 700) %% %(tasks)s")
 _OTHER = "CASE WHEN i > %(count)s * 0.97 THEN 999 WHEN i %% 10 = 9 THEN i %% 200 END"
+_MERGED = "(i %% 2000 = 7 OR i %% 500 = 16)"
 _AUDIT = f"""
 WITH head AS (SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1)
 INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_kind,
@@ -77,13 +87,14 @@ SELECT head.seq + i, date_trunc('milliseconds', %(now)s - (%(count)s - i
     WHEN i %% 100 < 60 THEN %(admin)s::uuid ELSE {_id("0001", "i %% 40")} END,
   CASE WHEN i %% 10 < 5 THEN 'main_agent' ELSE 'user' END,
   CASE WHEN i < %(count)s / 3 AND i %% 40000 IN (5, 10001, 20065) THEN 'session.skills'
-    WHEN i < %(count)s / 50 AND i %% 1000 = 6 THEN 'org.merge_freeze'
+    WHEN i < %(count)s / 50 AND i %% 1000 = 6 THEN 'org.merge_freeze' WHEN {_MERGED} THEN 'pr.merge_request'
     ELSE (ARRAY['read.org.tasks', 'read.task', 'operation.accepted', 'operation.succeeded', 'read.org.audit',
       'event.append', 'session.working', 'session.idle', 'read.scope.events', 'request.write'])[1 + (i / 3) %% 10] END,
   'ok', coalesce({_id("0b0b", _OTHER)}, %(org)s::uuid),
   CASE WHEN {_OTHER} IS NOT NULL OR i %% 10 = 8 THEN NULL WHEN i %% 10 < 5 AND i / 700 %% 2 = 0 OR i %% 10 = 7
     THEN %(shown)s ELSE %(hidden)s END::uuid,
-  CASE WHEN i %% 10 < 6 THEN {_TASK} END, CASE WHEN i %% 10 < 5 THEN {_SESSION} END, 'task', 'x',
+  CASE WHEN i %% 10 < 6 THEN {_TASK} END, CASE WHEN i %% 10 < 5 THEN {_SESSION} END, 'task',
+  CASE WHEN {_MERGED} THEN %(merge)s WHEN i %% 10 < 6 THEN ({_TASK})::text ELSE %(org)s::text END,
   CASE WHEN i %% 10 < 5 THEN {_id("0001", "(i / 700) %% 40")} END, '{{"method": "GET", "route": "/v1/orgs"}}'::jsonb,
   CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
@@ -139,6 +150,7 @@ class Volume:
             "own": self.own.id,
             "device": watch.own.id,
             "task": self.task,
+            "merge": MERGE,
         }
         began = time.perf_counter()
         for statement in (*_WORK.split(";"), _EVENTS):
@@ -211,6 +223,8 @@ def cases(volume: Volume) -> dict[str, Case]:
     behalf = {"on_behalf_of": "01930005-0001-7000-8000-000000000000"}
     session = {"session": "01930002-00aa-7000-8000-000000000000"}
     mine = {"actor": own.id}
+    history = {"action": "pr.merge_request", "target": MERGE}
+    whole = {"target": watch.mine.id}
     return {
         "audit --limit 1": (admin, {"limit": "1"}),
         "audit --limit 100": (admin, {"limit": "100"}),
@@ -261,6 +275,18 @@ def cases(volume: Volume) -> dict[str, Case]:
         "a member without rows": (reader, {"limit": "200"}),
         "a member without rows, a group": (reader, {"action": "session", "limit": "200"}),
         "a member without rows, that task with its total": (reader, {"task": volume.hidden_task, "total": "true"}),
+        "a history with its total": (admin, {**history, "limit": "10"}),
+        "a member, a history with its total": (own, {**history, "limit": "10"}),
+        "a member, a history of a workgroup with its total": (own, {**history, **shown, "limit": "200"}),
+        "a member, a history of an old day with its total": (own, {**history, **old, "limit": "50"}),
+        "a member, a history the member cannot read": (own, {**history, **hidden, "limit": "50"}),
+        "a member, the organization as target": (own, {**whole, "limit": "200"}),
+        "a member, the organization as target, an absent action": (own, {**whole, **absent, "limit": "50"}),
+        "a member, the organization as target, an old day": (own, {**whole, **old, "limit": "200"}),
+        "a member, a task as target": (own, {"target": volume.task, "limit": "200"}),
+        "a member, a task the member cannot read as target": (own, {"target": volume.hidden_task, "limit": "50"}),
+        "a member without rows, a history with its total": (reader, {**history, "limit": "200"}),
+        "a member, an unknown target": (own, {"target": new_id(), "limit": "50"}),
     }
 
 
