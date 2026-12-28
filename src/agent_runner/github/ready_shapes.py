@@ -2,8 +2,8 @@
 no GitHub.
 
 The owner's order of 2026-12-15 after DFXswiss/agent#1290: "sicherstellen, dass sowas nie wieder passiert". No path of
-a runner marks a pull request ready: the hub decides Ready and writes it (WP-29b of ADR-1932). Three places use this
-module:
+a session or of the runner's own work marks a pull request ready: the hub decides Ready and writes it (WP-29b of
+ADR-1932); the one other way is a person's own act (`person_ready`, ADR-3726). Three places use this module:
 
 - the GitHub client (`client.GitHubClient.request`), for every write request (`refusal`): the backstop of every path
   of the runner, also those without a pre-check (a background job, a future executor). It raises
@@ -84,6 +84,12 @@ rules and keep their own rules (ADR-1153), and their checks are the push runs of
 the repository itself (`ci.repos.Repository.release`, the pairs `Controller._releases` opens), and `release_create`
 takes only such a permit; it names exactly the repository, head and base of that one REST create (`release_key`), for
 the block only. `AppGitHub.open_release` is the one caller (a test keeps it so).
+
+**A person's own act** (`person_ready`, ADR-3726): a person marks a pull request ready on the platform as they may on
+github.com, with the device request `github.person_act` their own identity signed, which only the central executor
+carries out through their own connected account. For the block only, exactly one request passes: a write to a GraphQL
+path whose body is the text `TO_READY` with the one node ID of the block and nothing else. `github.person_act._ready` is
+the one caller (a test keeps it so); no operation of a session reaches it.
 """
 
 from __future__ import annotations
@@ -129,6 +135,12 @@ LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _SPACE = re.compile(r"\s+")
 PERMIT: ContextVar[frozenset[str]] = ContextVar("github_ready_permit", default=frozenset())
 """The pull requests the running block may take out of draft (module docstring, "The permit")."""
+TO_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+)
+"""The one text a person's own act marks a pull request ready with (`person_ready`)."""
+_PERSON: ContextVar[str | None] = ContextVar("github_person_ready", default=None)
+"""The node ID the running block of a person's own act marks ready (module docstring)."""
 MESSAGE = (
     "ready_rule=ready_not_permitted: A runner never takes a pull request out of draft: the hub decides Ready from a"
     " valid Review 1 and a clean Review 2 comment of exactly its current head and marks it ready itself"
@@ -244,7 +256,7 @@ def mutation_refusal(method: str, path: str, body: object, *, reads: bool = Fals
     mutations"): a write to a GraphQL path - every query text of its body is classified, a body whose queries do not
     read is refused; a write to any other path is not judged here. A query of `graphql_read` (`reads`) is classified
     only when its text contains the word `mutation`."""
-    if method.upper() not in WRITES or not graphql_path(path):
+    if method.upper() not in WRITES or not graphql_path(path) or _by_person(method, path, body):
         return None
     found = queries(body)
     if found is None:
@@ -362,6 +374,25 @@ def release_create(found: ReleasePermit) -> Iterator[None]:
         PERMIT.reset(token)
 
 
+@contextmanager
+def person_ready(node: str) -> Iterator[None]:
+    """Let the GitHub client mark exactly the pull request `node` ready in the block (module docstring, "A person's own
+    act")."""
+    token = _PERSON.set(node)
+    try:
+        yield
+    finally:
+        _PERSON.reset(token)
+
+
+def _by_person(method: str, path: str, body: object) -> bool:
+    """Whether the request is exactly the one the running block of `person_ready` lets through."""
+    node = _PERSON.get()
+    if node is None or method.upper() != "POST" or not graphql_path(path):
+        return False
+    return body == {"query": TO_READY, "variables": {"id": node}}
+
+
 def permitted(found: Shape, permit: frozenset[str]) -> bool:
     """Whether the permit lets the request of `found` through (module docstring, "The permit")."""
     return bool(found.ids) and found.ids <= permit
@@ -370,7 +401,7 @@ def permitted(found: Shape, permit: frozenset[str]) -> bool:
 def refusal(method: str, path: str, body: object) -> str | None:
     """`MESSAGE` for a request of a shape the running block's permit does not let through, else None."""
     found = shape(method, path, body)
-    if found is None or permitted(found, PERMIT.get()):
+    if found is None or permitted(found, PERMIT.get()) or _by_person(method, path, body):
         return None
     return MESSAGE
 

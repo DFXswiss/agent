@@ -1,0 +1,399 @@
+"""U-HUB-personacts (ADR-3726, rule E-102): what the platform refuses a person, the person may order through their own
+GitHub account where GitHub gives that account the right, with every condition of the platform named and passed over,
+once, and in the audit. Without the right, with a state GitHub refuses, for an agent or a session it stays refused.
+
+Red on the old state: no such route; a merge past a condition, Ready, an approval, a close and a reopening were possible
+only on github.com."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.personacts import rights, store
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
+from tests.platform.hub.model_credentials.test_store import runner
+from tests.platform.hub.personacts.support import (
+    ACCOUNT,
+    AUTHOR,
+    GITHUB,
+    KEPT,
+    NUMBER,
+    REPO,
+    Acts,
+    conditions_of,
+    named,
+    reason,
+    right,
+)
+
+OTHER = "4" * 40
+STORED = {
+    "act": "merge",
+    "repo": KEPT,
+    "number": NUMBER,
+    "base": "develop",
+    "head_sha": HEAD,
+    "method": "squash",
+    "run_id": None,
+    "workflow": None,
+    "branch": None,
+}
+
+
+def freeze(checkpoints: Checkpoints) -> None:
+    manage(checkpoints)
+    answer = error(checkpoints.scene.admin.browser.put(freeze_path(checkpoints), json={"frozen": True}))
+    assert answer[0] == 200, answer
+
+
+def test_the_page_names_every_act_with_what_holds_it(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks", "review2"])
+    acts.set_pull(draft=True)
+    freeze(checkpoints)
+    status, body = acts.page()
+    assert status == 200
+    assert {key: body[key] for key in ("repo", "number", "state", "draft", "base", "head_sha")} == {
+        "repo": KEPT,
+        "number": NUMBER,
+        "state": "open",
+        "draft": True,
+        "base": "develop",
+        "head_sha": HEAD,
+    }
+    assert (body["right"]["account_id"], body["right"]["role"], body["right"]["reason"]) == (ACCOUNT, "write", None)
+    assert {item["act"]: (item["refusal"], item["conditions"]) for item in body["acts"]} == {
+        "merge": (None, ["draft", "frozen", "checks", "review2"]),
+        "ready": (None, ["review1_missing", "review2_missing"]),
+        "approve": (None, []),
+        "close": (None, []),
+        "reopen": ("not_closed", []),
+    }
+    assert body["newest"] == []
+
+
+def test_a_merge_past_the_conditions_is_written_once_and_audited(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks"])
+    request = acts.ordered("merge", "checks")
+    status, answer = acts.may(request)
+    assert (status, answer) == (200, {"state": "write", "reason": None, "act": STORED, "node_id": None})
+    # a second question gets no second permission, so nothing is ever written blindly again
+    assert acts.may(request)[1] == {"state": "ended", "reason": "written", "act": None, "node_id": None}
+    assert acts.answer(request, "done") == (200, {})
+    [shown] = acts.page()[1]["newest"]
+    assert (shown["act"], shown["state"], shown["outcome"], shown["passed_over"]) == (
+        "merge",
+        "done",
+        "done",
+        ["checks"],
+    )
+    assert shown["person_id"] == acts.writer.id
+    assert acts.audit() == [
+        ("ok", "ordered", "merge", '["checks"]', "write", None),
+        ("ok", "ended", "merge", '["checks"]', "write", "done"),
+    ]
+    # the reader looks at the pull request anew
+    moved = acts.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = %s", NUMBER)
+    assert moved[0][0] >= acts.hub.clock() - timedelta(seconds=1)
+
+
+def test_a_failed_act_is_shown_and_audited_as_failed(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("close")
+    assert acts.may(request)[1]["state"] == "write"
+    assert acts.answer(request, "act_refused") == (200, {})
+    [shown] = acts.page()[1]["newest"]
+    assert (shown["state"], shown["outcome"]) == ("failed", "act_refused")
+    assert acts.audit()[-1] == ("failed", "ended", "close", "[]", "write", "act_refused")
+
+
+def test_an_act_nobody_answers_is_shown_unanswered(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    acts.ordered("close")
+    acts.hub.clock.advance(store.ANSWER_WITHIN.total_seconds() + 1)
+    [shown] = acts.page()[1]["newest"]
+    assert (shown["state"], shown["outcome"], shown["outcome_at"]) == ("failed", "act_unanswered", None)
+
+
+def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks", "text"])
+    status, body = acts.ask("merge", "checks")
+    assert (status, body["detail"]) == (
+        409,
+        {"reason": "conditions_changed", "open_conditions": ["checks", "text"]},
+    )
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+    assert acts.desk.rows("SELECT count(*) FROM hub.device_request") == [(0,)]
+    assert acts.audit() == []
+
+
+def test_what_changed_until_the_write_ends_the_act(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    request = acts.ordered("merge")
+    conditions_of(checkpoints, ["checks"])
+    assert acts.may(request)[1]["reason"] == "conditions_changed"
+    conditions_of(checkpoints, [])
+    acts.set_pull(head_sha=OTHER)
+    assert acts.may(request)[1]["reason"] == "stale_head"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+@pytest.mark.parametrize(
+    ("change", "wanted"),
+    [
+        ({"head_sha": OTHER}, "stale_head"),
+        ({"base": "staging"}, "base_mismatch"),
+        ({"state": "closed"}, "not_open"),
+        ({"mergeable": "conflict", "mergeable_current": True}, "not_mergeable"),
+    ],
+)
+def test_what_github_refuses_too_stays_refused(checkpoints: Checkpoints, change: dict[str, Any], wanted: str) -> None:
+    acts = Acts(checkpoints)
+    acts.set_pull(**change)
+    assert reason(acts.ask("merge", "checks_unread")) == (409, "conflict", wanted)
+
+
+def test_an_unread_head_is_a_condition_like_any_other(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    acts.desk.execute("UPDATE hub.core_pull_decision SET head_sha = %s", OTHER)
+    assert acts.shown("merge") == (None, ["checks_unread"])
+
+
+@pytest.mark.parametrize(("state", "code"), [("blocked", "github_blocked"), ("behind", "github_behind")])
+def test_what_githubs_own_rule_holds_only_an_administrator_passes(
+    checkpoints: Checkpoints, state: str, code: str
+) -> None:
+    acts = Acts(checkpoints, role="maintain")
+    conditions_of(checkpoints, [], state=state)
+    assert acts.shown("merge") == ("right_missing", [code])
+    assert reason(acts.ask("merge", code)) == (409, "conflict", "right_missing")
+    right(checkpoints, "admin")
+    assert acts.shown("merge") == (None, [code])
+    assert acts.ask("merge", code)[0] == 200
+
+
+@pytest.mark.parametrize(
+    ("role", "allowed"),
+    [
+        ("none", set()),
+        ("read", {"approve"}),
+        ("triage", {"approve", "close"}),
+        ("write", {"approve", "close", "merge", "ready"}),
+        ("admin", {"approve", "close", "merge", "ready"}),
+    ],
+)
+def test_each_act_needs_the_role_github_asks_for(checkpoints: Checkpoints, role: str, allowed: set[str]) -> None:
+    acts = Acts(checkpoints, role=role)
+    acts.set_pull(draft=True)
+    shown = {act: acts.shown(act)[0] for act in ("merge", "ready", "approve", "close")}
+    assert {act for act, refusal in shown.items() if refusal is None} == allowed
+    assert set(shown.values()) <= {None, "right_missing"}
+
+
+def test_the_author_readies_closes_and_reopens_without_a_role_and_approves_nothing(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    named(checkpoints, acts.writer.id, AUTHOR)
+    right(checkpoints, "read", AUTHOR)
+    acts.set_pull(draft=True)
+    assert [acts.shown(act)[0] for act in ("ready", "close", "approve", "merge")] == [
+        None,
+        None,
+        "own_pull",
+        "right_missing",
+    ]
+    acts.set_pull(state="closed")
+    assert acts.shown("reopen") == (None, [])
+
+
+def test_without_a_known_right_nothing_is_offered(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    assert acts.shown("close")[0] == "account_unknown"
+    named(checkpoints, acts.writer.id)
+    assert acts.shown("close")[0] == "right_unread"
+    right(checkpoints, "admin", at=acts.hub.clock() - rights.MAX_AGE - timedelta(seconds=1))
+    assert acts.page()[1]["right"]["reason"] == "right_unread"
+    assert reason(acts.ask("close")) == (409, "conflict", "right_unread")
+
+
+def test_the_executor_judges_the_account_it_opened(checkpoints: Checkpoints) -> None:
+    """The client named an administrator's account; the record holds another one, which GitHub gives no right."""
+    acts = Acts(checkpoints, role="admin")
+    request = acts.ordered("merge")
+    right(checkpoints, "read", 303)
+    assert acts.may(request, account=303)[1]["reason"] == "right_missing"
+    assert acts.page()[1]["right"]["account_id"] == 303
+    right(checkpoints, "write", 303)
+    assert acts.may(request, account=303)[1]["state"] == "write"
+    assert acts.desk.rows("SELECT account_id, role FROM hub.person_act") == [(303, "write")]
+
+
+def test_ready_names_the_missing_reviews_and_the_draft(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    assert acts.shown("ready") == ("not_draft", [])
+    acts.set_pull(draft=True)
+    request = acts.ordered("ready", "review1_missing", "review2_missing")
+    answer = acts.may(request)[1]
+    assert (answer["state"], answer["node_id"], answer["act"]["act"]) == ("write", "PR_node1", "ready")
+    acts.set_pull(node_id=None)
+    assert acts.shown("ready") == ("facts_missing", [])
+    assert acts.shown("merge") == ("facts_missing", [])
+
+
+def test_a_merge_of_a_draft_names_its_node(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    acts.set_pull(draft=True)
+    request = acts.ordered("merge", "draft")
+    assert acts.may(request)[1]["node_id"] == "PR_node1"
+
+
+def test_a_recorded_review_is_no_condition_of_ready(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    acts.set_pull(draft=True)
+    before = acts.shown("ready")[1]
+    reviewed(checkpoints, NUMBER, 1)
+    assert set(acts.shown("ready")[1]) <= set(before)
+
+
+def test_an_agent_and_a_session_are_refused(checkpoints: Checkpoints) -> None:
+    """A person's own explicit act in the browser: nobody orders it for them."""
+    acts = Acts(checkpoints)
+    for client in (local_client(checkpoints, acts.writer.id), session_client(checkpoints, acts.writer.id)):
+        assert acts.ask("close", actor=client)[0] in (401, 403)
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+def test_another_organizations_member_sees_and_orders_nothing(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    stranger = checkpoints.scene.stranger
+    named(checkpoints, stranger.id, 404)
+    assert acts.page(stranger)[0] in (403, 404)
+    assert acts.ask("close", actor=stranger, sealed=acts.sealed(by=stranger))[0] in (403, 404)
+
+
+def test_an_unknown_pull_request_is_not_found(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    assert acts.page(number=NUMBER + 1)[0] == 404
+    assert reason(acts.ask("close", number=NUMBER + 1)) == (409, "conflict", "pull_unknown")
+
+
+def test_only_a_central_executor_takes_the_request(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    device = runner(acts.sealer)
+    status, body = acts.ask("close", sealed=acts.sealed(to=device))
+    assert (status, body["error"]) == (403, "device_not_assigned")
+    acts.announce(["central.requests"])
+    assert acts.ask("close")[1]["error"] == "peer_outdated"
+    sent = acts.writer.browser.post("/v1/device-requests", json={"envelope": acts.sealed()})
+    assert (sent.status_code, sent.json()) == (400, {"error": "header_invalid"})
+
+
+def test_a_request_is_used_for_one_act(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    envelope = acts.sealed()
+    assert acts.ask("close", sealed=envelope)[0] == 200
+    assert acts.ask("approve", sealed=envelope) == (409, {"error": "id_conflict"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"act": "delete"},
+        {"method": None},
+        {"run_id": 5},
+        {"head_sha": "HEAD"},
+        {"extra": 1},
+        {"passed_over": ["x"] * 81},
+    ],
+)
+def test_a_body_out_of_form_is_refused(checkpoints: Checkpoints, body: dict[str, Any]) -> None:
+    acts = Acts(checkpoints)
+    client = acts.writer.browser
+    sent = {
+        "act": "merge",
+        "repo": REPO,
+        "number": NUMBER,
+        "base": "develop",
+        "head_sha": HEAD,
+        "method": "squash",
+        "passed_over": [],
+        "request": acts.sealed(),
+        **body,
+    }
+    answer = client.post(acts.path, json=sent, extensions={"contract": False})
+    assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
+
+
+def workflow_run(acts: Acts, status: str = "completed") -> int:
+    now = acts.hub.clock() - timedelta(minutes=5)
+    acts.desk.execute(
+        "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status,"
+        " conclusion, linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at,"
+        " source) VALUES (77, 'dfxswiss', %s, %s, 1, '.github/workflows/ci.yaml', %s, %s, '{}', %s, 'feature', %s,"
+        " sha256('a'), %s, %s, 'read')",
+        GITHUB[KEPT],
+        HEAD,
+        status,
+        "failure" if status == "completed" else None,
+        now,
+        GITHUB[KEPT],
+        now,
+        now,
+    )
+    return 77
+
+
+def test_a_rerun_past_the_platforms_rule(checkpoints: Checkpoints) -> None:
+    """The platform's own start of runs refuses it (no Review 1, no catalogue); GitHub lets the writer re-run it."""
+    acts = Acts(checkpoints)
+    run = workflow_run(acts)
+    status, body = acts.ask("rerun", run_id=run)
+    held = body["detail"]["open_conditions"]
+    assert (status, body["detail"]["reason"], len(held)) == (409, "conditions_changed", 1)
+    request = acts.ordered("rerun", *held, run_id=run)
+    answer = acts.may(request)[1]
+    assert (answer["state"], answer["act"]["run_id"], answer["act"]["number"]) == ("write", run, None)
+    assert acts.answer(request, "done") == (200, {})
+    assert acts.audit()[-1][:3] == ("ok", "ended", "rerun")
+
+
+def test_a_run_github_cannot_run_again_stays_refused(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    assert acts.ask("rerun", run_id=12345)[0] == 409
+    right(checkpoints, "read")
+    assert reason(acts.ask("rerun", run_id=workflow_run(acts)))[2] in ("right_missing", "conditions_changed")
+
+
+def test_a_start_past_the_platforms_rule(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    status, body = acts.ask("dispatch", workflow="ci.yaml", branch="feature")
+    assert (status, body["detail"]["reason"]) == (409, "conditions_changed")
+    held = body["detail"]["open_conditions"]
+    request = acts.ordered("dispatch", *held, workflow="ci.yaml", branch="feature")
+    assert acts.may(request)[1]["act"]["workflow"] == "ci.yaml"
+
+
+def test_the_name_of_the_account_is_kept_once(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    browser = acts.writer.browser
+    for account in (ACCOUNT, ACCOUNT, 303):
+        sent = browser.put("/v1/me/github-account", json={"account_id": account})
+        assert (sent.status_code, sent.json()) == (200, {})
+    assert acts.desk.rows("SELECT account_id, confirmed_at FROM hub.github_account") == [(303, None)]
+    assert browser.put("/v1/me/github-account", json={"account_id": 0}).status_code == 400
+
+
+def test_many_names_go_on_in_the_next_audit_row(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    held = [f"condition_{number:02d}_{'x' * 40}" for number in range(12)]
+    conditions_of(checkpoints, held)
+    acts.ordered("merge", *held)
+    rows = acts.audit()
+    assert len(rows) > 1
+    assert all(len(row[3]) <= 256 for row in rows)
+    assert acts.desk.rows("SELECT passed_over FROM hub.person_act") == [(held,)]
