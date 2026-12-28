@@ -262,7 +262,7 @@ describe('the reviews of a release', () => {
       cut: false,
       can_manage: false,
     }));
-    mount(t, SCREEN, PATH);
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
     expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
     expect(screen.getByTestId('deeplink.none')).toBeInTheDocument();
     expect(t.client.calls.every((call) => call.target.startsWith('/v1/'))).toBe(true);
