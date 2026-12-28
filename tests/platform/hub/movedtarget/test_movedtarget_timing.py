@@ -23,6 +23,7 @@ the two reads of step 4 on a hundredth of this volume, without a time.
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -203,9 +204,9 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
 
 
 def _reads_by(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...], index: str) -> None:
-    """The plan of the read names `index`."""
+    """The plan of the read enters `index` by the session: a read that walks all of the index names it too."""
     plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + statement, params).fetchall())
-    assert index in plan, plan
+    assert re.search(rf"\b{index}\b.*\n\s*Index Cond: .*\bsession_id\b", plan), plan
 
 
 def _turn_before(ops: Ops, session: str) -> list[float]:
