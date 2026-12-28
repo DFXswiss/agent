@@ -1173,7 +1173,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, admit, fallback
   - Where: `src/agent_runner/prompts/resume.py` `Resumer._place` (289-298), `_resume_once` (226-243)
-  - Decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`).
+  - Decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`) or, for a wake nothing of the hub follows, because the device has no room for its VM (`capacity_exhausted`).
   - Package: WP-07
 - ID: SE-40
   - Risk: high

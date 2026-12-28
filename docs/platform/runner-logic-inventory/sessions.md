@@ -593,7 +593,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/prompts/resume.py` `Resumer._place` (289-298), `_resume_once` (226-243)
 - names: agent_runner.prompts.resume:Resumer._place, agent_runner.prompts.resume:Resumer._resume_once, agent_runner.prompts.resume:VM_FULL, agent_runner.prompts.resume:VM_REASONS, agent_runner.prompts.resume:Resumer.waiting, agent_runner.vm.lifecycle:Bond
 - kind: choose, admit, fallback
-- decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`).
+- decides: whether a suspended session resumes on its own VM, moves to another VM of the workgroup (when its checkpoint is complete), or waits without any transition because its VM is full (`vm_full`) or, for a wake nothing of the hub follows, because the device has no room for its VM (`capacity_exhausted`).
 - inputs: the session's VM, `vm_id_pref`, room per VM, the completeness of the checkpoint (`vm.lifecycle`, other group).
 - hub knows today: nothing while the resume waits (no transition is written; only the hub's watchdog of undelivered prompts bounds it); afterwards the new `vm_id`.
 - two devices differ: a prompt waits silently on a full VM while the hub shows the session `suspended` and has room elsewhere it could have used.

@@ -1120,8 +1120,14 @@ the clone failed) is refused with that code (`capacity_exhausted` …; the hub p
 a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
 (`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
 as before.
-Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
+Every wait of these is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
+A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it; the hub then goes on elsewhere for a pending prompt, a monitor, a fix order or a conflict notice.
+Every other resume fails the session as well, such as one for a person's terminal, a Telegram message, a merge obligation, a working mode or the end of a model pause.
+Only the wake for a finished subagent, operation or open step (§9) and the continuation of a turn that failed or was paused for credit wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and a later run tries again.
+A ping wakes the session only while it is younger than 3600 s; after that the session sees it with its next prompt.
+The two continuations wait without a time limit.
+A prompt that arrives ends the wait: its own resume fails, and the hub places it elsewhere.
 New tasks and new subagents avoid a full VM by the rule above; a
 new subagent passes its parent's VM of an older golden or size over before its room is measured
 (`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room.
