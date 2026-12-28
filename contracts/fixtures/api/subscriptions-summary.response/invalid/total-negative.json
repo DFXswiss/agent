@@ -381,6 +381,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T14:00:00.123Z",
           "free_percent": 0.0,
@@ -409,6 +410,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": null,
         "key": "0193002d-0000-7000-8000-0000000000a6",
         "measured_at": "2026-11-21T11:59:00.423Z",
@@ -433,6 +435,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": null,
         "key": "0193002d-0000-7000-8000-0000000000a5",
         "measured_at": "2026-11-21T11:59:00.423Z",
@@ -465,6 +468,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-24T12:00:00.123Z",
           "free_percent": 33.5,
@@ -493,6 +497,7 @@
             "window": "five_hour"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T14:00:00.123Z",
           "free_percent": 40.0,
@@ -529,6 +534,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T13:00:00.123Z",
           "free_percent": 0.0,
@@ -573,6 +579,7 @@
             "window": "weekly:Fable"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-24T12:00:00.123Z",
           "free_percent": 12.0,
@@ -973,6 +980,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T14:00:00.123Z",
           "free_percent": 0.0,
@@ -1001,6 +1009,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": null,
         "key": "0193002d-0000-7000-8000-0000000000a6",
         "measured_at": "2026-11-21T11:59:00.423Z",
@@ -1025,6 +1034,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": null,
         "key": "0193002d-0000-7000-8000-0000000000a5",
         "measured_at": "2026-11-21T11:59:00.423Z",
@@ -1057,6 +1067,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-24T12:00:00.123Z",
           "free_percent": 33.5,
@@ -1085,6 +1096,7 @@
             "window": "five_hour"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T14:00:00.123Z",
           "free_percent": 40.0,
@@ -1121,6 +1133,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T13:00:00.123Z",
           "free_percent": 0.0,
@@ -1157,6 +1170,7 @@
             "window": "seven_day"
           }
         ],
+        "failure": null,
         "figure": {
           "at": "2026-11-21T14:00:00.123Z",
           "free_percent": 42.0,

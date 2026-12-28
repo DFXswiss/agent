@@ -50,9 +50,9 @@ def budget_value() -> str:
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, budget_value: str) -> HubConfig:
+def hub_config(scene_db: HubDatabase, budget_value: str) -> HubConfig:
     """The hub configuration with the platform budget of `budget_value`."""
-    return load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
+    return load_config(hub_environ(scene_db, AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=budget_value))
 
 
 @pytest.fixture(autouse=True)

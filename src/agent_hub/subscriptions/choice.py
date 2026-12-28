@@ -50,9 +50,11 @@ class Choice:
     def chosen(
         self, held: Sequence[Identity], rows_of: Callable[[list[Identity]], Sequence[Row]]
     ) -> list[tuple[Identity, Row]]:
-        """The records of `held` the request keeps, each with its row (`rows_of`: `store.rows_for`)."""
-        records = list(held)
-        return [(record, row) for record, row in zip(records, rows_of(records), strict=True) if self.keeps(row)]
+        """The records of `held` the request keeps, each with its row (`rows_of`: `store.rows_for`, which leaves out a
+        record no list shows, `agent_hub.subscriptions.outcomes`)."""
+        rows = {str(row["id"]): row for row in rows_of(list(held))}
+        found = [(record, rows[str(record.id)]) for record in held if str(record.id) in rows]
+        return [(record, row) for record, row in found if self.keeps(row)]
 
     def place(self, record: Identity, row: Row) -> tuple[int, int, int]:
         """The place of a row by `sort`, of the types `PLACE`: `attention` - what waits for a person first, then what

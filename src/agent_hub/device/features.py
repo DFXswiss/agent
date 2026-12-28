@@ -262,6 +262,10 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
+"""The runner stores a subscription login together with the sealed address of its account (ADR-1892 section 6e). The hub
+refuses such a write without it, so it offers a login only to a device that announced this
+(`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
@@ -473,13 +477,19 @@ largest valid announcement is 62 tokens and 64 still leaves room for two. The to
 or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
 places no work VM from or to that device.
 
+Since `subscriptions.addresses` (ADR-1892 section 6e, contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md)
+`agent_runner.sync.ws.FEATURES` holds 46, so the largest valid announcement is 63 tokens and 64 leaves room for one.
+The token stays in a hub of 60 or 56, and no hub of 52 or 48 reads it. A hub of 60 cuts `vnc` beside `wait.self_pull`
+and `work.placed`: until that hub is updated it offers no screen of a login on a fully configured central executor. A
+hub of 56 cuts `terminal` as well, one of 52 or 48 this token, only of such an executor.
+
 Since `program.sessions` (ADR-544, contracts/changes/SECOND-PROGRAM-TERMINAL.md) `agent_runner.sync.ws.FEATURES` holds
-46, so the largest valid announcement is 63 tokens and 64 leaves room for one. The token sorts in the middle and stays;
+47, so the largest valid announcement is 64 tokens and 64 leaves room for none. The token sorts in the middle and stays;
 a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions` and `run.placed`.
 
-Since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md) `agent_runner.sync.ws.FEATURES` holds 47,
-so the largest valid announcement is 64 tokens. The token sorts early and stays; a hub of 60, 56, 52 or 48 cuts one more
-token for it, `vm.cpus`, `telegram`, `subagent.retry` and `review.once`.
+Since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md) `agent_runner.sync.ws.FEATURES` holds 48,
+so the largest valid announcement is 65 tokens. The token sorts early and stays; a hub of 64 cuts `work.placed` alone,
+and one of 60, 56, 52 or 48 cuts one more token for it, `vm.choice`, `task.model`, `subagent.retry` and `review.once`.
 
 72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
 has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
@@ -487,10 +497,10 @@ before did; a feature that fits needs no change here. At most 2,375 bytes of hea
 `GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
 and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order).
 
-Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 48 with
-`child.program`, so the largest valid announcement is 65 tokens and 72 leaves room for seven. The token sorts early and
-stays; a hub of 64 cuts `work.placed` alone, and one of 60, 56, 52 or 48 cuts one more token for it, `vm.choice`,
-`task.model`, `subagent.beside` and `review.ended`, only of a fully configured central executor."""
+Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 49, so the
+largest valid announcement is 66 tokens and 72 leaves room for six. The token sorts early and stays; a hub of 64 cuts
+`wait.self_pull` beside `work.placed`, and one of 60, 56, 52 or 48 cuts one more token for it, `terminal.files`,
+`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

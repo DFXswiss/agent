@@ -2803,6 +2803,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
   - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes andere Ereignis und jede Audit-Zeile.
   - **Zurück** nach diesen Fristen nur aus einem Backup.
+- **Ergänzt am 2026-12-27 – ein Abo-Datensatz, dessen Login nie abgeschlossen wurde, wird entfernt (ausdrückliche Ausnahme):**
+  - **Anlass:** Anweisung des Auftraggebers vom 2026-12-27: Ein Datensatz, dessen Login nie abgeschlossen wurde, darf nicht als Abo existieren ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e).
+  - **Was:** Der Job `subscriptions.unfinished` löscht einen Datensatz von `hub.credential` nur, wenn sein messendes Gerät für genau die gespeicherte Version meldet, dass sie die erste ist und weder einen Login noch eine Spur davon enthält, und wenn diese Version nach der Zeit des Hubs 30 Minuten alt ist.
+  - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
+  - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
+  - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
@@ -4719,6 +4725,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
+  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests, und die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
@@ -5170,8 +5177,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    Den Test von ADR-1191 Abschnitt 7 gibt es seit Pull Request #1382 zum Teil: `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`) schlägt fehl, wenn eine einzelne Anfrage oder Anweisung eines seiner zehn Aufrufe bei einem Volumen wie in Produktion länger als 100 ms braucht.
-    Offen sind sein Lauf in CI als Workflow auf einem eigenen Runner, die übrigen Routen (er misst 10 der 519 Zeilen des Verzeichnisses), ein Fehlschlag für die gelisteten Verstösse (`KNOWN_OVER` entscheidet kein Urteil), kalte Zellen mit leerem Seitencache und die Tabellen, die seine Szene leer lässt.
+    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) schlägt fehl, wenn eine einzelne Anfrage oder Anweisung eines seiner Aufrufe bei einem Volumen wie in Produktion länger als 100 ms braucht; nach ADR-3753 ist er damit eine offene Abweichung, bis seine Prüfung in die Messung der Antwortzeiten wandert.
+    Ein Lauf dieses Tests in CI auf einem eigenen Runner ist nicht mehr offen: nach ADR-3753 tritt die getrennte Messung der Antwortzeiten an die Stelle des CI-Tests von ADR-1191 Abschnitt 7.
+    Die getrennte Messung muss auch die Routen ausserhalb der Testtabelle, die Aufrufe in `KNOWN_OVER`, kalte Zellen mit leerem Seitencache und die Tabellen erfassen, die der Test leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
     Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
@@ -5401,6 +5409,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.
     Die Tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` und `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) und das Recht des Writers in `tests/platform/hub/test_schema.py` halten sie fest.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat sie am 2026-12-22 ausdrücklich entschieden (Option 1, [E-66](#e-66), Ergänzung vom 2026-12-22); ändern kann sie nur ein neuer Entscheid des Auftraggebers
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – Abo-Datensätze ohne abgeschlossenen Login ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e)
+  - Gebauter Stand heute: Der Job `subscriptions.unfinished` entfernt sie 30 Minuten nach dem Speichern (`agent_hub.subscriptions.unfinished`); ohne Meldung des messenden Geräts über genau die gespeicherte Version löscht er nichts.
+    Die Tests in `tests/platform/hub/usage/test_subscription_unfinished.py` halten es fest.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: Anweisung des Auftraggebers vom 2026-12-27 ([E-66](#e-66), Ergänzung vom 2026-12-27)
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.

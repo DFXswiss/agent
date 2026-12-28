@@ -4,6 +4,7 @@
 // amended on 2026-12-25): the landing page with both sections, and the organization's full list.
 import { addOrgSubscriptions } from '../helpers/orgsubs.ts';
 import { PageUser } from '../helpers/user.ts';
+import { director } from './data.ts';
 import { expect, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
@@ -37,6 +38,8 @@ test('route:/subscriptions/manage (organization)', async ({ volume }, info) => {
   const org = me.orgs.find((item) => item.private)!.org_id;
   const added = await addOrgSubscriptions(user, org, ORG_SUBSCRIPTIONS);
   try {
+    // the hub lists a subscription only with the outcome of its first measurement (ADR-1892 section 6d)
+    await director('POST', '/volume/measured', { owner_id: org });
     await volume.open('/subscriptions/manage');
     const page = volume.page;
     const own = page.locator('[data-testid="submanage.list"] [data-testid^="subcard."]').first();

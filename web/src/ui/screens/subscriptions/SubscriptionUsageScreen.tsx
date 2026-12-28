@@ -124,11 +124,11 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { t, locale } = useTexts();
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
-  const names = useUsageNames(rows);
+  const names = useUsageNames(rows, usage.answer?.subscriptions);
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(
-    () => (answer === null ? [] : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    () => (answer === null ? [] : personItems(answer.people, names.listed, names, state.query, range)),
     [answer, names, state.query, range],
   );
   const sorts = useMemo<readonly SortDef<PersonOverallItem>[]>(
@@ -193,8 +193,8 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
   const { t, locale } = useTexts();
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
-  const names = useUsageNames(rows);
-  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
+  const names = useUsageNames(rows, usage.answer?.subscriptions);
+  const list = usage.invalid || usage.answer === null ? null : names.listed;
   const items = useMemo(
     () => (list === null ? [] : usageItems(list, names, state.query, now)),
     [list, names, state.query, now],
@@ -278,8 +278,8 @@ function UsageDetail({
   const { t, locale } = useTexts();
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range, id);
-  const names = useUsageNames(rows);
-  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
+  const names = useUsageNames(rows, usage.answer?.subscriptions);
+  const list = usage.invalid || usage.answer === null ? null : names.listed;
   const found = list?.find((item) => item.subscriptionId === id) ?? null;
   const items = useMemo(
     () =>

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 
 from agent_cli.account_login import Mailbox, newest_magic_link
@@ -30,6 +31,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.automation import magic_pattern
 from agent_runner.login.relay import LoginOptions
+from agent_runner.quota.reader import QuotaOptions
 from agent_runner.requests.service import RequestService, service_for
 from agent_runner.store.migrate import migrate
 
@@ -304,6 +306,8 @@ def run_request(
                 setattr(cfg, name, value)
             env.context.host.env = {"PATH": env_path}
             env.context.login_options = opts
+            transport = httpx.MockTransport(lambda _request: httpx.Response(403))  # the provider names no address
+            env.context.quota_options = QuotaOptions(client=lambda: httpx.AsyncClient(transport=transport))
             if ck:
                 await env.add_ck()
             for kind_name, record_body in (records or {}).items():

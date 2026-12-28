@@ -19,8 +19,9 @@ from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.credentials import subscriptions
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import renewal
+from agent_runner.quota import need, renewal
 from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import BOB
@@ -147,6 +148,66 @@ def test_a_refused_usage_read_renews_at_once(store_dsn: str) -> None:
         await polls.tick(DESIRED, NOW + 30)
         [item] = await quota_items(env)
         assert "windows" in item
+
+    run(store_dsn, body)
+
+
+NEEDS = {**DESIRED, "subscriptions": {"api": need.API}}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, status: int) -> None:
+    """A `401` renews the login once, a `403` never and names no need; the record is read and told in every round."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login(), owner=ALICE)
+        polls = poller(env, double)
+        spent = 1 if status == 401 else 0
+        if spent:  # the first refusal renews the login; the renewed token is refused as well
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(NEEDS, NOW)
+            assert await quota_items(env) == []
+            double.token = renewed(1)[0]  # the double takes a scripted answer only for its own token
+        first = NOW + 30 * spent
+        for turn in range(4):
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(NEEDS, first + turn * POLL_S)
+            await polls.tick(NEEDS, first + turn * POLL_S + 30)
+        items = await quota_items(env)
+        wanted = {"cause": "renewal_failed", "blocker": "mailbox_missing"} if spent else None
+        assert [(item.get("unavailable"), item.get("need")) for item in items] == 4 * [(True, wanted)]
+        assert auth.run.counters.get("refresh", 0) == spent
+        assert hub.served[record].record["header"]["version"] == 1 + spent
+        assert len(double.requests) == 4 + spent
+        assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, first)]
+        # the refusal passes: the next reading ends it, and a later refusal may renew again
+        await polls.tick(NEEDS, first + 4 * POLL_S)
+        last = (await quota_items(env))[-1]
+        assert ("windows" in last, "need" in last) == (True, False)
+        assert need.unmeasurable(env.context) == []
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(NEEDS, first + 5 * POLL_S)
+        assert auth.run.counters["refresh"] == spent + 1
+
+    run(store_dsn, body)
+
+
+def test_a_forced_renewal_that_failed_is_tried_with_the_next_refusal(store_dsn: str) -> None:
+    """No refresh token was used up, so the login is not left refused until its end."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        grant(auth)
+        record = hub.add(login("refused-access-token"), owner=ALICE)  # the usage double refuses it: 401
+        polls = poller(env, double)
+        token_url = env.context.config.claude_token_url
+        env.context.config.claude_token_url = "http://127.0.0.1:9" + codes.TOKEN_PATH
+        await polls.tick(NEEDS, NOW)
+        assert await quota_items(env) == []  # nothing is known of the login yet
+        env.context.config.claude_token_url = token_url
+        await polls.tick(NEEDS, NOW + POLL_S)
+        assert hub.opened(record)["token"] == renewed(1)[0]
+        assert auth.run.counters["refresh"] == 1
 
     run(store_dsn, body)
 
