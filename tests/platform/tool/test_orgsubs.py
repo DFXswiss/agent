@@ -15,13 +15,15 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import orgsubs, subaddresses, subscriptions
+from agent_platform import orgsubs, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.state import ORG
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.crypto.subaddress import open_address, open_owner_address, seal_owner_address
 
 from .fakes import onelist
 
@@ -66,6 +68,10 @@ class Hub:
         """The parts of a rotation as they came, each with the ID of its rotation."""
         self.gone: set[str] = set()
         """Records the list names that are gone when read (`404 not_found`)."""
+        self.named: dict[str, Json] = {}
+        """The addresses the last item of each record brought (`address`, `addresses`)."""
+        self.own_addresses: list[Json] = []
+        """The addresses the hub stores of the user's records (`own_addresses` of `GET /v1/me/subscriptions`)."""
         self.own_identity: Json | None = None
         """A GitHub identity of the user itself, which the rotation of the organization's key leaves out."""
         self.own_program: Json | None = None
@@ -180,7 +186,8 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"record": self.own_program}
         if (method, path) == ("GET", "/v1/me/subscriptions"):
-            return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
+            own = [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]
+            return {"subscriptions": own, "own_addresses": self.own_addresses}
         if method == "GET" and path in (f"{base}/subscriptions", f"{base}/subscriptions?records=sealed"):
             rows = [self._meta(rid) for rid, owner in self.owners.items() if owner == self.org]
             answer: Json = {"subscriptions": rows, "rotation_due": False}
@@ -278,6 +285,10 @@ class Hub:
             refused.detail = {"pointers": ["/use"]}
             raise refused
         self.uses[rid] = body.get("use")
+        # a transfer names the account for the new owner and its members (ADR-1892 section 6e), else the hub refuses it
+        assert body["address"]["epoch"] == header["epoch"]
+        assert [address["org_id"] for address in body["addresses"]] == [self.org]
+        self.named[rid] = {"address": body["address"], "addresses": body["addresses"]}
         if header["kind"] == PROGRAM:
             return self._program_item(item, body)
         if self.conflict == rid:
@@ -334,6 +345,15 @@ class Account:
         self.hub = Hub(self.org, self.user_id, older=older)
         self.ck = {1: secrets.token_bytes(32)}
         self.ok: dict[int, bytes] = {}
+        self.member_key = secrets.token_bytes(32)
+
+    def me(self) -> Json:
+        return {"orgs": [{"org_id": self.org}]}
+
+    def keys(self, org: str) -> dict[Any, bytes]:
+        """The key every member of the organization reads, at the epoch of its log."""
+        assert org == self.org
+        return {(ORG, org, self.log.state.epoch(ORG, org)): self.member_key}
 
     def call(self, method: str, path: str, body: Any = None) -> Json:
         return self.hub.call(method, path, body)
@@ -369,9 +389,9 @@ class Account:
             self.ok[self.hub.org_epoch] = self.rotated
 
     def own(self, email: str | None, kind: str = "claude_subscription", **words: Any) -> str:
-        """An own subscription of `kind` with `email` (None: its record names no address; of the first program with its
-        own mailbox) and `words` (None: left out), sealed under the user's `CK`; with `login=False` as a logout leaves
-        it."""
+        """An own subscription of `kind` with `email` (None: its record names no address, only the hub keeps the one its
+        device stored; of the first program with its own mailbox) and `words` (None: left out), sealed under the user's
+        `CK`; with `login=False` as a logout leaves it."""
         login = words.pop("login", True)
         rid = uuid7()
         address = email or "none@example.com"
@@ -397,6 +417,10 @@ class Account:
             self.hub.further[rid] = record
         else:
             self.hub.records[rid], self.hub.owners[rid] = record, self.user_id
+        if email is None:
+            sealed = seal_owner_address(self.ck[1], owner_id=self.user_id, epoch=1, record_id=rid, email=address)
+            stored = {"id": rid, "kind": kind, "version": 1, "address": {"epoch": 1, "sealed": sealed}}
+            self.hub.own_addresses.append({**stored, "owner_due": False, "sealed": [], "due": []})
         return rid
 
 
@@ -426,6 +450,23 @@ def _own_ids(account: Account) -> set[str]:
     return {*account.hub.further, *(rid for rid, owner in account.hub.owners.items() if owner == account.user_id)}
 
 
+def _named(account: Account, rid: str, owner: str, keys: dict[int, bytes]) -> tuple[str, str]:
+    """The addresses the last item of the record brought: the owner's one and the one of the organization's members."""
+    found, [member] = account.hub.named[rid]["address"], account.hub.named[rid]["addresses"]
+    epoch = found["epoch"]
+    own = open_owner_address(keys[epoch], owner_id=owner, epoch=epoch, record_id=rid, sealed=found["sealed"])
+    org, epoch = member["org_id"], member["epoch"]
+    return own, open_address(account.member_key, org_id=org, epoch=epoch, record_id=rid, sealed=member["sealed"])
+
+
+def _unnamed(rid: str) -> Json:
+    """What an entry of a record from before says of it while nobody names its account."""
+    return {
+        "title": rid,
+        "next": f"agent-platform subscriptions login --id {rid}",
+    }
+
+
 def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: Account) -> None:
     dfx, other = account.own("seat@example.com"), account.own("seat@elsewhere.org")
     args = SimpleNamespace(org=account.org, domain="@Example.com", dry_run=True, job=None, back=False)
@@ -439,6 +480,7 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(dfx, "done")]
     assert account.hub.owners == {dfx: account.org, other: account.user_id}
     assert _opened(account, dfx, account.ok[1])["mailbox"]["imap_password"] == "p"
+    assert _named(account, dfx, account.org, account.ok) == ("seat@example.com", "seat@example.com")
     account.hub.calls.clear()
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     assert [(row["id"], row["email"], row["status"], row["own_mailbox"]) for row in listed["subscriptions"]] == [
@@ -453,6 +495,33 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     assert [(item["id"], item["state"]) for item in returned["moved"]] == [(dfx, "done")]
     assert account.hub.owners[dfx] == account.user_id
     assert _opened(account, dfx, account.ck[1])["email"] == "seat@example.com"
+    assert _named(account, dfx, account.user_id, account.ck) == ("seat@example.com", "seat@example.com")
+
+
+def test_a_record_from_before_whose_account_nobody_names_is_not_moved(account: Account) -> None:
+    """ADR-1892 section 6e: a transfer names the account, so the item of a record without one ends `address_unknown`
+    in both directions and both programs, and the record stays where it is."""
+    _with_key(account)
+    rid = uuid7()
+    body = {"email": None, "kind": "setup_token", "name": "Old", "token": "t"}
+    fields = new_header(id=rid, owner=account.user_id, kind=KIND, version=1, epoch=1, author=account.actor, ts=TS)
+    account.hub.records[rid] = seal_credential(account.ck[1], fields, body_json(body), account.signer.sig)
+    account.hub.owners[rid] = account.user_id
+    failed = {"id": rid, "provider": None, "state": "failed", "reason": "address_unknown"}
+    assert orgsubs.transfer(account, _one_args(account, rid), None)["moved"] == [failed]  # type: ignore[arg-type]
+    assert account.hub.owners == {rid: account.user_id}
+    login = _login()
+    del login["email"]
+    own = _own_program(account, login)
+    account.hub.own_program = own
+    [item] = orgsubs.transfer(account, _program_args(account), None)["moved"]  # type: ignore[arg-type]
+    assert (item["state"], item["reason"], account.hub.own_program) == ("failed", "address_unknown", own)
+    # the way back of such a record of the organization
+    fields = new_header(id=rid, owner=account.org, kind=KIND, version=2, epoch=1, author=account.actor, ts=TS)
+    account.hub.records[rid] = seal_credential(account.ok[1], fields, body_json(body), account.signer.sig)
+    account.hub.owners[rid] = account.org
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert (back["moved"], account.hub.owners[rid], account.hub.named) == ([failed], account.org, {})
 
 
 def _one_args(account: Account, rid: str, **changed: Any) -> SimpleNamespace:
@@ -505,7 +574,7 @@ def test_one_subscription_of_an_account_the_organization_holds_is_refused_by_its
 
     held, twin = account.own("held@example.com", kind), account.own("Held@Example.com", kind)
     if kind == PROGRAM:
-        account.hub.own_program = _own_program(account, _login())  # the primary one, which stays
+        account.hub.own_program = _own_program(account, _login())  # another one of the user, which stays
     assert "not_compared" not in run(held)
     jobs = set(account.hub.jobs)
     [planned] = run(twin, dry_run=True)["subscriptions"]
@@ -804,7 +873,8 @@ OPENED: Json = {"name": None, "note": None, "email": None, "own_mailbox": False}
 
 def _row(rid: str, *, provider: str) -> Json:
     """What `subscriptions org` says of every row, before its record is opened."""
-    return {"id": rid, "provider": provider, "version": 1, "state": None, "need": None}
+    row: Json = {"id": rid, "provider": provider, "version": 1}
+    return {**row, "state": None, "need": None, "failure": None}
 
 
 @pytest.mark.parametrize("case", ["address", "no_address", "kept", "logged_out", "not_logged_in", "author", "epoch"])
@@ -835,7 +905,8 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     if case == "address":
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
-        expected.update(status="logged_in", **subaddresses.missing("none", rid))
+        # from before: nobody names its account, so it needs a login (ADR-1892 section 6e)
+        expected.update(status="login_needed", **_unnamed(rid))
     elif case in ("kept", "logged_out"):
         # Review 2 of #2748: the stored address of an undecodable token names its reason, a logged-out login none
         expected.update(title="kept@example.com", email="kept@example.com")
@@ -845,13 +916,13 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
             else {"status": "not_logged_in"}
         )
     elif case == "not_logged_in":
-        expected.update(status="not_logged_in", **subaddresses.missing("none", rid))
+        expected.update(status="not_logged_in", **_unnamed(rid))
     else:
         # an epoch above every one the caller holds is a key not held yet (`org_key_missing` of the shared opener,
         # `orgsubs.opened_org_record`, ADR-418 as amended on 2026-12-23); `epoch_stale` stays for an older one not held
         code = "author_not_writer" if case == "author" else "org_key_missing"
         expected = _row(rid, provider="openai")
-        expected.update(unverifiable=code, **subaddresses.missing("unverifiable", rid))
+        expected.update(unverifiable=code, title=rid)
     assert found == expected
     # never a secret of the record
     assert "pasted-token" not in json.dumps(found)
@@ -949,7 +1020,7 @@ def test_sealed_records_out_of_form_name_each_row_as_gone(
             {
                 **_row(rid, provider="claude"),
                 "unverifiable": "not_found",
-                **subaddresses.missing("gone", rid),
+                "title": rid,
             }
         ],
         "rotation_due": False,
@@ -975,14 +1046,14 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
         {
             **_row(rid, provider="openai"),
             **OPENED,
-            "status": "logged_in",
-            **subaddresses.missing("none", rid),
+            "status": "login_needed",
+            **_unnamed(rid),
         },
         {
             **_row(nameless, provider="openai"),
             "version": None if account.hub.older else 1,
             "unverifiable": "header_invalid",
-            **subaddresses.missing("unverifiable", nameless),
+            "title": nameless,
         },
     ]
     # how many of the list each provider has; the row's own `provider` is the hub's
@@ -993,7 +1064,7 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
     account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [broken] = shown["subscriptions"]
-    assert (broken["unverifiable"], broken["address_missing"]) == ("header_invalid", "unverifiable")
+    assert (broken["unverifiable"], broken["title"]) == ("header_invalid", nameless)
     assert "status" not in broken
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1}
@@ -1058,8 +1129,8 @@ def test_the_list_names_a_subscription_that_is_gone_or_does_not_open(account: Ac
     shown = {row["id"]: row.get("unverifiable") for row in listed["subscriptions"]}
     assert shown[gone] == "not_found"
     assert shown[sealed] == "header_invalid"  # still the user's own record: its header names another owner
-    titles = {row["id"]: row["address_missing"] for row in listed["subscriptions"]}
-    assert titles == {gone: "gone", sealed: "unverifiable"}
+    titles = {row["id"]: row["title"] for row in listed["subscriptions"]}
+    assert titles == {gone: gone, sealed: sealed}
     # the rotation reads only the organization's records: no subscription here, and the user's own identity is skipped
     account.hub.owners.clear()
     account.hub.own_identity = {
@@ -1135,6 +1206,7 @@ def _login(refresh: str = "r1", *, expires_in: float = 6 * 3600) -> Json:
         "account_id": "acc",
         "expires_at": _expiry(expires_in),
         "kind": "oauth_login",
+        "email": "program@example.com",
     }
 
 
@@ -1185,6 +1257,7 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
     record = account.hub.program[rid]
     assert (record["header"]["owner"], record["header"]["id"], record["header"]["version"]) == (account.org, rid, 2)
     assert _open_org(account, record)["refresh_token"] == "r1"
+    assert _named(account, rid, account.org, account.ok) == ("program@example.com", "program@example.com")
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [moved_login] = listed["subscriptions"]
     assert {key: moved_login[key] for key in ("id", "provider", "version", "status")} == {
@@ -1204,6 +1277,7 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
     assert (again["header"]["owner"], again["header"]["id"]) == (account.user_id, rid)
     opened = json.loads(open_credential(account.ck[1], again, account.signer.sig_public()))
     assert opened["refresh_token"] == "r1"
+    assert _named(account, rid, account.user_id, account.ck) == ("program@example.com", "program@example.com")
 
 
 def test_a_renewal_during_the_move_is_moved_with_it(account: Account) -> None:
@@ -1415,9 +1489,11 @@ def test_an_own_login_that_does_not_open_is_unverifiable_before_any_job(
     `org-rotate` answers them), never as an internal error; no job is started and nothing of the login is printed."""
     monkeypatch.setattr(subscriptions, "device_keys", lambda _account, _author: None)  # `bob` is no device
     _with_key(account)
+    # the first provider's contract requires the field `email` of every record, the second provider's does not
+    unnamed = {name: value for name, value in _login().items() if name != "email"}
     made: dict[str, Callable[[], Json]] = {
         "other owner": lambda: _sealed_own(account, owner=v.pid("bob")),
-        "other kind": lambda: _sealed_own(account, kind=KIND),
+        "other kind": lambda: _sealed_own(account, kind=KIND, plain=body_json(unnamed)),
         "no header": lambda: {"header": None},
         "member": lambda: _sealed_own(account, author="bob"),
         "old epoch": lambda: _sealed_own(account, epoch=7),
@@ -1462,10 +1538,10 @@ def test_program_names_the_login_a_form_without_an_id_means_and_else_another_one
 
 
 def test_every_login_of_the_second_provider_moves_by_its_id_and_its_domain(account: Account) -> None:
-    """PR-3381: `--id` and `--domain` take every subscription of either provider; another login beside it stays the
-    user's. A hub before the one list names none."""
+    """PR-3381: `--id` and `--domain` take every subscription of either provider; the login of another domain beside
+    them stays the user's. A hub before the one list names that one alone."""
     _with_key(account)
-    account.hub.own_program = _own_program(account, {**_login(), "email": "main@example.com"})
+    account.hub.own_program = _own_program(account, {**_login(), "email": "main@elsewhere.org"})
     first, second = (
         _own_program(account, {**_login(), "email": email}) for email in ("one@example.com", "two@example.com")
     )
@@ -1634,7 +1710,7 @@ def test_a_transfer_by_domain_of_more_than_one_job_holds_names_every_job(account
     last = {item["subscription_id"] for item in account.hub.jobs[jobs[1]]["items"]}
     back = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=jobs[1], back=True)
     orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
-    # the first one of the second provider back at a person without an own login becomes the primary one
+    # the first one of the second provider back at a person without one is the one a form without an ID means
     own = account.hub.own_program
     assert _own_ids(account) | ({own["header"]["id"]} if own is not None else set()) == last
 
