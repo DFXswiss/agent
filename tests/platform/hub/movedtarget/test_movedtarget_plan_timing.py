@@ -304,9 +304,24 @@ def _answers(
         _one_page(forced, statement, params, generic=True)
 
 
+def _entered(connection: psycopg.Connection[Any], name: str, plan: str) -> None:
+    """Every index scan of a seeded table in `plan` has an index condition on the first column of its index: with
+    sequential scans off, a read whose condition does not fit the index walks all of it, and its plan names it too."""
+    lines = plan.split("\n")
+    for line, below in zip(lines, [*lines[1:], ""], strict=True):
+        scan = re.search(r"Index (?:Only )?Scan (?:Backward )?using (\w+) on (\w+)", line)
+        if scan is None or f"hub.{scan[2]}" not in _SEEDED:
+            continue
+        [(first,)] = connection.execute(
+            "SELECT pg_catalog.pg_get_indexdef(('hub.' || %s)::regclass, 1, true)", (scan[1],)
+        ).fetchall()
+        assert re.search(rf"Index Cond: .*\b{first}\b", below), f"{name} walks {scan[1]}\n{plan}"
+
+
 def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated_db: HubDatabase) -> None:
     """With the statistics of `SMALL`, and with sequential and bitmap scans off, so that a small table names the index a
-    large one is read by: a sequential scan is left only where no index serves the statement. A read answers the same
+    large one is read by, which the read must enter by its first column (`_entered`). `work_mem` is the smallest, so
+    that the decided cases are looked up one by one as at `FULL` and not all read into a hash. A read answers the same
     rows with a custom and with its generic plan."""
     now = datetime.now().astimezone() - timedelta(seconds=1)
     ids = _seed(migrated_db, now, SMALL)
@@ -319,12 +334,14 @@ def test_every_read_of_the_check_reads_by_its_index_in_its_generic_plan(migrated
         for connection in (default, forced):
             connection.execute("SET enable_seqscan = off")
             connection.execute("SET enable_bitmapscan = off")
+            connection.execute("SET work_mem = '64kB'")
         default.execute("SET plan_cache_mode = force_custom_plan")
         forced.execute("SET plan_cache_mode = force_generic_plan")
         for name, statement in INSERTS.items():
             _plan_by_index(forced, name, statement)
         for name, read in _statements(ids, now).items():
             plan = _plan_by_index(forced, name, read[0])
+            _entered(default, name, plan)
             rows = default.execute(*read).fetchall()
             assert forced.execute(*read, prepare=True).fetchall() == rows, name
             _answers(default, forced, name, read, plan, len(rows))
