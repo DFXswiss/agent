@@ -78,17 +78,20 @@ class Kept:
         elsewhere: Mapping[int, Set[str]] = MappingProxyType({}),
         named: int | None = None,
         moves: Mapping[tuple[UUID, int], Sequence[tuple[datetime | None, bool]]] = MappingProxyType({}),
+        linked: Mapping[tuple[UUID, int], datetime] = MappingProxyType({}),
     ) -> None:
         """`holders`: the pull requests of the task in the repository `UUID(int=1)` with the heads each had, `handed`:
         the one it handed back before the last of the `rows`, `elsewhere`: those in the repository `UUID(int=9)`,
-        `named`: the number the last row names, `moves`: when one of them came to its head or left it."""
-        self.moves = moves
+        `named`: the number the last row names, `moves`: when one of them came to its head or left it, `linked`: when
+        the task was linked to one of them, else long before."""
+        self.moves, self.linked = moves, linked
         self.rows, self.found = sorted(rows, key=lambda row: row[0]), list[Any]()
         self.holders, self.handed, self.named = {UUID(int=1): holders, UUID(int=9): elsewhere}, handed, named
 
     def execute(self, statement: str, params: Sequence[Any]) -> Kept:
         if statement == parity_store.LINKS:
-            self.found = [(n, _at(-(10**6)), repo, None) for repo, held in self.holders.items() for n in held]
+            every = [(repo, n) for repo, held in self.holders.items() for n in held]
+            self.found = [(n, self.linked.get((repo, n), _at(-(10**6))), repo, None) for repo, n in every]
         elif statement == parity_store.STOPS:
             self.found = [(_at(at),) for at, step, *_ in self.rows if step == "off"]
         elif statement == parity_store.HOLDERS:

@@ -21,6 +21,7 @@ from agent_hub.coordinator import jobs, machine, store
 from agent_hub.coordinator.machine import Order, Review, State
 from agent_hub.prflow import parity, parity_led, parity_waits
 from agent_hub.prflow.parity_waits import (
+    EVER,
     FORBIDS,
     LIGHT_RED,
     OFF,
@@ -562,6 +563,17 @@ SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[flo
         ((7, -90), (8, -80)),
         7,
     ),
+    # so the lower one, which the task had taken again, is its newest one: it has the job, or the other one is back
+    "the newest one was handed back after the lower one was taken again": (
+        [
+            (1, "handed_back", {"number": 7}),
+            (2, "observe", {"number": 7}),
+            (3, "handed_back", {"number": 8}),
+            (5, "review_1", JOB),
+        ],
+        ((7, -90), (8, -80)),
+        None,
+    ),
     "a number says it": ([(5, "review_1", {**JOB, "number": 7})], ((7, -90), (8, -80)), 7),
     # the newest one of the task, which had another head: one of the two others had this one's
     "neither is the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80), (9, -70)), None),
@@ -584,6 +596,45 @@ def test_whose_a_row_is_that_names_a_shared_head_is_the_same_for_each_that_had_i
         assert (last is not None and last.step == UNREAD) is (owner is None)
         gave = parity_waits.gave([drive], "review_1", HEAD, NOW, NOW + 9 * MINUTE)
         assert gave is (None if owner is None else owner == number)
+
+
+def test_a_lower_pull_request_is_the_newest_again_once_the_higher_one_is_handed_back() -> None:
+    drive = _of(
+        (1, "handed_back", {"number": 7}),
+        (2, "observe", {"number": 7}),
+        (3, "handed_back", {"number": 8}),
+        (4, "checks", {}),
+        links=((7, -90), (8, -80)),
+    )
+    assert _told(drive) == [(1, "handed_back", None), (2, "observe", None), (4, "checks", None)]
+
+
+@pytest.mark.parametrize(("number", "owner"), [(None, None), (8, 8)])
+def test_a_row_ends_the_hand_back_of_the_one_pull_request_it_names_alone(number: int | None, owner: int | None) -> None:
+    """Both were handed back and the job at 3 took #7 again. Whether #8 is back as well when #7 has come to its head, no
+    row without a number says."""
+    rows = [
+        Row(NOW + MINUTE, "handed_back", number=7),
+        Row(NOW + 2 * MINUTE, "handed_back", number=8),
+        Row(NOW + 3 * MINUTE, "review_1", None, "review_1", OTHER),
+        Row(NOW + 15 * MINUTE, "review_1", None, "review_1", HEAD, number),
+    ]
+    links = [(7, NOW - 90 * MINUTE, None), (8, NOW - 80 * MINUTE, None)]
+    came = {7: [(NOW + 10 * MINUTE, None)], 8: [(EVER, None)]}
+    first, last = ("review_1", OTHER, NOW + 3 * MINUTE), ("review_1", HEAD, NOW + 15 * MINUTE)
+    for own, other, heads in ((7, 8, (OTHER, HEAD)), (8, 7, (HEAD,))):
+        times = {(HEAD, None): came[own], (HEAD, other): came[other]}
+        drive = Drive.of(rows, own, heads, links, beside={HEAD: {other}}, times=times)
+        before = (first,) if own == 7 else ()
+        assert drive.jobs == (*before, *((last,) if own == owner else ())), own
+        assert drive.unclear == ((last,) if owner is None else ()), own
+
+
+def test_a_hand_back_from_before_the_link_of_a_double_is_of_one_of_the_two() -> None:
+    """The task was linked to a pull request of another repository with the same number only at 5."""
+    links = ((6, -90), (7, -90), (7, 5))
+    drive = _of((0, "handed_back", {}), (10, "observe", {}), links=links, since=NOW + 5 * MINUTE)
+    assert _told(drive) == [(10, UNREAD, None)]
 
 
 def test_a_job_no_session_got_yet_is_told_once() -> None:

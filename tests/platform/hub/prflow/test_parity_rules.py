@@ -1964,6 +1964,29 @@ def test_a_review_2_a_session_had_before_the_planners_step_answers_it_past_the_m
     assert (found[0], found[-1]) == (NO_INTENT, expected)
 
 
+@pytest.mark.parametrize(
+    ("after", "expected"),
+    [
+        ((), ("explained", "ordered_before")),
+        ((HAS_REVIEW_2._replace(at=_at(3), reason="turn_open"),), ("explained", "ordered_before")),
+        # its session ended without a result, and nobody gave the job again
+        ((HAS_REVIEW_2._replace(at=_at(3), reason="session_ended", job="review_2"),), NOTHING),
+        ((HAS_REVIEW_2._replace(at=_at(3), given=_at(3)),), NOTHING),
+        ((Standing(_at(3), "observe"),), NOTHING),
+        ((Standing(_at(599), "closed"),), ("explained", "ordered_before")),  # the coordinator's own row of the merge
+        ((Standing(_at(400), "closed"),), NOTHING),
+    ],
+)
+def test_a_review_2_given_before_the_step_counts_only_while_its_job_stands_until_the_merge(
+    after: tuple[Standing, ...], expected: tuple[str, str]
+) -> None:
+    state: Rows = {"reviews": (Review(1, A, _at(-300)),), "runs": _both(-40, -5)}
+    drive = Drive((Standing(parity.EVER, "observe"), HAS_REVIEW_2, *after))
+    rows = (_intent("review_2"), _merged(600, A), _job("review_2")(-13, A))
+    found = _judged("review_2", _history("review_2", *rows, state=state, drives=(drive,)))
+    assert (found[0], found[-1]) == (NO_INTENT, expected)
+
+
 @pytest.mark.parametrize("name", ["review_1", "review_2"])
 @pytest.mark.parametrize("end", ["head", "closed", "merged"])
 def test_only_the_merge_and_only_a_review_2_goes_on_after_the_end(name: str, end: str) -> None:
@@ -2375,6 +2398,13 @@ UNDATED: dict[str, tuple[str, tuple[Rows, ...], dict[str, Any], tuple[str, str]]
         },
         SENT_AGAIN,
     ),
+    # its second attempt may have followed the re-run in time, and then only the other one was left out
+    "a re-run of one of two whose second attempt nobody kept": (
+        "ci_rerun",
+        (_intent("ci_rerun"), {"changes": (Change("head", _at(9), A, B),)}),
+        {"runs": (_run(1, ONE, -50, -20, "failure"), _run(2, TWO, -50, 30, attempt=3))},
+        SENT_AGAIN,
+    ),
     # a clean run ended at 1, and one without a begin at 20: made at 3, it had broken the green the job answered
     "a Review 2 of checks that may have run again": (
         "review_2",
@@ -2409,6 +2439,34 @@ UNDATED: dict[str, tuple[str, tuple[Rows, ...], dict[str, Any], tuple[str, str]]
 def test_the_end_of_a_run_never_stands_for_the_time_it_was_made(name: str) -> None:
     kind, rows, fields, expected = UNDATED[name]
     assert _judged(kind, _history(kind, *rows, **fields)) == [expected]
+
+
+def test_a_start_counts_by_the_first_kept_attempt_of_each_run() -> None:
+    """The mirror lacks the first attempt, but every attempt says when the run was made and what started it."""
+    later = _both(1, 30, attempt=2, dispatched=True)
+    assert _judged("ci_dispatch", _history("ci_dispatch", _intent("ci_dispatch"), runs=later)) == [("agree", "matched")]
+    both = (*_both(1, 9, "failure", dispatched=True), *later)  # and none of them is a second start
+    assert _judged("ci_dispatch", _history("ci_dispatch", _intent("ci_dispatch"), runs=both)) == [("agree", "matched")]
+    dark = tuple(replace(run, created_at=None) for run in later)
+    assert _judged("ci_dispatch", _history("ci_dispatch", runs=dark)) == [("not_judged", "starter_not_kept")]
+
+
+@pytest.mark.parametrize(
+    ("first", "made", "expected"),
+    [
+        (2, None, SENT_AGAIN),  # its first attempt may have been red before the fix
+        (1, None, NOTHING),
+        (2, -9.5, SENT_AGAIN),
+        (2, -4, NOTHING),  # the run was made only after the fix
+    ],
+)
+def test_a_state_may_stand_since_before_the_first_time_the_rows_name(
+    first: int, made: float | None, expected: tuple[str, str]
+) -> None:
+    began = None if made is None else _at(made)
+    red = tuple(replace(run, created_at=began) for run in _both(-9.5, -3, "failure", attempt=first))
+    history = _history("fix_checks", _intent("fix_checks"), _job("fix_checks")(-8, A), LEFT, runs=red, drives=(DRIVEN,))
+    assert _judged("fix_checks", history)[-1] == expected
 
 
 def test_each_start_without_a_known_time_is_one_case() -> None:
@@ -2681,6 +2739,31 @@ def test_one_job_is_of_one_pull_request_of_the_task_in_whatever_repository(name:
         history = _history("review_1", _intent("review_1"), jobs=drive.jobs, drives=(drive, DRIVEN))
         expected = [("not_judged", "jobs_cut"), NOTHING, ("agree", "matched")][jobs + 1]
         assert _judged("review_1", history) == [expected]
+
+
+@pytest.mark.parametrize("named", [None, 7])
+@pytest.mark.parametrize(("job", "there"), [(0, (0, 0)), (10, (0, 1))])
+def test_no_job_from_before_the_task_was_linked_to_a_pull_request_is_of_it(
+    job: float, there: tuple[int, int], named: int | None
+) -> None:
+    """The task drove the pull request with that number and commit in one repository, and was linked to its double in
+    the other one only at 5: the job at 0 is of the first one, and whose the one at 10 is nobody knows."""
+    told = [(-300, "observe", None, None, None), (int(60 * job), "review_1", None, "review_1", A)]
+    linked = {(HERE, 7): _at(-10), (THERE, 7): _at(5)}
+    for repo, jobs in ((HERE, there if job else (1, 0)), (THERE, there)):
+        rows = Kept(told, {7: {A}}, elsewhere={7: {A}}, named=named, linked=linked)
+        since = AT - timedelta(days=2)
+        drive = parity_store._driven(rows, (repo, 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
+        assert (len(drive.jobs), len(drive.unclear)) == jobs, repo
+
+
+def test_a_change_of_a_head_that_is_read_twice_counts_once() -> None:
+    moves = [(_at(-30), False), (_at(-20), True), (_at(-10), False)]
+    found = [
+        parity_store._beside(Kept([], {7: {A}}, moves={(HERE, 7): kept}), (HERE, 7), [(7, AT, HERE, None)], (A,))
+        for kept in (moves, [move for move in moves for _ in range(2)])
+    ]
+    assert found[0] == found[1] == ({}, {(A, None): [(parity.EVER, _at(-30)), (_at(-20), _at(-10))]})
 
 
 LATER_HEAD: dict[str, tuple[dict[int, list[tuple[datetime | None, bool]]], dict[int, tuple[int, int]]]] = {

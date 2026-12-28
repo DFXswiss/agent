@@ -626,7 +626,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.
-    Since #3841 `ordered_before` does as well: the coordinator had given its Review 2 of the head in the same stay, and a session still had that job when the planner recorded the step.
+    Since #3841 `ordered_before` does as well: the coordinator had given its Review 2 of the head in the same stay, and a session had that job from before the planner recorded the step until the merge.
     It holds only where the kept rows prove all of it: when the job was given, its delivery, that the hub led then, and no Review 2 of the head since.
   - `no_coordinator` is judged per pull request, for all of the time the state of the order stood: no coordinator drove it for a pass then.
     Before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything until a later row drives it again.

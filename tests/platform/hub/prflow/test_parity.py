@@ -239,13 +239,31 @@ class Scene:
         named = json.dumps({"after_pulls": [number for number, _ in enumerate(ended, 8)]})
         self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = 7", (named,))
 
-    def linked(self, number: int = 7) -> None:
+    def linked(self, number: int = 7, at: datetime = AT - timedelta(days=3)) -> None:
         self.owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
             " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
-            (uuid7(), self.org, self.repo, number, self.task, uuid7(), AT - timedelta(days=3)),
+            (uuid7(), self.org, self.repo, number, self.task, uuid7(), at),
         )
         self.owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (self.task,))
+
+    def elsewhere(self, number: int, at: datetime = AT - timedelta(days=3)) -> None:
+        """A pull request of the task at the head in another repository, linked to the task `at`."""
+        own, self.repo = self.repo, UUID(str(uuid7()))
+        self.owner.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
+            " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
+            (self.repo, self.org),
+        )
+        self.owner.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s,"
+            " %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false,"
+            " false, %s, 'reconcile')",
+            (uuid7(), self.org, self.repo, number, A, AT - timedelta(days=3), AT, AT),
+        )
+        self.linked(number, at)
+        self.repo = own
 
     def job(self, kind: str | None, at: datetime, head: str = A, step: str | None = None, **more: str | int) -> None:
         """A row of the coordinator of the pull request's task, with a job of a head or of its step alone."""
@@ -2588,25 +2606,33 @@ def test_a_pull_request_of_the_task_in_another_repository_can_be_the_one_a_job_w
     found.pull()
     found.linked()
     found.intent("review_1")
-    own, found.repo = found.repo, UUID(str(uuid7()))
-    found.owner.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
-        " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
-        (found.repo, found.org),
-    )
-    found.owner.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false, false,"
-        " %s, 'reconcile')",
-        (uuid7(), found.org, found.repo, other, A, AT - timedelta(days=3), AT, AT),
-    )
-    found.linked(other)
-    found.repo = own
+    found.elsewhere(other)
     found.job("review_1", _at(5))
     _pass(hub_pool, clock())
     rows = [row for row in found.details() if row["repository"] == OWN]
     assert _cases(rows) == {("review_1", *expected)}
+
+
+@pytest.mark.parametrize("named", [{}, {"number": 7}], ids=["no number", "its number"])
+@pytest.mark.parametrize(("job", "expected"), [(0, "no_coordinator"), (10, "jobs_cut")])
+def test_a_job_from_before_the_link_to_the_task_is_no_job_of_the_pull_request(  # noqa: PLR0917 - as above
+    job: float,
+    expected: str,
+    named: dict[str, Any],
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+    clock: FixedClock,
+) -> None:
+    """The task had driven the pull request with the same number and commit in another repository before."""
+    found = scene(OWN)
+    found.pull()
+    found.elsewhere(7, _at(-10))
+    found.linked(7, _at(5))
+    found.job("review_1", _at(job), **named)
+    found.intent("review_1", _at(6))
+    _pass(hub_pool, clock())
+    rows = [row for row in found.details() if row["repository"] == OWN]
+    assert _cases(rows) == {("review_1", "not_judged", expected)}
 
 
 def test_the_rows_of_the_day_are_read_however_many_came_later(

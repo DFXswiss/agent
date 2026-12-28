@@ -66,7 +66,7 @@ ACTION = "pr.parity"
 BEGUN = "begun"
 COMPARED = "compared"
 FAILED = "failed"
-RULES = 3
+RULES = 4
 """The number of the rules a day is compared by, higher with every change that can change a result: a day of the last
 `BACK` days with a lower number, or none, is compared again."""
 INTERVAL_SECONDS = 900.0
@@ -208,7 +208,7 @@ closed task as they were then), so nobody takes today's answer for that time."""
 HOLDERS = (
     "SELECT p.number, p.head_sha, NULL::timestamptz, true FROM hub.core_pull p WHERE p.repo_id = %s"
     " AND p.number = ANY(%s::integer[]) AND p.head_sha = ANY(%s::text[])"
-    " UNION SELECT c.number, v.sha, c.at, v.came FROM hub.core_pull_change c"
+    " UNION ALL SELECT c.number, v.sha, c.at, v.came FROM hub.core_pull_change c"
     " CROSS JOIN LATERAL (VALUES (c.from_value, false), (c.to_value, true)) v (sha, came) WHERE c.repo_id = %s"
     " AND c.number = ANY(%s::integer[]) AND c.kind = 'head' AND v.sha = ANY(%s::text[]) LIMIT %s"
 )
@@ -216,7 +216,8 @@ HOLDERS = (
 (true) or away from it (false) at its time, by the key of the repository and number and the index
 `core_pull_change_head`: a row of the coordinator without a number names a head alone, and only one of those that had it
 then can be meant (`parity_waits._owner`). Asked for each repository in which the task has one, since no row names the
-repository."""
+repository. The read ends with the row that says that there are too many: nothing sorts or compares all of them before
+(`UNION ALL`), and `_beside` drops what is there twice."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
@@ -469,7 +470,7 @@ def _driven(
             kept.sort(key=lambda row: row.at)
             whole = whole or linked >= since
             drive = parity_waits.Drive.of(
-                kept, pull[1], heads, newest, whole=whole, led=led, beside=beside, times=times
+                kept, pull[1], heads, newest, whole=whole, led=led, beside=beside, times=times, since=linked
             )
             ends = whole or drive.at(begin) is not None or before > BEFORE_PAGES
     return drive
@@ -489,7 +490,7 @@ def _beside(
         for start in range(0, len(every), PLACES):
             of = (repo, sorted(every)[start : start + PLACES], sorted(heads))
             moves: dict[tuple[int, str], list[tuple[datetime | None, bool]]] = {}
-            for number, sha, at, came in _all(connection, HOLDERS, (*of, *of)):
+            for number, sha, at, came in dict.fromkeys(map(tuple, _all(connection, HOLDERS, (*of, *of)))):
                 moves.setdefault((int(number), str(sha)), []).append((at, bool(came)))
             for (number, sha), kept in moves.items():
                 own = (repo, number) == pull

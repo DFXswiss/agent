@@ -2,7 +2,8 @@
 call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, with `CHANGED` kept
-changes, a page of the others with intents of their own, `OPEN` open ones, all of a task the coordinator drove, each
+changes, a page of the others with intents of their own, those of `MOVING` with `MOVES` moves between two heads more,
+`OPEN` open ones, all of a task the coordinator drove, each
 with a wait for a person that ended and as many earlier pull requests as its text can name, and one pull request with
 nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses,
 changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -42,6 +43,10 @@ ROWS = parity_store.ROWS - 100
 HEADS = 300
 CHANGED = 1_000_000
 """The kept changes of the ended pull requests."""
+MOVING, MOVES = [*range(1_001, 1_001 + parity_store.PLACES)], parity_store.ROWS // 2
+"""Ended pull requests that went back and forth between the two heads `BETWEEN`, each so often that its rows, one for
+the head it left and one for the head it came to, are just as many as a statement reads."""
+BETWEEN = [f"{number:040x}" for number in (1, 2)]
 AUDIT = 100_000
 STOPPED = 100
 """How often the task was closed."""
@@ -182,6 +187,14 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             " 'reconcile' FROM generate_series(1, %s::integer) n",
             (ORG, repo, ENDED, now, CHANGED),
         )
+        # and those that went back and forth between two heads, once a minute
+        run(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " SELECT gen_random_uuid(), %s, %s, p, %s::timestamptz - k * interval '1 minute', 'head',"
+            f" {_sha('1 + (k + 1) %% 2')}, {_sha('1 + k %% 2')}, 'reconcile'"
+            " FROM unnest(%s::integer[]) p, generate_series(1, %s::integer) k",
+            (ORG, repo, now, MOVING, MOVES),
+        )
         run(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
             " run, passes, models, blockers, todos, hints) SELECT md5('r' || n)::uuid, %s, %s, %s,"
@@ -317,6 +330,29 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
     print(f"{label}: longest {max(taken):.1f} ms, median {sorted(taken)[CALLS // 2]:.1f} ms")
 
 
+def _check_moves(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """One pull request with as many moves as a statement reads is read whole, and two are too many. The read ends with
+    the row that says so: nothing of the plan takes all of the rows before the limit."""
+    first, minute = MOVING[0], timedelta(minutes=1)
+    links = [(number, now, repo, None) for number in MOVING]
+    beside, times = parity_store._beside(writer, (repo, first), links[:1], BETWEEN)
+    one, two = (times[sha, None] for sha in BETWEEN)
+    assert beside == {}
+    assert one == [(now - k * minute, now - (k - 1) * minute) for k in range(MOVES, 0, -2)]
+    assert two == [
+        (parity.EVER, now - MOVES * minute),
+        *((now - k * minute, now - (k - 1) * minute) for k in range(MOVES - 1, 1, -2)),
+        (now - minute, None),
+    ]
+    for many in (links[:2], links):
+        with pytest.raises(parity_store.TooMany):
+            parity_store._beside(writer, (repo, first), many, BETWEEN)
+    asked = (repo, MOVING, BETWEEN)
+    read = (*asked, *asked, parity_store.ROWS + 1)
+    plan = "\n".join(row[0] for row in writer.execute("EXPLAIN " + parity_store.HOLDERS, read))
+    assert not [step for step in ("Unique", "Aggregate", "Sort") if step in plan], plan
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_comparison_stays_within_100_ms(
     migrated_db: HubDatabase, writer: psycopg.Connection[Any], clock: FixedClock
@@ -329,6 +365,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     every = [f"{number:040x}" for number in range(HEADS)]
     heads = every[: parity_store.HEADS]
     held = (repo, [*range(1, parity_store.PLACES), NUMBER], every)
+    moving = (repo, MOVING, BETWEEN)
     pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][1]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
@@ -365,6 +402,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         # the newest heads of all but one, and each fourth change of the pull request with the head before and after it:
         # more than one read takes
         ("holders of the heads", parity_store.HOLDERS, (*held, *held, most), most),
+        ("holders that moved often", parity_store.HOLDERS, (*moving, *moving, most), most),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("heads with a reason", parity_store.UNSETTLED, (heads, 70, "dfxswiss", most), parity_store.HEADS),
@@ -380,6 +418,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     _each_call("mirror position", lambda: writer.execute(ci.POSITION).fetchone())
     _each_call("mirror repository", lambda: writer.execute(mirror_runs.REPOSITORY, (REPO, "dfxswiss")).fetchone())
     _each_call("trusted workflows", lambda: dispatch.trusted_in(writer, *pull))
+    _check_moves(writer, repo, now)
 
     shown = parity_store.Repo(repo, ORG, REPO, REPO, WG)
     cases = [

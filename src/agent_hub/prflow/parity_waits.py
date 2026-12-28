@@ -349,14 +349,15 @@ class Drive:
         led: Led = ALWAYS,
         beside: Mapping[str, Set[int]] | None = None,
         times: Mapping[tuple[str, int | None], Sequence[Time]] | None = None,
+        since: datetime = EVER,
     ) -> Drive:
         """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
         pull requests of the task, each with the time it was linked, and since when another task could drive it; `led`:
         when the hub led its workgroup; `beside`: the other pull requests of the task that had each of the `heads`.
         `links` and `beside` name those of every repository by their number: one of another repository with the same
         `number` is there as well. `times`: when each of `beside` had the head, and this one under None; without them
-        it always had it."""
-        whose = _Whose(number, set(heads), list(links), beside or {}, times or {})
+        it always had it; `since`: when the task was linked to this very pull request, before which no row is of it."""
+        whose = _Whose(number, set(heads), list(links), beside or {}, times or {}, since)
         jobs: list[Job] = []
         unclear: list[Job] = []
         found: list[Standing] = []
@@ -501,9 +502,11 @@ class _Whose:
     linked: Sequence[tuple[int, datetime, datetime | None]]
     beside: Mapping[str, Set[int]]
     times: Mapping[tuple[str, int | None], Sequence[Time]]
+    first: datetime
+    """When the task was linked to it: a row from before is of another one, whatever its number and head say."""
     lower: set[int] = field(default_factory=set)
     """The pull requests of the task that are not its newest one, whatever their number: named by their number while no
-    other one was higher."""
+    other one was higher, until the newest one is handed back."""
     handed: set[int] = field(default_factory=set)
     """Those the task handed back and does not drive again yet."""
     left: set[int] = field(default_factory=set)
@@ -518,32 +521,39 @@ class _Whose:
         since = Counter(n for n, at, _ in self.linked if at <= row.at)
         known = {*since} - self.lower
         twice = {n for n, count in since.items() if count > 1}
-        ours, others = self._had(row, since)
+        self.left |= self.handed & twice  # the other one was linked after the hand-back
+        self.handed -= twice
+        early = row.at < self.first
+        had, others = self._had(row, since)
+        ours = had and not early
+        holders = {*others, self.number} if ours else {*others}
         twin = self.number in twice and (row.head is None or self.number in others)  # whichever of the two it is
         others -= {self.number}
         newest = max(known - self.handed, default=0)
         if row.number is not None:
             if row.number not in twice:
-                _numbered(row.step, row.number, newest, self.lower, self.handed)
+                _numbered(row.step, row.number, newest, self.lower, self.handed, linked={*since})
             elif row.step == machine.HANDED_BACK:
                 self.left.add(row.number)
             its = ours if row.number in twice else row.head in self.own  # a number that names one says it alone
-            mine = row.number == self.number and (row.head is None or its)
+            mine = row.number == self.number and (row.head is None or its) and not early
             return None if mine and twin else mine
-        again: set[int] = set()  # several it may have taken again
+        again: set[int] = set()  # several of which it may have taken one again: which one it was stays open
         alone = ours and self.number in self.handed and not others
         if alone or (self.handed and row.step != machine.CLOSED and newest in (0, self.closed)):
-            again = self.handed & ({self.number, *others} if ours else self.handed if row.head is None else set())
-            again = again if len(again) > 1 else set()
-            self.handed.clear()
-            newest = max(known, default=0)
+            # without a holder of its head the row is of another one than this one, which would know its own head
+            may = holders or known - {self.closed} - (set() if row.head is None else {self.number})
+            if len(may) == 1:
+                self.handed -= may
+            else:
+                again = self.handed & may
+            newest = max(known - (self.handed - again), default=0)
         self.closed = newest if row.step == machine.CLOSED else 0
+        if early:
+            return False
         shared = {n for n, _, other in self.linked if other is not None and other <= row.at} | self.left
-        places = _places(known - self.handed, shared)
-        handed = self.handed | again
-        said = _mine(row, places, self.number, self.named, ours=ours, others=others, handed=handed, twin=twin)
-        self.handed = handed  # which one it was stays open
-        return said
+        places = _places(known - (self.handed - again), shared)
+        return _mine(row, places, self.number, self.named, ours=ours, others=others, handed=self.handed, twin=twin)
 
     def _had(self, row: Row, since: Iterable[int]) -> tuple[bool, Set[int]]:
         """Whether this pull request had the head the `row` names then, and which of the others the task had been linked
@@ -636,10 +646,13 @@ def _owner(holders: Set[int], places: Sequence[int], handed: Set[int]) -> int | 
     return next(iter(found)) if len(found) == 1 and (len(holders) == 1 or not holders & handed) else None
 
 
-def _numbered(step: str, number: int, newest: int, lower: set[int], handed: set[int]) -> None:
-    """What a row of `step` that names its pull request by `number` says of the task's others (`Drive.of`)."""
+def _numbered(step: str, number: int, newest: int, lower: set[int], handed: set[int], *, linked: Set[int]) -> None:
+    """What a row of `step` that names its pull request by `number` says of the task's others (`Drive.of`), `linked` to
+    the task by then."""
     if step == machine.HANDED_BACK:
         handed.add(number)
+        if number == newest:  # the highest one it still drives is the newest again, also one of the lower ones
+            lower.discard(max(linked - handed, default=0))
     elif number == newest and max(handed, default=0) > newest:
         handed.difference_update([n for n in handed if n > newest])  # a higher one is the newest again
     elif number == newest or number in handed:
