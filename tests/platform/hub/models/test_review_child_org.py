@@ -562,7 +562,7 @@ def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_dev
         assert _decide(keys, session, keys.hub.clock(), applied=True) == access.Order("subscription", "shared", record)
     else:
         session, record = _pinned_main(keys)
-        assert _candidates(keys, session) == {}  # its only record serves it: nothing else was compared
+        assert _candidates(keys, session)[record]["eligible"]  # the walk logs the record that serves it
     _refuse(keys, session, keys.device.id, reason)
     _again(keys, session)
     assert _current(keys, session)[1] is None
@@ -575,15 +575,18 @@ def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_dev
 
 
 def test_a_record_that_is_not_released_to_the_device_is_no_refusal_of_its_runner(keys: Keys) -> None:
-    """The device lost the organization's key: the record is not usable there, but no runner refused it - nothing is
-    logged as `runner_refused`, and the start does not count for the device."""
+    """The device lost the organization's key: the record is not usable there, but no runner refused it - it is logged
+    as `not_eligible`, never as `runner_refused`, and the start does not count for the device."""
     from agent_hub.scheduler import health  # noqa: PLC0415
 
-    session, _record_id = _pinned_main(keys)
+    session, record = _pinned_main(keys)
     keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
     _again(keys, session)
     assert _current(keys, session)[1] is None
-    assert _candidates(keys, session) == {}
+    found = _candidates(keys, session)
+    assert {key: (item["eligible"], item["reason"]) for key, item in found.items()} == {
+        record: (False, access.NOT_ELIGIBLE)
+    }
     with keys.hub.pool.connection() as connection:
         assert health.device_access(connection, session) is False
 

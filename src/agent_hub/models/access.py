@@ -133,7 +133,7 @@ program supplies only its records and limit keys (`_program`): the owner's recor
 `openai_api_key` under `CK` with the limits of the family's own keys (`own_step`, `limits.own_key` with the family), and
 the organizations' `openai_subscription` records (`_program_reads`, ADR-1882; the order `SHARED` with the record's ID,
 its limits kept under that ID; released by the one rule `released_owners`). What still differs has its reason where it
-stands: no token files and no DFX access exist for it (`_files`, `family_of`), the hub compares no accounts of it
+stands: no DFX access exists for it (`family_of`), the hub compares no accounts of it
 (`_walked`), and its models are those of the family's table (`Reader.serves`). A session that ran on an organization's
 record before the crossing rules applied to its program keeps exactly that one while it stays eligible (`CROSSED_AT`).
 The central relay is no condition of it: it serves such a session as it serves the first program's, only while a central
@@ -445,17 +445,12 @@ class Step:
     why: str | None = None
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
-    `NEEDS_LOGIN`), also of an organization's subscription of a further program's family. `runner_refused` for an
-    `unusable` one of such a family that the runner of the session's device refused (`_judged`) and that is not
-    blocked or used up besides (`_unbarred`); None for every other state."""
+    `NEEDS_LOGIN`); None for every other state."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
     measured_at: datetime | None = None
     """The time of the reading behind `rank` (the decision log, `Reader.logged`)."""
-    barred: tuple[limits.Limit, ...] = field(default=(), repr=False, compare=False)
-    """The limits that hold for a subscription of a further program's family the runner of the session's device refused
-    (`_judged`), from which `_unbarred` tells what an organization's record is besides; empty for every other one."""
 
 
 @dataclass

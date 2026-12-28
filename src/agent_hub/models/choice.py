@@ -360,9 +360,9 @@ def _entries(
     """The subscriptions `ids` of an organization's pool, of either agent program, as pool entries with their newest
     reading (`subscription_quota`). One without a reading, or whose reading is unreadable, counts as usable: the hub's
     decision keeps it eligible and ranks it after every one with a figure (`agent_hub.models.access`, ADR-818 section
-    4). The limit the hub keeps centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as
-    a token file brings its state from its device: `blocked`, `exhausted` until its end, or `deferred`. `unnamed`: by
-    record the second key its limits are kept under as well (`access._program_reads`)."""
+    4). The limit the hub keeps centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state:
+    `blocked`, `exhausted` until its end, or `deferred`. `unnamed`: by record the second key its limits are kept under
+    as well (`access._program_reads`)."""
     also = {} if unnamed is None else unnamed
     rows = connection.execute(SHARED_WITH, {"ids": list(ids)}).fetchall()
     active = limits.active(connection, [*(record for record, _windows, _unreadable in rows), *also.values()], now)
