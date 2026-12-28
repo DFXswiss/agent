@@ -358,6 +358,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
    `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
 3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): no part posts `pending` any more; the results stay, and the hub shows the run while it goes.
    Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` also posts the status `platform-static / static (workflow_dispatch)` of its static checks, `pending` in its third step and their result in its last.
 4. Every light job, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
    This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
@@ -399,3 +400,12 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 - The launcher check in the part `web`: it adds 88 to 120 s to the longest part of the run and passes the budget as well.
 - A cache of `npm` for the part `web`: no measurement shows that its restore and save cost less than the `npm ci` it saves on the runs that use it, so it is left out.
 - A matrix job: its check runs would carry `check (...)` names that the hub's `check_matches` does not take for `check`, and a skipped entry would not show which part it is.
+
+## Amendment of 2026-12-28: the samples of the workflow table hold no run
+
+This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; no decision, limit or figure of the budget changes.
+
+- That amendment takes 12 s, 25 s and 17 s for the three short jobs of a push from the samples of `tests/platform/ci_workflows.py`.
+  Those samples were measured on 2026-12-17, and the module records them no longer: their `created_at` was not recorded, and each of their files runs other jobs or steps since.
+- The longest measured run of each of these jobs stands in `docs/ci-runner-budget.md`, which is the budget evidence.
+- The runtimes of the workflow table (`docs/ci-workflows.md`) are means and no budget evidence, and they read `—` until a measurement is recorded.

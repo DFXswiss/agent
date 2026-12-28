@@ -17,6 +17,8 @@ import type { JobTimeline } from '../../monitoring/job';
 import {
   applySamples,
   carryOver,
+  carrySamples,
+  type Entities,
   frameSamples,
   lists,
   type Overview,
@@ -73,6 +75,9 @@ export interface MonitoringState {
   readonly series: Readonly<Record<string, SeriesEntry>>;
   /** Job ID (`tr-…`, `j-…`) → its memory timeline, read when the user opens it; an ended job's timeline stays. */
   readonly jobs: Readonly<Record<string, JobEntry>>;
+  /** What the open page of the unassigned entries or the open detail of a device has loaded, which read no whole
+   *  overview; null while both are closed. */
+  readonly shown: { readonly org: string; readonly entities: Entities } | null;
 }
 
 declare module '../store' {
@@ -83,7 +88,7 @@ declare module '../store' {
 
 export const slice: Slice<'monitoring'> = {
   name: 'monitoring',
-  initial: () => ({ orgs: {}, series: {}, jobs: {} }),
+  initial: () => ({ orgs: {}, series: {}, jobs: {}, shown: null }),
 };
 
 const EMPTY: OrgMonitoring = {
@@ -144,12 +149,30 @@ export async function loadOverview(context: MonitoringContext, org: string): Pro
   }
 }
 
+/** What the open page of the unassigned entries of `org`, or the open detail of a device, has loaded (null: nothing, or
+ *  it is closed), so the `metrics` frames reach it; the newer live samples of the entities before stay. */
+export function showEntities(store: Store, org: string, entities: Entities | null): void {
+  store.update('monitoring', (state) => {
+    const before = state.shown;
+    if (entities === null) return before === null ? state : { ...state, shown: null };
+    const next = before?.org === org ? carrySamples(before.entities, entities) : entities;
+    return { ...state, shown: { org, entities: next } };
+  });
+}
+
 export const frames = {
-  /** `{samples:[{entity_kind, entity_id, sample}]}`: newer samples into the overview of the channel's org (`frameOrg`). */
+  /** `{samples:[{entity_kind, entity_id, sample}]}`: newer samples into the overview of the channel's org (`frameOrg`)
+   *  and what the open page of the unassigned entries or the open detail of a device has loaded (`shown`). */
   metrics: (store: Store, data: unknown) => {
     const org = frameOrg(store.getState());
     const samples = frameSamples(data);
     if (org === null || samples.length === 0) return;
+    store.update('monitoring', (state) => {
+      const { shown } = state;
+      if (shown?.org !== org) return state;
+      const { overview: entities } = applySamples(shown.entities, samples);
+      return entities === shown.entities ? state : { ...state, shown: { org, entities } };
+    });
     setOrg(store, org, (entry) => {
       if (entry.overview === null) return entry;
       const applied = applySamples(entry.overview, samples);

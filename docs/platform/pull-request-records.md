@@ -289,6 +289,7 @@ A person starts both reviews, the release review and the security review, on the
   While the newest review the pull request has at that head has no result, its state is shown.
   Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
+  Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
@@ -343,6 +344,7 @@ It also stays valid when the merge conflicted in nothing but Markdown and CSV fi
   Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
 - `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, the proof or the reason of the lapse, and the tip of the base it read (`kept_base`) where GitHub's history names no change of the base ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
+  So is an answer that names another commit than the asked one, or two that contradict each other.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
   Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
   A review of the head itself goes before it.
@@ -409,6 +411,7 @@ This part is built and active without a switch.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
+  One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
   DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
@@ -425,6 +428,7 @@ This part is built and active without a switch.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
   Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
   The start of the light checks is held back only by a run of a light workflow of the repository that was not skipped; the canceller's skipped `cancel older runs / ... / nothing to run` on every head is none (DFXswiss/agent#2477).
+  A red fact of the head that is no light check, such as a row of the test runs the pull request may not ignore ([ADR-3374](adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), holds Ready and the merge but never the start: while no required light workflow has a run of the head, its light checks count as missing, not as failed.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - Auto-merge takes the class a review confirms from the clear half of its record, never from a comment: while `records_decide` is off it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
@@ -508,6 +512,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 ### Who sees a record
 
 - Records are visible to members only (decided by the owner on 2026-12-23).
+  Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), rule [E-103](KONZEPT.md#e-103), not built yet): from its package RA-07 on, only to members of a workgroup the repository is assigned to and to admins of the organization.
+  This holds wherever this file says "members only".
 - This holds for public repositories too: a visitor without an account sees on GitHub the code, the title and the text with the link, and the page behind the link asks for a sign-in.
 - Until the last step of the work, the review of a pull request outside the core repositories is still a comment on GitHub, in a public repository visible to everyone; `KONZEPT.md` keeps this as an open deviation.
 
@@ -519,6 +525,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
   Every employee works and merges through the platform, where the stored decision binds.
 - An admin can merge on GitHub by hand; that is intended and is no gap of this concept.
   The hub learns of such a merge through its delivery, as of every other.
+- Whoever may merge on GitHub may do it on the pull request's page of the platform as well, through their own GitHub account ([ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  The stored decision binds the hub and the sessions; there it shows the person the conditions to name.
 
 ### Repositories that run a guard workflow
 

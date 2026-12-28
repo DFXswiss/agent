@@ -47,6 +47,7 @@
   "sort.unmerged": "Not merged first",
   "all.title": "Every milestone",
   "all.search": "Search the titles",
+  "all.whole": "Reading every milestone …",
   "all.empty.ended": "No milestone is reached or cancelled yet.",
   "edit": "Edit",
   "summary.state": "State",

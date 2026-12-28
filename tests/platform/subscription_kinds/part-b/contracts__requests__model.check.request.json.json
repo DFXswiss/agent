@@ -1,0 +1,7 @@
+{
+  "source": "contracts/requests/model.check.request.json",
+  "why": "This check of an access takes one subscription kind only.",
+  "found": {
+    "kind": 1
+  }
+}

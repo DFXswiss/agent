@@ -56,6 +56,7 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
         "addresses": True,  # ADR-1892 section 6e: no subscription without its address
         "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)
         "primary_renewal": True,  # the renewal of a person's own first-program login, whatever the switches
+        "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "admin_private": True,  # ADR-1907: the switch `admin_private_accesses` is on in the tests' feature file
     }
 

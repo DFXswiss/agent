@@ -119,7 +119,7 @@ def test_the_checks_of_a_head_by_number_sha_and_branch(scene: Checks) -> None:
             {"name": "lint", "status": "in_progress", "conclusion": None},
             {"name": "unit", "status": "completed", "conclusion": "success"},
         ],
-        "statuses": [{"context": "agent/hub", "state": "success"}],
+        "statuses": [{"context": "other/ci", "state": "success"}],
     }
     for ref in (HEAD, "feature"):
         assert scene.read(ref=ref)["check_runs"] == answer["check_runs"]
@@ -292,18 +292,19 @@ def test_the_two_witnesses_must_agree(scene: Checks) -> None:
     assert scene.reason() == "not_current"
 
 
+@pytest.mark.parametrize("context", sorted(derive.HUB_STATUSES))
 @pytest.mark.parametrize("state", ["pending", "success", "failure"])
-def test_the_hub_s_entry_of_the_light_checks_is_no_check(scene: Checks, state: str) -> None:
-    """ADR-2915: neither witness counts `agent/light-checks`, so beside other checks it keeps no answer back. Alone it
-    is no answer: GitHub names the entry, and the rows of a head without a counted check are not read."""
-    scene.send(("status", status(31, state, 1, context=derive.LIGHT_STATUS)))
+def test_the_hub_s_own_statuses_are_no_check(scene: Checks, state: str, context: str) -> None:
+    """ADR-2915, ADR-1661: neither witness counts the hub's own statuses, so beside other checks they keep no answer
+    back. Alone they are no answer: GitHub names them, and the rows of a head without a counted check are not read."""
+    scene.send(("status", status(31, state, 1, context=context)))
     for kind in KINDS:
         assert scene.reason(kind) == "incomplete"
     scene.send(("status", status(32, "success", 2)))
     scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
-    assert scene.read()["statuses"] == [
-        {"context": "agent/hub", "state": "success"},
-        {"context": derive.LIGHT_STATUS, "state": state},
+    assert scene.read()["statuses"] == [  # newest first (`ci.HeadChecks`)
+        {"context": "other/ci", "state": "success"},
+        {"context": context, "state": state},
     ]
 
 

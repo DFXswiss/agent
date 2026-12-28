@@ -15,10 +15,10 @@ The counts (`ci_counts`) are the rows per result, for example `{"success": 4, "p
 Only the newest run of a name counts (`counted_results`): a check run whose name a run with a higher GitHub ID (a
 re-run) also carries, in the same workflow or where either row's workflow is unknown (`''`, a run the webhook hand-off
 stored), is left out. Runs of one name in two named workflows both count. A commit status is one row per context.
-The hub's own `LIGHT_STATUS` is no check of the head and never counts (`counts_as_check`), and neither does a check run
-of the App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794), which is no row of `hub.core_check` at all;
-GitHub counts both, so the reconciliation compares GitHub's state with the stored one and theirs together
-(`with_shown`).
+The hub's own `HUB_STATUSES` are no checks of the head and never count (`counts_as_check`). Neither does a check run of
+the App that only shows something (`agent_hub.dfx_app.display`, ADR-3794), which is no row of `hub.core_check` at all:
+a head with nothing else has the CI `none` and is not `merge_ready`. GitHub counts them, so the reconciliation compares
+GitHub's state with the stored one and the hub's own entries together (`with_own`).
 
 **The derived fields** (`derive`), in the order of ADR-1035 section 6 as ADR-1137 section 5 amends it:
 
@@ -45,11 +45,15 @@ SUCCESS = frozenset({"success", "neutral", "skipped"})
 RELEASE_HEADS = frozenset({"develop", "staging"})
 ROLLUP_KINDS = ("check_run", "status")
 PENDING = "pending"
+HUB_STATUS = "agent/hub"
+"""The commit status in which the hub's pull request orchestration explains a head (`agent_hub.prflow.live`, ADR-1661
+step 5), always `success` whatever it says."""
 LIGHT_STATUS = "agent/light-checks"
 """The name of the check run - on a head from before ADR-3794 of the commit status - in which the hub shows the state
-of the light checks on the page of the pull request (`agent_hub.prflow.cistatus`, PR-2915): no check of the head but
-what the hub says about its checks, so the stored CI (`hub.core_pull.ci`) leaves it out and every decision on it stays
-what it was (`counts_as_check`)."""
+of the light checks on the page of the pull request (`agent_hub.prflow.cistatus`, PR-2915)."""
+HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
+"""The hub's own statuses: no checks of the head but what the hub says about it, so the stored CI (`hub.core_pull.ci`)
+leaves them out and every decision on it stays what it was (`counts_as_check`)."""
 
 
 class CheckRow(NamedTuple):
@@ -96,18 +100,16 @@ def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
 
 def counts_as_check(kind: str, name: str) -> bool:
     """Whether a check of a head counts in its stored CI: every check run and commit status but the hub's own
-    `LIGHT_STATUS`."""
-    return kind in ROLLUP_KINDS and not (kind == "status" and name == LIGHT_STATUS)
+    `HUB_STATUSES`."""
+    return kind in ROLLUP_KINDS and not (kind == "status" and name in HUB_STATUSES)
 
 
-def with_shown(ci: str, shown: Iterable[str]) -> str:
+def with_own(ci: str, own: Iterable[str]) -> str:
     """The CI state GitHub's `statusCheckRollup` gives for a head whose stored CI is `ci` and on which the hub's own
-    entries - `LIGHT_STATUS` and the runs it shows (ADR-3794) - have the results `shown`: GitHub counts them, the stored
-    CI does not, and the reconciliation compares the two (`agent_hub.pulls.reader`)."""
-    states = {"failure" if one in FAILURE else "success" if one in SUCCESS else PENDING for one in shown}
-    if not states:
-        return ci
-    return next(state for state in ("failure", PENDING, "success") if state in states | {ci})
+    entries - its `HUB_STATUSES` and the check runs that only show something (ADR-3794) - have the results `own`: GitHub
+    counts them, the stored CI does not, and the reconciliation compares the two (`agent_hub.pulls.reader`)."""
+    states = {ci, *("failure" if one in FAILURE else "success" if one in SUCCESS else PENDING for one in own)}
+    return next((state for state in ("failure", PENDING, "success") if state in states), ci)
 
 
 @dataclass(frozen=True)

@@ -438,7 +438,12 @@ What this decision says of Claude Code holds for the second program too, where t
    A turn that ran is continued: a prompt the program had recorded in its conversation is not run again, one it had not recorded is run again.
    The program records a prompt before its first step on it, so a restart loses no prompt and runs none twice.
    The session's first prompt is kept until it is accepted or refused, and a prompt that runs again keeps the line that names its sender.
+   A typed text that is the text of a waiting prompt is accepted as that prompt and keeps its sender as well.
    Where the record cannot be read, the prompt runs again, because a lost instruction would go unnoticed.
+   The guest journals the output of a turn and its end together, so a turn whose output is journaled is over and never continued.
+   The restarted process leaves alone a session it already started, stopped or reloaded itself.
+   Each session goes on by its own: one that cannot be started again ends `agent_exited`, and the others go on.
+   A pane or launch file that cannot be removed is tried once more and logged, and the session goes on.
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
    A wake in the same VM continues the conversation the guest recorded last, also when the request names an older one.
@@ -455,6 +460,7 @@ What this decision says of Claude Code holds for the second program too, where t
    The guest resumes a conversation without reading its turns back, so its own bound of 4 MiB for a line of the program does not limit the length of a conversation.
 7. **A conversation is never replaced without a word.**
    A session that is woken before its first turn starts a new conversation, because the program keeps no file of one without a turn; the guest records that in the session's meta file (`unused_thread`).
+   That mark stays until a turn ended or the program's file of the conversation is there; the program's answer to a turn is no evidence, because it comes before the file.
    A conversation that had a turn is always resumed; when its file is missing, the start fails as the first program's does.
 
 ### Security reasoning of both programs

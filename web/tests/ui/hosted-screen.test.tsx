@@ -23,7 +23,8 @@ import {
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { taskWorld } from '../core/tasks/world';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
 import { appStandIn } from './app-stand-in';
 
@@ -138,8 +139,10 @@ function holds(held: HostedStatus, resumed = false) {
 async function show(
   locale: 'de' | 'en' = 'de',
   entry: string | { pathname: string; search?: string; state?: unknown } = '/orchestrator',
+  prepare: (t: TaskWorld) => void = () => undefined,
 ) {
   const t = await taskWorld();
+  prepare(t);
   const app = {
     store: t.store,
     tasks: t.context,
@@ -228,6 +231,8 @@ describe('OrchestratorScreen', () => {
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.show).toHaveBeenCalledWith(ORG);
     // "Claude Code" opens the task page on its tab "Claude Code" at the same address
+    // (without a name here: this page has not read the task)
+    expect(screen.getByTestId('hosted.terminal')).toHaveTextContent('Agentenprogramm');
     fireEvent.click(screen.getByTestId('hosted.terminal'));
     await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
     expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK);
@@ -332,6 +337,40 @@ describe('OrchestratorScreen', () => {
     });
     await show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.phase')).toHaveTextContent('it is being reopened'));
+  });
+
+  /** A start in the step in which the agent program of its session starts. */
+  const agentStarts = (ran: Promise<unknown>) => async (_env: unknown, progress: Progress) => {
+    progress('session', TASK, status({ phase: 'starting', step: 'agent_starting' }));
+    return ran;
+  };
+
+  it.each(SUBSCRIPTIONS)('names the agent program that starts, then runs: $program', async ({ program, family }) => {
+    let finish: (value: unknown) => void = () => undefined;
+    mocks.startHosted.mockImplementation(agentStarts(new Promise((resolve) => (finish = resolve))));
+    const combination = {
+      agent_program: program,
+      provider_family: family,
+      access_kind: 'subscription',
+      model_id: null,
+    };
+    await show('de', '/orchestrator', (t) =>
+      t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t, { task_id: TASK, combination }), sessions: [] })),
+    );
+    const name = { 'claude-code': 'Claude Code', 'codex-app-server': 'Codex' }[program];
+    await waitFor(() => expect(screen.getByTestId('hosted.state.step')).toHaveTextContent(`${name} startet`));
+    await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
+    expect(await screen.findByTestId('hosted.terminal')).toHaveTextContent(name);
+  });
+
+  it('names no agent program while the task of the orchestrator cannot be read', async () => {
+    mocks.startHosted.mockImplementation(agentStarts(new Promise(() => undefined)));
+    const read = vi.fn(() => {
+      throw new HubError('unavailable', 503);
+    });
+    await show('de', '/orchestrator', (t) => t.client.on(`GET /v1/tasks/${TASK}`, read));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Das Agentenprogramm startet');
   });
 
   it('says why a paused orchestrator waits and until when, without "Starting" and without a resume', async () => {

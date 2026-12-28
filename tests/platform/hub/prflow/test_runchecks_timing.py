@@ -6,7 +6,7 @@ each.
 
 Measured, each call and never an average: a page of the open pull requests (`_PAGE`), the runs without a check run of a
 page (`_NEW`), the check runs to follow (`_OPEN`, by `core_run_check_open`), the check run of an unclear creation
-(`checkrun.ORPHAN`), and the store of a write, of a failed one and of a question (`_SENT`, `_FAILED`, `_ASKED`)."""
+(`checkrun.ORPHAN`), and the store of what GitHub shows (`_KEEP`)."""
 
 from __future__ import annotations
 
@@ -31,10 +31,10 @@ def _shown(owner: psycopg.Connection[Any], repo: Any, clock: FixedClock) -> None
     now = clock()
     owner.execute(
         "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
-        " conclusion, posted_at, ask_at) SELECT %s, n * 10 + 1, %s, " + SHA + ", 1, 'ci', n,"
+        " conclusion, posted_at) SELECT %s, n * 10 + 1, %s, " + SHA + ", 1, 'ci', n,"
         " CASE WHEN n > %s THEN 'in_progress' ELSE 'completed' END, CASE WHEN n > %s THEN NULL ELSE 'success' END,"
-        " %s, %s FROM generate_series(1, %s::integer) AS n",
-        (repo, ORG, PULLS + CLOSED - FOLLOWED, PULLS + CLOSED - FOLLOWED, now, now, PULLS + CLOSED),
+        " %s FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, PULLS + CLOSED - FOLLOWED, PULLS + CLOSED - FOLLOWED, now, PULLS + CLOSED),
     )
     owner.execute(
         "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
@@ -72,7 +72,7 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         assert len(fetched(runchecks._NEW, asked)) == runchecks.PAGE * (RUNS - 1)  # one of each head has its own
         _each_call(f"runs of the {label} page", lambda asked=asked: fetched(runchecks._NEW, asked))  # type: ignore[misc]
 
-    due = {"now": now, "limit": runchecks.PAGE}
+    due = {"now": now, "silent": now, "limit": runchecks.PAGE}
     assert len(fetched(runchecks._OPEN, due)) == runchecks.PAGE
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + runchecks._OPEN, due).fetchall())
     assert "core_run_check_open" in plan
@@ -85,21 +85,14 @@ def test_every_statement_of_the_job_stays_within_100_ms(
 
     counter = iter(range(1, 10_000))
 
-    def kept(statement: str) -> None:
-        timed.add(statement)
+    def kept() -> None:
+        timed.add(runchecks._KEEP)
         number = next(counter)
         said = {"repo": repo, "run": number * 10 + 1, "org": ORG, "sha": f"{number:040x}", "attempt": 2, "name": "ci"}
-        said |= {"ident": number, "state": "in_progress", "conclusion": None, "now": now, "ask": now, "tries": 1}
-        said |= {"next": now + timedelta(seconds=30), "failure": "held:unreachable", "gone": False}
+        said |= {"ident": number, "state": "in_progress", "conclusion": None, "posted": now, "tries": 1}
+        said |= {"next": now + timedelta(seconds=30), "failure": "held:unreachable"}
         with writer.transaction():
-            writer.execute(statement, said)
+            writer.execute(runchecks._KEEP, said)
 
-    def asked_again() -> None:
-        timed.add(runchecks._ASKED)
-        with writer.transaction():
-            writer.execute(runchecks._ASKED, (now, repo, next(counter) * 10 + 1))
-
-    _each_call("a sent check run", lambda: kept(runchecks._SENT))
-    _each_call("a failed write", lambda: kept(runchecks._FAILED))
-    _each_call("a question", asked_again)
+    _each_call("what GitHub shows", kept)
     assert timed == set(runchecks.STATEMENTS)

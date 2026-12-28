@@ -117,7 +117,8 @@ describe('SubscriptionManager', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
     fireEvent.click(screen.getByTestId('submanage.add'));
     const start = screen.getByTestId('subadd.start');
-    expect(start).toBeDisabled();
+    // the name is optional: a subscription without one is titled by its address
+    expect(start).toBeEnabled();
     fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'Team 2' } });
     fireEvent.change(screen.getByTestId('subadd.note'), { target: { value: 'reviews' } });
     fireEvent.click(start);
@@ -320,7 +321,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(within(used).getByTestId('subuse.save'));
     await screen.findByTestId('subuse.saved');
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     const measured = await screen.findByTestId(`subcard.${A}`);
     fireEvent.click(within(measured).getByTestId('subcard.use.close'));
     choose(measured, 'logout');

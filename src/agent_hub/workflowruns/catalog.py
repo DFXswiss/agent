@@ -15,8 +15,8 @@ A re-run follows the same list, because the deny reads a file name only: `agent-
 of its words, so a run of a workflow that is no entry is never re-run. A re-run keeps the inputs of its run, which the
 hub's copy of the runs does not hold: a run a person or a session dispatched is run again only where the workflow takes
 none (`plain`), a run the hub started or a push made everywhere. The inputs of a start are the hub's (`inputs`),
-never the caller's: `platform-runner.yml` takes an input that changes what it does, and `platform-hub-volume.yml` checks
-out develop unless its input names the branch.
+never the caller's: `platform-runner.yml` takes an input that changes what it does, and `platform-hub-volume.yml` takes
+the name of its own branch, which is all it measures (ADR-3794).
 """
 
 from __future__ import annotations

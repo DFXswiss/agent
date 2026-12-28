@@ -32,8 +32,11 @@
 # the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
 # `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
 # when any
-# item is `failure`, else `pending` ("N of M passed; waiting for: ..."): a review record not posted yet, like a light
-# check still running, is `pending`, never `failure`.
+# item is `failure`, else `pending` ("N of M passed; waiting for: ...; running: ..."): a review record not posted yet,
+# like a light check still running, is `pending`, never `failure`. GitHub draws `pending` as waiting and a commit status
+# knows no state for something that runs, so while nothing is open but light checks that run, a head without the status
+# gets none (ADR-3794): their check runs show that they run, and the hub merges on a missing status as little. A status
+# that already stands there cannot be deleted and becomes `pending`, so an older `success` never stands.
 #
 # The status alone is forgeable. A commit status cannot be tied to one workflow file: every account that can push a
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
@@ -350,12 +353,12 @@ jobs:
               return lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page={JOBS_PAGE}", "jobs")
 
 
-          def item(name, context, state, description, url, kind=LIGHT_KIND, failed=()):
+          def item(name, context, state, description, url, kind=LIGHT_KIND, failed=(), running=False):
               """One item of the verdict. `failed` lists the jobs that did not pass as (name, conclusion, log link), for
-              the summary only."""
+              the summary only; `running` tells a pending item that runs from one that waits for a person."""
               return {
                   "name": name, "context": context, "state": state, "description": description[:LIMIT], "url": url,
-                  "kind": kind, "failed": list(failed),
+                  "kind": kind, "failed": list(failed), "running": running,
               }
 
 
@@ -583,7 +586,7 @@ jobs:
               url = run.get("html_url") or page
               attempt = run.get("run_attempt") or 1
               if run.get("status") != "completed":
-                  return item(name, None, "pending", f"running (attempt {attempt})", url)
+                  return item(name, None, "pending", f"running (attempt {attempt})", url, running=True)
               if run.get("conclusion") != "success":
                   # the jobs that did not pass, for the summary's links to their logs (the verdict is already failure)
                   failed = not_passed(jobs_of(repo, run, cache))
@@ -701,11 +704,14 @@ jobs:
               failed = [entry for entry in items if entry["state"] == "failure"]
               if failed:
                   return item(CONTEXT, CONTEXT, "failure", f"{failed[0]['name']}: {failed[0]['description']}", url, "")
-              waiting = [entry["name"] for entry in items if entry["state"] != "success"]
-              if waiting:
-                  passed = len(items) - len(waiting)
-                  text = f"{passed} of {len(items)} passed; waiting for: " + ", ".join(waiting)
-                  return item(CONTEXT, CONTEXT, "pending", text, url, "")
+              left_open = [entry for entry in items if entry["state"] != "success"]
+              if left_open:
+                  waiting = [entry["name"] for entry in left_open if not entry["running"]]
+                  running = [entry["name"] for entry in left_open if entry["running"]]
+                  text = f"{len(items) - len(left_open)} of {len(items)} passed"
+                  text += "; waiting for: " + ", ".join(waiting) if waiting else ""
+                  text += "; running: " + ", ".join(running) if running else ""
+                  return item(CONTEXT, CONTEXT, "pending", text, url, "", running=not waiting)
               lists = "; ".join(entry["description"] for entry in items if entry["name"] in (HEAVY, RESPONSE))
               return item(CONTEXT, CONTEXT, "success", lists, url, "")
 
@@ -778,7 +784,8 @@ jobs:
 
           def publish(repo, pull, allowed):
               """Post the overall status when it changed, and an item status only where one already stands on
-              the head; write the job summary."""
+              the head; write the job summary. A verdict that is open only because light checks run is posted on no
+              head without the status: `pending` would say that something waits (ADR-3794)."""
               head = pull["head"]["sha"]
               items, verdict = judge(repo, pull, allowed)
               current = statuses(repo, head)
@@ -786,6 +793,9 @@ jobs:
               for entry in items:
                   if entry["context"] and entry["context"] in current:
                       post(repo, head, entry, current)
+              if verdict["running"] and CONTEXT not in current:
+                  print("release gate: only light checks that run are open; no status is posted")
+                  return
               post(repo, head, verdict, current)
 
 

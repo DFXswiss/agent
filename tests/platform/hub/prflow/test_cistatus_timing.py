@@ -8,12 +8,15 @@ for the tasks, one a minute, of each ten one with an entry that still waits for 
 that ended without that of one workflow and one whose last write failed; `KEPT` entries of heads left behind, of which
 `LEFT` still say that they run. The newest start of every second open one is the last of more refusals by the rate limit
 than its budget, that of the others was never sent, so both looks of `Start.last` are read. Every open one has `CHANGES`
-changes in the reader's feed, `REOPENED` of them reopenings, and its starts are of that open cycle.
+changes in the reader's feed, `REOPENED` of them reopenings, and its starts are of that open cycle. The starts of one
+pull request lie `SPREAD` before those of the one before, and all are of one branch.
+The runs of the first page of heads have their stored delivery with a body of `BODY` bytes.
 
 Measured, each call and never an average: a page of the heads (`_HEADS`) from the start and from the middle, who leads a
 page (`_LEADS`), the heads left behind (`_LEFT`), the last heads of the pull requests that ended whose entry waits or
 whose write failed (`_ENDED`) and those whose entry ended without a run (`_FOLLOWED`), the runs of a page of heads
-(`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+(`_RUNS`), what the titles of a page of runs name (`_TITLES`) and the starts of other heads that may have made each of
+them (`_STRAYS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
 from __future__ import annotations
 
@@ -51,6 +54,9 @@ CHANGES = 100
 """The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopening, as in
 `test_shadow_timing.py`."""
 REOPENED = CHANGES // 20
+SPREAD = timedelta(seconds=18)
+"""Three starts every 18 s are 600 an hour, and with the repeated ones about 1,400 for the newest 200."""
+BODY = 20_000
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 FULL_NAME = "invented-org/invented-volume"
 SHA = "lpad(to_hex(n), 40, '0')"
@@ -70,6 +76,7 @@ SEEDED = (
     "hub.core_review",
     "hub.gh_repo",
     "hub.gh_workflow_run",
+    "hub.github_delivery_raw",
 )
 
 
@@ -111,16 +118,16 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " SELECT gen_random_uuid(), %s, %s, n, lpad(to_hex(CASE WHEN k = 1 THEN n + 1000000 ELSE n END), 40, '0'),"
-        " 'ci_dispatch', encode(sha256((n || '-' || k)::bytea), 'hex'), 'live', %s::jsonb, %s"
+        " 'ci_dispatch', encode(sha256((n || '-' || k)::bytea), 'hex'), 'live', %s::jsonb, %s - n * %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
-        (ORG, repo, detail, now, PULLS + CLOSED, STARTS),
+        (ORG, repo, detail, now, SPREAD, PULLS + CLOSED, STARTS),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
-        " SELECT gen_random_uuid(), %s, encode(sha256((n || '-' || k)::bytea), 'hex'), outcome, %s"
+        " SELECT gen_random_uuid(), %s, encode(sha256((n || '-' || k)::bytea), 'hex'), outcome, %s - n * %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k,"
         " unnest(ARRAY['claimed', 'done']) AS outcome",
-        (ORG, now, PULLS + CLOSED, STARTS),
+        (ORG, now, SPREAD, PULLS + CLOSED, STARTS),
     )
     owner.execute(
         "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
@@ -130,21 +137,24 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source)"
+        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source,"
+        " head_branch)"
         " SELECT n * 10 + k, 70, " + SHA + ", 1, '.github/workflows/' || CASE WHEN k = 1 THEN 'ci' ELSE 'heavy-' || k"
-        " END || '.yml', n * 10 + k, 'completed', 'success', '{}', %s, 'workflow_dispatch', 'invented-org',"
-        " sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+        " END || '.yml', n * 10 + k, 'completed', 'failure', '{}', %s, 'workflow_dispatch', 'invented-org',"
+        " sha256(n::text::bytea), n, %s, %s, 'delivery', 'feature'"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
         (now, now, now, PULLS + CLOSED, RUNS),
     )
-    # the run of the start of another head, on that head
+    # the delivery that wrote the runs of each of the first heads, its title far behind as in a real one
     owner.execute(
-        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source)"
-        " SELECT n * 10 + 9, 70, lpad(to_hex(n + 1000000), 40, '0'), 1, '.github/workflows/ci.yml', n * 10 + 9,"
-        " 'completed', 'success', '{}', %s, 'workflow_dispatch', 'invented-org', sha256(n::text::bytea), 1, %s, %s,"
-        " 'delivery' FROM generate_series(1, %s::integer) AS n",
-        (now, now, now, PULLS + CLOSED),
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+        " received_at) SELECT n, 'volume-' || n, gen_random_uuid(), 'workflow_run', '{}', b.body,"
+        " octet_length(b.body), sha256(b.body), %s FROM generate_series(1, %s::integer) AS n, LATERAL (SELECT"
+        ' convert_to(\'{"filler": "\' || repeat(md5(n::text), %s) || \'", "display_title": "check for \' || '
+        + SHA
+        + " ||"
+        " '\"}', 'UTF8') AS body) b",
+        (now, cistatus.PAGE, BODY // 32),
     )
     # a review record of each run on every head, with its review row (`records.store.decide_review`)
     owner.execute(
@@ -189,16 +199,16 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " SELECT gen_random_uuid(), %s, %s, n, " + SHA + ", 'ci_dispatch',"
-        f" encode(sha256(({newest})::bytea), 'hex'), 'live', %s::jsonb, %s"
+        f" encode(sha256(({newest})::bytea), 'hex'), 'live', %s::jsonb, %s - n * %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k WHERE n %% 2 = 0 OR k = 1",
-        (ORG, repo, detail, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
+        (ORG, repo, detail, now + timedelta(seconds=1), SPREAD, PULLS, LIMITED_TRIES + 1),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
-        f" SELECT gen_random_uuid(), %s, encode(sha256(({newest})::bytea), 'hex'), outcome, %s"
+        f" SELECT gen_random_uuid(), %s, encode(sha256(({newest})::bytea), 'hex'), outcome, %s - n * %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k,"
         " unnest(ARRAY['claimed', 'refused:limited_github_403']) AS outcome WHERE n %% 2 = 0",
-        (ORG, now + timedelta(seconds=1), PULLS, LIMITED_TRIES + 1),
+        (ORG, now + timedelta(seconds=1), SPREAD, PULLS, LIMITED_TRIES + 1),
     )
     # a task in the mode on each open pull request, whose driver state keeps `OTHERS` more pull requests beside it, and
     # a second task that only opened it
@@ -245,7 +255,7 @@ def _heads_behind(
 ) -> None:
     """`_LEFT` from the start and from its second page, `_ENDED` and `_FOLLOWED` each over the whole day at once."""
     since = now - cistatus.FOLLOW
-    left = {"since": since, "at": since, "limit": cistatus.PAGE, "skew": cistatus.SKEW}
+    left = {"since": since, "at": since, "limit": cistatus.PAGE}
     left |= {"repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
     page = fetched(cistatus._LEFT, left)
     assert len(page) == cistatus.PAGE
@@ -263,10 +273,27 @@ def _heads_behind(
         rows = fetched(statement, ended)
         assert 280 <= len(rows) <= 288
         assert {(row[8], row[12]) for row in rows} == kinds[statement]
-        # each with its own newest start and with one of another head, which ran on that head
-        assert all(row[16] is not None and row[17] is not None for row in rows)
-        assert all((sorted(row[18]), row[19]) == (["claimed", "done"], [".github/workflows/ci.yml"]) for row in rows)
         _each_call(f"last heads that {label}", partial(fetched, statement, ended))
+
+
+def _runs_in_doubt(
+    fetched: Callable[[str, dict[str, Any]], list[Any]], repo: UUID, heads: list[str], now: datetime
+) -> None:
+    """A page of runs whose title decides and one whose title says nothing, all made in the busiest minutes."""
+    count = cistatus.TRACED
+    ids = list(range(1, count + 1))
+    asked: dict[str, Any] = {"ids": ids, "seqs": ids, "bytes": cistatus.TITLE_BYTES}
+    titles = fetched(cistatus._TITLES, asked)
+    assert {row[0]: row[1].startswith(b'"display_title": "check for ') for row in titles} == dict.fromkeys(ids, True)
+    _each_call("titles of a page of runs", lambda: fetched(cistatus._TITLES, asked))
+    asked |= {"repos": [repo] * count, "heads": heads[:count], "before": cistatus.MOVED + store.LIVE_WINDOW}
+    asked |= {"moved": cistatus.MOVED, "skew": cistatus.SKEW, "made": [now - timedelta(minutes=5)] * count}
+    for label, branch in (("its branch", "feature"), ("no branch", None)):
+        asked["branches"] = [branch] * count
+        assert {row[0] for row in fetched(cistatus._STRAYS, asked)} == set(ids)
+        _each_call(
+            f"starts that may have made a page of runs, {label}", partial(fetched, cistatus._STRAYS, dict(asked))
+        )
 
 
 @pytest.mark.timing
@@ -282,18 +309,17 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         return writer.execute(statement, params).fetchall()
 
     first = {"policy": inputs.KEY, "repo": store.FIRST[0], "number": store.FIRST[1], "limit": cistatus.PAGE}
-    first |= {"skew": cistatus.SKEW, "tries": LIMITED_TRIES}
+    first |= {"tries": LIMITED_TRIES}
     middle = {**first, "repo": repo, "number": PULLS // 2}
     for label, params in (("first page", first), ("middle page", middle)):
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
-        assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
-        assert all(row[29] == [".github/workflows/ci.yml"] for row in rows)
+        assert all(row[17] is not None and row[20] == "success" for row in rows)
         reads = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall())
         assert "core_pull_change_cycle" in reads
         # all of the open cycle, by the count of the reopenings; the refused starts of the even ones are counted, those
         # never sent looked up
-        assert all((row[31], row[32]) == (True, row[2] % 2 == 0) for row in rows)
+        assert all((row[26], row[27]) == (True, row[2] % 2 == 0) for row in rows)
         _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
 
     leads = {"repos": [repo] * cistatus.PAGE, "numbers": list(range(1, cistatus.PAGE + 1))}
@@ -313,6 +339,7 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     }
     assert len(fetched(cistatus._RUNS, runs)) == cistatus.PAGE
     _each_call("runs of a page", lambda: fetched(cistatus._RUNS, runs))
+    _runs_in_doubt(fetched, repo, heads, now)
 
     counter = iter(range(1, 10_000))
 

@@ -144,8 +144,9 @@ The harm accepted with it: where code reads a CSV file as its data or configurat
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
 - A comparison costs at most two reads per commit after the reviewed head and one of the history of the base branch; outside the core repositories one of the pull request more.
   The two reads of a commit are its parents and, for a merge, whether the merged commit is on the base branch, or else the files it changed.
-  Each merge costs three more, of the changes of its two sides and of whether they have one merge base alone, and one per 50 files, and each commit of only CSV files one per 50 files for their modes (ADR-3588).
+  Each merge costs three more, of the changes of its two sides and of whether they have one merge base alone, and one per 50 files, and each commit of only CSV files one for its comparison with its parent and one per 50 files for their modes (ADR-3588).
   Each file whose mode, content and patch alone do not prove the same change costs up to six more for its texts, twice as many where it is over 1 MB; no text of a CSV file is read.
   Each Markdown file the base branch no longer has costs one more, the changes of the base branch, and a head without a merge one for its merge base.
+  A merge with a conflict in a Markdown file costs one more per 50 places a `.gitattributes` may lie in, and one per text of such a file.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

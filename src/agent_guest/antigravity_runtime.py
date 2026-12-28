@@ -146,8 +146,9 @@ class RuntimeFailure(Exception):
 
 
 class Transport(Protocol):
-    """One JSON-RPC peer over the program's stdio: ``send`` writes one message, ``receive`` returns the next one or
-    None once the program's output ended (or a line was no JSON object)."""
+    """One JSON-RPC peer over the program's stdio: ``send`` writes one message (``OSError`` or ``ValueError`` once
+    nobody reads it any more), ``receive`` returns the next one or None once the program's output ended (or a line was
+    no JSON object)."""
 
     def send(self, message: Mapping[str, Any]) -> None: ...
 
@@ -305,11 +306,19 @@ class AcpRuntime:
         return outcome
 
     def interrupt(self) -> bool:
-        """``session/cancel`` (a notification): the running turn ends ``cancelled``; False before a session exists."""
+        """``session/cancel`` (a notification): the running turn ends ``cancelled``; False before a session exists.
+        ``RuntimeFailure`` when the program has ended."""
         if self.session_id is None:
             return False
-        self.transport.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
+        self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
         return True
+
+    def _send(self, message: Mapping[str, Any]) -> None:
+        """A program that ended before it read the message has ended: ``agent_exited``, as when its output ends."""
+        try:
+            self.transport.send(message)
+        except (OSError, ValueError) as error:  # ValueError: a stream that was closed meanwhile
+            raise RuntimeFailure("agent_exited") from error
 
     def _call(self, method: str, params: dict[str, Any], *, wait: float | str | None = "default") -> dict[str, Any]:
         timeout = self.timeout if wait == "default" else wait
@@ -317,7 +326,7 @@ class AcpRuntime:
         with self._lock:
             self._next_id += 1
             request_id = self._next_id
-        self.transport.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         while True:
             message = self.transport.receive(timeout)
             if message is None:
@@ -340,11 +349,9 @@ class AcpRuntime:
                 self._update(params)
             return
         if method == "session/request_permission":
-            self.transport.send(
-                {"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self._permission(params)}}
-            )
+            self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self._permission(params)}})
             return
-        self.transport.send(
+        self._send(
             {"jsonrpc": "2.0", "id": message["id"], "error": {"code": METHOD_NOT_FOUND, "message": "not offered"}}
         )
 
@@ -400,6 +407,13 @@ class LineTransport:
         with self._write:
             self.writer.write(data)
             self.writer.flush()
+
+    def close(self) -> None:
+        """Close both streams, as ``codex_runtime.PipeTransport`` does: what a program that ended left unread in the
+        buffer is written once more by the close and is no error."""
+        for stream in (self.writer, self.reader):
+            with contextlib.suppress(OSError, ValueError):
+                stream.close()
 
     def receive(self, timeout: float | None) -> dict[str, Any] | None:
         del timeout  # the unit's runtime limit bounds the wait (the program ends with it)
@@ -524,7 +538,11 @@ class AcpSession:
             running, closed = self._running, self._closed
         if closed:
             return InterruptResult(failure=ProtocolFailure(FailureCode.CLOSED))
-        if running is None or not self.runtime.interrupt():
+        try:
+            sent = running is not None and self.runtime.interrupt()
+        except RuntimeFailure:  # the turn ends with the program by itself
+            return InterruptResult(failure=ProtocolFailure(FailureCode.PROCESS_EXITED))
+        if not sent:
             return InterruptResult(failure=ProtocolFailure(FailureCode.NO_ACTIVE_TURN))
         return InterruptResult(thread_id=self._thread_id, sent=True)
 

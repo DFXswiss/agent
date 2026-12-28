@@ -10,8 +10,6 @@
     ["state", "text"],
     ["conclusion", "text"],
     ["posted_at", "timestamp with time zone"],
-    ["ask_at", "timestamp with time zone"],
-    ["asks", "integer"],
     ["tries", "integer"],
     ["next_at", "timestamp with time zone"],
     ["failure", "text"]

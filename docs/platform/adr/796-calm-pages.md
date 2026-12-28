@@ -595,6 +595,7 @@ No figure of their own is added: the page keeps its six figures (C14).
 
 The two charts of the subscriptions never stand side by side, and the second one, "Token use per hour", stands on the start page as well ([ADR-1189](1189-start-page-net-free.md) section 11).
 Both stand open there in the card "Model availability", whatever `start_net_free`: the exception of section 8 point 1 to C6 holds for both, and the page may be higher than C2 allows in both its forms.
+Since 2026-12-28 this holds for every chart of the web client: every chart fills the full width of its content area and no two charts stand side by side ([ADR-3757](3757-every-chart-fills-the-full-width.md)); a page that its charts one below the other make higher than C2 allows follows ADR-3757 point 9.
 
 ### 10. Amendment 2026-12-19: the open pull requests over time
 
@@ -687,6 +688,8 @@ The owner ordered on 2026-12-26 that the platform overview show its charts ("Her
 The landing page `/platform/fleet` therefore shows its two charts, the platform's load and the work it carries, open at load below the tiles, with the range switch on the line of their heading.
 That is an exception to C6 for these two charts on this one page, as on "My subscriptions" (section 8): a click closes them, and the address keeps that choice (`?charts=0`).
 Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
+Note of 2026-12-28: since [ADR-3757](3757-every-chart-fills-the-full-width.md) the two charts stand one below the other in the full width, and the page is higher than C2 allows on the desktop (about 1 502 px); by ADR-3757 point 9 it is an accepted exception of C2 (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`), and every other criterion stays.
+The same note holds for the cost overview `/o/:org/costs`: its course stands in the full width with the models below it, about 1 584 px on the desktop, also an accepted exception of C2 by ADR-3757 point 9.
 The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
 
 ## Consequences

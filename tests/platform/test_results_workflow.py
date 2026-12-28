@@ -88,7 +88,7 @@ def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_non
             "needs": ["commit", *WAITS.get(name, [])],
             **({"if": "${{ !cancelled() && needs.commit.result == 'success' }}"} if name in WAITS else {}),
             # a called workflow gets no more rights than its caller; the volume suite posts no commit status
-            "permissions": {"contents": "read"} if volume else ds.PERMISSIONS,
+            "permissions": {"contents": "read", "pull-requests": "read"} if volume else ds.BRANCH_PERMISSIONS,
             "uses": f"./.github/workflows/{file}",
             "with": {"commit": "${{ needs.commit.outputs.commit }}"},
         }
@@ -166,7 +166,6 @@ def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
         "default": "",
         "type": "string",
     }
-    ref = "${{ inputs.commit || inputs.ref }}" if name == "platform-hub-volume.yml" else "${{ inputs.commit }}"
     checkouts = [
         found["with"]["ref"]
         for job in data["jobs"].values()
@@ -174,7 +173,7 @@ def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
         if str(found.get("uses") or "").startswith("actions/checkout@")
     ]
     assert checkouts
-    assert set(checkouts) == {ref}
+    assert set(checkouts) == {"${{ inputs.commit }}"}
     # the suite passes it on to the one it calls
     for job in data["jobs"].values():
         if str(job.get("uses") or "").startswith("./"):

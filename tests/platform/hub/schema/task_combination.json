@@ -5,7 +5,9 @@
     ["provider_family", "text"],
     ["access_kind", "text"],
     ["created_at", "timestamp with time zone"],
-    ["by_hub", "boolean"]
+    ["by_hub", "boolean"],
+    ["access_key", "text"],
+    ["model_by_default", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
@@ -14,7 +16,8 @@
   "notes": {
     "columns": [
       "the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations) and whether the hub",
-      "chose its program (migration 20261227164828_combination_chosen_by_hub)"
+      "chose its program (migration 20261227164828_combination_chosen_by_hub), the access it was chosen for and",
+      "whether its model came from the workgroup's default (migration 20261228113948_combination_access_and_model_source)"
     ],
     "triggers": [
       "and the combination of a task that never changes, before every update (ADR-1027, migration",

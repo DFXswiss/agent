@@ -46,19 +46,18 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
-import { useReleaseGrant } from './ReleaseCard';
-import { LockedApproval, ReleaseOverview, RequiredChecks } from './ReleaseOverview';
+import { LockedApproval, OpenChecks, ReleaseOverview, RequiredChecks, useDespite } from './ReleaseOverview';
 import type { GrantPlace } from './ReleaseReviews';
 import {
   approvalKey,
   ApprovalRow,
   CompareLink,
   givenOf,
-  LINK,
   LineRow,
   lineKey,
   NoRequest,
   NO_REQUEST,
+  OwnAct,
   RequestState,
   TERM,
 } from './ReleaseState';
@@ -71,11 +70,13 @@ import {
   STEP_KEY,
   useReleaseFlow,
   useReleasePull,
+  useReleaseRight,
 } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+const NO_PLACES: readonly GrantPlace[] = [];
 
 /** What the sub-page of the pull request (`…/all`) lists, by its address: with `?list=release` every workgroup of the
  *  release action, else every link. */
@@ -89,11 +90,14 @@ export interface ReleasePlace {
   readonly wg: string;
   readonly repo: string;
   readonly number: number;
+  /** The workgroup of the production target: the person's own act (ADR-3726) opens the action as well. */
+  readonly own?: boolean;
 }
 
 export const releasePlaceKey = (item: ReleasePlace): string => `${item.org} ${item.wg}`;
 
-/** The workgroups of the release action, each once: first those the hub names for a grant of the person, then the
+/** The workgroups of the release action, each once: first the one the release is approved in, where the hub names it
+ *  to the person (`own`), then those the hub names for a grant of the person, then the
  *  others that link the pull request; none while the hub serves no merge requests or for another repository. None
  *  either until the hub answered for the grants (`granted` null): a linked workgroup shown before would ask for its
  *  grant and then give its place to one the hub names. */
@@ -101,15 +105,20 @@ export function useReleasePlaces(
   pull: PullRef,
   hits: readonly DeepLinkHit[],
   granted: readonly GrantPlace[] | null,
+  own: readonly GrantPlace[] = NO_PLACES,
 ): readonly ReleasePlace[] {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
   return useMemo(() => {
     if (!on || granted === null || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return [];
     const all = [...granted, ...hits.map(({ org, link }): GrantPlace => ({ org, wg: link.wg }))];
-    const places = all.map(({ org, wg }): ReleasePlace => ({ org, wg, repo: pull.repo, number: pull.number }));
-    return [...new Map(places.map((place) => [releasePlaceKey(place), place])).values()];
-  }, [on, pull, hits, granted]);
+    const { repo, number } = pull;
+    const places = new Map<string, ReleasePlace>();
+    for (const { org, wg } of own) places.set(`${org} ${wg}`, { org, wg, repo, number, own: true });
+    for (const { org, wg } of all)
+      if (!places.has(`${org} ${wg}`)) places.set(`${org} ${wg}`, { org, wg, repo, number });
+    return [...places.values()];
+  }, [on, pull, hits, granted, own]);
 }
 
 /** The release action once per workgroup of `useReleasePlaces`: the first `OVERVIEW_LIMIT`, so the page asks for no
@@ -119,13 +128,16 @@ export function ReleaseSections({
   pull,
   hits,
   granted,
+  own,
 }: {
   readonly pull: PullRef;
   readonly hits: readonly DeepLinkHit[];
   readonly granted: readonly GrantPlace[] | null;
+  /** The workgroups a release is approved in, where the person may write (`PersonActs.tsx`). */
+  readonly own: readonly GrantPlace[];
 }) {
   const { t } = useI18n();
-  const places = useReleasePlaces(pull, hits, granted);
+  const places = useReleasePlaces(pull, hits, granted, own);
   if (places.length === 0) return null;
   return (
     <Overview
@@ -151,19 +163,9 @@ export function ReleasePlaceRow({ item }: RowProps<ReleasePlace>) {
   return <ReleaseSection {...item} />;
 }
 
-function ReleaseSection({
-  org,
-  wg,
-  repo,
-  number,
-}: {
-  readonly org: string;
-  readonly wg: string;
-  readonly repo: string;
-  readonly number: number;
-}) {
+function ReleaseSection({ org, wg, repo, number, own = false }: ReleasePlace) {
   const { t } = useI18n();
-  const { held } = useReleaseGrant(wg, true);
+  const { held, granted } = useReleaseRight(wg, number, true, own);
   const { release } = useReleasePull(org, repo, number, held === true);
   if (release === undefined || release === null) return null;
   return (
@@ -175,9 +177,9 @@ function ReleaseSection({
     >
       <h2 className={CARD_TITLE}>{t('release.approve.title')}</h2>
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
-        {t('release.approve.warning')}
+        {t(release.open ? 'release.approve.warning' : 'release.own.warning')}
       </p>
-      <Flow org={org} wg={wg} number={number} open={release.open} />
+      <Flow org={org} wg={wg} number={number} open={release.open} granted={granted} />
     </section>
   );
 }
@@ -187,12 +189,15 @@ function Flow({
   wg,
   number,
   open,
+  granted,
 }: {
   readonly org: string;
   readonly wg: string;
   readonly number: number;
   /** Whether the pull request is open: a closed one's requests are shown invalid and take no approval. */
   readonly open: boolean;
+  /** The person holds a merge grant of the platform. */
+  readonly granted: boolean;
 }) {
   const { t } = useI18n();
   const flow = useReleaseFlow(org, wg, number);
@@ -218,7 +223,9 @@ function Flow({
       )}
       {view.kind === 'keys' && <ApprovalKeys allTo={releaseKeysPath(org, wg)} onKeys={flow.takeKeys} />}
       {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-      {view.kind === 'ready' && <Ready org={org} open={open} view={view} flow={flow} signTo={signTo} />}
+      {view.kind === 'ready' && (
+        <Ready org={org} open={open} granted={granted} view={view} flow={flow} signTo={signTo} />
+      )}
       {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
       <RolloutSteps
         org={org}
@@ -246,12 +253,14 @@ function Flow({
 function Ready({
   org,
   open,
+  granted,
   view,
   flow,
   signTo,
 }: {
   readonly org: string;
   readonly open: boolean;
+  readonly granted: boolean;
   readonly view: ReadyView;
   readonly flow: ReleaseFlow;
   /** The page of the approval. */
@@ -260,8 +269,11 @@ function Ready({
   const { t } = useI18n();
   const { overview } = flow.state;
   const { request } = view.proposal;
-  const gate = gateOf(view, overview, null, open);
-  const { lock, wanted, exceptable } = gate;
+  const gate = gateOf(view, overview, null, open, granted);
+  const { lock, wanted, own } = gate;
+  // the open checks are all that holds the release, and this person may release in spite of them
+  const despite = gate.exceptable && lock !== null;
+  const words = useDespite();
   const given = givenOf(view, org);
   return (
     <>
@@ -308,7 +320,8 @@ function Ready({
         made={flow.canary.made}
         onCreate={() => flow.canary.create(request.requestId)}
       />
-      {lock === 'github_requires_checks' && overview !== null && (
+      {own !== null && <OwnAct own={own} />}
+      {own === null && lock === 'github_requires_checks' && overview !== null && (
         <RequiredChecks
           names={overview.exception?.checks ?? []}
           total={overview.totals.required}
@@ -316,16 +329,21 @@ function Ready({
           filters={{ [STEP_KEY]: 'required' }}
         />
       )}
-      {wanted && lock !== null && <LockedApproval code={lock} />}
-      {exceptable && lock !== null && (
-        // the open checks as a whole, each to be seen before the person releases in spite of them
-        <Link className={LINK} to={addressWith(signTo, { [STEP_KEY]: 'checks' })} data-testid="release.exception.open">
-          {t('release.exception.open', { count: String(overview!.totals.open) })}
-        </Link>
-      )}
-      {wanted && lock === null && (
+      {wanted && own === null && lock !== null && !despite && <LockedApproval code={lock} />}
+      {despite && <OpenChecks overview={overview!} allTo={addressWith(signTo, { [STEP_KEY]: 'checks' })} />}
+      {wanted && (own !== null || lock === null || despite) && (
         <Link className={`${KIT_PRIMARY} self-start`} to={signTo} data-testid="release.approve.open">
-          {t(gate.renews ? 'release.approve.open.again' : 'release.approve.open')}
+          {despite
+            ? words(overview!.totals.open)
+            : t(
+                own?.act === 'rollout'
+                  ? 'release.own.open.rollout'
+                  : own !== null && own.conditions.length > 0
+                    ? 'release.own.open'
+                    : gate.renews
+                      ? 'release.approve.open.again'
+                      : 'release.approve.open',
+              )}
         </Link>
       )}
     </>

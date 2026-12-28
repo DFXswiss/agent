@@ -1,11 +1,14 @@
 // The page budget of 06-web.md section 12.2a in the volume gate: a page held to it (`HELD`) is opened, after its
 // measurement by its route, a second time inside the app – from a light page of the shell (`awayOf`) through the app's
 // router, as a link or back and forward do – and timed in the page until its content (`HELD`'s selector) is shown, to
-// the frame (`requestAnimationFrame`). It fails when the visit takes longer than the bound (100 ms on the desktop,
-// 400 ms on the phone with its CPU ×4) or when a request the page waited for took longer than 50 ms at the hub
-// (`Server-Timing: hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), like every
-// time bound of the gate, or when the visit read nothing from the hub or a request names no hub time.
+// the frame (`requestAnimationFrame`). A visit that takes longer than the bound (100 ms on the desktop, 400 ms on the
+// phone with its CPU ×4), or a request the page waited for that took longer than 50 ms at the hub (`Server-Timing:
+// hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), is printed and annotated
+// and fails no test (ADR-3753, `helpers/time-report.ts`); the line `PAGE-TIME` of each visit carries its times, as
+// measured, into the list of the page times, which judges them (`pageTimeLine`). The check fails when the content did not show, when the
+// visit read nothing from the hub or when a request names no hub time.
 import { expect, type Page, type TestInfo } from '@playwright/test';
+import { reportTimes } from '../helpers/time-report.ts';
 import { slowdown } from './speed.ts';
 
 /** The bound of an in-app visit on the desktop profile (06-web.md section 12.2a). */
@@ -58,18 +61,43 @@ export interface Waited {
   readonly hubMs: number | null;
 }
 
-/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub,
- *  a request that names no hub time (the check would be blind to it), and a visit that read nothing from the hub (a held
- *  page reads what it shows at every visit). */
-export function violations(ms: number | null, waited: readonly Waited[], bound: number, hubBound: number): string[] {
+/** What a visit broke, which fails its test: content that did not show (`ms` null), a request that names no hub time
+ *  (the measurement would be blind to it), and a visit that read nothing from the hub (a held page reads what it shows
+ *  at every visit). A time over a bound is no such failure (`overruns`). */
+export function violations(ms: number | null, waited: readonly Waited[]): string[] {
   const found: string[] = [];
   if (ms === null) found.push('the content did not show');
-  else if (ms > bound) found.push(`in-app visit ${ms} ms > ${bound} ms`);
   if (ms !== null && waited.length === 0) found.push('the visit read nothing from the hub');
-  for (const request of waited)
-    if (request.hubMs === null) found.push(`${request.name} names no hub time`);
-    else if (request.hubMs > hubBound) found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
+  for (const request of waited) if (request.hubMs === null) found.push(`${request.name} names no hub time`);
   return found;
+}
+
+/** The times of a visit over their bounds, reported and never a failure (ADR-3753): the visit over `bound`, each
+ *  request over `hubBound` at the hub. */
+export function overruns(ms: number | null, waited: readonly Waited[], bound: number, hubBound: number): string[] {
+  const found: string[] = [];
+  if (ms !== null && ms > bound) found.push(`in-app visit ${ms} ms > ${bound} ms`);
+  for (const request of waited)
+    if (request.hubMs !== null && request.hubMs > hubBound)
+      found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
+  return found;
+}
+
+/** The line of a visit for the list of the page times (`scripts/page_times.py`, ADR-3753): the moment of the visit, the
+ *  project, the page, the visit's time and the slowest hub time of its requests, both in ms as measured, never scaled
+ *  by the slowdown of the test device; `-` where the visit gives none (the content did not show, or a request names no
+ *  hub time or there is none). The list judges them at the bounds of 06-web.md section 12.2a. */
+export function pageTimeLine(
+  at: Date,
+  project: string,
+  id: string,
+  ms: number | null,
+  waited: readonly Waited[],
+): string {
+  const times = waited.map((request) => request.hubMs);
+  const known = times.length > 0 && times.every((hubMs) => hubMs !== null);
+  const hub = known ? Math.max(...(times as number[])) : '-';
+  return `PAGE-TIME ${at.toISOString()} ${project} ${id} visit=${ms ?? '-'} hub=${hub}`;
 }
 
 /** Opens `to` through the app's router (the history and its `popstate`, as back and forward do); the page's clock at
@@ -131,21 +159,27 @@ export async function inAppVisit(
   return { ms: shown === null ? null : Math.round(shown - since), waited };
 }
 
-/** Checks the page `id` at `path` against the budget when it is held (`HELD`); prints the visit. Returns whether the
- *  page shows its content after the visit (false: the caller opens it again). */
+/** Measures the page `id` at `path` against the budget when it is held (`HELD`); prints the visit and reports its times
+ *  over a bound without failing (ADR-3753). Returns whether the page shows its content after the visit (false: the
+ *  caller opens it again). */
 export async function checkPageBudget(page: Page, info: TestInfo, id: string, path: string): Promise<boolean> {
   const selector = HELD.get(id);
   if (selector === undefined) return true;
   const factor = await slowdown(page, phone(info) ? PHONE_FACTOR : 1);
   const bound = Math.round(boundOf(info) * factor);
   const hubBound = Math.round(HUB_BUDGET_MS * factor);
+  const at = new Date();
   const { ms, waited } = await inAppVisit(page, path, selector, Math.max(10_000, bound * 20));
-  const found = violations(ms, waited, bound, hubBound);
+  console.log(pageTimeLine(at, info.project.name, id, ms, waited));
+  const found = violations(ms, waited);
+  const slow = overruns(ms, waited, bound, hubBound);
   const hub = waited.map((request) => `${request.name} ${request.hubMs ?? '-'} ms`).join(', ');
   console.log(
     `PAGE-BUDGET ${info.project.name} ${id}: in-app ${ms === null ? 'not shown' : `${ms} ms`} (bound ${bound} ms), hub [${hub}]` +
-      `${found.length > 0 ? ` – over budget: ${found.join('; ')}` : ''}`,
+      `${slow.length > 0 ? ` – over budget: ${slow.join('; ')}` : ''}` +
+      `${found.length > 0 ? ` – failed: ${found.join('; ')}` : ''}`,
   );
+  reportTimes(`PAGE-BUDGET ${info.project.name} ${id}`, slow, info);
   expect.soft(found, `06-web.md section 12.2a: page budget of ${id}`).toEqual([]);
   return ms !== null;
 }

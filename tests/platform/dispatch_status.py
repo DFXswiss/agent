@@ -162,7 +162,78 @@ def suite_condition(name: str, condition: str) -> str:
 
 
 PERMISSIONS = {"contents": "read", "statuses": "write"}
-"""The job permissions of every job that posts a status, and of every job that calls a suite that does."""
+"""The job permissions of every job of a heavy suite that posts a status and neither asks for the branch's pull request
+(`BRANCH_JOBS`) nor calls a suite that does (`BRANCH_PERMISSIONS`)."""
+
+BRANCH_STEP = "Refuse a branch that is not the head of an open pull request"
+BRANCH_RUN = r"""refuse() {
+  echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+  exit 1
+}
+if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+  refuse "$GITHUB_REF is no branch."
+fi
+for lead in $LEADS; do
+  if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+    echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+    exit 0
+  fi
+done
+# the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+ask() {
+  gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+    -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+      and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+}
+found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+  refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+[[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+echo "Open pull request: ${found//$'\n'/, }"
+"""
+"""The one script with which every heavy workflow refuses, before it checks anything out, a ref whose run no pull
+request would show (ADR-3794 point 9); tests/platform/test_due_tests_workflow.py runs it."""
+LEADS = "develop staging main"
+"""The branches that need no pull request: the suites give them results of their own. `due-tests.yml` names none."""
+CALLED_CONDITION = "inputs.commit == ''"
+"""A run that `heavy-results.yml` calls is not asked again: its own first job was, and it tests a commit of develop."""
+BRANCH_JOBS: dict[str, tuple[str, ...]] = {
+    "due-tests.yml": ("due-tests",),
+    "heavy-results.yml": ("commit",),
+    "platform-guest-linux.yml": ("guest-linux", "linux-root"),
+    "platform-hub-volume.yml": ("volume",),
+    "platform-runner.yml": ("plan",),
+    "platform-web-e2e.yml": ("vitest", "shard"),
+    "platform-web.yml": ("web", "vitest", "e2e-static"),
+    "test.yml": ("shard", "timing"),
+}
+"""The jobs of each heavy workflow that begin with the step: every one that waits for no other job, so nothing runs
+before it."""
+BRANCH_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
+"""The job permissions of a job of a heavy suite with the step, and of every job that calls a suite with it."""
+
+
+def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
+    """The exact first step of the heavy workflow file `name` in its job `job`, as the YAML loads it. A storage
+    comparison may run anywhere: it measures the runner's disk, ends red by design and is no result of the suite."""
+    step: dict[str, Any] = {"name": BRANCH_STEP}
+    if name in HEAVY_STEPS:
+        step["id"] = "branch"
+    if name not in ("due-tests.yml", "heavy-results.yml"):
+        step["if"] = CALLED_CONDITION + (f" && {WHOLE_SUITE}" if name == "platform-runner.yml" else "")
+    if needs_workdir(job):
+        step["working-directory"] = "."
+    env = {"GH_TOKEN": "${{ github.token }}", "LEADS": "" if name == "due-tests.yml" else LEADS}
+    return {**step, "env": env, "run": BRANCH_RUN}
+
+
+def not_refused(name: str) -> str:
+    """The condition besides of a step that posts the result of a suite: a refused start ran nothing, and its commit may
+    be the head of a pull request on another branch, so it posts no red there (ADR-3794)."""
+    if name not in AGGREGATORS:
+        return "steps.branch.outcome != 'failure'"
+    asked = " || ".join(f"needs.{job}.outputs.branch != 'failure'" for job in BRANCH_JOBS[name])
+    return f"({asked})" if len(BRANCH_JOBS[name]) > 1 else asked
+
 
 STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
 
@@ -228,7 +299,7 @@ context of its own. A status step is a job's last step."""
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
 }
-"""Jobs of a heavy suite that call a suite: they grant `PERMISSIONS`, since a called workflow gets no more."""
+"""Jobs of a heavy suite that call a suite: they grant `BRANCH_PERMISSIONS`, since a called workflow gets no more."""
 
 
 AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform-web-e2e.yml": "merge"}
@@ -255,13 +326,20 @@ def not_run_condition(name: str) -> str:
     return suite_condition(name, f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}")
 
 
+def final_condition(name: str) -> str:
+    """The condition of the step of kind `final` in the suite file `name`, which a refused start skips."""
+    condition = suite_condition(name, STEPS["final"][1])
+    return condition.replace("always()", f"always() && {not_refused(name)}", 1)
+
+
 def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) -> dict[str, Any]:
     """The exact status step of `kind` of the job `job_name` of the heavy suite file `name`: kind `not_run` is the
     `cancel` step on the condition `not_run_condition`."""
     context = HEAVY_STEPS[name][job_name][0]
     step = status_step("cancel" if kind == "not_run" else kind, context, workdir=workdir, called=True)
-    condition = not_run_condition(name) if kind == "not_run" else suite_condition(name, step["if"])
-    return {**step, "if": condition}
+    if kind == "final":
+        return {**step, "if": final_condition(name)}
+    return {**step, "if": not_run_condition(name) if kind == "not_run" else suite_condition(name, step["if"])}
 
 
 def cancelled_job(name: str) -> dict[str, Any]:

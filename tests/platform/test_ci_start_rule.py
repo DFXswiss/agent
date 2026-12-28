@@ -74,10 +74,6 @@ BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
 HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
 """The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
 `queue: max` a third waiting job would silently cancel the second one."""
-HEAVY_RUNNER_OF = {
-    "platform-hub-volume.yml": {**HEAVY_RUNNER, "group": "heavy-runner-${{ inputs.ref || github.ref_name }}"}
-}
-"""`HEAVY_RUNNER` of the workflow that tests another branch than the one it is started on."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -159,9 +155,9 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
+    "auto-release-pr.yaml": "3ca1e725e51a3a5f2dd3390c278bac7a1afd524841fd0fc623a7b735331c35c9",
     "platform-release-source.yml": "4a0a672ec9b5ee60195a07dfc08a5b1ef765f18a8d7acf1e0e0ee3eaeef58f94",
-    RELEASE_GATE_FILE: "d1f0f23747926bab8563a5218f63374b7d508a69073093632bb6b98e6646303e",
+    RELEASE_GATE_FILE: "fca582d064ce4f8adaf69f9454fb9d27b3c8d4c38061f509dd3ebabc9d93dccc",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -169,12 +165,12 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "ebc3a1e670d23036aac8d3fd2ac62c08482dfc7bf181b28ce94dba8cf71c9da7",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "505eb0455b6c008ea03dcee9d33144f47becd0f474fb2bda46a596942a9ab1c4",
+    "scripts/last_test_results.py": "4eda307a7b539b9bd52bb51bf2d62d9994780e31838570440c965b9c99c4fe7c",
     "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
-    "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "3b4897eb36aab301520a073297257d6dc4a8c79c802e885c77405b74b53df01e",
-    "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
-    "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
+    "scripts/measure_response_time.py": "161314e5067cca4c7f23ba286c4c1d8c3283b418bf635d666594bc06af0161cb",
+    "scripts/response_times.py": "93c6df627d734ff5dc38f447ae95dd64da39a294a25f39d4ae73b6ede28466e9",
+    "scripts/response_times_check.py": "dc4a7fafe2035994f7161461bddf10dfe3c2096e09e6da5b35b703d575c5dde4",
+    "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
@@ -194,7 +190,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "5a8644e71693b9c451abfb6858da688b6b003f33f2c6daaa45913100be68f73f",
+    f"{WF}ci-after-review-1.yml": "534186ad76e2c960bef1e5e6fcd4d5d37037c66ec717cbb1b4779e00a9307725",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -204,8 +200,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "8e363aa46f7728e72c89c3c6b6dfcea591a40cb4d9f03d601fd501c2e7dd8598",
-    f"{WF}{RELEASE_GATE_FILE}": "2d7bf8cbffccb8be3908efdfa41071f18f535f18c054ceeec638672da00b0692",
-    f"{WF}{HEAVY_CHECK_FILE}": "52bfb04bcde598ad2d371c4f3300acb874516b326ab5a46f05bf7b7d90078b03",
+    f"{WF}{RELEASE_GATE_FILE}": "ad702508cebc7ca48f286b5952ec403ca25ad5577362f971e50e9e3a48427451",
+    f"{WF}{HEAVY_CHECK_FILE}": "310ea3e659f4f0452e0731ac34767df373d1b1337b63cc38246d71fec5184207",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -631,7 +627,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
     DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
     "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
-    # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`
+    # the volume run of the hub: by hand, with the name of its own branch from the hub, or called by `heavy-results.yml`
     "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
@@ -1029,23 +1025,29 @@ TESTING_SENTENCES = (
     "([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).",
     "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, "
     "`platform-hub-volume`) run only on an explicit manual start",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop` (inputs",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop`, whatever it changes (ADR-1921;",
-    "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
+    # the reviews of this repository are records: the hub dispatches on the record, the gate on a comment
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop` (inputs",
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921;",
+    "on that record the hub itself (its job `prflow.dispatch`) then dispatches `platform-pr-check` and "
+    "`platform-static` for that head, whatever the change touches, on a draft as well",
+    "The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the "
+    "pull request's number (`workflow_dispatch`). After either start its job itself checks that a defect-free Review 1 "
+    "comment names the current head, and only then dispatches the same two workflows, on a draft only with the label "
+    "`ci`.",
     "`check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs "
     "of both light workflows (ADR-1921).",
-    "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
+    "The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push "
     "run of its head on every commit.",
-    "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
-    "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
-    "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    "A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 "
+    "record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 "
+    "record, light checks, Ready).",
     # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
-    "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
+    "`platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it "
     "from the push run of its head on every commit), and `platform-pr-check`, two parts on runners of their own and "
     "the required job `check` after them, which runs no test and is green only when every part is green.",
     "Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its "
@@ -1054,6 +1056,8 @@ TESTING_SENTENCES = (
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
+    # the gate also starts by workflow_dispatch
+    "(`ci-after-review-1.yml`) starts only on a Review 1 comment",
     "(a newer head, or the label `ci`)",
     "The guard keeps at most one waiting run per pull request",
     "for its paths, `platform-static`",
@@ -1703,7 +1707,7 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
         return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
     if name in BY_ORDER:
-        return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
+        return _heavy_runner_breaches(where, job, HEAVY_RUNNER)
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
     return []
@@ -3722,7 +3726,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "K-heavy-job-in-a-group-of-its-own",
         "platform-hub-volume.yml",
-        lambda d: next(iter(d["jobs"].values())).update({"concurrency": dict(HEAVY_RUNNER)}),
+        lambda d: next(iter(d["jobs"].values()))["concurrency"].update({"group": "heavy-runner-${{ inputs.ref }}"}),
         "not in the group of the one heavy runner",
     ),
     (

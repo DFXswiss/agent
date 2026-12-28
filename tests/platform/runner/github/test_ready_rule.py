@@ -985,7 +985,8 @@ def test_the_client_sends_only_the_mutations_of_the_allowlist() -> None:
 
 def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
     """Every text constant of the runner that is a GraphQL mutation names only allowed fields, and the allowlist names
-    nothing the runner does not send (`label_names.UNREADABLE` is a stand-in body that is judged, never sent)."""
+    nothing the runner does not send (`label_names.UNREADABLE` is a stand-in body that is judged, never sent). The one
+    text off the list is `ready_shapes.TO_READY`: only a person's own act sends it, inside `person_ready` (ADR-3726)."""
     import ast  # noqa: PLC0415
 
     sent: set[str] = set()
@@ -997,8 +998,10 @@ def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
             if text.startswith("mutation") and "{" in text:  # a document, not the word alone
                 found = graphql_fields.mutation_fields(text)
                 assert found is not None, f"{path}: {text}"
-                sent.update(found)
+                if text != ready_shapes.TO_READY:
+                    sent.update(found)
     assert sent == ready_shapes.ALLOWED_MUTATIONS
+    assert ready_shapes.refusal("POST", "/graphql", {"query": ready_shapes.TO_READY}) == ready_shapes.MESSAGE
 
 
 def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -> None:

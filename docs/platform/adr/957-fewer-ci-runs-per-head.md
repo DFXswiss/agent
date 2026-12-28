@@ -329,6 +329,7 @@ A run cancelled while it waits lists no check on its commit, so the release pull
    A re-run and a start by hand for the same head are in the same group and wait for the run before them, so the results of one head come one after the other.
    Every other run keeps the group of its ref: a feature branch, `staging` and `main`.
 2. `auto-release-pr.yaml` posts the commit status `light checks of develop` as `pending` on every pushed head of `develop`.
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): only on a head for which no light run goes, since a run that goes shows as its own check runs.
    A status of a light run stays on top: the step posts nothing where one is there, reads again after its post, and posts a result again that came in between.
    Such a repeated status carries `#shown-again` at the end of its link, so the step knows it as its own also when GitHub's answer to the post was lost.
    It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
@@ -350,6 +351,8 @@ A burst starts more runs than before: one runner for about six minutes per head,
 With one merge a minute that is about seven of the 20 concurrent jobs of the organization.
 
 ### Limits
+
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a run posts no `pending` any more, so a run that is cut off keeps the status that stood before it, and only its check runs say that it was cut off.
 
 - An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
 - A run counts once GitHub stored its `pending` or its result.

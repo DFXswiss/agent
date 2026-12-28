@@ -21,7 +21,13 @@ import pytest
 from agent_hub.agents import combinations, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    PROGRAM_SESSIONS,
+)
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
@@ -31,6 +37,7 @@ from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    CATALOG,
     DEEPSEEK,
     LATER,
     T0,
@@ -67,6 +74,8 @@ from tests.platform.hub.usage.support import window
 
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 BOTH = pytest.mark.parametrize("named", [CLAUDE_LOGIN, CODEX_LOGIN], ids=["first", "second"])
+CLAUDE_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+"""A model of the first program that a subscription runs."""
 
 
 def _window(keys: Keys, **extra: Any) -> Any:
@@ -278,8 +287,13 @@ def test_a_hosted_orchestrator_takes_a_default_of_either_program_and_the_program
     model = ASTRA if second else None
     assert _put(keys, {**named, "model_id": model} if second else named).status_code == 200
     assert _hosted(keys) == (combinations.find(*named.values()), model)
+    # a model of the other program decides the program also against such a default, in both directions
+    # (`pinning.of_model`, ADR-1027 amendment of 2026-12-28)
+    crossed, other = (CLAUDE_MODEL, CLAUDE_LOGIN) if second else (ASTRA, CODEX_LOGIN)
+    assert _hosted(keys, model=crossed) == (combinations.find(*other.values()), crossed)
+    # a model no subscription runs is still refused
     with pytest.raises(HubError) as error:
-        _hosted(keys, model=DEEPSEEK if second else ASTRA)
+        _hosted(keys, model=DEEPSEEK)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
 
 
@@ -382,6 +396,25 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
 
 
 @EITHER
+def test_a_subscription_counts_only_while_its_use_names_the_organization(keys: Keys, second: bool) -> None:
+    """The one rule that releases a subscription of either program to the walk (`shared.released_in`): the freer one
+    whose use names another organization or nobody brings its program no more, nor does a further login of the second
+    program."""
+    freer, org = _subscription(keys, second, 0), _desk(keys).org
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    use = "UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s"
+    for primary in (True, False) if second else (False,):
+        keys.execute("UPDATE hub.credential SET is_primary = %s WHERE id = %s", primary, freer)
+        assert _hosted(keys) == CHOSEN[second]
+        keys.execute(use, json.dumps([new_id()]), freer)
+        assert _hosted(keys) == CHOSEN[not second]
+        keys.execute(use, json.dumps([org]), freer)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", freer)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
     """The walk places no session on a record of either program that another key signed, so it does not count here."""
     _subscription(keys, second, 0, forged=True)
@@ -412,6 +445,24 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
     assert _hosted(keys) == CHOSEN[True]
+
+
+@EITHER
+def test_the_operators_pool_brings_its_program_only_with_a_platform_device(keys: Keys, second: bool) -> None:
+    """The walk reads the pool on a platform device alone, for either program: without one an unused pooled record
+    neither beats a fuller one of the other program nor brings its own while it is all there is."""
+    writer = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    kind = "openai_subscription" if second else "claude_subscription"
+    _further(keys, writer, 0, orgs=[], pool=True, kind=kind)
+    _grant_operator_subscriptions(keys, writer)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.bill.platform(keys.device)
+    assert _hosted(keys) == CHOSEN[second]
 
 
 @BOTH
@@ -523,6 +574,13 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
     assert judged() == ({}, False, False, True)
+    # one a person released for the organization serves it by the same rule on a device that opens it (`shared.lent`)
+    lent = _further(keys, writer, 20, kind=case.kind)
+    stored(lent, 1)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS, PROGRAM_PERSONAL)
+    assert judged() == ({failed: True}, True, True, True)
+    stored(lent, -1)
+    assert judged() == ({failed: True}, True, False, False)
 
 
 @BOTH

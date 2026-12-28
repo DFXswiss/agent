@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_platform import hub as hub_module
 from agent_platform import modelaccess
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
@@ -432,3 +433,13 @@ def test_models_without_an_organization() -> None:
     with pytest.raises(PlatformError) as refused:
         modelaccess.org_models(Alone(), None)  # type: ignore[arg-type]
     assert refused.value.code == "no_org"
+
+
+def test_a_model_of_another_program_on_a_pinned_task_names_a_new_task_as_the_way_out() -> None:
+    """`409 combination_fixed` (ADR-1027): a task keeps its program for both programs alike, so the refusal of `task
+    model` names its reason and, in `next`, a new task with that model as the way out."""
+    error = hub_module.refused("combination_fixed", 409, None, {"pointers": ["/model_id"]})
+    assert (error.fields["hub_error"], error.fields["reason"]) == ("combination_fixed", "combination_fixed")
+    shown = str(error.to_json()["next"])
+    assert "task create" in shown
+    assert "--model" in shown

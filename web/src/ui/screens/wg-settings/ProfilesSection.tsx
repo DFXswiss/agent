@@ -1,31 +1,21 @@
 // Rights profiles of a workgroup (ADR-094 section 2): the built-in roles and the own profiles of the organization and
 // the workgroup with their operation types and read reach; writers of the workgroup add or remove a workgroup
-// profile, admins an organization profile. A profile is a voluntary restriction a person assigns to a task; nothing
+// profile, admins an organization profile. The table shows the first ten by name and leads to the list page of all of
+// them (`ProfilesScreen.tsx`). A profile is a voluntary restriction a person assigns to a task; nothing
 // here restricts anybody by itself (E-11).
-import { useCallback, useEffect, useState } from 'react';
-import {
-  deleteProfile,
-  listProfiles,
-  NAME_RE,
-  REACHES,
-  type ProfileList,
-  type Reach,
-  saveProfile,
-} from '../../../core/profiles/profiles';
-import { sendErrorCode } from '../../../core/tasks/send';
+import { useState } from 'react';
+import { type ListedProfile, NAME_RE, REACHES, type Reach } from '../../../core/profiles/profiles';
 import { useI18n } from '../../i18n';
 import { CheckPicker } from '../../lists/CheckPicker';
-import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
 import { PRIMARY } from '../members/ActionDialog';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../../calm/Card';
 import { Info, InfoRow } from '../../calm/Info';
+import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
-import { RowMenu } from '../../calm/RowMenu';
-
-/** A row of the profiles table. */
-type Profile = ProfileList['profiles'][number];
+import { wgProfilesPath } from './paths';
+import { profileAttributes, profileKey, ProfileMenu, useProfiles } from './profiles';
 
 export function ProfilesSection({
   org,
@@ -38,23 +28,12 @@ export function ProfilesSection({
   readonly writer: boolean;
   readonly admin: boolean;
 }) {
-  const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const [list, setList] = useState<ProfileList | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const { list, failed, save, remove } = useProfiles(org, wg, OVERVIEW_LIMIT);
   const [name, setName] = useState('');
   const [operations, setOperations] = useState<readonly string[]>([]);
   const [reads, setReads] = useState<Reach>('all');
   const [scope, setScope] = useState<'wg' | 'org'>('wg');
-  const reload = useCallback(() => {
-    listProfiles(app.tasks, wg).then(setList, (caught: unknown) => setFailed(sendErrorCode(caught)));
-  }, [app, wg]);
-  useEffect(reload, [reload]);
-  const run = (work: Promise<void>) => {
-    setFailed(null);
-    work.then(reload, (caught: unknown) => setFailed(sendErrorCode(caught)));
-  };
-  const profiles = list?.profiles ?? [];
   const types = Object.keys(list?.classes ?? {}).sort();
   const valid = NAME_RE.test(name) && (scope === 'wg' ? writer : admin);
   return (
@@ -74,89 +53,72 @@ export function ProfilesSection({
         </p>
       )}
       {/* the prototype's profiles table: name, where it is defined, what it reads, its operations, Delete in the menu */}
-      {profiles.length > 0 && (
-        <div className="-mx-4 border-y border-gray-200">
-          <ResponsiveTable<Profile>
-            label={t('profiles.title')}
-            columns={[
-              {
-                id: 'name',
-                header: t('profiles.name'),
-                kind: 'title',
-                // one line each: the short cells keep their words whole, the operations take the rest of the width and
-                // are cut with the whole list on hover
-                cell: (item) => <span className="whitespace-nowrap font-medium">{item.name}</span>,
-              },
-              {
-                id: 'scope',
-                header: t('profiles.scope'),
-                kind: 'status',
-                cell: (item) => <span className="whitespace-nowrap text-sm">{t(`profiles.scope.${item.scope}`)}</span>,
-              },
-              {
-                id: 'reads',
-                header: t('profiles.reads'),
-                kind: 'extra',
-                cell: (item) => (
-                  <span className="whitespace-nowrap text-sm text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>
-                ),
-              },
-              {
-                id: 'operations',
-                header: t('profiles.operations'),
-                kind: 'extra',
-                fill: true,
-                cell: (item) => (
-                  <span
-                    className="block truncate text-sm text-gray-600"
-                    title={item.operations.join(', ')}
-                    data-testid="wg-settings.profile.operations"
-                  >
-                    {item.operations.join(', ')}
-                  </span>
-                ),
-              },
-              {
-                id: 'menu',
-                header: t('profiles.actions'),
-                kind: 'menu',
-                cell: (item) =>
-                  (item.scope === 'wg' && writer) || (item.scope === 'org' && admin) ? (
-                    <RowMenu
-                      name={item.name}
-                      items={[
-                        {
-                          id: 'delete',
-                          label: t('profiles.delete'),
-                          danger: true,
-                          onSelect: () =>
-                            run(
-                              deleteProfile(
-                                app.tasks,
-                                item.scope as 'wg' | 'org',
-                                item.scope === 'wg' ? wg : org,
-                                item.name,
-                              ),
-                            ),
-                          testId: 'wg-settings.profile.delete',
-                        },
-                      ]}
-                      testId="wg-settings.profile.menu"
-                    />
-                  ) : null,
-              },
-            ]}
-            rows={profiles}
-            limit={profiles.length}
-            getKey={(item) => `${item.scope} ${item.name}`}
-            rowAttributes={(item) => ({
-              'data-testid': 'wg-settings.profile',
-              'data-name': item.name,
-              'data-scope': item.scope,
-            })}
-            testId="wg-settings.profiles.table"
-          />
-        </div>
+      {list !== null && list.profiles.length > 0 && (
+        <Overview
+          total={list.total ?? null}
+          // a hub that names no total: a full page may have more behind it
+          more={list.total === undefined && list.profiles.length >= OVERVIEW_LIMIT}
+          allTo={wgProfilesPath(org, wg)}
+          testId="wg-settings.profiles.first"
+        >
+          <div className="-mx-4 border-y border-gray-200">
+            <ResponsiveTable<ListedProfile>
+              label={t('profiles.title')}
+              columns={[
+                {
+                  id: 'name',
+                  header: t('profiles.name'),
+                  kind: 'title',
+                  // one line each: the short cells keep their words whole, the operations take the rest of the width
+                  // and are cut with the whole list on hover
+                  cell: (item) => <span className="whitespace-nowrap font-medium">{item.name}</span>,
+                },
+                {
+                  id: 'scope',
+                  header: t('profiles.scope'),
+                  kind: 'status',
+                  cell: (item) => (
+                    <span className="whitespace-nowrap text-sm">{t(`profiles.scope.${item.scope}`)}</span>
+                  ),
+                },
+                {
+                  id: 'reads',
+                  header: t('profiles.reads'),
+                  kind: 'extra',
+                  cell: (item) => (
+                    <span className="whitespace-nowrap text-sm text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>
+                  ),
+                },
+                {
+                  id: 'operations',
+                  header: t('profiles.operations'),
+                  kind: 'extra',
+                  fill: true,
+                  cell: (item) => (
+                    <span
+                      className="block truncate text-sm text-gray-600"
+                      title={item.operations.join(', ')}
+                      data-testid="wg-settings.profile.operations"
+                    >
+                      {item.operations.join(', ')}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'menu',
+                  header: t('profiles.actions'),
+                  kind: 'menu',
+                  cell: (item) => <ProfileMenu item={item} rights={{ writer, admin }} onDelete={remove} />,
+                },
+              ]}
+              rows={list.profiles}
+              limit={OVERVIEW_LIMIT}
+              getKey={profileKey}
+              rowAttributes={profileAttributes}
+              testId="wg-settings.profiles.table"
+            />
+          </div>
+        </Overview>
       )}
       {(writer || admin) && (
         // the design's form below the table: fields one under the other, at most 560 px, Save left below them
@@ -221,7 +183,7 @@ export function ProfilesSection({
             type="button"
             className={`${PRIMARY} self-start`}
             disabled={!valid}
-            onClick={() => run(saveProfile(app.tasks, scope, scope === 'wg' ? wg : org, { name, operations, reads }))}
+            onClick={() => save(scope, { name, operations, reads })}
             data-testid="wg-settings.profile.save"
           >
             {t('profiles.save')}

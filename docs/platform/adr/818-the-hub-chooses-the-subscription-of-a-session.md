@@ -173,8 +173,12 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
   For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
   It is never the owner's default model, which such a session does not run.
-- What still differs for the second program is this.
-  The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+  A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
+  Otherwise the owner's own login would be skipped for a record the hub gives to no session.
+  The placement asks the same rule before a device is chosen; there such a record counts while one of the candidates opens it (`agent_hub.scheduler.reach`).
+- What still differs follows from data the hub does not have for the second program.
+  It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
@@ -403,6 +407,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   new version of the record or when its current version is shown to work after the block (below).
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
+  Amended 2026-12-28: so does a `model_not_in_plan` of such a session (amendment entry below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -505,6 +510,15 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
+  *Amended 2026-12-28 (amendment entry below): a `model_not_in_plan` of such a session counts within the grace as well.*
+- **Amendment 2026-12-28: a model refused at the start of a first placement counts within the grace.**
+  Review 1 of pull request #3768 found the same gap for a refused model: every observation within the grace but a `401`/`403` of a first placement was graced, also `model_not_in_plan`.
+  A model the provider refuses fails the session at its start, within seconds, so no `refused_model` limit was made, the task showed no wait for the model, and the hub's next attempt (`agent_hub.sessions.recovery`) ran the same model on the same access again - for both agent programs, and on 2026-12-28 for every session of the second program on a subscription.
+  Now `model_not_in_plan` counts within the grace under the same condition as a `401`/`403` (`limits.FIRST_PLACEMENT_FACTS`, `limits.Observed.before`).
+  The limit holds for that model for 6 hours, the hub decides again for the sessions on the access, the session and the next attempt wait for the end of the refusal or move to another access that runs the model, and a session that moved keeps the grace.
+  The wait names the refused model the same way on every subscription, for both agent programs.
+  An own subscription used up only by its refusal of the session's model (`Step.why` `refuses_model`, no release besides it) leaves the session with `cause.former.why` `model` and the audit `session.model_switched` with the cause `model_unavailable`, as a subscription of the organization that refuses the model does.
+  Before, the own subscription named a used-up subscription (`exhausted`), and the task showed no reason for the model.
 - **Amendment 2026-12-17: a new login of an own subscription ends its used-up mark.**
   The limits of an own subscription are kept per owner (`own:<owner>`, `own:<family>:<owner>`), not per record version, and a new version ended only its block.
   An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.

@@ -1514,8 +1514,10 @@ def commands_of(file: str, key: str) -> str:
 
 
 def checks_of_job(file: str, key: str) -> list[str]:
-    """The commands of a job that check something: neither the report of its status nor an installation."""
-    steps = [step for step in workflow(file)["jobs"][key]["steps"] if "workflow_dispatch" not in str(step.get("if"))]
+    """The commands of a job that check something: neither the report of its status, nor the question whether
+    its branch has a pull request, nor an installation."""
+    asked = [step for step in workflow(file)["jobs"][key]["steps"] if step.get("name") != dispatch_status.BRANCH_STEP]
+    steps = [step for step in asked if "workflow_dispatch" not in str(step.get("if"))]
     lines = [line for step in steps for line in step.get("run", "").splitlines()]
     return [line for line in lines if not re.match(r"npm ci\b|python3 -m pip install\b", line)]
 

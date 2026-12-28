@@ -18,6 +18,8 @@ Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decisi
 the release pull request `staging` -> `main`, every heavy suite (started by hand, ADR-1065 section 11), a release review and the Cloudflare
 security review have passed on its head.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), and since 2026-12-24 for every core repository by ADR-1065: no heavy suite has to run on that head; the release into `main` needs fresh results of the heavy tests.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person whom GitHub lets merge into `main` releases also with such a condition open, and the one valid approval may follow a merge made on GitHub ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
+Without that approval production still runs nothing new.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

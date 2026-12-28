@@ -174,6 +174,9 @@ export const TITLE_PAGES = 10;
 /** A task whose title is wanted. */
 export type TitleTarget = Pick<TaskRow, 'org_id' | 'wg_id' | 'task_id' | 'title_event_id'>;
 
+/** The workgroups whose events could not be read, each with the code of its failure. */
+export type FailedPulls = ReadonlyMap<string, string>;
+
 interface TitleQueue {
   readonly generation: number;
   /** The running read (reads of one workgroup run one after another). */
@@ -191,9 +194,9 @@ export const titleList = (org: string, wg: string): PagedList => ({ org, scope: 
  * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read
  * goes on is the list's `before` in the `pages` slice: the event store raises it above an evicted title
  * (`slices/events.ts`), so an evicted title is read again. Later titles arrive over the live channel. Failed pulls only
- * leave titles missing (the deterministic title is shown).
+ * leave titles missing (the deterministic title is shown); the answer names them for a page that has to say so.
  */
-export function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<void> {
+export function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<FailedPulls> {
   return pullMissing(
     context,
     rows,
@@ -206,7 +209,7 @@ export function titles(context: TasksContext, rows: readonly TitleTarget[]): Pro
 /**
  * The reading of `titles` for any task-level kind: per workgroup the pages of the list `listOf(org, wg)` newest first,
  * continuing where the previous call stopped, while `missing` is true for a row of the workgroup – at most `pages`
- * pages per call. Reads of one list run one after another.
+ * pages per call. Reads of one list run one after another. A failed read never throws: the answer names its workgroup.
  */
 export async function pullMissing(
   context: TasksContext,
@@ -214,7 +217,7 @@ export async function pullMissing(
   listOf: (org: string, wg: string) => PagedList,
   isMissing: (row: TitleTarget, state: StoreState) => boolean,
   pages: number,
-): Promise<void> {
+): Promise<FailedPulls> {
   const { store } = context;
   const missing = (wg: string) => rows.some((row) => row.wg_id === wg && isMissing(row, store.getState()));
   // the workgroups with a missing row in one pass over the rows: asking `missing` per row walked every row again for
@@ -224,6 +227,7 @@ export async function pullMissing(
   for (const row of rows) if (!scopes.has(row.wg_id) && isMissing(row, state)) scopes.set(row.wg_id, row.org_id);
   const queues = titleQueues.get(store) ?? new Map<string, TitleQueue>();
   titleQueues.set(store, queues);
+  const failed = new Map<string, string>();
   await Promise.all(
     [...scopes].map(([wg, org]) => {
       const list = listOf(org, wg);
@@ -258,8 +262,17 @@ export async function pullMissing(
             await context.ingest(org, wg, read.events);
           }
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          failed.set(wg, sendErrorCode(error));
+        });
       return current.tail;
     }),
   );
+  return failed;
 }
+
+/** Whether the title of a task may still be read: the store has none, and the title pages of its workgroup are not read
+ *  to their end. */
+export const titleUnread = (state: StoreState, row: TitleTarget): boolean =>
+  selectTitle(row.wg_id, row.task_id, row.title_event_id)(state).status === 'missing' &&
+  state.pages[pagesKey(titleList(row.org_id, row.wg_id))]?.before !== null;

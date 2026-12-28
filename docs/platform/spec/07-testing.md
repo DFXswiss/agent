@@ -988,9 +988,13 @@ When the table is renewed (`python3 scripts/pytest_shard.py <table> <report>...`
 The next paragraph holds for a task in the working mode `coordinator` as well ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24); the code of its former start on push runs only while the switch `coordinator_light_on_push` is on.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
-starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
-(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches (a draft
-only with the label `ci`, set before the comment; [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), and a dispatched job whose head moved fails in its first step.
+starts on an ordinary pull request before the Review 1 of its current head.
+The reviews of this repository are records, so on that record the hub itself (its job `prflow.dispatch`)
+then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches, on a draft as well ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the pull request's number (`workflow_dispatch`).
+After either start its job itself checks that a defect-free Review 1 comment names the current head, and only then dispatches the same two workflows, on a draft only with the label `ci`.
+On a draft that label is set before the comment, since setting it later starts nothing on GitHub by itself; then only a dispatch of the gate starts them.
+A dispatched job whose head moved fails in its first step.
 Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
@@ -1003,6 +1007,7 @@ Before every merge of the release pull request `staging` ->
 The heavy
 suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, `platform-hub-volume`) run only on an
 explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow).
+The branch is that of an open pull request, `develop`, `staging` or `main`; every other one is refused ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 9).
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
@@ -1019,10 +1024,8 @@ comments valid for the head and its light checks by hand (ADR-871, phase-3 adden
 Auto-merge (ADR-695) and every merge of the platform require the workflows and checks that `lifecycle` of
 `.github/pr-guard.json` names, `check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs of both light workflows (ADR-1921).
 A required workflow or job without a run for the head is missing, and a skipped, cancelled or running one does not pass.
-The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
-A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
-then the defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label `ci`,
-defect-free Review 1 comment, light checks, Ready).
+The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
+A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 record, light checks, Ready).
 A light check that does run for a head and is not green keeps
 `agent/approval` red, since every check of the head must be green; the gate does not require that the light checks ran
 (ADR-871, follow-up 9).
@@ -1030,7 +1033,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
-starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
+starts only the jobs that decide something about it: `platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, two parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
 Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change touches what the release build reads, also the release build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
@@ -1044,7 +1047,7 @@ A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
 The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run) and a part `tmpfs` (the test database in the runner's memory).
-Of a file with a test marked `timing` only the tests with that mark run, in the job `timing`; its other tests run in no part of the comparison.
+Of a file with a test marked `timing` only the tests with that mark are collected, in the job `timing`, where they skip as in every run that does not measure the response times (ADR-3753); its other tests run in no part of the comparison.
 Every other file runs in the job `realhub`, which runs the command of a shard with as many workers.
 An input of blanks alone fails in `plan`.
 Every limit holds in both parts, and the run never counts as a result of the suite: `combine` fails without the shards, no commit status is posted, and no run of `heavy-results.yml` enters its reports.
@@ -1072,14 +1075,14 @@ tests of the changed packages and every test that uses a changed module) is stil
 pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-for-hours.md)).
 
 - Workflow: `platform-pr-check.yml`
-  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
+  - Trigger: dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 comment, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: the parts run on runners of their own ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24 on runners of their own).
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
-    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head and the part `platform` again when the run started.
-    So the release pull request shows a head without a finished run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result", with the exceptions under "Limits").
+    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posts `pending` on a head for which no run goes or has finished.
+    So the release pull request shows such a head as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result", with the exceptions under "Limits").
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
     A push and a dispatch on `staging` do not need it: the part says so in one line and ends green within seconds, without checkout or Node (ADR-1998).
     Its web checks and its release build checks each compare with the merge base with `develop` over their own paths ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)), with one merge base for both; the release build checks run `npm run build:check` on the `node_modules` the web checks installed.
@@ -1095,7 +1098,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
     The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
-  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
+  - Trigger: dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `static` runs its fail-closed head check and one shell step and ends within seconds, without checkout, setup or commit status ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
@@ -1103,7 +1106,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The lint and type checks include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
     The workflow keeps its triggers, its condition and its job name, so the gate, the hub, the CI controller, `.github/pr-guard.json`, the rulesets of `staging` and `main` and the release gate still find a passed run of it on each head.
 - Workflow: `platform-runner.yml`
-  - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
+  - Trigger: manual on the branch of an open pull request, `develop`, `staging` or `main` ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 9, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes),
     two xdist workers each (`SHARD_WORKERS`; four until the release suites of staging 43e2a805 pushed hub statements past their 100 ms budget), service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
@@ -1111,7 +1114,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `realhub`: the tests of `tests/platform/tool/realhub`, which serve a hub, the agent tool and device doubles in one test process, in the parts `plan` computes
     (`realhub_parts`: their files dealt out by `tests/platform/shard_seconds/` within `REALHUB_SECONDS` of 180 worker-seconds, a shard's 90 per worker times two, so a part takes no longer than a shard; no file of that directory may hold more: `test_affected_tests.py` fails for one, and the log of `plan` names it to be split),
     two xdist workers each beside the service, with the setup, service, observability and markers of a shard (in a shard four such processes beside PostgreSQL on four CPUs made hub statements wait for a CPU, run 51161075853), a part that collects nothing fails as a shard does, uploads `.coverage.*` as `coverage-runner-realhub-<part>`;
-    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
+    `timing`: the tests marked `timing`, which skip there because only a measuring run judges a time (ADR-3753), in the parts `plan` computes
+    (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
@@ -1148,13 +1152,13 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     a dispatched run then posts its result as the commit status `release source branch` on that head, because GitHub does not evaluate the check run of a dispatched run for a required check;
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state only the automation's dispatch judges the head (without it, a missing required check blocks), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
-  - Trigger: manual on any branch (ADR-889), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
+  - Trigger: manual on the branch of an open pull request, `develop`, `staging` or `main` ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 9, ADR-889), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs one after the other, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core); `e2e static`: Python 3.12 and Node 24, `npm ci --prefix web`, `make platform-static-e2e-js platform-static-e2e-py` ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
     These jobs hold the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client (`npm run build:check` in `web`) that no push runs, and the release into `main` needs the fresh result of all three.
     The job `e2e static` also runs the check of the launcher (`make launcher-check`) and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`), which no automatic job runs since the amendment on runners of their own to ADR-1998; the row of its run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result.
 - Workflow: `platform-web-e2e.yml`
-  - Trigger: manual on any branch (ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
+  - Trigger: manual on the branch of an open pull request, `develop`, `staging` or `main` ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 9, ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md)
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
       It has no row in the result file, since it tests nothing.
@@ -1172,8 +1176,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
-  - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
+  - Trigger: manual on the branch of an open pull request, `develop`, `staging` or `main` ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 9, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
+  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes), which skip there because only a measuring run judges a time (ADR-3753); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
     `cancelled` (2 minutes): needs `pytest`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on

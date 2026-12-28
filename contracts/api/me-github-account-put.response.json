@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-github-account-put.response.json",
+  "title": "PUT /v1/me/github-account response",
+  "description": "Body of a successful response to PUT /v1/me/github-account: no field.",
+  "$ref": "../common.json#/$defs/empty"
+}

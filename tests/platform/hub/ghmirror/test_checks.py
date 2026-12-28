@@ -90,7 +90,7 @@ def run(
 
 
 def status(
-    status_id: int, state: str, minute: int, *, context: str = "agent/hub", sender: str = "hub[bot]"
+    status_id: int, state: str, minute: int, *, context: str = "other/ci", sender: str = "hub[bot]"
 ) -> dict[str, Any]:
     """A `status` payload; its description and URL hold a text the mirror must not keep."""
     return {
@@ -385,8 +385,8 @@ def test_a_head_s_life_ends_in_its_rows(writer: Connection) -> None:
         (3, "test", 500, *INVENTED, "completed", "success"),
     ]
     assert [(row[0], row[3], row[4], row[5]) for row in rows["gh_status"]] == [
-        (70, "agent/hub", "pending", "hub[bot]"),
-        (71, "agent/hub", "success", "hub[bot]"),
+        (70, "other/ci", "pending", "hub[bot]"),
+        (71, "other/ci", "success", "hub[bot]"),
     ]
     assert [row[3:10] for row in rows["gh_workflow_run"]] == [
         (1, ".github/workflows/ci.yml", 501, "completed", "success", [12], when(0))
@@ -583,7 +583,7 @@ def test_a_consumer_reads_the_checks_of_a_head(writer: Connection) -> None:
     with writer.transaction(force_rollback=True):
         deliver(writer, life())
         found = head(writer)
-        # the newest run of each App and name and the newest status of each context: lint, the re-run of test, agent/hub
+        # the newest run of each App and name and the newest status of each context: lint, the re-run of test, other/ci
         assert (found.state, found.counts, found.reasons) == ("success", {"success": 3}, ())
         assert found.as_of == when(6)
         assert [item.id for item in found.runs] == [3, 2, 1]
@@ -619,16 +619,17 @@ def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
         assert (found.state, found.counts) == ("pending", {"success": 1, "pending": 1})
 
 
-def test_the_hub_s_entry_of_the_light_checks_never_counts(writer: Connection) -> None:
-    """ADR-2915: a head with only `agent/light-checks` has no check, and beside a run the run alone decides."""
+@pytest.mark.parametrize("context", ["agent/hub", "agent/light-checks"])
+def test_the_hub_s_own_statuses_never_count(writer: Connection, context: str) -> None:
+    """ADR-2915, ADR-1661: a head with only such a status has no check, and beside a run the run alone decides."""
     with writer.transaction(force_rollback=True):
-        deliver(writer, [Sent("status", status(70, "failure", 9, context="agent/light-checks"))])
+        deliver(writer, [Sent("status", status(70, "failure", 9, context=context))])
         found = head(writer)
         assert (found.state, found.reasons, found.as_of) == ("unknown", ("not_held",), None)
         deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="success"))])
         found = head(writer)
         assert (found.state, found.counts) == ("success", {"success": 1})
-        assert [item.context for item in found.statuses] == ["agent/light-checks"]
+        assert [item.context for item in found.statuses] == [context]
 
 
 def test_a_check_run_that_only_shows_a_run_never_counts(writer: Connection) -> None:

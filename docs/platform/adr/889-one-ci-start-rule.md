@@ -167,6 +167,7 @@ The heavy workflows have `on: workflow_dispatch` only (and `workflow_call` for t
 platform run), with a group per ref that cancels the older manual run.
 Start one with
 `gh workflow run <workflow>.yml --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow.
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 9: only on the branch of an open pull request, `develop`, `staging` or `main`.
 
 The control workflows keep their triggers: `a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed
 it, and `platform-release-source` did so until #2001, since which it has no concurrency group, so GitHub cancels none

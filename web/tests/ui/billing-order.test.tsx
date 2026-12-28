@@ -94,8 +94,8 @@ describe('the order of the prices and the credit', () => {
     const price = (model: string) => ({ model, input_usd_per_million: 1, output_usd_per_million: 2 });
     const customer = { tokens: [price('zeta'), price('alpha')], hourly: [] };
     await section({ price_list: { ...BILLING.price_list, customer } });
-    expect(keys('billing.prices.table')).toEqual(['tokens-zeta', 'tokens-alpha']);
-    expect(by('billing.prices.table', 'item')).toEqual(['tokens-alpha', 'tokens-zeta']);
+    expect(keys('billing.prices.models')).toEqual(['tokens-zeta', 'tokens-alpha']);
+    expect(by('billing.prices.models', 'item')).toEqual(['tokens-alpha', 'tokens-zeta']);
   });
 
   it('orders the credit entries by kind, time, amount and balance', async () => {
@@ -132,6 +132,8 @@ describe('the order of the prices and the credit', () => {
         currency: 'USD',
         prices: [price(6, 'vcpu', '0.03', '20'), price(1, 'vcpu', '0.02', '02'), price(2, 'memory', '0.05', '10')],
         in_force: { vcpu: 1, memory: 2, disk: null, egress: null, mac: null },
+        // the heads order the rows only while the card holds the whole list
+        total: 3,
       },
     );
     await screen.findByTestId('billing.market.prices');

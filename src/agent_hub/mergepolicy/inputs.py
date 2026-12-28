@@ -29,7 +29,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from agent_hub.automerge.rules import checks as check_rules
-from agent_hub.automerge.rules import guard_config
+from agent_hub.automerge.rules import guard_config, methods
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.pulls.github_app import GitHubAppError
@@ -163,11 +163,14 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated:
     try:
         # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
         rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
-        gates = {GATE_STATUS} if base_ref in gated else set()
-        contexts = tuple(sorted({*gates, *required_contexts(rules)}))
     except GitHubAppError as error:
         _swallow(error)
-        return None
+        if not methods.without_rules(error):
+            return None
+        rules = []  # a repository that can have no rule requires no check; the setting may still ask for the gate
+    gates = {GATE_STATUS} if base_ref in gated else set()
+    try:
+        contexts = tuple(sorted({*gates, *required_contexts(rules)}))
     except ValueError:
         return None
     if not contexts:

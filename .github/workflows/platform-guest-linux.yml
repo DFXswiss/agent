@@ -27,10 +27,41 @@ jobs:
       queue: max
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
     timeout-minutes: 7
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        id: branch
+        if: inputs.commit == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -80,7 +111,7 @@ jobs:
           if-no-files-found: ignore
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / guest-linux (workflow_dispatch)
@@ -118,6 +149,7 @@ jobs:
       queue: max
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     timeout-minutes: 7
     services:
@@ -136,6 +168,36 @@ jobs:
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        id: branch
+        if: inputs.commit == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -182,7 +244,7 @@ jobs:
           if-no-files-found: warn
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / linux-root (workflow_dispatch)

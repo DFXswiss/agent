@@ -118,6 +118,12 @@ class Combination:
     by_hub: bool = field(default=False, compare=False)
     """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's
     subagents that name no model take part in the same choice (ADR-1027 section 5). No part of the row either."""
+    access: str | None = field(default=None, compare=False)
+    """The key of the access the hub chose the program for, which counts there until the task is placed
+    (`agent_hub.agents.choice`); None when nothing was compared. No part of the row either."""
+    defaulted: bool | None = field(default=None, compare=False)
+    """The task's model came from its workgroup's admin-set default, not from the request; None for a task stored before
+    the hub kept it (`agent_hub.tasks.service`). No part of the row either."""
 
     def as_json(self, model_id: str | None) -> dict[str, Any]:
         """`combination` of a task answer and `agent_default` of a workgroup answer, with the model (null: the
@@ -216,12 +222,12 @@ def pointers(program: object, family: object, kind: object, prefix: str = "") ->
 
 def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | None) -> bool:
     """`model` may be the model of `combination` (module docstring): none always; a family of the first program a
-    model its catalog allows for the access kind; a family of a further program a model of its table
-    (`programs.allows`)."""
+    model its catalog allows for the access kind; a family of a further program a model of its table that the access
+    kind runs (`programs.allows` with the kind) - the same rule per access kind for both."""
     if model is None:
         return True
     if combination.further:
-        return programs.allows(combination.family, model)
+        return programs.allows(combination.family, model, combination.kind)
     return model in catalog.allowed.get(combination.kind, ())
 
 

@@ -47,6 +47,14 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
   // the loaded range in pages, and the list it belongs to
   const range = useRef({ read, pages: 1 });
   const latest = useRef(0);
+  // the page is left: an answer that comes later sets nothing
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   useEffect(() => {
     if (!active) return;
     if (range.current.read !== read) range.current = { read, pages: 1 };
@@ -54,7 +62,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     const request = latest.current;
     readPages(read, range.current.pages, id).then(
       (found) => {
-        if (request !== latest.current) return;
+        if (left.current || request !== latest.current) return;
         range.current.pages = found.pages;
         setAnswered(version);
         setLoaded({
@@ -68,7 +76,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
         });
       },
       (failure: unknown) => {
-        if (request !== latest.current) return;
+        if (left.current || request !== latest.current) return;
         setAnswered(version);
         const code = actionErrorCode(failure);
         // a failed re-read keeps the rows shown so far
@@ -89,7 +97,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
     read(next!)
       .then(
         (page) => {
-          if (request !== latest.current) return;
+          if (left.current || request !== latest.current) return;
           range.current.pages += 1;
           setLoaded((before) => ({
             ...before!,
@@ -102,11 +110,13 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
           }));
         },
         (failure: unknown) => {
-          if (request !== latest.current) return;
+          if (left.current || request !== latest.current) return;
           setLoaded((before) => ({ ...before!, code: actionErrorCode(failure), stopped: true }));
         },
       )
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!left.current) setLoading(false);
+      });
   }, [read, id, next]);
   return {
     rows: current?.rows ?? null,

@@ -1,7 +1,8 @@
 # The hub calls at a volume like production's (ADR-1191 section 7, `make platform-volume`, tests/platform/hub/volume)
-# on GitHub's hosted runner, by hand only: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>`, or
+# on GitHub's hosted runner, by hand only: `gh workflow run platform-hub-volume.yml --ref <branch>`, or
 # Actions -> platform-hub-volume -> Run workflow; never on a pull request, a push or a schedule (ADR-889), so neither the
-# start rule nor the ten-minute limit of an automatic run is touched. It checks out the input `ref` (default develop),
+# start rule nor the ten-minute limit of an automatic run is touched. It measures the branch it was started on, which is
+# develop, staging, main or the branch of an open pull request, so the result shows where it belongs (ADR-3794). It
 # starts PostgreSQL 16 as platform-web-e2e.yml does and keeps the JSON report of the run (AGENT_HUB_VOLUME_REPORT) as
 # an artifact, also when the test fails.
 #
@@ -14,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: The branch, tag or commit to check out and measure
+        description: The branch the run is started on (empty - the same); any other value is refused
         required: false
-        default: develop
+        default: ""
         type: string
   # heavy-results.yml, which a person starts
   workflow_call:
@@ -29,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # the first step asks whether the branch belongs to an open pull request
 
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name
@@ -40,8 +42,7 @@ jobs:
     name: hub volume
     runs-on: ubuntu-latest
     concurrency:
-      # the branch it measures, which may be another one than the branch it was started on
-      group: heavy-runner-${{ inputs.ref || github.ref_name }}
+      group: heavy-runner-${{ github.ref_name }}
       queue: max
     # the longest a job of GitHub's hosted runner may run; every test of tests/platform/hub/volume holds its own limit
     # (pytest-timeout) inside it
@@ -51,9 +52,45 @@ jobs:
       AGENT_HUB_VOLUME_REPORT: volume-report.json
       AGENT_HUB_V39_REPORT: v39-report.json
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        if: inputs.commit == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
+      # the input stays for the hub, which names the branch it starts the run on; another one would be measured where
+      # nobody sees it (ADR-3794)
+      - name: Refuse to measure another branch than the run's own
+        if: inputs.ref != '' && inputs.ref != github.ref_name
+        run: |
+          echo "::error::The input ref names another branch. Start $GITHUB_WORKFLOW on that branch instead (ADR-3794)."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit || inputs.ref }}
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       # Throwaway test server; the password is a constant of this container only. In the host network, listening on
       # 127.0.0.1:55432 only, as in platform-web-e2e.yml: a service container's published port is served by Docker's
@@ -94,9 +131,8 @@ jobs:
             python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
           fi
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
-      # The report names the measured commit from GITHUB_SHA (`head()` of test_hub_calls_at_volume.py). In a dispatched
-      # run that is the newest commit of the branch the run was dispatched from, not the checked-out `ref`, so the step
-      # sets it to the commit it checked out.
+      # The report names the measured commit from GITHUB_SHA (`head()` of test_hub_calls_at_volume.py). In a run
+      # heavy-results.yml calls that is not the checked-out `commit`, so the step sets it to the commit it checked out.
       - name: The volume tests
         env:
           PYTEST_ADDOPTS: --junitxml=results.xml

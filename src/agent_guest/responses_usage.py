@@ -8,7 +8,10 @@
   ``response.incomplete`` or ``response.failed``: ``{"response": {"usage": ...}}``);
 * a JSON answer: its top-level ``usage``;
 * an error answer: ``refusal`` ``model_not_in_plan`` when the provider's message says the access does not cover the
-  model (the parts of the central relay's Responses wire, ``agent_runner.relay.program_families.REFUSAL_PARTS``).
+  model (``refused_model``; the parts of the central relay's Responses wire,
+  ``agent_runner.relay.program_families.REFUSAL_PARTS``, hold the same). As for the first program's gateway
+  (``gateway.refusal_of``) the record names the classification and the model, never the provider's text: a journal
+  record holds no answer text, and an error message may repeat parts of the request.
 
 Which of the two forms an answer has, and where its events begin and end, is read as for the first program
 (``answers.AnswerReader``). A stream that names no ``Content-Type`` was read as JSON before and had zero tokens. That
@@ -45,12 +48,35 @@ REFUSAL_PARTS = (
     "do not have access to the model",
     "model is not available",
     "not available for your plan",
+    "model is not supported when using",
+    "model requires a newer version of",
 )
+"""Parts of the provider's error message (lower case) that say the access does not cover the requested model. The
+next to last is the answer of the subscription endpoint for a model the provider retired for its own sign-in (`400`,
+"The '<model>' model is not supported when using ... with a ... account."), the case of 2026-12-28 in which every
+session of the family's former default failed at its start. The last is its answer for a model that needs a newer
+version of the program than the pinned one (`400`, "The '<model>' model requires a newer version of ... Please upgrade
+to the latest app or CLI."): the pinned program cannot run that model, which for the hub is the same as a refused
+model until a newer program is pinned."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 
 
 def _count(value: object) -> int:
     return value if type(value) is int and 0 <= value <= COUNT_MAX else 0
+
+
+def refused_model(answer: object) -> bool:
+    """The error answer says the access does not cover the requested model (`REFUSAL_PARTS`): its message in
+    ``error.message``, the form of the API, or in a top-level ``detail`` text, the form of the subscription endpoint.
+    Only the classification leaves this function: the message itself is never journaled (module docstring)."""
+    if not isinstance(answer, dict):
+        return False
+    error = answer.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        detail = answer.get("detail")
+        message = detail if isinstance(detail, str) else None
+    return isinstance(message, str) and any(part in message.lower() for part in REFUSAL_PARTS)
 
 
 class ResponsesMeter:
@@ -109,9 +135,7 @@ class ResponsesMeter:
         usage = answer.get("usage")
         if isinstance(usage, dict):
             self.usage = usage
-        error = answer.get("error")
-        message = error.get("message") if isinstance(error, dict) else None
-        if self.status >= 400 and isinstance(message, str) and any(p in message.lower() for p in REFUSAL_PARTS):
+        if self.status >= 400 and refused_model(answer):
             self.refusal = MODEL_NOT_IN_PLAN
 
     def tokens(self) -> dict[str, int]:

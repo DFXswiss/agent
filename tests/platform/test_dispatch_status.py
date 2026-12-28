@@ -169,7 +169,8 @@ def test_a_heavy_job_posts_its_suite_s_status_as_its_last_step_only(name: str, j
     expected = ds.heavy_step(name, job_name, kind, workdir=workdir)
     assert job["steps"][-1] == expected
     assert status_steps(job) == [expected]
-    assert job["permissions"] == ds.PERMISSIONS
+    asks = job_name in ds.BRANCH_JOBS[name]
+    assert job["permissions"] == (ds.BRANCH_PERMISSIONS if asks else ds.PERMISSIONS)
     assert load(name)["permissions"] == {"contents": "read"}
 
 
@@ -205,6 +206,26 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
         assert len(contexts) == len(ds.HEAVY_STEPS[name])
 
 
+def test_every_heavy_workflow_refuses_a_ref_no_pull_request_shows_before_anything_runs() -> None:
+    """ADR-3794 point 9: the same first step in each job that waits for no other, so no run of a heavy workflow is on a
+    commit whose pull request nobody sees it on. `heavy-suites.json` names the suites."""
+    suites = json.loads((ROOT / "tests/platform/heavy-suites.json").read_text(encoding="utf-8"))["suites"]
+    assert set(ds.BRANCH_JOBS) == {suite["workflow"] for suite in suites} | {CALLER, "due-tests.yml"}
+    for name, asking in ds.BRANCH_JOBS.items():
+        data = load(name)
+        assert tuple(job_name for job_name, job in data["jobs"].items() if "needs" not in job) == asking
+        for job_name, job in data["jobs"].items():
+            named = [step for step in job.get("steps") or [] if step.get("name") == ds.BRANCH_STEP]
+            assert named == ([job["steps"][0]] if job_name in asking else []), (name, job_name)
+            if named:
+                assert named == [ds.branch_step(name, job)], (name, job_name)
+                assert not {"continue-on-error", "if", "container"} & set(job), (name, job_name)
+                rights = job.get("permissions", data["permissions"])
+                assert rights["pull-requests"] == "read", (name, job_name)
+                if name in ds.AGGREGATORS:
+                    assert job["outputs"]["branch"] == "${{ steps.branch.outcome }}", (name, job_name)
+
+
 def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
     """It runs a few named files and always ends red: its status would stand on the commit as the suite's result. Every
     status step of the workflow asks for a run without the input, and no other workflow has the input."""
@@ -219,28 +240,28 @@ def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
 
 def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
     """A called workflow gets no more rights than its calling job (GitHub's reusable workflows); without
-    `statuses: write` on the caller the run would fail at its start."""
+    `statuses: write` and `pull-requests: read` on the caller the run would fail at its start."""
     for (name, job_name), uses in ds.CALLERS.items():
         job = load(name)["jobs"][job_name]
         assert job["uses"] == uses
-        assert job["permissions"] == ds.PERMISSIONS
+        assert job["permissions"] == ds.BRANCH_PERMISSIONS
     caller = load(CALLER)
     assert caller["permissions"] == {"contents": "read"}
     posting = {name for name, job in caller["jobs"].items() if Path(str(job.get("uses"))).name in ds.HEAVY_STEPS}
     assert {f"{name}.yml" for name in posting} == ds.HEAVY_STEPS.keys() - {"platform-guest-linux.yml"}
     for job_name in posting:
-        assert caller["jobs"][job_name]["permissions"] == ds.PERMISSIONS, job_name
+        assert caller["jobs"][job_name]["permissions"] == ds.BRANCH_PERMISSIONS, job_name
 
 
 def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispatch() -> None:
     """A push or merge queue run posts nothing: every status step holds the dispatch condition (in a called run the
     event is the caller's, the dispatch of `heavy-results.yml`). The heavy results check starts by hand alone and posts
-    a verdict, not its own result: exactly one step, which tests/platform/test_release_gate.py runs."""
+    a verdict, not its own result, or in its last step that none came; tests/platform/test_release_gate.py runs both."""
     file, only = ds.RESULTS_CHECK
     check = load(file)
     assert list(check[True] if True in check else check["on"]) == ["workflow_dispatch"]
     assert list(check["jobs"]) == [only]
-    assert status_steps(check["jobs"][only]) == [check["jobs"][only]["steps"][-1]]
+    assert status_steps(check["jobs"][only]) == check["jobs"][only]["steps"][-2:]
     found = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         if path.name in (GATE, RELEASE_GATE, file):
@@ -252,6 +273,8 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
                 assert step["run"] == (ds.LIGHT_RUN if light else ds.STATUS_RUN), path.name
                 conditions = {ds.suite_condition(path.name, condition) for _n, condition, _r in ds.STEPS.values()}
                 conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS if name == path.name}
+                if path.name in ds.HEAVY_STEPS:
+                    conditions.add(ds.final_condition(path.name))
                 assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = len(ds.LIGHT_CONTEXTS) + sum(

@@ -116,15 +116,17 @@ def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> 
 
 
 @pytest.mark.parametrize(
-    ("ci", "shown", "state"),
+    ("ci", "own", "state"),
     [
         ("success", (), "success"),
         ("none", (), "none"),
         ("none", ("pending",), "pending"),
         ("none", ("success",), "success"),
-        ("success", ("success",), "success"),
-        ("success", ("pending",), "pending"),
-        ("success", ("failure",), "failure"),
+        ("none", ("success", "failure"), "failure"),
+        ("none", ("success", "pending"), "pending"),
+        ("success", ("success", "success"), "success"),
+        ("success", ("success", "pending"), "pending"),
+        ("success", ("failure", "success"), "failure"),
         ("pending", ("error",), "failure"),
         ("failure", ("success",), "failure"),
         ("pending", ("success",), "pending"),
@@ -133,14 +135,20 @@ def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> 
     ],
 )
 def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_entries(
-    ci: str, shown: tuple[str, ...], state: str
+    ci: str, own: tuple[str, ...], state: str
 ) -> None:
-    """ADR-2915, ADR-3794: the stored CI leaves the entry of the light checks and the shown runs out, GitHub's
+    """ADR-2915, ADR-1661, ADR-3794: the stored CI leaves the hub's own statuses and the shown runs out, GitHub's
     `statusCheckRollup` counts them."""
-    assert derive.with_shown(ci, shown) == state
+    assert derive.with_own(ci, own) == state
 
 
-def test_only_the_hub_s_own_entry_is_no_check() -> None:
-    assert not derive.counts_as_check("status", derive.LIGHT_STATUS)
-    assert derive.counts_as_check("check_run", derive.LIGHT_STATUS)  # a check run of that name is somebody's check
-    assert derive.counts_as_check("status", "agent/hub")
+@pytest.mark.parametrize("name", ["agent/hub", "agent/light-checks"])
+def test_the_hub_s_own_statuses_are_no_check(name: str) -> None:
+    assert not derive.counts_as_check("status", name)
+    assert derive.counts_as_check("check_run", name)  # a check run of that name is somebody's check
+    assert derive.counts_as_check("status", "agent/migrations")
+    # Review 2 of #3240: a reviewed head without any check stays without one, and is not ready to merge
+    state, counts = derive.rollup("success" for kind in ("status",) if derive.counts_as_check(kind, name))
+    assert (state, counts) == ("none", {})
+    found = derive.derive(replace(READY, ci=state), "develop")
+    assert (found.pull_class, found.merge_ready) == ("waiting", False)

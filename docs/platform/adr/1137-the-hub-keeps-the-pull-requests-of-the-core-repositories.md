@@ -16,6 +16,7 @@ The watching device names the link's pull request in the clear (as section 6's i
 The hub serves its own state of the link from this reader only while `hub.core_pull_task` ties the pull request to the link's watching task.
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of the core repositories (sections 3 and 4).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the state of a repository's pull requests is readable by the members of a workgroup the repository is assigned to and by admins, no longer by every member of the organization (sections 7 and 8); the reader itself reads on as before, with tokens narrowed to the repository it reads (package RA-11).
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
@@ -201,6 +202,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
   - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
   - The merge state of section 3: `mergeable`, `mergeable_for` (the head and base SHA), `mergeable_current`, `mergeable_pending_since`.
   - The CI of the head: `ci` (`success`, `failure`, `pending`, `none`, recomputed from `hub.core_check`, confirmed by GitHub's `statusCheckRollup`) and the counts per conclusion.
+    The hub's own statuses `agent/hub` and `agent/light-checks` count in neither, and the comparison with GitHub's rollup accounts for them ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
   - The A38 review state (section 5): `review1` and `review2`, each the count, the newest result, the head it names and `on_head`.
   - `comments`, the newest comment's ID, author and time.
   - Computed at write time: `release`, `counted`, `merge_ready` and the class (section 5); `read_at` and the delivery (its `seq`) or reconciliation that wrote it.
@@ -319,6 +321,7 @@ In the clear, every column of section 4:
 - per A38 review comment: its ID, pull request, run, the head it names, the result and number of defects, its author and its time;
 - every change with its old and new value, time and cause, and the task link of section 6 (task, session, operation, role, source, time).
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
+Amended on 2026-12-28 by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md): readable by the members of a workgroup the repository is assigned to, and by admins of the organization; everybody else gets the answer of an unknown repository.
 Not stored at all: the texts of section 4.
 Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
 Amended on 2026-12-22 (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): of a linked pull request of any repository

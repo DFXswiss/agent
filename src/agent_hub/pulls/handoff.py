@@ -381,7 +381,7 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
 
 def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
     """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`) and the hub's own entry of the light checks left out (`derive.counts_as_check`)."""
+    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",

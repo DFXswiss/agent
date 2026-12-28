@@ -206,6 +206,7 @@ def test_the_parameters_come_only_from_the_session_devices_sealed_event(
     # a hub that cannot be asked is no verdict on the parameters (Review 2 of #998 at 4652180, defect 3): `hub_error`
     for error in (
         PlatformError("hub_unreachable"),
+        PlatformError("hub_timeout"),
         PlatformError("hub_refused", status=503),
         PlatformError("hub_refused", status=429, hub_error="rate_limited"),
     ):
@@ -223,6 +224,7 @@ def test_the_parameters_come_only_from_the_session_devices_sealed_event(
     "error",
     [
         PlatformError("hub_unreachable"),
+        PlatformError("hub_timeout"),
         PlatformError("hub_refused", status=502),
         PlatformError("hub_refused", status=429, hub_error="rate_limited"),
     ],
@@ -608,6 +610,7 @@ def test_the_launch_agents_start_never_switches_on_while_the_hub_cannot_be_asked
     with `--once` it is the command's failure; a refusal writes the marker and ends."""
     looks: list[Any] = [
         PlatformError("hub_unreachable"),
+        PlatformError("hub_timeout"),
         PlatformError("hub_refused", hub_error="unavailable", status=503),
         view(False),
     ]
@@ -615,7 +618,7 @@ def test_the_launch_agents_start_never_switches_on_while_the_hub_cannot_be_asked
     slept: list[float] = []
     found = hostbridge.serve(account, {}, respect_off=True, user_home=user_home, sleep=slept.append)
     assert found["stopped"] == "off"
-    assert slept == [5.0, 5.0]
+    assert slept == [5.0] * 3
     assert {path for _method, path, _body in account.calls} == {"/v1/me/host"}
     assert {method for method, _path, _body in account.calls} == {"GET"}
     hostgate.off_marker(home).unlink()
@@ -669,6 +672,7 @@ def test_a_poll_the_hub_cannot_answer_is_asked_again(home: Home, user_home: Path
     nothing is switched off by them; with `--once` the failure is the command's."""
     polls: list[Any] = [
         PlatformError("hub_unreachable"),
+        PlatformError("hub_timeout"),
         PlatformError("hub_refused", hub_error="unavailable", status=503),
         PlatformError("hub_refused", hub_error="timeout", status=504),
         PlatformError("hub_refused", hub_error="rate_limited", status=429, retry_after=1),
@@ -679,8 +683,8 @@ def test_a_poll_the_hub_cannot_answer_is_asked_again(home: Home, user_home: Path
     slept: list[float] = []
     found = hostbridge.serve(account, {}, user_home=user_home, sleep=slept.append)
     assert found == {"enabled": False, "stopped": "switched_off", "handled": {}}
-    assert slept == [5.0] * 4
-    assert [path for _method, path, _body in account.calls].count("/v1/me/host/poll") == 6
+    assert slept == [5.0] * 5
+    assert [path for _method, path, _body in account.calls].count("/v1/me/host/poll") == 7
     hostgate.off_marker(home).unlink()
     account.answers[("POST", "/v1/me/host/poll")] = PlatformError("hub_refused", hub_error="internal", status=500)
     with pytest.raises(PlatformError):
@@ -806,7 +810,8 @@ def test_the_bridge_asks_the_hub_right_before_a_command_starts(home: Home, user_
 @pytest.mark.parametrize(
     ("error", "on"),
     [
-        (PlatformError("hub_unreachable"), True),  # no connection, or no answer in time
+        (PlatformError("hub_unreachable"), True),  # no connection
+        (PlatformError("hub_timeout"), True),  # no answer in time
         (PlatformError("hub_refused", hub_error="unavailable", status=503), True),
         (PlatformError("hub_refused", hub_error="timeout", status=504), True),
         (PlatformError("hub_refused", hub_error="internal", status=500), True),

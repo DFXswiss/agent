@@ -909,10 +909,11 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
         for command in commands:
             assert command in runs, (name, command)
         # the only step with a condition posts the commit status of a dispatched run, exactly as pinned (ADR-2111)
-        context = dispatch_status.HEAVY_STEPS["platform-web.yml"][key_of[name]][0]
         workdir = dispatch_status.needs_workdir(job)
-        pinned = [dispatch_status.status_step("final", context, workdir=workdir, called=True)]
-        conditional = [step for step in job["steps"] if "if" in step]
+        pinned = [dispatch_status.heavy_step("platform-web.yml", key_of[name], "final", workdir=workdir)]
+        first, *others = job["steps"]
+        assert first == dispatch_status.branch_step("platform-web.yml", job), name
+        conditional = [step for step in others if "if" in step]
         if name == "vitest":
             # and the upload of its report, also after a failure (`heavy-results.yml`), which decides nothing
             assert str(conditional.pop(0)["uses"]).startswith("actions/upload-artifact@")
@@ -1001,7 +1002,8 @@ def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_pat
         comments = comments[1:]
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs, comments=comments)
     assert run.cancels == []
-    assert run.final() == "pending"
+    # a light check that runs is not waiting: the head keeps no status, which holds the merge as well (ADR-3794)
+    assert run.final() == ("missing" if case == "running" else "pending")
     assert not [call for call in run.calls if any(arg.endswith("/cancel") for arg in call)]
 
 
@@ -1470,12 +1472,14 @@ def test_the_limit_is_exactly_72_hours() -> None:
 
 
 def test_a_rerun_of_a_light_check_on_a_passed_head_holds_the_gate_pending(tmp_path: Path) -> None:
-    """A run of the gate on a head that passed shows `pending` while a light check runs again, and `failure` once it
-    failed."""
+    """A run of the gate on a head that passed shows `pending` while a light check runs again, since GitHub deletes no
+    status and the older `success` must not stand, and `failure` once it failed."""
     runs, jobs = green_runs()
+    passed = _existing(run_release_gate(tmp_path / "passed", runs=runs, jobs=jobs))
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None, "run_attempt": 2})
-    run = run_release_gate(tmp_path / "running", runs=runs, jobs=jobs)
+    run = run_release_gate(tmp_path / "running", runs=runs, jobs=jobs, existing=passed)
     assert run.final() == "pending"
+    assert run.description() == "5 of 6 passed; running: platform-static"
     runs["platform-static.yml"][0].update({"status": "completed", "conclusion": "failure"})
     run = run_release_gate(tmp_path / "failed", runs=runs, jobs=jobs)
     assert run.final() == "failure"
@@ -1508,7 +1512,18 @@ def test_a_running_suite_is_pending(tmp_path: Path, status: str, attempt: int) -
     assert run.final(context) == "pending"
     assert run.description(context) == f"running (attempt {attempt})"
     assert run.link(context) == "https://github.com/DFXswiss/agent/actions/runs/1001"
+    # nothing waits: `pending` is GitHub's symbol of waiting, so the status is missing, which holds the merge as well
+    assert run.statuses == []
+    assert "no status is posted" in run.output
+
+
+def test_the_overall_status_names_what_waits_apart_from_what_runs(tmp_path: Path) -> None:
+    """ADR-3794: `pending` stands only where something waits; a light check that runs is named as running."""
+    runs, jobs = green_runs()
+    runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, comments=passing_records()[1:])
     assert run.final() == "pending"
+    assert run.description() == "4 of 6 passed; waiting for: release review; running: platform-static"
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "skipped", "neutral", "action_required"])
@@ -1796,9 +1811,12 @@ def test_a_changed_detail_moves_the_overall_link_to_the_run_that_shows_it(tmp_pa
     the new digest, so its link opens the run whose summary shows the newer attempt."""
     runs, jobs = green_runs()
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
-    first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs)
+    first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs, comments=[])
     runs["platform-static.yml"][0]["run_attempt"] = 2
-    later = run_release_gate(tmp_path / "later", runs=runs, jobs=jobs, existing=_existing(first), run_url=RUN_URL + "0")
+    known = _existing(first)
+    later = run_release_gate(
+        tmp_path / "later", runs=runs, jobs=jobs, comments=[], existing=known, run_url=RUN_URL + "0"
+    )
     assert later.description() == first.description()
     assert [status["context"] for status in later.statuses] == [CONTEXT]
     assert later.status_link().startswith(RUN_URL + "0#gate-")
@@ -2331,12 +2349,16 @@ def test_only_a_person_starts_the_check_of_develop_to_staging() -> None:
     assert job["name"] not in {STAGING_CONTEXT, "check"}
     assert (CHECK_FILE, ident) == dispatch_status.RESULTS_CHECK
     assert job["permissions"] == dispatch_status.RESULTS_CHECK_PERMISSIONS
-    first, checkout, last = job["steps"]
+    first, checkout, last, closing = job["steps"]
     assert first["if"] == "github.ref != 'refs/heads/develop'"
     assert first["run"].rstrip().endswith("exit 1")
     assert checkout["with"]["ref"] == "${{ github.workflow_sha }}"
     assert checkout["with"]["persist-credentials"] is False
     assert 'base=staging&head=${REPO%%/*}:develop"' in last["run"]
+    assert last["id"] == "judge"
+    outputs = "steps.judge.outputs.head != '' && steps.judge.outputs.posted != 'yes'"
+    assert closing["if"] == f"(failure() || cancelled()) && {outputs}"
+    assert "${{" not in last["run"] + closing["run"]
     for path in WORKFLOWS.glob("*.y*ml"):
         code = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#")]
         assert path.name == CHECK_FILE or not [line for line in code if CHECK_FILE in line], path.name
@@ -2372,7 +2394,7 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     """It posts its verdict alone and never `pending` (ADR-3794). The pull request of a fork whose
     branch is named develop as well is never the release pull request."""
     job = workflows()[CHECK_FILE]["jobs"]["check"]
-    run = job["steps"][-1]["run"]
+    run = job["steps"][2]["run"]
     [limit] = re.findall(r"^timeout (\d+) python3 ", run, re.MULTILINE)
     assert int(limit) + 30 <= 60 * job["timeout-minutes"]
     if heavy and "sleep" in heavy:
@@ -2395,6 +2417,7 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
         "FAKE_LOG": str(tmp_path / "log"),
         "FAKE_PULLS": str(tmp_path / "pulls.json"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
         "REPO": REPO,
         "SERVER": "https://github.com",
         "RUN_URL": RUN_URL,
@@ -2404,7 +2427,9 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     if heavy is None:
         assert not (tmp_path / "log").exists()
         assert "there is no open release pull request develop -> staging" in done.stdout
+        assert not (tmp_path / "output").exists()  # so the last step has no head to post on
         return
+    assert (tmp_path / "output").read_text(encoding="utf-8") == f"head={OTHER}\nposted=yes\n"
     judged = heavy["verdict"] is not None and "sleep" not in heavy
     message = (
         heavy["verdict"]["message"] if judged else f"this head could not be judged; start the {STAGING_CONTEXT} again"
@@ -2421,6 +2446,18 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     ]
     [call] = [json.loads(line) for line in (tmp_path / "calls").read_text(encoding="utf-8").splitlines()]
     assert call[:5] == ["heavy_results_check.py", "--commit", OTHER, "--url", "https://github.com/DFXswiss/agent.git"]
+    # a run cut off between its two outputs says so itself, so an earlier green never stands for it (ADR-3794)
+    (tmp_path / "log").unlink()
+    closing = job["steps"][3]["run"]
+    subprocess.run(["bash", "-e", "-c", closing], cwd=tmp_path, env={**env, "HEAD": OTHER}, check=True)
+    [cut] = [json.loads(line) for line in (tmp_path / "log").read_text(encoding="utf-8").splitlines()]
+    assert cut == [
+        f"repos/{REPO}/statuses/{OTHER}",
+        "state=error",
+        f"context={STAGING_CONTEXT}",
+        "description=ended without a verdict; start the heavy results check again",
+        f"target_url={RUN_URL}",
+    ]
 
 
 LIGHT_STATUS_JOBS = set(dispatch_status.LIGHT_CONTEXTS)
@@ -2432,7 +2469,7 @@ STATUS_JOBS = (
     | set(dispatch_status.CALLERS)
 )
 """The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
-each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
+each job with exactly the rights `dispatch_status` names, its steps pinned by tests/platform/dispatch_status.py; the
 gate `ci-after-review-1.yml` holds the right at the workflow level for the `error` of a dispatch GitHub refused; the
 release source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a
 dispatched run, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its
@@ -2464,7 +2501,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 # a light job also reads its own run for the description of its status (ADR-2111, amendment)
                 light = (name, job_name) in LIGHT_STATUS_JOBS
-                wanted = dispatch_status.LIGHT_PERMISSIONS if light else dispatch_status.PERMISSIONS
+                # a job that asks for the branch's pull request, or calls a suite that does (ADR-3794)
+                asks = job_name in dispatch_status.BRANCH_JOBS.get(name, ()) or "uses" in job
+                heavy = dispatch_status.BRANCH_PERMISSIONS if asks else dispatch_status.PERMISSIONS
+                wanted = dispatch_status.LIGHT_PERMISSIONS if light else heavy
                 assert scope == wanted, (name, job_name)
 
 
@@ -2580,7 +2620,7 @@ MUTATIONS = (
     ),
     ("missing-record-fails", '"pending", "not recorded yet"', '"failure", "not recorded yet"'),
     ("overall-ignores-failure", "if failed:", "if False:"),
-    ("overall-success-early", "if waiting:", "if False:"),
+    ("overall-success-early", "if left_open:", "if False:"),
     (
         "no-superseded-check-at-start",
         "        check_superseded(repo)\n        wait_for_older(repo)",
@@ -2784,11 +2824,11 @@ def not_started_is_pending(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def running_is_pending(tmp_path: Path, script: str) -> bool:
+def running_is_not_passed(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
     run = _gate(tmp_path, script, runs=runs, jobs=jobs)
-    return run.final(SUITE_CONTEXTS["platform-static.yml"]) == "pending" and run.final() == "pending"
+    return run.final(SUITE_CONTEXTS["platform-static.yml"]) == "pending" and run.final() == "missing"
 
 
 @scenario
@@ -2859,7 +2899,7 @@ def required_pending_is_green_without_cancel(tmp_path: Path, script: str) -> boo
     runs, jobs = green_runs()
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
     run = _gate(tmp_path, script, runs=runs, jobs=jobs)
-    return run.cancels == [] and run.final() == "pending"
+    return run.cancels == [] and run.final() == "missing"
 
 
 @scenario
@@ -2874,9 +2914,9 @@ def a_changed_link_of_a_former_status_is_posted(tmp_path: Path, script: str) -> 
 def changed_detail_moves_the_overall_link(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None})
-    first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs)
+    first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs, comments=[])
     runs["platform-static.yml"][0]["run_attempt"] = 2
-    later = _gate(tmp_path, script, runs=runs, jobs=jobs, existing=_existing(first))
+    later = _gate(tmp_path, script, runs=runs, jobs=jobs, comments=[], existing=_existing(first))
     return [status["context"] for status in later.statuses] == [CONTEXT]
 
 
@@ -3177,8 +3217,8 @@ MUTATION_SCENARIO = {
     "drop-cloudflare": "cloudflare_missing",
     "not-started-fails": "not_started_is_pending",
     "not-started-passes": "not_started_is_pending",
-    "running-fails": "running_is_pending",
-    "running-passes": "running_is_pending",
+    "running-fails": "running_is_not_passed",
+    "running-passes": "running_is_not_passed",
     "failed-is-pending": "cancelled_newest_is_failure",
     "missing-record-fails": "missing_record_is_pending",
     "overall-ignores-failure": "failure_beats_pending",

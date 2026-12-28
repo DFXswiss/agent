@@ -1,5 +1,12 @@
-"""Every hub statement over the budget fails the hub test that ran it (CONTRIBUTING.md, "Priority 1 owner rules" and
-"Every hub call within 100 ms"; ADR-1191).
+"""Every hub statement over the budget is named with the hub test that ran it (CONTRIBUTING.md, "Priority 1 owner rules"
+and "Every hub call within 100 ms"; ADR-1191).
+
+**Who judges.** A test of the software never fails because a statement took longer than the budget (docs/a38.md,
+ADR-3753): only a measuring run of the response times judges it (`JUDGES`, set by `tests/platform/conftest.py` from
+`tests/platform/timing_guard.py` `measuring`). In every other run the machinery below collects, stamps and names each
+slow statement exactly as it does in a measuring run, but where it would fail a test or the run it reports instead:
+the warning `SlowStatement` and the user property `SLOW_PROPERTY` of the test, the run's closing list, and a line on
+stderr for one made after the run. What the rest of this text says fails, fails only where `JUDGES` is true.
 
 The hub writes one `hub.statement` warning on the logger `agent_hub.timing` for every statement over
 `agent_hub.http.timing.BUDGET_SECONDS` (`statement_done`). A test never leaves such a line out, filters it or
@@ -108,6 +115,10 @@ from agent_hub.http import timing
 from agent_runner.bulkio import GrowingPool
 from tests.platform.hub import server_waits
 
+JUDGES = True
+"""Whether a slow statement fails its test and the run (module docstring, "Who judges"): true only in a measuring run of
+the response times; `tests/platform/conftest.py` sets it for the platform run. True by default, so a test of this
+machinery sees it judge."""
 MARK = "hub.statement "
 """The start of the message `statement_done` writes."""
 UNOWNED = f"{MARK}owner={json.dumps(timing.UNATTRIBUTED)} "
@@ -300,6 +311,19 @@ def describe(record: logging.LogRecord) -> str:
 
 class SlowFixtureStatement(UserWarning):
     """A slow statement of fixture setup (module docstring): reported with the test, not failed."""
+
+
+class SlowStatement(UserWarning):
+    """A slow statement outside a measuring run (module docstring, "Who judges"): reported with the test, not failed."""
+
+
+def report_over(lines: Iterable[str]) -> list[str]:
+    """Report the lines a measuring run would fail on as the warning `SlowStatement` (module docstring, "Who
+    judges"), one per line; the lines."""
+    found = list(lines)
+    for line in found:
+        warnings.warn(SlowStatement(f"hub statement over the budget, reported (not failed): {line}"), stacklevel=2)
+    return found
 
 
 @contextlib.contextmanager
@@ -816,7 +840,8 @@ def at_exit() -> None:
     if lines:
         sys.stderr.write(report(lines) + "\n  (made after the end of the run)\n")
         sys.stderr.flush()
-        os._exit(1)
+        if JUDGES:
+            os._exit(1)
 
 
 def router_in_place() -> bool:
@@ -861,8 +886,12 @@ def end(item: pytest.Item) -> None:
             "took:\n" + "\n".join(f"  {line}" for line in collector.taken),
             pytrace=False,
         )
-    note(item, failing(collector))
-    fail_on(collector, attached=attached)
+    lines = failing(collector)
+    note(item, lines)
+    if JUDGES:
+        fail_on(collector, attached=attached)
+    else:
+        report_over(lines)
 
 
 STILL_RUNS = "thread "
@@ -911,10 +940,11 @@ def slow_lines(stderr: str | bytes) -> list[str]:
 
 def fail_on_slow_statements(stderr: str | bytes) -> None:
     """Fail the running test on every `hub.statement` line of a hub process's stderr: a hub process carries no marker
-    of fixture setup, so every such line counts."""
+    of fixture setup, so every such line counts. Outside a measuring run each line is reported instead (`JUDGES`)."""
     found = slow_lines(stderr)
-    if found:
+    if found and JUDGES:
         pytest.fail(report(found), pytrace=False)
+    report_over(found)
 
 
 def still_open(name: str, where: str) -> None:
@@ -1010,10 +1040,10 @@ class Plugin:
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
         """A slow statement outside any test's window after the last test fails the run (a run without workers, a
-        worker and the controller of xdist workers alike)."""
+        worker and the controller of xdist workers alike); outside a measuring run it is only listed (`JUDGES`)."""
         finish(session.config)
         server_waits.stop()
-        if getattr(session.config, OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
+        if JUDGES and getattr(session.config, OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     def pytest_terminal_summary(self, terminalreporter: pytest.TerminalReporter) -> None:

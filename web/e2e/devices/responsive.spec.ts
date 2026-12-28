@@ -95,7 +95,7 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
     [`/o/${user.org}/w/${wg}/settings`, 'wg-settings.screen'],
     [`/o/${user.org}/devices`, 'devices.screen'],
     [`/o/${user.org}/monitoring`, 'monitoring.screen'],
-    [`/o/${user.org}/audit`, 'audit.screen'],
+    [`/o/${user.org}/audit`, 'audit'],
     ['/notifications', 'notifications.screen'],
     ['/settings', 'settings.page'],
     ['/subscriptions', 'subscriptions.page'],

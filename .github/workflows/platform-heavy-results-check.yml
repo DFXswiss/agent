@@ -9,8 +9,9 @@
 # The result is the commit status `heavy results check` on that head, the one the push run posted, which no ruleset
 # requires. It changes nothing on the job `check` of that run. The limit holds at the moment of judging
 # (ADR-2559 point 10). A green status names no time and nothing ends it, so whoever needs it later starts the check
-# again (ADR-2559 point 14). The run posts its verdict only: that it goes, and that it was killed or broke, shows the
-# check run the hub makes for it on the same head (ADR-3794).
+# again (ADR-2559 point 14). The run posts no `pending` while it goes: that it goes shows the check run the hub makes for
+# it on the same head (ADR-3794). A run that is cut off or breaks before its verdict posts `error`, so an earlier green
+# never stands for it; only a run GitHub kills at once, without its last step, leaves the earlier verdict.
 #
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
@@ -53,6 +54,7 @@ jobs:
           sparse-checkout: scripts
           persist-credentials: false
       - name: Judge the head of the release pull request develop -> staging and post the status
+        id: judge
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -71,6 +73,7 @@ jobs:
             echo "::error::there is no open release pull request develop -> staging"
             exit 1
           fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
           code=0
           # below the limit of the job, so that the verdict or the error is still posted
           timeout 120 python3 -I scripts/heavy_results_check.py --commit "$head" --url "$SERVER/$REPO.git" \
@@ -88,4 +91,15 @@ jobs:
             *) state=error ;;
           esac
           post "$state" "$message"
+          echo "posted=yes" >> "$GITHUB_OUTPUT"
           [ "$state" = success ]
+      - name: Say on the same head that no verdict came
+        if: (failure() || cancelled()) && steps.judge.outputs.head != '' && steps.judge.outputs.posted != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ steps.judge.outputs.head }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh api -X POST "repos/$REPO/statuses/$HEAD" -f state=error -f context="heavy results check"
+          -f description="ended without a verdict; start the heavy results check again" -f target_url="$RUN_URL"

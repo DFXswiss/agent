@@ -4,13 +4,15 @@
 // DOM (the shared windowed list, HOT-05). The windowed list is the sub-page of the situations
 // (`/o/:org/situation?show=…`; calm pages, ADR-796), linked from Home ("Situations"), which lists no situation itself.
 // The tasks wait for a computer that is offline: the hub derives
-// "Stuck / The computer is not reachable" for every one of them. Every measurement is printed (`KOR-39 …`).
+// "Stuck / The computer is not reachable" for every one of them. Every measurement is printed (`KOR-39 …`); a time over
+// its bound is reported and fails no test (ADR-3753, `helpers/time-report.ts`).
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { setOnline } from '../helpers/director.ts';
 import { openDetail, openSituations } from '../helpers/home.ts';
 import { scrollToListEnd } from '../helpers/lists.ts';
 import { freshUser, openComposer, sendPrompt } from '../helpers/tasks.ts';
+import { over, reportTimes } from '../helpers/time-report.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -87,21 +89,22 @@ async function quiet(page: Page, label: string, input: 'composer' | 'search'): P
   const end = await probe(page, start.now);
   console.log(`KOR-39 ${label}: nodes ${end.nodes}, busy ${Math.round(end.busy)} ms in 2 s`);
   expect(end.nodes).toBeLessThan(MAX_NODES);
-  expect(end.busy).toBeLessThan(MAX_IDLE_BUSY_MS);
+  reportTimes(`KOR-39 ${label}`, over('busy in 2 s', end.busy, MAX_IDLE_BUSY_MS));
+  // the page still takes input: waited for as a state, how long it takes is no bound of the test (ADR-3753)
   if (input === 'composer') {
     // the composer right below the summary still takes input
     await openComposer(page);
     const prompt = page.getByTestId('composer.prompt');
     await prompt.fill(`still usable ${label}`);
-    await expect(prompt).toHaveValue(`still usable ${label}`, { timeout: 2000 });
+    await expect(prompt).toHaveValue(`still usable ${label}`);
     return;
   }
   // the search above the list still takes input
   const search = page.getByTestId('home.situation').getByTestId('calm.filter.search');
   await search.fill(`still usable ${label}`);
-  await expect(search).toHaveValue(`still usable ${label}`, { timeout: 2000 });
+  await expect(search).toHaveValue(`still usable ${label}`);
   await search.fill('');
-  await expect(search).toHaveValue('', { timeout: 2000 });
+  await expect(search).toHaveValue('');
 }
 
 async function scenario(page: Page, baseURL: string, label: string): Promise<void> {
@@ -143,7 +146,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
     `KOR-39 ${label} live: ${Math.round(after.now - before.now)} ms, max frame gap ${Math.round(Math.max(worst, after.gap))} ms, ` +
       `max nodes ${Math.max(nodes, after.nodes)}, max entries ${most}, entries in the group ${await total(page)}`,
   );
-  expect(Math.max(worst, after.gap)).toBeLessThan(MAX_FRAME_GAP_MS);
+  reportTimes(`KOR-39 ${label} live`, over('max frame gap', Math.max(worst, after.gap), MAX_FRAME_GAP_MS));
   expect(Math.max(nodes, after.nodes)).toBeLessThan(MAX_NODES);
   expect(most).toBeLessThanOrEqual(WINDOW);
   const entry = group(page).getByTestId('attention.item').first();

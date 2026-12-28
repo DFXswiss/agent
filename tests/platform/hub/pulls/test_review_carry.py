@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
@@ -31,6 +32,7 @@ from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.markdown_merges import MERGES
 from tests.platform.hub.records.test_decide import columns, decide, reviews
@@ -61,8 +63,9 @@ def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class App:
     """GitHub's REST answers by path (a file's content by `path@ref`); an address it does not know is `not_found`. The
-    comparison of a head with a commit is that with `base`, whose tip `MAIN` is, unless a test names its own. The
-    entry of a file at a commit is `entries`, else a plain file with one content for all commits."""
+    comparison of a head with a commit is that with `base`, whose tip `MAIN` is, unless a test names its own. It
+    names its two ends (`_whole`) as GitHub's does, unless a test names others. The entry of a file at a commit is
+    `entries`, else a plain file with one content for all commits, but for `.gitattributes`, which no commit has."""
 
     repo = NAME
     number = NUMBER
@@ -72,6 +75,8 @@ class App:
         self.answers: dict[str, Any] = {}
         self.entries: dict[tuple[str, str], tuple[int, str] | None] = {}
         self.asked: list[str] = []
+        self.named: dict[str, Any] = {}
+        """The commit GitHub names in the answer for the entries of another one."""
         self.missing = "NOT_FOUND"
         """The type of the error GitHub names for an entry that is not there."""
         self.retargets: Any = []
@@ -95,7 +100,7 @@ class App:
         repository: dict[str, Any] = {}
         for at, part in enumerate(query.split("object(oid: ")[1:]):
             asked = re.findall(r"f(\d+): file\(path: \$(\w+)\)", part)
-            repository[f"c{at}"] = {"__typename": "Commit"} | {
+            repository[f"c{at}"] = {"__typename": "Commit", "oid": self.named.get(found[f"c{at}"], found[f"c{at}"])} | {
                 f"f{index}": self._entry(found[name], found[f"c{at}"]) for index, name in asked
             }
         assert all(f"${name}: " in query.split(")", 1)[0] for name in found)
@@ -104,12 +109,12 @@ class App:
             GraphQLIssue(self.missing, ("repository", commit, name))
             for commit, files in repository.items()
             for name, entry in files.items()
-            if entry is None
+            if entry is None and name != "oid"
         )
         return GraphQLAnswer({"repository": repository}, issues)
 
     def _entry(self, path: str, ref: str) -> dict[str, Any] | None:
-        entry = self.entries.get((path, ref), (0o100644, "9" * 40))
+        entry = self.entries.get((path, ref), None if path.endswith(".gitattributes") else (0o100644, "9" * 40))
         return None if entry is None else {"mode": entry[0], "oid": entry[1]}
 
     def blobs(self, *entries: tuple[str, str, str], mode: int = 0o100644) -> None:
@@ -120,20 +125,41 @@ class App:
     async def rest(self, path: str, params: Mapping[str, str] | None = None, *, keep: bool = True) -> RestAnswer:
         key = path.removeprefix(f"/repos/{self.repo}/") + (f"@{params['ref']}" if params else "")
         self.asked.append(key)
+        asked = key
         if key not in self.answers:
             key = re.sub(r"^compare/[0-9a-f]{40}\.", f"compare/{self.base}.", key)
         found = self.answers.get(key, GitHubAppError("not_found", 404))
         if isinstance(found, Exception):
             raise found
+        if key.startswith("compare/"):
+            link = found.link if isinstance(found, RestAnswer) else ""
+            found = RestAnswer(self._whole(asked, key, found.data if isinstance(found, RestAnswer) else found), link)
         if key.startswith("contents/") and isinstance(found, dict):  # it names the blob of the file's entry
             entry = self._entry(path.split("/contents/", 1)[1], (params or {})["ref"]) or {}
             found = {"sha": entry.get("oid")} | found
         return found if isinstance(found, RestAnswer) else RestAnswer(found)
 
+    def _whole(self, asked: str, key: str, data: Any) -> Any:
+        """The answer `key` for the comparison `asked` with what GitHub names of its two ends: the base commit, where it
+        is asked for by its ID, and the commits up to the head, none for a head that is on the base."""
+        if not isinstance(data, dict):
+            return data
+        base, _, head = asked.removeprefix("compare/").partition("...")
+        on_base = data.get("merge_base_commit") == {"sha": head}
+        found: dict[str, Any] = {"commits": [] if on_base else [{"sha": "0" * 40}, {"sha": head}]} | data
+        if review_carry.SHA.fullmatch(base) and (asked != key or "base_commit" not in data):
+            found["base_commit"] = {"sha": base}
+        return found
+
     def commit(self, sha: str, *parents: str, files: tuple[dict[str, Any], ...] = ()) -> None:
-        """A commit with its parents and, for one of the branch's own, the files it changed."""
-        self.answers[f"git/commits/{sha}"] = {"parents": [{"sha": parent} for parent in parents]}
-        self.answers[f"commits/{sha}"] = {"files": list(files)}
+        """A commit with its parents and, for one of the branch's own, the files it changed, as its answer and its
+        comparison with the parent name them."""
+        named = {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
+        self.answers[f"git/commits/{sha}"] = named
+        self.answers[f"commits/{sha}"] = named | {"files": list(files)}
+        if len(parents) == 1:
+            start = {"merge_base_commit": {"sha": parents[0]}, "ahead_by": 1}
+            self.answers[f"compare/{parents[0]}...{sha}"] = start | {"files": list(files)}
 
     def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
         self.answers[f"compare/{self.base}...{sha}"] = {
@@ -375,10 +401,75 @@ def test_a_commit_github_may_have_cut_or_does_not_answer_proves_nothing(app: App
     whole = app.answers[f"commits/{HEAD}"]
     app.answers[f"commits/{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
     assert judge(app) == Judged(reason="too_large")
-    app.answers[f"commits/{HEAD}"] = {"files": [file(f"{n}.csv") for n in range(review_carry.MAX_FILES)]}
+    app.answers[f"commits/{HEAD}"] = whole | {"files": [file(f"{n}.csv") for n in range(review_carry.MAX_FILES)]}
     assert judge(app) == Judged(reason="too_large")
     app.answers[f"commits/{HEAD}"] = {}
     assert judge(app) == Judged(reason="unreadable")
+
+
+def test_a_stale_answer_for_a_commit_proves_nothing(app: App) -> None:
+    """The commit added code; GitHub's answer for it is that of another commit without a file, or names no file."""
+    code = file("src/new.py", status="added")
+    rows_pushed(app, code)
+    assert judge(app) == Judged(reason="own_commit")
+    whole = app.answers[f"commits/{HEAD}"]
+    rows = file(ENTRY, "@@ -0,0 +1 @@\n+a", "added")
+    stales: tuple[dict[str, Any], ...] = (
+        {"sha": LATER},
+        {"sha": None},
+        {"parents": [{"sha": LATER}]},
+        {"parents": []},
+        {},  # it names the commit, but not what the comparison with the parent names
+    )
+    for stale in stales:
+        for files in ([], [rows]):
+            app.answers[f"commits/{HEAD}"] = whole | {"files": files} | stale
+            assert judge(app) == Judged(reason="unreadable"), stale
+    # the same file with another status is another change too
+    rows_pushed(app)
+    app.answers[f"compare/{OTHER}...{HEAD}"]["files"] = [rows | {"status": "modified"}]
+    assert judge(app) == Judged(reason="unreadable")
+    app.answers[f"compare/{OTHER}...{HEAD}"]["files"] = [rows]
+    assert judge(app).proof == "lists"
+    app.answers[f"compare/{OTHER}...{HEAD}"]["merge_base_commit"] = {"sha": OLD_BASE}
+    assert judge(app) == Judged(reason="unreadable")
+
+
+def test_the_parents_count_only_as_those_of_the_commit(app: App) -> None:
+    for other in ({"sha": LATER}, {"sha": None}):
+        app.commit(HEAD, OTHER, MAIN)
+        app.answers[f"git/commits/{HEAD}"] |= other
+        assert judge(app) == Judged(reason="unreadable")
+
+
+@pytest.mark.parametrize(
+    ("key", "other"),
+    [
+        (f"compare/{MAIN}...{OTHER}", {"base_commit": {"sha": LATER}}),
+        (f"compare/{MAIN}...{HEAD}", {"base_commit": None}),
+        (f"compare/{MAIN}...{HEAD}", {"commits": [{"sha": LATER}]}),
+        (f"compare/{MAIN}...{HEAD}", {"commits": []}),
+        (f"compare/{MAIN}...{HEAD}", {"commits": None}),
+        (f"compare/{MAIN}...{HEAD}", {"merge_base_commit": {"sha": OLD_BASE}}),  # that of a merge is what it merged
+        (f"compare/{OLD_BASE}...{OTHER}", {"merge_base_commit": {"sha": LATER}}),
+        (f"compare/develop...{MAIN}", {"commits": [{"sha": LATER}]}),
+        (f"compare/develop...{MAIN}", {"merge_base_commit": {"sha": OLD_BASE}, "commits": [{"sha": MAIN}]}),
+    ],
+)
+def test_a_comparison_counts_only_as_that_of_its_two_ends(app: App, key: str, other: dict[str, Any]) -> None:
+    assert judge(app).proof == "patch"
+    head = key.rpartition("...")[2]
+    app.answers[key] = app.answers[f"compare/develop...{head}"] | other
+    if not key.startswith("compare/develop"):
+        app.answers[key] = {"base_commit": {"sha": key[8:48]}} | app.answers[key]
+    assert judge(app) == Judged(reason="unreadable")
+
+
+@pytest.mark.parametrize("ref", [OLD_BASE, OTHER, MAIN, HEAD])
+def test_an_entry_counts_only_as_that_of_the_commit(app: App, ref: str) -> None:
+    for other in (LATER, None):
+        app.named[ref] = other
+        assert judge(app) == Judged(reason="unreadable")
 
 
 CODE = "one\ntwo\nthree\nfour\nfive\n"
@@ -524,6 +615,67 @@ def test_a_markdown_file_in_conflict_keeps_the_review_and_an_edited_one_does_not
     app.compared(HEAD, MAIN, file(TEXT))
     texts(app, CODE, CODE, theirs, OWN)
     assert judge(app).reason == "own_change"
+
+
+UNION = "*.py text\n*.md merge=union\n"
+
+
+@pytest.mark.parametrize("name", [".gitattributes", "docs/.gitattributes"])
+@pytest.mark.parametrize("ref", [OLD_BASE, OTHER, MAIN, HEAD])
+def test_another_merge_named_for_a_markdown_file_ends_the_exception(app: App, name: str, ref: str) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("two", "two base"), "resolved in any way\n")
+    app.asked.clear()
+    assert judge(app).proof == "lists"
+    assert app.asked.count("entries") == 2  # that of the attributes finds none
+    for number, (text, kept) in enumerate((("*.png binary\n", True), (UNION, False))):
+        app.blobs((name, ref, str(6 + number)))
+        app.content(name, ref, text)
+        assert judge(app) == (
+            Judged("lists", None, OLD_BASE, MAIN) if kept else Judged(None, "own_change", OLD_BASE, MAIN)
+        )
+    app.content(name, ref, "*.png binary\n")
+    app.answers[f"contents/{name}@{ref}"]["sha"] = "2" * 40  # the text of another blob
+    assert judge(app) == Judged(reason="unreadable")
+    app.blobs((name, ref, "6"), mode=0o120000)  # a link
+    assert judge(app).reason == "own_change"
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED)  # no conflict, so nobody asks
+    assert judge(app).proof == "patch"
+    app.compared(OTHER, OLD_BASE, file(TEXT, status="removed"))
+    app.compared(HEAD, MAIN, file(TEXT, status="removed"))
+    texts(app, CODE, None, OWN, None)  # removed on one side: no attribute settles that
+    assert judge(app).proof == "lists"
+
+
+def test_one_text_of_the_attributes_is_read_once(app: App) -> None:
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("two", "two base"), "resolved in any way\n")
+    for ref in (OLD_BASE, OTHER, MAIN, HEAD):
+        app.blobs((".gitattributes", ref, "7"))
+        app.content(".gitattributes", ref, "* text=auto\n")
+    assert judge(app).proof == "lists"
+    assert [key for key in app.asked if "gitattributes" in key] == [f"contents/.gitattributes@{OLD_BASE}"]
+
+
+def test_all_files_of_a_comparison_share_its_steps(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = [f"docs/{number}.md" for number in range(6)]
+    app.compared(OTHER, OLD_BASE, *(file(name) for name in names))
+    app.compared(HEAD, MAIN, *(file(name, "@@ -1 +1 @@\n-x\n+y") for name in names))
+    for at, (ref, text) in enumerate(
+        zip((OLD_BASE, OTHER, MAIN, HEAD), (CODE, OWN, CODE + "x\n", OWN + "x\n"), strict=True)
+    ):
+        for name in names:
+            app.content(name, ref, text)
+            app.blobs((name, ref, str(at)))
+    work = own_change.budget()
+    assert own_change.automatic(CODE, OWN, CODE + "x\n", OWN + "x\n", work)
+    each = own_change.MAX_TOTAL_WORK - work[0]
+    assert each > 0
+    for most, proof in ((6 * each, "patch"), (6 * each - 1, None)):
+        monkeypatch.setattr(own_change, "MAX_TOTAL_WORK", most)
+        assert judge(app).proof == proof
 
 
 @pytest.mark.parametrize("name", MERGES)
@@ -1147,8 +1299,9 @@ def test_a_failed_read_is_tried_again_and_a_repeated_refusal_lapses(
 def test_the_statements_read_by_key_with_many_records(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement, the plan
-    with its run, stays far below the 100 ms of a statement."""
+    """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement reads by key,
+    and its time, run once more after its plan, is printed and judged by no test (ADR-3753): the row
+    `WORK review_carry.statements` of the response times takes the slowest."""
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
@@ -1169,16 +1322,17 @@ def test_the_statements_read_by_key_with_many_records(
     owner.execute("ANALYZE hub.core_pull, hub.pull_record, hub.pull_record_comparison")
     pull = {"repo": scene.repo, "number": 9, "head": HEAD}
     head = (scene.repo, 9, HEAD)
-    for query, params in (
-        (review_carry.DUE, {"repos": [scene.repo]}),
-        (review_carry.PENDING, pull),
-        (review_carry.LOCK, head[:2]),
-        (review_carry.BLOCKED, head[:2]),
-        (store.REVIEW_CARRIES, head),
+    for name, query, params in (
+        ("DUE", review_carry.DUE, {"repos": [scene.repo]}),
+        ("PENDING", review_carry.PENDING, pull),
+        ("LOCK", review_carry.LOCK, head[:2]),
+        ("BLOCKED", review_carry.BLOCKED, head[:2]),
+        ("REVIEW_CARRIES", store.REVIEW_CARRIES, head),
     ):
         plan = "\n".join(row[0] for row in writer.execute("EXPLAIN (ANALYZE) " + query, params).fetchall())
         # the comparisons are an empty table here: PostgreSQL reads it whole
         assert "Seq Scan on pull_record " not in plan, plan
-        took = float(plan.rsplit("Execution Time: ", 1)[1].split()[0])
-        assert took < 100, plan
+        started = time.perf_counter()
+        writer.execute(query, params).fetchall()
+        measured("review_carry.statements", time.perf_counter() - started, name)  # reported, never judged
     assert len(review_carry.due(writer, [scene.repo])) == 193 * 2

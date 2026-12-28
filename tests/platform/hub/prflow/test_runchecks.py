@@ -1,9 +1,9 @@
 """U-HUB-prflow run_checks (ADR-3794; `agent_hub.prflow.runchecks`): one check run of the App for each run started by
 `workflow_dispatch` on the head of an open pull request, `in_progress` while the run goes and with its conclusion after.
 
-Against a real PostgreSQL with a fake writer and a fake read of GitHub: which runs get one, under which name, what each
-costs, that none says for ever that its run goes, and what happens to a failed write. The writer (`checkrun`) against a
-fake provider."""
+Against a real PostgreSQL with a fake writer: which runs get one, under which name, what each costs, that none says for
+ever that its run goes and none is sent before the hub stored it, and what happens to a failed write. The writer
+(`checkrun`) against a fake provider."""
 
 from __future__ import annotations
 
@@ -18,24 +18,32 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub import features, github_access
+from agent_hub import features
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
+from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import display
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.prflow import checkrun, runchecks
+from agent_hub.prflow import checkrun, live, runchecks
 from agent_hub.prflow.checkrun import CheckWriter
-from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.prflow.test_dispatch import Provider
 from tests.platform.hub.prflow.test_live import HEAD, NEXT, ORG, REPO, Pool, _seed
 
 Connection = psycopg.Connection[Any]
+DELIVERED = (
+    "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest, received_at)"
+    " VALUES (%s, %s, %s, 'workflow_run', '{}', %s, %s, %s, %s)"
+)
 MIRROR_ID = 70
 LOGIN = REPO.split("/", maxsplit=1)[0]
 APPROVAL = frozenset({"agent/approval"})
 TESTS = "test"
 Body = dict[str, Any]
+
+
+class Stopped(BaseException):
+    """The end of the hub's process."""
 
 
 class Writing:
@@ -48,6 +56,8 @@ class Writing:
         self.ready, self.scope_known, self.permitted = ready, known, permitted
         self.org = str(ORG).lower()
         self.idents = itertools.count(5001)
+        self.stops = False
+        """The hub stops after the request went out, before its answer."""
 
     def available(self) -> bool:
         return self.ready
@@ -65,27 +75,14 @@ class Writing:
         assert (org, repo) == (str(ORG).lower(), REPO)
         assert display.refusal("POST", body, APPROVAL) is None
         self.sent.append((ident, dict(body)))
+        if self.stops:
+            raise Stopped
         outcome = self.outcomes.pop(0) if self.outcomes else "done"
         return outcome, ident if ident is not None or outcome != "done" else next(self.idents)
 
     def said(self) -> list[tuple[int | None, str, str | None]]:
         """Each write: the check run it changed, None for a new one, its state and its conclusion."""
         return [(ident, body["status"], body.get("conclusion")) for ident, body in self.sent]
-
-
-class Asking:
-    """The read of a run at GitHub: answers in turn."""
-
-    def __init__(self, *answers: tuple[str, str | None] | GitHubAppError) -> None:
-        self.answers = list(answers)
-        self.asked: list[tuple[str, int]] = []
-
-    def __call__(self, repo: str, run: int) -> tuple[str, str | None]:
-        self.asked.append((repo, run))
-        answer = self.answers.pop(0)
-        if isinstance(answer, GitHubAppError):
-            raise answer
-        return answer
 
 
 def _run(
@@ -99,15 +96,21 @@ def _run(
     name: str | None = TESTS,
     event: str = "workflow_dispatch",
     attempt: int = 1,
+    title: str | None = None,
 ) -> None:
-    """The run as the mirror keeps its newest delivery, of `at`."""
+    """The run as the mirror keeps its newest delivery, of `at`; with `title` the delivery is stored as well."""
+    seq = 1
+    if title is not None:
+        body = json.dumps({"workflow_run": {"id": run, "display_title": title}}).encode()
+        seq = run
+        owner.execute(DELIVERED, (seq, f"invented-{seq}", uuid7(), body, len(body), b"\x00" * 32, at))
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, workflow_name,"
         " check_suite_id, status, conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of,"
         " written_at, source) VALUES (%s, %s, %s, %s, '.github/workflows/due-tests.yml', %s, 1, %s, %s, '{}', %s, %s,"
-        " %s, %s, 1, %s, now(), 'delivery') ON CONFLICT (id, attempt, owner) DO UPDATE SET status = EXCLUDED.status,"
+        " %s, %s, %s, %s, now(), 'delivery') ON CONFLICT (id, attempt, owner) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, as_of = EXCLUDED.as_of",
-        (run, MIRROR_ID, head, attempt, name, status, conclusion, at, event, LOGIN, b"\x00" * 32, at),
+        (run, MIRROR_ID, head, attempt, name, status, conclusion, at, event, LOGIN, b"\x00" * 32, seq, at),
     )
 
 
@@ -145,8 +148,8 @@ def repo(owner: Connection) -> UUID:
     return found
 
 
-def _pass(pool: Pool, now: datetime, writer: Writing, ask: Asking | None = None) -> dict[str, int]:
-    return runchecks.run_pass(pool, now, writer, ask)
+def _pass(pool: Pool, now: datetime, writer: Writing, pace: live.Pace | None = None) -> dict[str, int]:
+    return runchecks.run_pass(pool, now, writer, pace)
 
 
 def test_a_run_shows_as_running_and_then_with_its_conclusion_in_two_writes(
@@ -301,68 +304,206 @@ def test_a_check_run_is_closed_also_after_the_pull_request_moved_on(
     assert writer.said()[-1] == (5001, "completed", "cancelled")
 
 
-def test_a_run_whose_end_never_arrived_is_closed_with_its_real_state(
+def test_a_run_whose_end_never_arrives_is_closed_after_a_bound_and_never_as_passed(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
-    """The owner's rule of ADR-3794: a check run never says for ever that its run goes."""
+    """The owner's rule of ADR-3794: a check run never says for ever that its run goes; the job reads the database alone
+    (E-93)."""
     now, writer = clock(), Writing()
     _run(owner, 901, "in_progress", now)
-    ask = Asking(("in_progress", None), GitHubAppError("unreachable"), ("completed", "success"))
-    _pass(hub_pool, now, writer, ask)
-    assert _pass(hub_pool, now + timedelta(minutes=59), writer, ask) == {}
-    assert ask.asked == []
-    at = now
-    for wait in (1, 2, 4):  # each question after twice the time, also after a read that failed
-        at += timedelta(hours=wait)
-        assert _pass(hub_pool, at - timedelta(seconds=1), writer, ask) == {}
-        counted = _pass(hub_pool, at, writer, ask)
-    assert counted == {"done": 1}
-    assert ask.asked == [(REPO, 901)] * 3
-    assert writer.said() == [(None, "in_progress", None), (5001, "completed", "success")]
-    assert "completed_at" not in writer.sent[-1][1]  # GitHub names no time the hub knows
-    assert _pass(hub_pool, at + timedelta(days=30), writer, ask) == {}
-
-
-def test_the_longest_wait_for_the_next_question_is_bounded(
-    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
-) -> None:
-    now = clock()
-    _run(owner, 901, "in_progress", now)
-    _pass(hub_pool, now, Writing())
-    owner.execute("UPDATE hub.core_run_check SET asks = 40")
-    _pass(hub_pool, now + runchecks.ASK_FIRST, Writing(), Asking(("in_progress", None)))
-    [(ask_at, asks)] = owner.execute("SELECT ask_at, asks FROM hub.core_run_check").fetchall()
-    assert (ask_at, asks) == (now + runchecks.ASK_FIRST + runchecks.ASK_MAX, 41)
-
-
-def test_one_pass_asks_little_of_github_and_nothing_while_its_rate_limit_holds(
-    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
-) -> None:
-    now, writer = clock(), Writing()
-    for run in (901, 902, 903):
-        _run(owner, run, "in_progress", now)
     _pass(hub_pool, now, writer)
-    later = now + runchecks.ASK_FIRST
-    held = Asking(GitHubAppError("rate_limited"))
-    assert _pass(hub_pool, later, writer, held) == {}
-    assert len(held.asked) == 1
-    assert _pass(hub_pool, later, writer) == {}  # no read may be spent: the budget is low
-    ask = Asking(*[("completed", "success")] * 3)
-    assert _pass(hub_pool, later, writer, ask) == {"done": runchecks.ASKS}
-    assert len(ask.asked) == runchecks.ASKS
+    assert _pass(hub_pool, now + runchecks.NO_END - timedelta(seconds=1), writer) == {}
+    assert _pass(hub_pool, now + runchecks.NO_END, writer) == {"done": 1}
+    ident, body = writer.sent[-1]
+    assert (ident, body["status"], body["conclusion"]) == (5001, "completed", "cancelled")
+    assert body["output"]["title"] == "no end arrived"
+    assert "completed_at" not in body
+    assert _pass(hub_pool, now + timedelta(days=30), writer) == {}
+    # GitHub sends a lost delivery again for three days: the bound waits for the last of them
+    assert timedelta(seconds=ledger.WINDOW_SECONDS) < runchecks.NO_END
 
 
-def test_one_pass_writes_no_more_than_its_share_and_starts_first(
+def test_news_of_a_run_and_a_failed_write_do_not_change_when_its_end_is_given_up(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing("unclear:timeout", "unclear:timeout", "unclear:timeout")
+    _run(owner, 901, "in_progress", now)
+    for after in (timedelta(0), timedelta(days=1), timedelta(days=2)):
+        assert _pass(hub_pool, now + after, writer) == {"unclear:timeout": 1}
+    _run(owner, 901, "in_progress", now + timedelta(days=2))  # a delivery that says that it goes
+    assert _pass(hub_pool, now + timedelta(days=5), writer) == {"done": 1}
+    assert _pass(hub_pool, now + timedelta(days=6) - timedelta(seconds=1), writer) == {}
+    assert _pass(hub_pool, now + timedelta(days=6), writer) == {"done": 1}
+    assert writer.said()[-1] == (5001, "completed", "cancelled")
+
+
+def test_a_creation_github_never_confirmed_is_given_up_without_a_write(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing("unclear:timeout")
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    assert _pass(hub_pool, now + runchecks.NO_END, writer) == {}
+    assert _kept(owner) == [(901, 1, None, "completed", "cancelled")]
+    assert len(writer.sent) == 1
+
+
+def test_an_end_that_arrives_after_the_bound_still_shows(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
     now, writer = clock(), Writing()
-    _run(owner, 900, "completed", now, conclusion="success")
-    for run in range(901, 901 + runchecks.POSTS):
-        _run(owner, run, "in_progress", now)
-    assert _pass(hub_pool, now, writer) == {"done": runchecks.POSTS, "later": 1}
-    assert {status for _, status, _ in writer.said()} == {"in_progress"}
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    now += runchecks.NO_END
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "completed", now, conclusion="success")
     assert _pass(hub_pool, now, writer) == {"done": 1}
     assert writer.said()[-1] == (None, "completed", "success")
+    assert _pass(hub_pool, now, writer) == {}
+
+
+def test_a_hub_that_stops_between_the_request_and_its_answer_leaves_no_check_run_behind(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, stopped = clock(), Writing()
+    stopped.stops = True
+    _run(owner, 901, "in_progress", now)
+    with pytest.raises(Stopped):
+        _pass(hub_pool, now, stopped)
+    assert len(stopped.sent) == 1
+    assert _kept(owner) == [(901, 1, None, "in_progress", None)]  # stored before the request
+    _delivered(owner, 42, TESTS)
+    writer = Writing()
+    now += runchecks.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {}  # its own check run is found: no second one
+    assert _kept(owner) == [(901, 1, 42, "in_progress", None)]
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.said() == [(42, "completed", "success")]
+
+
+def test_the_check_run_of_a_stopped_hub_is_closed_also_on_a_commit_left_behind(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, stopped, writer = clock(), Writing(), Writing()
+    stopped.stops = True
+    _run(owner, 901, "in_progress", now)
+    with pytest.raises(Stopped):
+        _pass(hub_pool, now, stopped)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s", (NEXT,))
+    now += runchecks.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {}  # not in the mirror yet, and no new one on a commit left behind
+    _delivered(owner, 42, TESTS)
+    _run(owner, 901, "completed", now, conclusion="failure")
+    now += runchecks.RETRY_MAX
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.said() == [(42, "completed", "failure")]
+
+
+def test_a_stopped_hub_s_result_is_not_sent_twice(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, stopped, writer = clock(), Writing(), Writing()
+    stopped.stops = True
+    _run(owner, 901, "completed", now, conclusion="success")
+    with pytest.raises(Stopped):
+        _pass(hub_pool, now, stopped)
+    _delivered(owner, 42, TESTS, status="completed")
+    assert _pass(hub_pool, now + runchecks.RETRY_FIRST, writer) == {}
+    assert _kept(owner) == [(901, 1, 42, "completed", "success")]
+
+
+@pytest.mark.parametrize("outcome", ["held:unreachable", "refused:http_403", RATE_LIMITED])
+def test_a_creation_github_did_not_take_leaves_what_was_stored_before(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, outcome: str
+) -> None:
+    now, writer = clock(), Writing("done", "done", outcome, "unclear:timeout", outcome)
+    _run(owner, 901, "completed", now, conclusion="failure")
+    _pass(hub_pool, now, writer)
+    before = _kept(owner)
+    _run(owner, 902, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "in_progress", now, attempt=2)
+    assert _pass(hub_pool, now, writer) == {outcome: 1}
+    assert _kept(owner)[:1] == before == [(901, 1, 5001, "completed", "failure")]
+    now += runchecks.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    now += runchecks.RETRY_MAX
+    assert _pass(hub_pool, now, writer) == {outcome: 1}
+    # the creation without an answer may still be there, so its doubt stays
+    assert _kept(owner)[:1] == [(901, 2, None, "in_progress", None)]
+    _delivered(owner, 42, TESTS)
+    assert _pass(hub_pool, now + runchecks.RETRY_MAX, writer) == {}
+    assert _kept(owner)[:1] == [(901, 2, 42, "in_progress", None)]
+
+
+def test_a_found_check_run_whose_change_failed_is_not_followed_by_a_second_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing("unclear:timeout", "held:unreachable")
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    _delivered(owner, 42, TESTS)
+    _run(owner, 901, "completed", now, conclusion="success")
+    now += runchecks.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {"held:unreachable": 1}
+    assert _pass(hub_pool, now + runchecks.RETRY_MAX, writer) == {"done": 1}
+    assert [ident for ident, _, _ in writer.said()] == [None, 42, 42]
+
+
+OTHER_HEAD = "f" * 40
+
+
+@pytest.mark.usefixtures("repo")
+@pytest.mark.parametrize(
+    ("run", "shown"),
+    [
+        ((f"platform-pr-check for {OTHER_HEAD}", "completed", "failure"), False),
+        ((f"platform-pr-check for {OTHER_HEAD}", "in_progress", None), False),
+        ((f"platform-pr-check for {OTHER_HEAD}", "completed", "success"), True),  # a refused run never succeeds
+        ((f"platform-pr-check for {HEAD}", "completed", "failure"), True),
+        ((f"from {OTHER_HEAD} to {HEAD}", "completed", "failure"), True),  # it names no one commit
+        (("due tests", "completed", "failure"), True),
+    ],
+)
+def test_a_run_a_start_of_another_head_sent_here_is_not_shown(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, run: tuple[str, str, str | None], shown: bool
+) -> None:
+    (title, status, conclusion), writer = run, Writing()
+    _run(owner, 901, status, clock(), conclusion=conclusion, title=title)
+    assert _pass(hub_pool, clock(), writer) == ({"done": 1} if shown else {})
+
+
+def test_the_writes_share_one_budget_and_the_ends_go_first(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing()
+    _run(owner, 902, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    _run(owner, 900, "completed", now, conclusion="success")
+    _run(owner, 901, "in_progress", now)
+    _run(owner, 902, "completed", now, conclusion="failure")
+    pace = live.Pace(burst=live.ENTRY_KEEP + 2, seconds=10)
+    assert _pass(hub_pool, now, writer, pace) == {"done": 2, "later": 1}
+    assert writer.said()[1:] == [(5001, "completed", "failure"), (None, "in_progress", None)]
+    assert _pass(hub_pool, now + timedelta(seconds=9), writer, pace) == {"later": 1}
+    assert _pass(hub_pool, now + timedelta(seconds=10), writer, pace) == {"done": 1}
+    assert writer.said()[-1] == (None, "completed", "success")
+    assert not pace.room(now + timedelta(seconds=10), live.ENTRY_KEEP)
+
+
+def test_an_hour_of_writes_stays_below_github_s_limit(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """GitHub allows 80 content-creating requests a minute and 500 an hour, of all the hub's writes together."""
+    now, writer, pace = clock(), Writing(), live.Pace()
+    for run in range(1000, 1420):
+        _run(owner, run, "in_progress", now)
+    for second in range(0, 3600, 300):
+        _pass(hub_pool, now + timedelta(seconds=second), writer, pace)
+        if second == 0:
+            assert len(writer.sent) <= live.PACE_BURST - live.ENTRY_KEEP < 80
+    assert len(writer.sent) <= live.PACE_BURST + 3600 / live.PACE_SECONDS < 500
 
 
 def test_the_pages_of_the_open_pull_requests_are_all_read_and_a_shared_head_once(
@@ -476,14 +617,31 @@ def test_a_check_run_github_changes_no_more_is_followed_by_a_new_one(
     ]
 
 
-def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
+def test_the_rate_limit_ends_the_pass_and_holds_the_budget(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
+    now = clock()
     for run in (901, 902):
-        _run(owner, run, "in_progress", clock())
-    writer = Writing(RATE_LIMITED)
-    assert _pass(hub_pool, clock(), writer) == {RATE_LIMITED: 1}
-    assert (len(writer.sent), _kept(owner)) == (1, [])
+        _run(owner, run, "in_progress", now)
+    writer, pace = Writing(RATE_LIMITED), live.Pace()
+    assert _pass(hub_pool, now, writer, pace) == {RATE_LIMITED: 1}
+    assert len(writer.sent) == 1
+    assert _kept(owner) == [(901, 1, None, None, None)]  # GitHub shows nothing of it, and no try was used up
+    assert owner.execute("SELECT tries, next_at, failure FROM hub.core_run_check").fetchall() == [(0, None, None)]
+    assert _pass(hub_pool, now + live.HOLD - timedelta(seconds=1), writer, pace) == {"later": 2}
+    assert _pass(hub_pool, now + live.HOLD, writer, pace) == {"done": 2}
+
+
+def test_the_rate_limit_at_an_end_changes_nothing_that_is_stored(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing("done", RATE_LIMITED)
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    before = _kept(owner)
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _pass(hub_pool, now, writer) == {RATE_LIMITED: 1}
+    assert _kept(owner) == before
 
 
 def test_nothing_is_written_without_a_writer_its_scope_or_while_the_mirror_is_rebuilt(
@@ -507,7 +665,7 @@ def test_the_job_runs_where_the_hub_keeps_the_mirror(
 ) -> None:
     writer = Writing()
     monkeypatch.setattr(runchecks, "WRITER", [writer])
-    monkeypatch.setattr(github_access, "client_of", lambda _context: None)
+    monkeypatch.setattr(live, "PACE", [live.Pace()])
     _run(owner, 901, "in_progress", clock())
     needed = {features.GITHUB_MIRROR, features.GITHUB_MIRROR_CHECKS_MODEL}
 
@@ -521,53 +679,7 @@ def test_the_job_runs_where_the_hub_keeps_the_mirror(
     assert swept(needed) == {"done": 1}
     [job] = runchecks.JOBS
     assert (job.name, job.interval_seconds) == ("prflow.run_checks", 15.0)
-    assert runchecks.POSTS * 60 / job.interval_seconds + 60 < 80  # beside the entry of the light checks
-
-
-class Reading:
-    """The hub's central read client: its budget and one answer."""
-
-    def __init__(self, answer: Any, state: str = "ok") -> None:
-        self.answer = answer
-        self.guard = SimpleNamespace(state=lambda _now: state)
-        self.paths: list[tuple[str, bool]] = []
-
-    async def rest(self, path: str, *, keep: bool) -> Any:
-        self.paths.append((path, keep))
-        if isinstance(self.answer, GitHubAppError):
-            raise self.answer
-        return SimpleNamespace(data=self.answer)
-
-
-@pytest.mark.parametrize(
-    ("answer", "state"),
-    [
-        ({"status": "completed", "conclusion": "failure"}, ("completed", "failure")),
-        ({"status": "in_progress", "conclusion": None}, ("in_progress", None)),
-        (GitHubAppError("not_found"), ("completed", "cancelled")),  # a run GitHub has no more
-    ],
-)
-def test_the_real_state_of_a_run_is_read_through_the_central_client(
-    clock: FixedClock, answer: Any, state: tuple[str, str | None]
-) -> None:
-    app = Reading(answer)
-    ask = runchecks._ask_of(app, clock())
-    assert ask is not None
-    assert ask(REPO, 901) == state
-    assert app.paths == [(f"/repos/{REPO}/actions/runs/901", False)]
-
-
-@pytest.mark.parametrize("answer", [None, {}, {"status": 3}, GitHubAppError("unreachable")])
-def test_an_answer_that_names_no_state_is_an_error(clock: FixedClock, answer: Any) -> None:
-    ask = runchecks._ask_of(Reading(answer), clock())
-    assert ask is not None
-    with pytest.raises(GitHubAppError):
-        ask(REPO, 901)
-
-
-def test_no_read_is_spent_without_a_client_or_while_its_budget_is_low(clock: FixedClock) -> None:
-    assert runchecks._ask_of(None, clock()) is None
-    assert runchecks._ask_of(Reading({}, state="slow"), clock()) is None
+    assert not live.PACE[0].room(clock(), live.PACE_BURST - 1)  # the write is booked in the budget all jobs share
 
 
 # --- the writer -----------------------------------------------------------------------------------------------------

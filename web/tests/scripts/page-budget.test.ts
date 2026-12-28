@@ -1,9 +1,19 @@
 // The page budget of the volume gate (06-web.md section 12.2a, `e2e/volume/page-budget.ts`): its bounds per project,
-// the start page of an in-app visit and what a visit breaks.
+// the start page of an in-app visit, what a visit breaks and how its times over a bound are reported (ADR-3753).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { awayOf, boundOf, HELD, HUB_BUDGET_MS, PAGE_BUDGET_MS, violations } from '../../e2e/volume/page-budget.ts';
+import { over, reportTimes, TIME_OVER_BOUND } from '../../e2e/helpers/time-report.ts';
+import {
+  awayOf,
+  boundOf,
+  HELD,
+  HUB_BUDGET_MS,
+  overruns,
+  PAGE_BUDGET_MS,
+  pageTimeLine,
+  violations,
+} from '../../e2e/volume/page-budget.ts';
 import { WEB_DIR } from '../helpers';
 
 describe('the page budget', () => {
@@ -38,26 +48,54 @@ describe('the page budget', () => {
     expect([...HELD.values()].every((selector) => selector.length > 0)).toBe(true);
   });
 
-  it('names a slow visit, a visit whose content did not show and a request slow at the hub', () => {
+  it('reports a slow visit and a request slow at the hub, and never fails a visit for its time (ADR-3753)', () => {
     const read = [{ name: '/v1/a', hubMs: 50 }];
-    expect(violations(100, read, 100, 50)).toEqual([]);
-    expect(violations(101, read, 100, 50)).toEqual(['in-app visit 101 ms > 100 ms']);
-    expect(violations(null, [], 100, 50)).toEqual(['the content did not show']);
-    expect(violations(20, [{ name: '/v1/a', hubMs: 51 }], 100, 50)).toEqual(['/v1/a 51 ms at the hub > 50 ms']);
+    expect(overruns(100, read, 100, 50)).toEqual([]);
+    expect(overruns(101, read, 100, 50)).toEqual(['in-app visit 101 ms > 100 ms']);
+    expect(overruns(20, [{ name: '/v1/a', hubMs: 51 }], 100, 50)).toEqual(['/v1/a 51 ms at the hub > 50 ms']);
+    expect(overruns(null, [{ name: '/v1/a', hubMs: null }], 100, 50)).toEqual([]);
+    expect(violations(101, [{ name: '/v1/a', hubMs: 51 }])).toEqual([]);
+  });
+
+  it('reports a time over its bound as an annotation of the test and fails nothing (`helpers/time-report.ts`)', () => {
+    const info: { annotations: { type: string; description?: string }[] } = { annotations: [] };
+    expect(over('usable', 100, 100)).toEqual([]);
+    reportTimes('KOR-35 volume route:/x', over('usable', 100, 100), info);
+    expect(info.annotations).toEqual([]);
+    reportTimes('KOR-35 volume route:/x', over('usable', 101, 100).concat(over('gap', 600.4, 499.6)), info);
+    expect(info.annotations).toEqual([
+      { type: TIME_OVER_BOUND, description: 'KOR-35 volume route:/x: usable 101 ms > 100 ms; gap 600 ms > 500 ms' },
+    ]);
+  });
+
+  it('fails a visit whose content did not show', () => {
+    expect(violations(null, [])).toEqual(['the content did not show']);
   });
 
   it('names a visit that read nothing and a request that names no hub time: the check would be blind to them', () => {
-    expect(violations(20, [], 100, 50)).toEqual(['the visit read nothing from the hub']);
+    expect(violations(20, [])).toEqual(['the visit read nothing from the hub']);
     expect(
-      violations(
-        20,
-        [
-          { name: '/v1/a', hubMs: 10 },
-          { name: '/v1/b', hubMs: null },
-        ],
-        100,
-        50,
-      ),
+      violations(20, [
+        { name: '/v1/a', hubMs: 10 },
+        { name: '/v1/b', hubMs: null },
+      ]),
     ).toEqual(['/v1/b names no hub time']);
+  });
+
+  it('writes the line of a visit for the list of the page times, with its times as measured (ADR-3753)', () => {
+    const at = new Date('2026-12-28T16:00:00.123Z');
+    const read = [
+      { name: '/v1/a', hubMs: 7 },
+      { name: '/v1/b', hubMs: 61 },
+    ];
+    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 412, read)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=412 hub=61',
+    );
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', null, [])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=- hub=-',
+    );
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [{ name: '/v1/a', hubMs: null }, ...read])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=-',
+    );
   });
 });

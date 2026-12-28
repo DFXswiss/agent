@@ -9,8 +9,9 @@
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
-# them starts a gate job either. An ordered run of all heavy suites on develop calls this one (heavy-results.yml,
-# ADR-2559); what a pull request runs says
+# them starts a gate job either. It starts on develop, staging or main or on the branch of an open pull request; every
+# other ref is refused, but for a storage comparison (ADR-3794). An ordered run of all heavy suites on develop calls
+# this one (heavy-results.yml, ADR-2559); what a pull request runs says
 # "What a pull request tests and measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
@@ -66,9 +67,11 @@ jobs:
       queue: max
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     timeout-minutes: 4
     outputs:
+      branch: ${{ steps.branch.outcome }}
       targets: ${{ steps.plan.outputs.targets }}
       shards: ${{ steps.plan.outputs.shards }}
       shard_list: ${{ steps.plan.outputs.shard_list }}
@@ -79,6 +82,36 @@ jobs:
       realhub_count: ${{ steps.plan.outputs.realhub_count }}
       realhub_parts: ${{ steps.plan.outputs.realhub_parts }}
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        id: branch
+        if: inputs.commit == '' && inputs.storage_comparison == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -688,6 +721,7 @@ jobs:
     # the called suite posts its own commit status (ADR-2111); a called workflow gets no more than its caller
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/platform-guest-linux.yml
     with:
@@ -753,7 +787,7 @@ jobs:
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: always() && needs.plan.outputs.branch != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

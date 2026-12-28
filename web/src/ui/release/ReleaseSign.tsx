@@ -2,12 +2,19 @@
 // below the release section of the pull request's page (`ReleaseSection.tsx`), which shows the first ten lines of the
 // text and links here. What a person signs or confirms is one whole list, alone on its page: every line of the release
 // text with the approval's button above it, and as steps of the same page (`?step=`)
-// - `checks`: every check that is open now, with the one button that releases in spite of them. It names each with its
-//   state (failed, missing, running); the approval then carries exactly these names and states, and the hub logs them.
-//   Only a person who may except them gets the button. The confirmation lives in the memory of the page: a new head, a
-//   further open check or one that got worse takes it away (`covers`).
+// - `checks`: every check that is open now, with its state (failed, missing, running), and the one button that confirms
+//   them, for a head with more than ten. That confirmation lives in the memory of the page: a new head, a further open
+//   check or one that got worse takes it away (`covers`).
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
+//
+// Up to ten open checks are named above the one button, which then says "Release anyway" with their number: pressing it is
+// the confirmation, and the gesture follows. The approval carries exactly the names and states the page showed, and the hub
+// logs them. Only a person who may except them gets that button.
+//
+// A person whom GitHub lets merge releases past every open condition (ADR-3726): the page lists all of them above the
+// one button, which then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub
+// account merges. A release that was merged on GitHub is rolled out with the same button.
 //
 // One button: the gesture of one of the person's keys (a passkey they sign in with, or a dedicated key) that has not
 // approved this request, over exactly the shown text; the signature goes to the device's mailbox and to the hub, which
@@ -25,7 +32,13 @@ import { Link } from 'react-router-dom';
 import { addressWith } from '../../core/calm/query';
 import { type ApprovalKey } from '../../core/release/approvalKeys';
 import { loadChecks, MOST_OPEN } from '../../core/release/confirm';
-import { type Checks, type Exception, openChecks, type ReleaseCheck } from '../../core/release/overview';
+import {
+  type Checks,
+  type Exception,
+  openChecks,
+  type ReleaseCheck,
+  shownException,
+} from '../../core/release/overview';
 import { againKey, unusedKeys } from '../../core/release/releaseApproval';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { pullLabel } from '../../core/pulls/address';
@@ -42,8 +55,7 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
-import { useReleaseGrant } from './ReleaseCard';
-import { checkKey, CheckRow, LockedApproval, nameKey, NameRow } from './ReleaseOverview';
+import { checkKey, CheckRow, LockedApproval, nameKey, NameRow, OpenChecks, useDespite } from './ReleaseOverview';
 import {
   approvalKey,
   ApprovalRow,
@@ -57,6 +69,7 @@ import {
   NO_REQUEST,
   NoRequest,
   NoticeLine,
+  OwnAct,
   ReasonWords,
   RequestState,
 } from './ReleaseState';
@@ -68,6 +81,7 @@ import {
   STEP_KEY,
   useReleaseFlow,
   useReleasePull,
+  useReleaseRight,
 } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -90,12 +104,12 @@ function Page({ place }: { readonly place: PullPlace | null }) {
   const on = useStore(mergeRequestsOn, app.store);
   const { pull, org, wg } = place ?? NONE;
   const asked = on && place !== null;
-  const grant = useReleaseGrant(wg, asked);
+  const grant = useReleaseRight(wg, pull.number, asked, true);
   const { held } = grant;
   const found = useReleasePull(org, pull.repo, pull.number, held === true);
   const { release } = found;
   if (place !== null && on && held === true && release !== null && release !== undefined)
-    return <Signing place={place} open={release.open} />;
+    return <Signing place={place} open={release.open} granted={grant.granted} />;
   const name = place === null ? '' : pullLabel(pull);
   const loading = held === null || (held && release === undefined);
   const failed = [grant, found].find((read) => read.code !== null);
@@ -137,7 +151,16 @@ function Page({ place }: { readonly place: PullPlace | null }) {
   );
 }
 
-function Signing({ place, open }: { readonly place: PullPlace; readonly open: boolean }) {
+function Signing({
+  place,
+  open,
+  granted,
+}: {
+  readonly place: PullPlace;
+  readonly open: boolean;
+  /** The person holds a merge grant of the platform. */
+  readonly granted: boolean;
+}) {
   const { t } = useI18n();
   const flow = useReleaseFlow(place.org, place.wg, place.pull.number);
   const [step, setStep] = useQueryParam(STEP_KEY);
@@ -191,7 +214,7 @@ function Signing({ place, open }: { readonly place: PullPlace; readonly open: bo
       items={view.kind === 'ready' ? view.proposal.request.lines : NO_LINES}
       getKey={lineKey}
       Row={LineRow}
-      intro={<Approval place={place} open={open} flow={flow} signTo={signTo} />}
+      intro={<Approval place={place} open={open} granted={granted} flow={flow} signTo={signTo} />}
       ready={status === 'ready'}
       testId="release.sign"
       empty={
@@ -210,11 +233,13 @@ function Signing({ place, open }: { readonly place: PullPlace; readonly open: bo
 function Approval({
   place,
   open,
+  granted,
   flow,
   signTo,
 }: {
   readonly place: PullPlace;
   readonly open: boolean;
+  readonly granted: boolean;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
@@ -223,7 +248,7 @@ function Approval({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
-        {t('release.approve.warning')}
+        {t(open ? 'release.approve.warning' : 'release.own.warning')}
       </p>
       <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
         {view.kind === 'keys' && (
@@ -233,7 +258,7 @@ function Approval({
           </Link>
         )}
         {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-        {view.kind === 'ready' && <Ready view={view} open={open} flow={flow} signTo={signTo} />}
+        {view.kind === 'ready' && <Ready view={view} open={open} granted={granted} flow={flow} signTo={signTo} />}
         {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
         {notice !== null && <NoticeLine notice={notice} />}
         {view.kind !== 'loading' && (
@@ -255,19 +280,27 @@ function Approval({
 function Ready({
   view,
   open,
+  granted,
   flow,
   signTo,
 }: {
   readonly view: ReadyView;
   readonly open: boolean;
+  readonly granted: boolean;
   readonly flow: ReleaseFlow;
   readonly signTo: string;
 }) {
   const { exception } = flow;
   const { overview } = flow.state;
   const { request, expired } = view.proposal;
-  const gate = gateOf(view, overview, exception, open);
-  const { lock, wanted, exceptable } = gate;
+  const gate = gateOf(view, overview, exception, open, granted);
+  const { lock, wanted, own } = gate;
+  const checksTo = addressWith(signTo, { [STEP_KEY]: 'checks' });
+  // the open checks are all that holds the release, and this person may release in spite of them: in one step where the
+  // page names every one of them, else once they confirmed the whole list
+  const despite = gate.exceptable && lock !== null ? overview : null;
+  const shown = despite === null ? null : shownException(despite);
+  const words = useDespite();
   return (
     <>
       <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
@@ -283,57 +316,55 @@ function Ready({
         made={flow.canary.made}
         onCreate={() => flow.canary.create(request.requestId)}
       />
-      {exceptable && (
-        <Excepted
+      {gate.exceptable && lock === null && (
+        <Confirmed
           count={overview!.totals.open}
-          confirmed={lock === null}
           disabled={flow.busy}
-          checksTo={addressWith(signTo, { [STEP_KEY]: 'checks' })}
+          checksTo={checksTo}
           onWithdraw={() => flow.setException(null)}
         />
       )}
-      {wanted && lock !== null && <LockedApproval code={lock} />}
-      <Buttons view={view} gate={gate} flow={flow} />
+      {despite !== null && <OpenChecks overview={despite} allTo={checksTo} />}
+      {despite !== null && shown === null && (
+        <Link className={PRIMARY} to={checksTo} data-testid="release.exception.open">
+          {words(despite.totals.open)}
+        </Link>
+      )}
+      {own !== null && <OwnAct own={own} />}
+      {wanted && own === null && lock !== null && despite === null && <LockedApproval code={lock} />}
+      <Buttons view={view} gate={gate} flow={flow} shown={shown} />
     </>
   );
 }
 
-/** The open checks of the release: the way to the step that shows and confirms all of them, or that they are confirmed. */
-function Excepted({
+/** The open checks the person confirmed on their step, with the way back to them. */
+function Confirmed({
   count,
-  confirmed,
   disabled,
   checksTo,
   onWithdraw,
 }: {
   readonly count: number;
-  readonly confirmed: boolean;
   readonly disabled: boolean;
   readonly checksTo: string;
   readonly onWithdraw: () => void;
 }) {
   const { t } = useI18n();
   return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-red-800"
-      data-testid="release.exception"
-      data-confirmed={String(confirmed)}
-    >
-      {confirmed && <span className="min-w-0">{t('release.exception.confirmed', { count: String(count) })}</span>}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-red-800" data-testid="release.exception">
+      <span className="min-w-0">{t('release.exception.confirmed', { count: String(count) })}</span>
       <Link className={LINK} to={checksTo} data-testid="release.exception.open">
         {t('release.exception.open', { count: String(count) })}
       </Link>
-      {confirmed && (
-        <button
-          type="button"
-          className={QUIET}
-          disabled={disabled}
-          onClick={onWithdraw}
-          data-testid="release.exception.withdraw"
-        >
-          {t('release.exception.withdraw')}
-        </button>
-      )}
+      <button
+        type="button"
+        className={QUIET}
+        disabled={disabled}
+        onClick={onWithdraw}
+        data-testid="release.exception.withdraw"
+      >
+        {t('release.exception.withdraw')}
+      </button>
     </div>
   );
 }
@@ -343,14 +374,20 @@ function Buttons({
   view,
   gate,
   flow,
+  shown,
 }: {
   readonly view: ReadyView;
   readonly gate: ReturnType<typeof gateOf>;
   readonly flow: ReleaseFlow;
+  /** The open checks named above the button, which it releases in spite of; null for none. */
+  readonly shown: Exception | null;
 }) {
   const { t } = useI18n();
+  const words = useDespite();
   const { approval, keys } = view;
-  const { state, lock, wanted, renews } = gate;
+  const { state, wanted, renews, own } = gate;
+  // the person's own act passes the lock, and so does the exception for every check the page names
+  const lock = own === null && shown === null ? gate.lock : null;
   const { passed, kept, busy, chosen } = flow;
   const offered = state === 'open' && wanted && lock === null;
   // the merge was refused for a cause a person can fix: the same request takes one more approval, with a key not passed
@@ -368,6 +405,16 @@ function Buttons({
   const asked = again ?? (offered ? next : undefined);
   const another = (again !== null ? keys : usable).length > 1;
   const nameId = useId();
+  // what the button does with the person's own account; without it the approval's own words
+  const open = own === null ? 0 : own.conditions.length;
+  const named =
+    own === null
+      ? shown && words(shown.checks.length)
+      : own.act === 'rollout'
+        ? t('release.own.rollout')
+        : open === 0
+          ? t('release.own.give')
+          : t('release.own.despite', { count: String(open) });
   const describedBy = keys.length > 1 ? nameId : undefined;
   return (
     <>
@@ -377,11 +424,11 @@ function Buttons({
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => flow.resend(view, kept)}
+          onClick={() => flow.resend(view, kept, shown)}
           data-testid="release.approve.resend"
           data-credential={kept.key.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.resend')}
+          {busy ? t('release.approve.working') : ((shown && named) ?? t('release.approve.resend'))}
         </button>
       )}
       {kept === null && again !== null && (
@@ -389,12 +436,12 @@ function Buttons({
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => flow.give(view, again)}
+          onClick={() => flow.give(view, again, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.again"
           data-credential={again.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.again')}
+          {busy ? t('release.approve.working') : (named ?? t('release.approve.again'))}
         </button>
       )}
       {kept === null && offered && next !== undefined && (
@@ -402,12 +449,12 @@ function Buttons({
           type="button"
           className={PRIMARY}
           disabled={busy}
-          onClick={() => flow.give(view, next)}
+          onClick={() => flow.give(view, next, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.give"
           data-credential={next.credentialId}
         >
-          {busy ? t('release.approve.working') : t('release.approve.give')}
+          {busy ? t('release.approve.working') : (named ?? t('release.approve.give'))}
         </button>
       )}
       {kept === null && asked !== undefined && keys.length > 1 && (

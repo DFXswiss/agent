@@ -27,6 +27,9 @@ LIMITED = frozenset({RATE_LIMITED, "throttled", "provider_busy"})
 """The provider's failures that hold for every write now: GitHub's rate limit and the provider's own guard of it."""
 DONE = "done"
 UNCLEAR = "unclear:"
+SENDING = "unclear:sending"
+"""The failure stored with a creation right before it is sent, so one a stopped hub had sent is found like any unclear
+one (ADR-3794)."""
 GONE = frozenset({"refused:http_404", "refused:http_422"})
 """The answers to a change of a check run GitHub changes no more: it has none of that ID, or ended it itself, as it does
 after 14 days. The next write creates a new one."""

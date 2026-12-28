@@ -354,9 +354,11 @@ def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> Non
 
 STATUS_GH = """#!/usr/bin/env python3
 # `gh api` as the step uses it, on the statuses of each commit in FAKE_STATE ({sha: [status, newest first]}). FAKE_RACE
-# names the call after which the light run posts `success`: `read` or `post`, the first one. FAKE_FAIL fails every
+# names the call after which the light run posts `success`: `read` or `post`, the first one, or `third read`, the one
+# right before the step posts on a commit without a status. FAKE_FAIL fails every
 # `read`, `post` or `tip`; with `lost` GitHub stores the second post, the light run posts `success` of its next run
-# before it, and the answer to the post is lost.
+# before it, and the answer to the post is lost. `going` lists the commits with a run of platform-pr-check that goes;
+# FAKE_FAIL `runs` fails the question for it.
 import json, os, sys
 from pathlib import Path
 
@@ -366,11 +368,15 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 path = Path(os.environ["FAKE_STATE"])
 state = json.loads(path.read_text())
 target = next(a for a in args if a.startswith("repos/"))
-kind = "tip" if "/git/ref/" in target else "post" if "POST" in args else "read"
+kind = "tip" if "/git/ref/" in target else "runs" if "/actions/" in target else "post" if "POST" in args else "read"
 if kind == os.environ["FAKE_FAIL"]:
     sys.exit(1)
 if kind == "tip":
     print(state["tip"])
+    sys.exit(0)
+if kind == "runs":
+    assert "/platform-pr-check.yml/runs?branch=develop&head_sha=" in target
+    print(int(target.partition("head_sha=")[2] in state["going"]))
     sys.exit(0)
 sha = target.split("/")[4]
 own = state["statuses"].setdefault(sha, [])
@@ -395,7 +401,9 @@ if kind == "post":
 else:
     for one in own:
         print(*one[1:], sep="\\t")
-if os.environ["FAKE_RACE"] == kind and not state["raced"]:
+state["reads"] += kind == "read"
+moments = [kind, "third read"] if (kind, state["reads"]) == ("read", 3) else [kind]
+if os.environ["FAKE_RACE"] in moments and not state["raced"]:
     state["raced"] = True
     add(["success", "passed", "https://github.com/runs/2"])
 path.write_text(json.dumps(state))
@@ -412,7 +420,7 @@ TIP = "b" * 40
 RUNNING = ["pending", "running", "https://github.com/runs/1"]
 PASSED = ["success", "passed", "https://github.com/runs/2"]
 PAGE = f"https://github.com/{REPO}/actions/workflows/platform-pr-check.yml"
-OPEN = ["pending", "no finished run of platform-pr-check for this commit yet", PAGE]
+OPEN = ["pending", "no run of platform-pr-check for this commit goes or has finished", PAGE]
 
 
 def again(status: list[str]) -> list[str]:
@@ -421,7 +429,7 @@ def again(status: list[str]) -> list[str]:
 
 
 def run_open(
-    tmp: Path, known: dict[str, list[list[str]]] | None = None, *, tip: str = HEAD, race: str = "", fail: str = ""
+    tmp: Path, known: dict[str, list[list[str]]] | None = None, *, going: tuple[str, ...] = (), **fake: str
 ) -> tuple[int, dict[str, list[list[str]]], list[str], str]:
     """The step under bash with a fake `gh` and `sleep`, with the statuses `known` per commit, newest first: its exit
     code, the statuses after it, the `gh` calls and the output."""
@@ -429,7 +437,15 @@ def run_open(
         (tmp / name).write_text(text, encoding="utf-8")
         (tmp / name).chmod(0o755)
     statuses = {sha: [[n, *one] for n, one in enumerate(found, start=1)] for sha, found in (known or {}).items()}
-    state = {"tip": tip, "next": 100, "posts": 0, "raced": False, "statuses": statuses}
+    state = {
+        "tip": fake.get("tip", HEAD),
+        "going": going,
+        "next": 100,
+        "posts": 0,
+        "reads": 0,
+        "raced": False,
+        "statuses": statuses,
+    }
     (tmp / "state").write_text(json.dumps(state), encoding="utf-8")
     env = {
         "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}",
@@ -439,8 +455,8 @@ def run_open(
         "GITHUB_SERVER_URL": "https://github.com",
         "FAKE_LOG": str(tmp / "log"),
         "FAKE_STATE": str(tmp / "state"),
-        "FAKE_RACE": race,
-        "FAKE_FAIL": fail,
+        "FAKE_RACE": fake.get("race", ""),
+        "FAKE_FAIL": fake.get("fail", ""),
     }
     done = subprocess.run(
         ["bash", "-e", "-c", open_step()["run"]], env=env, capture_output=True, text=True, check=False, timeout=60
@@ -474,7 +490,17 @@ def test_the_open_status_is_posted_once_and_never_over_a_light_run(tmp_path: Pat
         assert (code, after) == (0, {HEAD: found}), out
 
 
-@pytest.mark.parametrize("race", ["read", "post"])
+def test_a_run_that_goes_is_never_shown_as_waiting(tmp_path: Path) -> None:
+    """ADR-3794: it shows as a check run in progress by itself, and GitHub draws every `pending` as waiting."""
+    code, after, calls, out = run_open(tmp_path, tip=TIP, going=(HEAD, TIP))
+    assert (code, after) == (0, {HEAD: [], TIP: []}), out
+    assert not [call for call in calls if "POST" in call]
+    # a question GitHub does not answer never hides that nothing has finished
+    code, after, _calls, out = run_open(tmp_path, going=(HEAD,), fail="runs")
+    assert (code, after) == (0, {HEAD: [OPEN]}), out
+
+
+@pytest.mark.parametrize("race", ["read", "third read", "post"])
 @pytest.mark.parametrize("before", [[], [OPEN]], ids=["none", "open"])
 def test_a_result_that_comes_while_the_step_works_stays_on_top(
     tmp_path: Path, race: str, before: list[list[str]]
@@ -482,7 +508,7 @@ def test_a_result_that_comes_while_the_step_works_stays_on_top(
     """Red before: a result between the read and the post stood below `pending` for good."""
     code, after, _calls, out = run_open(tmp_path, {HEAD: before}, race=race)
     assert code == 0, out
-    if before and race == "post":  # nothing is posted over the open status, so the light run posts after the step
+    if before and race != "read":  # nothing is posted over the open status, so the light run posts after the step
         assert after == {HEAD: before}
     else:
         assert after[HEAD][0] in (PASSED, again(PASSED))
@@ -492,7 +518,7 @@ def test_a_repeated_status_whose_answer_was_lost_covers_no_newer_result(tmp_path
     """Red before: GitHub stored the repeated status of run 2 above the result of run 3, its answer was lost, and the
     step took its own post for the newest run."""
     newest = ["success", "passed", "https://github.com/runs/3"]
-    code, after, _calls, out = run_open(tmp_path, race="read", fail="lost")
+    code, after, _calls, out = run_open(tmp_path, race="third read", fail="lost")
     assert code == 0, out
     assert after == {HEAD: [again(newest), again(PASSED), newest, OPEN, PASSED]}
     # a later run of the step leaves it as it is

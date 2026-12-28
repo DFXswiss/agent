@@ -3,7 +3,9 @@
 - `listed`: while the switch `open_pull_guard` is on, every order `notice` or `start` (`agent_hub.openpulls.store`)
   that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
   ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
-  order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended).
+  order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
+  for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
+  `ignores.told`, and the order keeps exactly those, `_kept`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
@@ -16,14 +18,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
+
+import psycopg
 
 from agent_hub import personwaits
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
@@ -41,8 +47,9 @@ request)."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated"
-    " FROM hub.session s"
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated,"
+    " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
+    " AND f.number = o.number AND f.head_sha = o.head_sha), o.refused FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
@@ -64,6 +71,15 @@ head without a change; read only for a task in the mode) - an order that no long
 section 3).
 Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
 never read (the index `core_pull_order_open` by session)."""
+_NAMED = (
+    "UPDATE hub.core_pull_order SET refused = %s"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+    " WHERE id = (SELECT o.id FROM hub.core_pull_order o WHERE o.id = %s AND o.delivered_at IS NULL"
+    " FOR UPDATE SKIP LOCKED)"
+)
+"""Keep the marks of the refused rows the text of an undelivered order names (`_kept`); waits for no lock and, with
+`synchronous_commit` off for its transaction only, for no disk (ADR-1191): marks lost in a crash are kept again by the
+next fetch, or their rows told once more."""
 _HANDED = (
     "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
     " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s AND o.session_id = %s AND o.kind IN ('notice', 'start')"
@@ -130,10 +146,12 @@ def text(
     *,
     records: bool = False,
     recorded: bool = False,
+    refused: Sequence[tuple[str, str]] = (),
 ) -> str:
-    """The prompt of an order (module docstring): what is open, what the session does (`_work`; with `records` the
-    review is a record), and that the session waits for no person (`ALONE`); with `recorded` (the switches
-    `pull_records_notice` and `records_decide`) the session closes one with its notice record instead of a note."""
+    """The prompt of an order (module docstring): what is open, the rows the hub refuses (`ignores.told`), what the
+    session does (`_work`; with `records` the review is a record), and that it waits for no person (`ALONE`); with
+    `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
+    instead of a note."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
@@ -143,6 +161,7 @@ def text(
     )
     return (
         f"{opened}{restarted}\n"
+        f"{ignores.told(refused)}"
         f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
         f"{ALONE}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
@@ -151,12 +170,27 @@ def text(
     )
 
 
+def _kept(connection: Any, row: Sequence[Any]) -> bool:
+    """The order of the row of `_OPEN` keeps exactly the refused rows its text names now, so the guard tells none of
+    them again (`agent_hub.openpulls.store`, "Refused rows"): written only when they changed since the order was made.
+    False when another transaction has the order: its notice follows with the next fetch."""
+    order, rows_kept, had = row[0], row[8], row[9]
+    marks = ignores.marks(ignores.refused(rows_kept)) or None
+    if marks == had:
+        return True
+    try:
+        with connection.transaction():  # a savepoint: the listing goes on
+            return bool(connection.execute(_NAMED, (marks, order)).rowcount)
+    except psycopg.errors.SerializationFailure:  # the order changed since this transaction's snapshot
+        return False
+
+
 def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> list[dict[str, Any]]:
     """At most `limit` notices the device is to hand now (module docstring), the oldest first; none while the switch
     is off or for a `limit` below one."""
     if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
         return []
-    rows = connection.execute(_OPEN, (device, limit)).fetchall()
+    rows = [row for row in connection.execute(_OPEN, (device, limit)).fetchall() if _kept(connection, row)]
     records = switches.enabled(RECORDS_DECIDE)
     # `records_decide` acts only on a coordinated repository (`agent_hub.features.RECORDS_DECIDE`)
     deciding = kinds.decides(switches, "notice")
@@ -174,11 +208,12 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 None if model is None else str(model),
                 records=records,
                 recorded=deciding and coordinated is True,
+                refused=ignores.refused(rows_kept),
             ),
             "line": LINE,
             "covers": [str(order)],
         }
-        for order, kind, session, number, head, repo, model, coordinated in rows
+        for order, kind, session, number, head, repo, model, coordinated, rows_kept, _marks in rows
     ]
 
 

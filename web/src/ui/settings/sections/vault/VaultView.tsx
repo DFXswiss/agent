@@ -5,11 +5,12 @@
 // this view except the one field the user reveals in an own personal item (`VaultReveal`).
 //
 // A calm landing page (ADR-796): the section shares the page "Connections" with GitHub, the mailboxes and Telegram, so it
-// shows a compact overview - the hub's figures of the collection and its first `LANDING` items (`Overview`,
-// `OverviewList`) - and "Show all {n}" leads to the sub-page `/settings/connections/vault?collection=<key>`
-// (`VaultAllPage`, the shared `FullListPage` with the windowed list `settings.vault`, a search over name, purpose and
-// tags). The collection is chosen in a `PickerSelect` of the user's collections. The items loaded belong to the
-// collection they were read for (`useVault`): when the chosen collection leaves the user's collections (a blocked log,
+// shows a compact overview - the hub's figures of the collection and its first `LANDING` items, which alone it reads
+// (`Overview`, `OverviewList`) - and "Show all {n}" leads to the sub-page
+// `/settings/connections/vault?collection=<key>` (`VaultAllPage`, the shared `FullListPage` with the windowed list
+// `settings.vault`, a search over name, purpose and tags). The collection is chosen in a
+// `PickerSelect` of the user's collections. The items loaded belong to the collection they were read for (`useVault`):
+// when the chosen collection leaves the user's collections (a blocked log,
 // a lost access) the view falls back to the personal one and reads it. Loaded on demand by `index.tsx` and the route of
 // the sub-page, so it is not part of the first load.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -78,8 +79,9 @@ function useCollections(): Collection[] {
 /** The items of `current`, read again on `reload`; a state read for another collection is never shown: another key
  *  starts reading `current` (the chosen collection changed, or left the user's collections). Every `reload` starts a
  *  read of its own (`generation`), keeps the items while they are known - also during an earlier re-read - and an
- *  older answer is discarded, so a second action during a re-read is shown once its own read arrives. */
-function useVault(current: Collection | undefined) {
+ *  older answer is discarded, so a second action during a re-read is shown once its own read arrives. With `first` only
+ *  the newest items are read (the landing page), the hub's figures stay those of the whole collection. */
+function useVault(current: Collection | undefined, first?: number) {
   const { app } = useAppEnv();
   const key = current === undefined ? '' : collectionKey(current);
   const [held, setState] = useState<State>({ kind: 'loading', key, read: null });
@@ -100,14 +102,14 @@ function useVault(current: Collection | undefined) {
     let live = true;
     const stamp = request.current;
     const inForce = (): boolean => live && stamp === request.current;
-    readVault(app.tasks, current).then(
+    readVault(app.tasks, current, first).then(
       (read) => inForce() && setState({ kind: 'ready', key, read }),
       (error: unknown) => inForce() && setState({ kind: 'error', key, code: requestErrorCode(error) }),
     );
     return () => {
       live = false;
     };
-  }, [app, current, key, loading, generation]);
+  }, [app, current, first, key, loading, generation]);
   const read = state.kind === 'error' ? null : state.read;
   const rows = useMemo(
     () =>
@@ -191,7 +193,7 @@ export function VaultSection() {
   const options = useCollectionOptions(found);
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
-  const { state, reload, rows, counts } = useVault(current);
+  const { state, reload, rows, counts } = useVault(current, LANDING);
   // a new round of the inline form after a save or "Cancel": its fields start empty again
   const [formRound, setFormRound] = useState(0);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;

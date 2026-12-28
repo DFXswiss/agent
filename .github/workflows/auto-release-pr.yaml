@@ -176,8 +176,10 @@ jobs:
             exit 1
           fi
 
-      # After the release pull requests, so they still open within seconds, and also when that step failed. The runs of
-      # platform-pr-check.yml for the commit post their result; the newest of those always stands on top:
+      # After the release pull requests, so they still open within seconds, and also when that step failed. `pending` says
+      # that no run of platform-pr-check.yml goes and none has finished, never that one goes: a run that goes shows as a
+      # check run in progress by itself, and GitHub draws every `pending` as waiting (ADR-3794). The runs for the commit
+      # post their result; the newest of those always stands on top:
       # the step posts nothing where one is there, and one that came between its read and its post it posts again, with
       # `#shown-again` at its link: so the step knows a post of its own also when GitHub's answer to it was lost.
       # It also opens the tip of develop: a run of this workflow for an older commit may have replaced the waiting one
@@ -194,7 +196,14 @@ jobs:
           page="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml"
           tab=$'\t'
           again="#shown-again"
-          open="pending${tab}no finished run of platform-pr-check for this commit yet${tab}${page}"
+          open="pending${tab}no run of platform-pr-check for this commit goes or has finished${tab}${page}"
+          # whether a run for the commit goes; a failed read is no
+          goes() {
+            local count
+            count=$(gh api "repos/$REPO/actions/workflows/platform-pr-check.yml/runs?branch=develop&head_sha=$1" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length') || return 1
+            [ "$count" -gt 0 ]
+          }
           show() {
             local sha="$1" try list top other value state text url
             for try in 1 2 3 4 5 6; do
@@ -215,6 +224,14 @@ jobs:
               if [ -n "$top" ] && { [ -z "$other" ] || [ "$top" = "$other" ]; }; then
                 echo "$sha shows '$CONTEXT': ${top%%"$tab"*}"
                 return 0
+              fi
+              if [ -z "$other" ]; then
+                if goes "$sha"; then
+                  echo "$sha shows its run of platform-pr-check, which goes"
+                  return 0
+                fi
+                # GitHub may list the run of a push a moment later than this one
+                if [ "$try" -lt 3 ]; then continue; fi
               fi
               IFS="$tab" read -r state text url <<< "${other:-$open}"
               if [ -n "$other" ]; then url="$url$again"; fi

@@ -38,12 +38,23 @@ address of ``login_hint`` and a visible widget whose checkbox sits at `CHALLENGE
 click the link sent to …" with a folded code form ("Enter verification code", "Verify email address") and keeps the
 solved widget in the page. Its continue button sits at `CONTINUE_BOX`.
 
+The **second provider's device-code login** uses the same sign-in, registration and faults (one login for both
+providers, ADR-1882 amendment of 2026-12-27): ``POST /api/device/start`` (JSON, from the login-CLI double) issues a
+one-time code; ``GET /codex/device`` shows the e-mail page without a session, else the form for the code
+(``device-code``); ``POST /codex/device`` takes the code (milestone ``device_code``) and leads to ``GET
+/codex/consent`` (``authorize``, button "Continue"); its ``POST`` confirms the login (``signed-in``), and ``POST
+/api/device/token``, which the CLI double polls (403 until then), gives the login once. Its sign-in mail comes from
+`program_mail_from` and carries a code only. The fault ``device_off`` answers the device page with the sentence that
+the account does not allow such a login, the fault ``password`` asks for a password before the mail and offers the
+code by mail instead (``POST /login`` with ``by=code``).
+
 Error pages (``data-page="error"``, the reason in ``#error-code``) answer unexpected states: invalid parameters, an
 unknown or used link, a missing session, a decline. Requests that the clients under test never send correctly
 (invalid OAuth parameters, malformed token requests, unknown routes, a mail that cannot be sent) are failures of the
 double's state; a wrong code or an expired link is a legitimate test case.
 
-Scenario (``POST /_double/scenario``; resets every session, code and counter): ``junk`` (bool), ``fault`` (one of
+Scenario (``POST /_double/scenario``; resets every session, code and counter, but no device-code login whose program
+still waits): ``junk`` (bool), ``fault`` (one of
 `FAULTS`: ``email_page`` shows a human-verification page instead of sending the mail, ``no_mail`` shows
 ``check-email`` without sending, ``authorize_page`` and ``code_page`` show an error page, ``token`` answers the token
 request with 500), ``expect`` (milestones of `MILESTONES` that must happen for ``done``) and ``seed``. Other control
@@ -90,10 +101,23 @@ from agent_doubles.mail.testca import DoubleCA, DoubleCAError
 
 DOUBLE_NAME = "authpage"
 DEFAULT_MAIL_FROM = "Claude <no-reply@auth.double.test>"
+DEFAULT_PROGRAM_MAIL_FROM = "Codex <no-reply@program.double.test>"
 SESSION_COOKIE = "double_session"
 MAGIC_LIFETIME = 900
 CODE_LIFETIME = 600
-FAULTS = frozenset({"email_page", "no_mail", "authorize_page", "code_page", "token", "challenge", "turnstile"})
+FAULTS = frozenset(
+    {
+        "email_page",
+        "no_mail",
+        "authorize_page",
+        "code_page",
+        "token",
+        "challenge",
+        "turnstile",
+        "password",
+        "device_off",
+    }
+)
 CLEARANCE_COOKIE = "double_clearance"
 CHALLENGE_BOX = (100, 100, 24)
 """Left and top edge (CSS pixels) and size of the challenge's checkbox."""
@@ -111,10 +135,13 @@ MILESTONES = (
     "challenge_passed",
     "code_entered",
     "registered",
+    "device_code",
 )
 # Values that grant access (magic-link tokens, codes, PKCE verifiers, states, issued tokens) never reach the journal.
 # ``next`` is the stored authorize URL, which holds the state.
-SECRET_FIELDS = frozenset({"token", "code", "code_verifier", "state", "access_token", "refresh_token", "next"})
+SECRET_FIELDS = frozenset(
+    {"token", "code", "code_verifier", "state", "access_token", "refresh_token", "next", "device_id"}
+)
 # RFC 7636: 43 to 128 unreserved characters.
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 IDLE_TIMEOUT = 300.0
@@ -172,6 +199,23 @@ def mail_code(seed: str, n: int) -> str:
 
 def hidden(name: str, value: str) -> str:
     return f'<input type="hidden" name="{name}" value="{html.escape(value)}">'
+
+
+def returns(url: str) -> bool:
+    """Whether `url` is a page of a login a sign-in may lead back to."""
+    return url.startswith(codes.AUTHORIZE_PATH + "?") or url == codes.DEVICE_PATH
+
+
+def password_body(email: str, next_url: str) -> str:
+    """The page of the fault ``password``: a password, or the button that has a code sent by mail instead."""
+    fields = f"{hidden('email', email)}\n{hidden('next', next_url)}\n"
+    return (
+        f'<form method="post" action="/login/password">\n{fields}<label for="password">Password</label>\n'
+        '<input type="password" id="password" name="password" autocomplete="current-password">\n'
+        '<button type="submit" id="log-in">Continue</button>\n</form>\n'
+        f'<form method="post" action="/login">\n{fields}{hidden("by", "code")}\n'
+        '<button type="submit" id="use-code">Log in with a one-time code</button>\n</form>'
+    )
 
 
 def turnstile_email_body(next_url: str, hint: str, answer: str) -> str:
@@ -235,6 +279,16 @@ class Magic:
 
 
 @dataclass
+class Device:
+    """A started device-code login of the second program."""
+
+    code: str
+    email: str | None = None
+    """The account that confirmed it."""
+    given: bool = False
+
+
+@dataclass
 class Scenario:
     junk: bool = False
     fault: str | None = None
@@ -294,6 +348,8 @@ class _Run:
     """Code of a sign-in mail -> its magic token."""
     registered: dict[str, bool] = field(default_factory=dict)
     """Registered new account -> whether it agreed to marketing mails."""
+    devices: dict[str, Device] = field(default_factory=dict)
+    """ID of a device-code login -> the login."""
     clearances: set[str] = field(default_factory=set)
     turnstiles: set[str] = field(default_factory=set)
     """Issued answers of the e-mail page's widget (fault ``turnstile``), each good for one mail."""
@@ -339,6 +395,7 @@ class AuthPageDouble:
         ca: DoubleCA | None = None,
         smtp: tuple[str, int] | None = None,
         mail_from: str = DEFAULT_MAIL_FROM,
+        program_mail_from: str = DEFAULT_PROGRAM_MAIL_FROM,
         scenario: Scenario | None = None,
         journal_path: str | Path | None = None,
         clock: Callable[[], float] = time.time,
@@ -349,6 +406,7 @@ class AuthPageDouble:
         self.ca = ca
         self.smtp = smtp
         self.mail_from = mail_from
+        self.program_mail_from = program_mail_from
         self.clock = clock
         self.lock = threading.RLock()
         self.journal = Journal(DOUBLE_NAME, journal_path)
@@ -402,7 +460,11 @@ class AuthPageDouble:
 
     def set_scenario(self, scenario: Scenario) -> None:
         with self.lock:
-            self.run = _Run(scenario)
+            fresh = _Run(scenario)
+            # a program that waits for its confirmation goes on: only what a browser did is forgotten
+            fresh.devices = {key: one for key, one in self.run.devices.items() if one.email is None}
+            fresh.counters = {name: count for name, count in self.run.counters.items() if name == "device"}
+            self.run = fresh
             self.journal.clear()
 
     def reached(self, milestone: str) -> None:
@@ -473,16 +535,18 @@ class AuthPageDouble:
             return token
         if self.smtp is None:
             raise OSError("no SMTP server configured")
+        program = next_url == codes.DEVICE_PATH
+        sender = self.program_mail_from if program else self.mail_from
         link = f"{self.page_url}/magic-link#{token}"
         text = f"Your login code is {code}.\n"
         markup = f"<p>Your login code is <b>{code}</b>.</p>"
-        if with_link:
+        if with_link and not program:
             text = f"Click the link below to log in:\n\n{link}\n\nThe link expires in 15 minutes.\n\n" + text
             markup = f'<p>Click the link below to log in:</p><p><a href="{html.escape(link)}">Log in</a></p>' + markup
         raw = compose(
-            self.mail_from,
+            sender,
             [email],
-            "Secure link to log in to Claude",
+            "Your temporary login code" if program else "Secure link to log in to Claude",
             when=self.clock(),
             text=text,
             html=markup,
@@ -490,7 +554,7 @@ class AuthPageDouble:
         )
         # An explicit local name: smtplib would otherwise look up the host's FQDN, which can block for seconds.
         with smtplib.SMTP(self.smtp[0], self.smtp[1], local_hostname="localhost", timeout=10) as client:
-            client.sendmail(parseaddr(self.mail_from)[1], [email], raw)
+            client.sendmail(parseaddr(sender)[1], [email], raw)
         self.reached("mail_sent")
         return token
 
@@ -580,6 +644,48 @@ class AuthPageDouble:
             )
         self.reached("authorized")
         return code
+
+    def start_device(self) -> dict[str, str]:
+        """A new device-code login: its ID and the one-time code."""
+        with self.lock:
+            run = self.run
+            number = run.next("device")
+            device_id = codes.derive(run.scenario.seed, "device-id", number)
+            run.devices[device_id] = Device(codes.device_code(run.scenario.seed, number))
+            return {"device_id": device_id, "user_code": run.devices[device_id].code}
+
+    def device_of(self, code: str) -> str | None:
+        """The open device-code login of a one-time code."""
+        with self.lock:
+            return next((key for key, one in self.run.devices.items() if one.code == code and one.email is None), None)
+
+    def confirm_device(self, device_id: str, email: str) -> bool:
+        with self.lock:
+            device = self.run.devices.get(device_id)
+            if device is None or device.email is not None:
+                return False
+            device.email = email
+        self.reached("authorized")
+        return True
+
+    def device_login(self, device_id: object) -> tuple[int, dict[str, Any]]:
+        """The answer to the program that asks for its login: 403 until it is confirmed, then the login once."""
+        with self.lock:
+            run = self.run
+            device = run.devices.get(device_id) if isinstance(device_id, str) else None
+            if device is None or device.given:
+                return 400, {"error": "invalid_grant"}
+            if device.email is None:
+                return 403, {"error": "authorization_pending"}
+            device.given = True
+            seed, number = run.scenario.seed, run.next("token")
+            answer = {
+                "access_token": codes.device_token(seed, number, device.email),
+                "refresh_token": codes.derive(seed, "device-refresh", number),
+                "account_id": codes.account_uuid(seed, device.email),
+            }
+        self.reached("token")
+        return 200, answer
 
     def exchange(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """The token endpoint's answer for a well-formed request."""
@@ -722,6 +828,12 @@ class _PageHandler(DoubleHandler):
                 ("POST", "/challenge"): self._challenge,
                 ("GET", codes.CALLBACK_PATH): self._callback,
                 ("POST", codes.TOKEN_PATH): self._token,
+                ("GET", codes.DEVICE_PATH): self._device_get,
+                ("POST", codes.DEVICE_PATH): self._device_post,
+                ("GET", codes.CONSENT_PATH): self._consent_get,
+                ("POST", codes.CONSENT_PATH): self._consent_post,
+                ("POST", codes.DEVICE_START_PATH): self._device_start,
+                ("POST", codes.DEVICE_TOKEN_PATH): self._device_token,
                 ("GET", "/favicon.ico"): self._favicon,
             }
             handler = routes.get((self.command, parts.path))
@@ -759,37 +871,8 @@ class _PageHandler(DoubleHandler):
         if problem is not None:
             self._error(entry, 400, "invalid_request", problem, failure=True)
             return
-        cookie = self.headers.get("cookie")
-        if double.run.scenario.fault == "challenge" and not double.clear(cookie):
-            left, top, size = CHALLENGE_BOX
-            body = (
-                f'<div class="cf-turnstile" style="position:absolute;left:{left}px;top:{top}px">'
-                '<form method="post" action="/challenge" id="cf">'
-                f"{hidden('next', self.path)}"
-                '<label style="display:flex;align-items:center;gap:8px;font:16px sans-serif">'
-                f'<input type="checkbox" id="human" style="width:{size}px;height:{size}px;margin:0" '
-                "onchange=\"document.getElementById('cf').submit()\"> Verify you are human</label></form></div>"
-            )
-            self._html(entry, 200, page("challenge", "Just a moment...", body))
-            return
-        email = double.session_email(cookie)
-        if email is not None and double.needs_registration(email):
-            self._redirect(entry, "/onboarding?" + urlencode({"next": self.path}))
-            return
+        email = self._account(entry, query.get("login_hint", ""), "Claude")
         if email is None:
-            double.reached("email_page")
-            if double.run.scenario.fault == "turnstile":
-                body = turnstile_email_body(self.path, query.get("login_hint", ""), double.turnstile())
-                self._html(entry, 200, page("email", "Log in to Claude", body))
-                return
-            body = (
-                '<form method="post" action="/login">\n'
-                f"{hidden('next', self.path)}\n"
-                '<label for="email">Email</label>\n'
-                '<input type="email" id="email" name="email" autocomplete="email" required>\n'
-                '<button type="submit" id="continue">Continue with email</button>\n</form>'
-            )
-            self._html(entry, 200, page("email", "Log in to Claude", body))
             return
         if double.run.scenario.fault == "authorize_page":
             self._error(entry, 500, "server_error", "the authorize page is unavailable")
@@ -805,16 +888,122 @@ class _PageHandler(DoubleHandler):
         )
         self._html(entry, 200, page("authorize", "Authorize Claude Code", body))
 
+    def _account(self, entry: Entry, hint: str, service: str) -> str | None:
+        """The signed-in account of a login page of either provider; None when its sign-in, registration or check for
+        humans was answered instead."""
+        double = self.double
+        cookie = self.headers.get("cookie")
+        if double.run.scenario.fault == "challenge" and not double.clear(cookie):
+            left, top, size = CHALLENGE_BOX
+            body = (
+                f'<div class="cf-turnstile" style="position:absolute;left:{left}px;top:{top}px">'
+                '<form method="post" action="/challenge" id="cf">'
+                f"{hidden('next', self.path)}"
+                '<label style="display:flex;align-items:center;gap:8px;font:16px sans-serif">'
+                f'<input type="checkbox" id="human" style="width:{size}px;height:{size}px;margin:0" '
+                "onchange=\"document.getElementById('cf').submit()\"> Verify you are human</label></form></div>"
+            )
+            self._html(entry, 200, page("challenge", "Just a moment...", body))
+            return None
+        email = double.session_email(cookie)
+        if email is not None and double.needs_registration(email):
+            self._redirect(entry, "/onboarding?" + urlencode({"next": self.path}))
+            return None
+        if email is None:
+            double.reached("email_page")
+            if double.run.scenario.fault == "turnstile":
+                body = turnstile_email_body(self.path, hint, double.turnstile())
+                self._html(entry, 200, page("email", f"Log in to {service}", body))
+                return None
+            body = (
+                '<form method="post" action="/login">\n'
+                f"{hidden('next', self.path)}\n"
+                '<label for="email">Email</label>\n'
+                '<input type="email" id="email" name="email" autocomplete="email" required>\n'
+                '<button type="submit" id="continue">Continue with email</button>\n</form>'
+            )
+            self._html(entry, 200, page("email", f"Log in to {service}", body))
+        return email
+
+    # --- the second provider's device-code login ---------------------------------------------------------------
+
+    def _device_get(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        if self._account(entry, "", "Codex") is None:
+            return
+        if self.double.run.scenario.fault == "device_off":
+            body = (
+                "<p>Enable device code authorization for Codex in your security settings, then run the login again.</p>"
+            )
+            self._html(entry, 200, page("device-off", "Sign in to Codex", body))
+            return
+        body = (
+            f'<form method="post" action="{codes.DEVICE_PATH}">\n'
+            '<label for="user-code">Enter the code shown in Codex</label>\n'
+            '<input id="user-code" name="code" autocomplete="off" required>\n'
+            '<button type="submit" id="continue">Continue</button>\n</form>'
+        )
+        self._html(entry, 200, page("device-code", "Sign in to Codex", body))
+
+    def _device_post(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        if self.double.session_email(self.headers.get("cookie")) is None:
+            self._error(entry, 401, "not_signed_in", "there is no session")
+            return
+        device_id = self.double.device_of(self._form(raw).get("code", "").strip())
+        if device_id is None:
+            self._error(entry, 400, "invalid_code", "the code is invalid, used or expired")
+            return
+        self.double.reached("device_code")
+        self._redirect(entry, f"{codes.CONSENT_PATH}?{urlencode({'device_id': device_id})}")
+
+    def _consent_get(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        email = self.double.session_email(self.headers.get("cookie"))
+        if email is None:
+            self._error(entry, 401, "not_signed_in", "there is no session")
+            return
+        if self.double.run.scenario.fault == "authorize_page":
+            self._error(entry, 500, "server_error", "the consent page is unavailable")
+            return
+        self.double.reached("authorize_page")
+        body = (
+            f'<p id="account">Signed in as {html.escape(email)}</p>\n'
+            f'<form method="post" action="{codes.CONSENT_PATH}">\n{hidden("device_id", query.get("device_id", ""))}\n'
+            '<button type="submit" id="authorize">Continue</button>\n</form>'
+        )
+        self._html(entry, 200, page("authorize", "Sign in to Codex", body))
+
+    def _consent_post(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        email = self.double.session_email(self.headers.get("cookie"))
+        if email is None or not self.double.confirm_device(self._form(raw).get("device_id", ""), email):
+            self._error(entry, 400, "invalid_request", "no session or no open login")
+            return
+        self._html(entry, 200, page("signed-in", "Signed in to Codex", "<p>You may now close this page.</p>"))
+
+    def _device_start(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        self._json(entry, 200, self.double.start_device())
+
+    def _device_token(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
+        if self.double.run.scenario.fault == "token":
+            self._json(entry, 500, {"error": "server_error"})
+            return
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        self._json(entry, *self.double.device_login(body.get("device_id") if isinstance(body, dict) else None))
+
     def _login(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
         double = self.double
         form = self._form(raw)
         email, next_url = form.get("email", ""), form.get("next", "")
-        if parseaddr(email)[1] != email or "@" not in email or not next_url.startswith(codes.AUTHORIZE_PATH + "?"):
+        if parseaddr(email)[1] != email or "@" not in email or not returns(next_url):
             self._error(entry, 400, "invalid_request", "invalid e-mail address or return URL", failure=True)
             return
         if double.run.scenario.fault == "email_page":
             body = '<p id="challenge">Please verify that you are a human before you continue.</p>'
             self._html(entry, 200, page("challenge", "Verify you are human", body))
+            return
+        if double.run.scenario.fault == "password" and form.get("by") != "code":
+            self._html(entry, 200, page("password", "Enter your password", password_body(email, next_url)))
             return
         turnstile = double.run.scenario.fault == "turnstile"
         answer = form.get("cf-turnstile-response", "")
@@ -826,7 +1015,7 @@ class _PageHandler(DoubleHandler):
         except (OSError, smtplib.SMTPException) as exc:
             self._error(entry, 502, "mail_failed", f"the e-mail could not be sent ({type(exc).__name__})", failure=True)
             return
-        if turnstile:
+        if turnstile and next_url != codes.DEVICE_PATH:  # the second provider's mail has no link to click
             self._html(entry, 200, page("check-email", "Claude", turnstile_sent_body(email, answer)))
             return
         body = (
@@ -853,7 +1042,7 @@ class _PageHandler(DoubleHandler):
     def _onboarding_get(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
         email = self.double.session_email(self.headers.get("cookie"))
         next_url = query.get("next", "")
-        if email is None or not next_url.startswith(codes.AUTHORIZE_PATH + "?"):
+        if email is None or not returns(next_url):
             self._error(entry, 400, "invalid_request", "no session or no return URL", failure=True)
             return
         body = (
@@ -876,7 +1065,7 @@ class _PageHandler(DoubleHandler):
         email = double.session_email(self.headers.get("cookie"))
         form = self._form(raw)
         next_url = form.get("next", "")
-        if email is None or not next_url.startswith(codes.AUTHORIZE_PATH + "?"):
+        if email is None or not returns(next_url):
             self._error(entry, 400, "invalid_request", "no session or no return URL", failure=True)
             return
         if not form.get("full_name", "").strip() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", form.get("birth_date", "")):
@@ -890,7 +1079,7 @@ class _PageHandler(DoubleHandler):
 
     def _challenge(self, entry: Entry, query: dict[str, str], raw: bytes) -> None:
         next_url = self._form(raw).get("next", "")
-        if not next_url.startswith(codes.AUTHORIZE_PATH + "?"):
+        if not returns(next_url):
             self._error(entry, 400, "invalid_request", "invalid return URL", failure=True)
             return
         value = self.double.clearance()
@@ -1029,6 +1218,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ca-name", action="append", default=[], help="further certificate name; repeatable")
     parser.add_argument("--smtp", help="HOST:PORT of the mail double's SMTP listener")
     parser.add_argument("--mail-from", default=DEFAULT_MAIL_FROM, help="From of the magic-link mail")
+    parser.add_argument(
+        "--program-mail-from", default=DEFAULT_PROGRAM_MAIL_FROM, help="From of the second provider's code mail"
+    )
     parser.add_argument("--junk", action="store_true", help="mark magic-link mails as spam (Junk folder)")
     parser.add_argument("--fault", choices=sorted(FAULTS), help="unexpected page state to inject")
     parser.add_argument("--seed", default=codes.DEFAULT_SEED, help="seed of tokens and codes")
@@ -1056,6 +1248,7 @@ def main(argv: Sequence[str] | None = None, *, wait: Callable[[threading.Event],
             ca=ca,
             smtp=smtp,
             mail_from=args.mail_from,
+            program_mail_from=args.program_mail_from,
             scenario=Scenario(junk=args.junk, fault=args.fault, seed=args.seed),
             journal_path=args.journal,
         )

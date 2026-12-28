@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import dispatch_status as ds
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 DEFINITION = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
@@ -74,7 +76,7 @@ def test_it_holds_no_right_to_write_and_posts_nothing() -> None:
     assert list(data["jobs"]) == ["due-tests"]
     assert "permissions" not in JOB
     # the token reaches the first step alone, which runs before any code of the branch is there
-    assert STEPS[0]["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert STEPS[0]["env"] == {"GH_TOKEN": "${{ github.token }}", "LEADS": ""}
     rest = yaml.safe_dump({**data, "jobs": {"due-tests": {**JOB, "steps": STEPS[1:]}}})
     assert not re.search(r"secrets\.|github\.token|GH_TOKEN|git push|gh api", rest)
     # what a person or the branch names reaches a script only through its environment
@@ -177,24 +179,30 @@ REPOSITORY = "DFXswiss/agent"
 HEAD = {"ref": "fix/a", "repo": {"full_name": REPOSITORY}}
 
 
-def refuses(tmp_path: Path, answer: str, code: int = 0, **env: str) -> subprocess.CompletedProcess[str]:
-    """The first step against a stand-in for `gh`, which filters `answer` with the step's own `--jq` as `gh` does."""
+def refuses(tmp_path: Path, answer: str, fails: int = 0, **env: str) -> subprocess.CompletedProcess[str]:
+    """The first step against a stand-in for `gh`, which filters `answer` with the step's own `--jq` as `gh` does,
+    after `fails` questions without an answer."""
     tools = tmp_path / "tools"
     tools.mkdir()
     (tmp_path / "answer").write_text(answer, encoding="utf-8")
     (tools / "gh").write_text(
-        '#!/bin/bash\nprintf "%s\\n" "$@" > asked\n[ "$STAND_IN_CODE" = 0 ] || exit "$STAND_IN_CODE"\n'
+        '#!/bin/bash\nprintf "%s\\n" "$@" > asked\necho >> count\n'
+        '[ "$(wc -l < count)" -gt "$STAND_IN_FAILS" ] || exit 1\n'
         'while [ "$1" != --jq ]; do shift; done\njq -r "$2" answer\n',
         encoding="utf-8",
     )
-    (tools / "gh").chmod(0o755)
+    (tools / "sleep").write_text("#!/bin/bash\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (tools / tool).chmod(0o755)
     full = {
         "PATH": f"{tools}:{os.environ['PATH']}",
         "GH_TOKEN": "none",
         "GITHUB_REF": "refs/heads/fix/a",
         "GITHUB_REPOSITORY": REPOSITORY,
         "GITHUB_REPOSITORY_OWNER": "DFXswiss",
-        "STAND_IN_CODE": str(code),
+        "GITHUB_WORKFLOW": "due-tests",
+        "LEADS": "",
+        "STAND_IN_FAILS": str(fails),
         **env,
     }
     return bash(REFUSE, tmp_path, **full)
@@ -211,6 +219,31 @@ def test_the_branch_of_an_open_pull_request_is_let_through(tmp_path: Path) -> No
     assert asked.startswith(
         "api\n--method\nGET\nrepos/DFXswiss/agent/pulls\n-f\nstate=open\n-f\nhead=DFXswiss:fix/a\n--jq\n"
     )
+
+
+def test_a_question_without_an_answer_is_asked_again(tmp_path: Path) -> None:
+    done = refuses(tmp_path, pull(), fails=2)
+    assert (done.returncode, done.stdout) == (0, "Open pull request: 3588\n"), done.stderr
+
+
+@pytest.mark.parametrize("lead", ["develop", "staging", "main"])
+def test_a_suite_starts_on_a_long_lived_branch_without_a_pull_request_and_due_tests_does_not(
+    lead: str, tmp_path: Path
+) -> None:
+    """The one script of every heavy workflow (`dispatch_status.BRANCH_RUN`); only the names in `LEADS` differ."""
+    ref = {"GITHUB_REF": f"refs/heads/{lead}", "GITHUB_REF_NAME": lead}
+    (tmp_path / "suite").mkdir()
+    done = refuses(tmp_path / "suite", "[]", 0, LEADS=ds.LEADS, **ref)
+    assert done.returncode == 0, done.stdout
+    assert not (tmp_path / "suite" / "asked").exists()  # nothing is asked
+    (tmp_path / "due").mkdir()
+    assert refuses(tmp_path / "due", "[]", 0, **ref).returncode == 1
+    # a branch or a tag whose name only holds one of them is none of them
+    for number, other in enumerate((f"refs/heads/{lead}-x", f"refs/tags/{lead}")):
+        folder = tmp_path / f"other{number}"
+        folder.mkdir()
+        name = other.split("/", 2)[2]
+        assert refuses(folder, "[]", LEADS=ds.LEADS, GITHUB_REF=other, GITHUB_REF_NAME=name).returncode == 1
 
 
 def test_one_branch_may_be_the_head_of_two_pull_requests(tmp_path: Path) -> None:
@@ -243,7 +276,7 @@ def test_every_other_branch_is_refused(answer: str, tmp_path: Path) -> None:
 
 def test_a_failed_question_and_a_tag_are_refused(tmp_path: Path) -> None:
     (tmp_path / "one").mkdir()
-    done = refuses(tmp_path / "one", pull(), code=1)
+    done = refuses(tmp_path / "one", pull(), fails=3)
     assert (done.returncode, done.stdout.partition(" did not say")[0]) == (1, "::error::GitHub")
     for number, ref in enumerate(("refs/tags/fix/a", "refs/pull/3588/merge", "")):
         folder = tmp_path / f"ref{number}"
