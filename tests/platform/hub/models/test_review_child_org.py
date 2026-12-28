@@ -650,8 +650,8 @@ def test_a_session_on_the_organizations_subscription_is_not_released_when_the_fe
 def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:
     """The organization's reading of the second program's family, pushed by the device that holds its key (its
     measuring device, `polling.poll_owners` of an organization) as `quota` with `family` and the organization as
-    owner; the device is a central executor that takes the measurement (`as_central` of the test, variant B of
-    2026-12-22: no other device reports that quota), its announcement made again after it came online."""
+    owner; the device is a central executor that takes the measurement (`as_central` of the test), its announcement
+    made again after it came online."""
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
     from tests.platform.hub.models.test_program_quota import announce  # noqa: PLC0415
 

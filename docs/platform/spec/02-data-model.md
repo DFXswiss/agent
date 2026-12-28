@@ -2840,7 +2840,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
   - Notes: the newest reading of each Claude subscription, by its record ID (KOR-69, hub migration 0033, ADR-090 §4; every record since hub migration `20261227182400_subscription_own_use`, which copied the readings kept by owner in `quota_snapshot` and `quota_unreadable`)
   - Notes: also the newest reading of each subscription of the second agent program (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
-    and of an organization's (ADR-1882 as amended on 2026-12-21: the central executor elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
+    and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_own_use` (ADR-1882 as amended on 2026-12-27, hub migration `20261227182400_subscription_own_use`)
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `kind` CHECK in (`claude_subscription`,`openai_subscription`), `since`; index (`owner_id`, `kind`, `since`, `credential_id`)
   - Notes: a row says that the record serves its owner's own sessions; several records of one owner may have it (`agent_hub.subscriptions.ownuse`).

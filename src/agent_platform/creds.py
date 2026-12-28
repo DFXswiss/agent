@@ -666,8 +666,8 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     a device that reads the organization's credential key (`org_serving_device`; the hub lists every such device, as
     for `claude login` of the organization, ADR-1882 amendment of 2026-12-23), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
-    the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
+    program's family then runs on it before its owner's own record; its renewal and the reading of its
+    quota are the elected key holder's."""
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
     if args.request is None:

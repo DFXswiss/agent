@@ -48,6 +48,7 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
     # 11: the test hub has the switch multi_agent on (every subscription of both programs by its record ID, `api_of`)
     assert meter.state(meter.low)["subscriptions"] == {
         "api": 11,
+        "family_elected": True,  # the readings of the second program are taken from whatever device is elected
         "shared": [],
         "duplicates": [],
         "outcomes": True,  # ADR-1892 section 6d: the hub takes failures and the addresses, for both programs

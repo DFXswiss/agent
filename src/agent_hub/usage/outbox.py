@@ -65,18 +65,17 @@ With `family` (a subscription login of the second agent program, owner decision 
 `subscriptions.api >= 8`) the reading is one of the second program's record: `subscription_id` names it (from a runner
 told `subscriptions.api >= 10`), without it the item means the one of the rule (`store.store_family_reading`,
 `agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
-The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
-`agent_hub.models.access.program_step`). An item with `subscription_id` but without `family` never is a reading of
+The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`, the access decision of
+`agent_hub.models.access`). An item with `subscription_id` but without `family` never is a reading of
 such a login: the device that renews it reports its need that way, a person's as an organization's
 (`agent_runner.quota.program_renewal`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
 the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
-While it is on, only a central executor that takes the measurement reads that quota (decision of 2026-12-22, variant B,
-ADR-1027; `agent_hub.usage.polling.reads_family`): such an item from any other device is `403 forbidden` like a report
-of a device that does not poll the owner (`agent_hub.usage.binding.family_refused`, the one predicate this handler and
-`quota_read` share) - nothing stored, no sample written, no limit ended and no decision left.
+While it is on, the item is taken from the owner's polling device alone, as every `quota` item
+(`agent_hub.usage.polling.polls_for`, one election for both programs); from any other device it is `403 forbidden` -
+nothing stored, no sample written, no limit ended and no decision left.
 
 With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outcomes`) the measurement gave no reading:
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
@@ -109,7 +108,7 @@ from agent_hub.subscriptions.store import (
 )
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
+from agent_hub.usage.polling import polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -357,12 +356,9 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the reading of a subscription when this device polls its owner (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = binding.measuring(item)  # kept on the item context: `quota_read` of the same item reads it no more
-    if binding.family_refused(body.family, item.device, central):
-        raise HubError("forbidden")  # the second program's quota: a central executor only, nothing read for it
+    central = binding.measuring(item)
     kinds = subscription_kinds(binding.features())
-    elected = polls_for if body.family is None else reads_family
-    if not elected(
+    if not polls_for(
         item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
     ):
         raise HubError("forbidden")

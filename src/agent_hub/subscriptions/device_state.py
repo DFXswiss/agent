@@ -33,6 +33,10 @@ list and skips it in its own selection.
 `agent_hub.subscriptions.outcomes`) and the addresses of the records it measures (`GET
 /v1/device/subscription-addresses`); a field of its own and no level of `api`, because it holds for both programs, also
 while `multi_agent` is off.
+`family_elected: true` tells the runner that this hub takes the reading of the second program's quota from the device it
+elects for the owner, whatever device that is, as the first program's (`agent_hub.usage.polling`, ADR-1027 section 2).
+Without the field - an older hub, which refuses such a reading from every device but a central executor - a runner
+reads that quota only as a central executor (`agent_runner.quota.program_quota.here`).
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
@@ -103,6 +107,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     duplicates = [str(owner) for owner in found if owner in eligible]
     section: dict[str, Any] = {
         "api": api_of(request.config.features),
+        "family_elected": True,
         "shared": shared_for(request.connection, request.device_id, orgs, platform, jit_off=True),
         "duplicates": duplicates,
         "outcomes": True,

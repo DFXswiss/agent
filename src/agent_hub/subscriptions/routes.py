@@ -901,6 +901,7 @@ def _device_write_allowed(
     the stored version."""
     if found is None:
         return False
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`), the one rule of every subscription
     return renewal.may_renew(
         connection,
         owner=found.owner.id,

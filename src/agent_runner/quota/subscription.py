@@ -9,7 +9,7 @@ poller polls nothing. Towards an older one it reads the one record of an owner t
 owner that is due:
 
 - **who**: owners named in `quota_poll_owners` of the last desired state (the hub names this device only when it is
-  the online eligible device with the smallest ID; the election is authoritative - the owner's sessions may run on
+  the online eligible device with the newest runner; the election is authoritative - the owner's sessions may run on
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);

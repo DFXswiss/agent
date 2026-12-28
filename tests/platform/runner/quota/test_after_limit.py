@@ -8,6 +8,7 @@ an unanswered one is asked for again until the endpoint answered or 900 s passed
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.model import limits, operator
+from agent_runner.model import access, limits, operator
 from agent_runner.quota import after_limit, program_quota, tasks
 from agent_runner.quota import operator as operator_quota
 from agent_runner.quota.further import FurtherPoller
@@ -291,6 +292,43 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         await after_limit.measure(idle, KEY_A)
         assert after_limit.watch_for(idle).pending == {}
         after_limit.recheck(idle, 5.0)
+
+    asyncio.run(main())
+
+
+def test_a_429_is_read_for_the_record_the_sessions_login_was_opened_from(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stamp of a session's access names the record its login was opened from; a token file and a session no
+    provisioning is known of name none."""
+    seen: list[tuple[object, ...]] = []
+    monkeypatch.setattr(after_limit, "observe", lambda _env, *fact: seen.append(fact))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        await limited(found, sid)
+        stamps = access.provisions(found.context).stamps
+        stamps[sid] = dataclasses.replace(stamps[sid], record=RECORD)
+        await limited(found, sid)
+        del stamps[sid]
+        await limited(found, sid)
+        assert seen == [(429, KEY_A, None), (429, KEY_A, RECORD), (429, KEY_A, None)]
+
+    run(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "access_of", [(limits.own_key(ALICE), RECORD), (limits.operator_key("sub-" + RECORD),)], ids=["own", "shared"]
+)
+def test_a_429_of_the_second_program_is_read_by_its_own_poller(access_of: tuple[str, ...]) -> None:
+    async def main() -> None:
+        context = bare()
+        own, shared, program = Fake(ALICE), Fake(), Fake(RECORD)
+        made = fake_round(context, own=own, further=shared, program=program)
+        after_limit.observe(SimpleNamespace(context=context), 429, *access_of)
+        await after_limit.settle(context)
+        assert (own.asked, shared.asked, program.asked) == ([], [], [(RECORD, 1000.0)])
+        assert made.ran == [1000.0]
 
     asyncio.run(main())
 

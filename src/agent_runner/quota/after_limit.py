@@ -123,6 +123,8 @@ def poller_of(found: Any, key: str) -> tuple[Poller | None, str]:
     """The poller of the round `found` that measures the access `key`, and the name it knows the access by."""
     if key.startswith(limits.OWN):
         owner, _, own = key[len(limits.OWN) :].partition("/")
+        if own and own in (program := found.program()).records:
+            return program, own
         further = found.further()
         measured = further is not None and own in further.records
         return (further, own) if measured else (found.subscriptions, owner)

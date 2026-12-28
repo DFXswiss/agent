@@ -417,7 +417,7 @@ It must work in production as it is now, without the relay.
    Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
 3. **Login, read, write and renewal.**
    An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
-   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
+   `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request follows the rule of the organization's first-program subscriptions (`renewal.may_renew`): the elected device renews, and the device that wrote the stored version finishes a renewal it started before the election moved.
    A request authorizes exactly one owner (`requests.store.authorizes_write`): one that names the organization writes only the organization's record while its sender is an active admin, never the sender's own; one that names none writes only the sender's own.
    A `program.login` is bound to the record its first stored write named (`requests.store.bind_record`, `hub.request_binding`, before it `hub.device_request.credential_id`): a repeat of the write after a lost answer that names another record - the former owner's slot read empty after a move - is refused (`request_invalid`), so no second record of the login is ever created.
    A request without a binding may have written through the previous hub code, and that code serves a bound request's repeat without checking its binding, so no move of the login takes place while its former owner has any active `program.login`.
@@ -434,7 +434,7 @@ It must work in production as it is now, without the relay.
    The runner does not repeat that answer (`credentials.cache._transient` repeats only `hub_unreachable`, after 1, 2 and 4 s), so the login ends as failed and the person logs in again.
    A repeat of the same sealed write, with the same record ID, after a deletion can store that record again under the previous code, as before this change.
    The trigger reads the table by its primary key without a lock, inside an update that holds the request's row already; the hub of this change never sets the column, and no deletion changes.
-   The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
+   The family's quota is read by the device that measures the first program's subscriptions of the same owner, a person or an organization (`usage.polling.polls_for`, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
    It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
@@ -656,7 +656,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    A record an admin removed is never created again by a login: neither by one that was open at the removal nor by a new one that names its ID (`records.removed`, the audit of the deletion).
    It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
 5. **The devices.**
-   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
+   A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews each by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route.
 6. **The bound.**
    `MAX_SUBSCRIPTIONS` holds for each program by itself (`records.held_subscriptions`), for a client, a login and a transfer; see the next section.
 
@@ -804,7 +804,7 @@ The session that runs this task took these decisions under the owner's order; th
   A measurement of the statements alone, outside the hub (PostgreSQL 16, 1 core, 2026-12-25, 422 records, eight turns, the slowest): the copy of 4 MiB took 15.1 ms and its commit 18.5, 8 MiB 78.8 and 18.1, 26 MiB 127.5 and 9.6; the removal of the former upload 1.2 ms at 4 MiB.
 - **The quota is read as the first program's is.**
   The elected device that holds the key reads it per record, because the order asks for equal handling and for the quota of each subscription, and the owner decision of 2026-12-23 asks for the same measurement.
-  This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.
+  This holds for the records of a person as well, by one election and one acceptance rule for both programs (`usage.polling.polls_for`), and replaces the rule of 2026-12-22 that only a central executor reads them.
   Both programs move to [KONZEPT E-95](../KONZEPT.md#e-95) together at gate 3.
 - **The precedence is the first program's.**
   The order says to follow the first program's rule where the two differ, and they do.
@@ -900,10 +900,11 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 ### Built: the measurement
 
 1. `quota.family` names its record with `subscription_id` (`subscriptions.api` 10); the hub keeps the reading, the history and the limits with exactly that record (`agent_hub.subscriptions.store.record_keys`, `history.record_program_reading`).
-2. The central executor measures every record of an owner by its ID with the schedule of the first program's further records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
+2. The device the hub elects for the owner measures every record of the owner by its ID with the schedule of the first program's records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
 3. A login brings the first reading with it (`agent_runner.quota.after_login`), for both programs: the device the hub names for the owner reads as soon as it knows the record version.
    When its last desired state is older than the owner's first subscription, a central executor fetches the state first.
-4. Only a central executor reads the second program's quota, as decided on 2026-12-22 ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2); the first program is measured by one wherever one is eligible, so this is no difference that keeps a subscription unmeasured.
+4. The device the hub elects reads the quota of both programs, by one election and one acceptance rule ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
+   A central executor is elected wherever one is eligible, else an online device that already holds the owner's key.
 
 ### Built: the use of a subscription and the family of a session
 
@@ -1034,7 +1035,7 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule: by its ID towards a hub with `subscriptions.api` 11 or above, as every record, and through the form without an ID towards an older hub that names `subscriptions.primary_renewal`.
    Through the form without an ID only a central executor makes it ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner reports such a login at its first `401`, as before.
-   A device that is no central executor any more still writes the renewal it stored, because the row is the only copy of the new refresh token.
+   A device that is no central executor any more, or that the hub no longer names for the owner, still writes the renewal it stored, because the row is the only copy of the new refresh token.
    Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's logins by their ID, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change a login of the first program with an ID reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).

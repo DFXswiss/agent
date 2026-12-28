@@ -31,6 +31,7 @@ No body, field or form of any contract changes; who may call changes:
 
 - `program.login` naming the organization goes to every device that holds the organization's credential key, as `claude.login`; `GET /v1/me/devices?purpose=program_login&org=` lists every such device.
 - `GET` and `PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the organization's key; the renewal without a request stays the elected device's.
+  Since [PR-3322](PR-3322.md) `agent_hub.credentials.renewal.may_renew` decides which device writes that renewal: also the device that wrote the stored version.
 - The change notice and the hint `credentials {org}` of the record go to every holder of the organization's key.
 - The hub orders the record (`access_order` `shared` with its `subscription_id`) to a session whose device holds the organization's key, as the organization's first-program subscriptions, without a relay.
 - `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`.

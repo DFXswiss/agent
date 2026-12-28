@@ -28,7 +28,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.quota import need, program_renewal, renewal
+from agent_runner.quota import need, program_quota, program_renewal, renewal
 from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
@@ -783,6 +783,29 @@ async def due(env: Env, hub: SubscriptionHub, which: str) -> Due:
 EVERY_RECORD = pytest.mark.parametrize("which", ["other", "unnamed", "person", "unnamed_by_id", "person_by_id"])
 
 
+@pytest.mark.parametrize("which", ["other", "unnamed_by_id", "person_by_id"])
+@pytest.mark.parametrize("named", [(), (BOB,)])
+def test_a_pending_renewal_is_written_after_the_duty_moved(store_dsn: str, named: tuple[str, ...], which: str) -> None:
+    """The hub names another device for the owner before this one wrote its renewal: the row holds the only copy of
+    the rotated refresh token and is still written, by its ID as every other one. The provider is not asked again."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = await due(env, hub, which)
+        record.refuse(env, hub, 503, "unavailable")
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(record.state, NOW)
+        assert (len(await rows(env)), len(puts(env))) == (1, 1)
+        moved = desired(*named, api=record.api)
+        await found.tick(moved, NOW + 1)  # not before the retry time
+        assert len(puts(env)) == 1
+        await found.tick(moved, NOW + renewal.RETRY_S)
+        assert hub.opened(record.id)["refresh_token"] == NEW_REFRESH
+        assert (await rows(env), len(endpoint.seen)) == ([], 1)
+
+    run_org(store_dsn, body)
+
+
 @EVERY_RECORD
 @pytest.mark.parametrize("others", [True, False])
 @pytest.mark.parametrize("answer", ["forbidden", "not_found", "version_conflict"])
@@ -1154,6 +1177,23 @@ def test_a_403_names_no_need_and_only_the_monitoring_counts_it(store_dsn: str, w
         assert (need.unmeasurable(record.env.context), record.found.unread) == ([], {})
 
     run_measured(store_dsn, whose, first, body)
+
+
+@pytest.mark.parametrize("elected", [True, False])
+def test_the_renewer_takes_the_readings_where_the_poller_reads(store_dsn: str, elected: bool) -> None:
+    """On a device that is no central executor: towards a hub that takes the reading from whatever device it elects the
+    need of a login follows its readings, as on a central executor; towards an older hub nothing is read here."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        found = renewer(env, endpoint)
+        assert found.central is program_quota.here
+        state = desired(ALICE, api=program_renewal.READING_API)
+        if elected:
+            state["subscriptions"]["family_elected"] = True
+        await found.tick(state, NOW)
+        assert found.measures == (program_renewal.READING_API if elected else 0)
+
+    run(store_dsn, body)
 
 
 @WHOSE
