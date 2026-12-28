@@ -150,6 +150,9 @@ function Complete() {
   const { app } = useAppEnv();
   const [wg] = useQueryParam(WG_KEY);
   const [searched] = useQueryParam(SEARCH_KEY);
+  const section = sectionOf(useLocation().hash);
+  // a search is the linked list's: an address that leads to another section stays on the page
+  const search = section === null || section === 'list' ? searched : '';
   // until the signed-in user is known "Mine" names nobody, and no part of the page reads anything (`ready`)
   const { choice, person, ready } = usePersonChoice();
   const aged = useStore(pullsAgeFilterActive, app.store);
@@ -190,8 +193,8 @@ function Complete() {
           <PersonCounts key={found.scope.wg} scope={found.scope} age={age} />
         </div>
       )}
-      {found.kind === 'ready' && ready && searched !== '' ? (
-        <SearchedList scope={found.scope} text={searched} />
+      {found.kind === 'ready' && ready && search !== '' ? (
+        <SearchedList scope={found.scope} text={search} />
       ) : found.kind === 'ready' ? (
         <Workgroup
           key={found.scope.wg}
