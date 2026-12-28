@@ -270,14 +270,17 @@ def lent(
     kind: str,
     *,
     private: UUID | str | None = None,
+    jit_off: bool = False,
 ) -> list[Release]:
     """The records of the further program's `kind` persons released for `orgs`, by name or through the operator's pool:
     the one rule (`released_in`) without the records an organization holds itself, which their readers find by their
     owner. Only a device that announced `model.program_personal` opens one (`Release.needs`), so a caller asks for them
-    only for such a device. `private` as in `released_in`, given only with the organizations of its admin reading."""
+    only for such a device. `private` as in `released_in`, given only with the organizations of its admin reading;
+    `jit_off` as there."""
     asked = [str(org) for org in orgs]
     bounded = str(private) if private is not None and len(asked) > 1 else None
-    return [item for item in released_in(connection, asked, platform, kinds=(kind,), private=bounded) if item.lent()]
+    found = released_in(connection, asked, platform, kinds=(kind,), private=bounded, jit_off=jit_off)
+    return [item for item in found if item.lent()]
 
 
 def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformState | None) -> list[Release]:
