@@ -99,6 +99,7 @@ Read in the source at `d4304cc5`, before any change.
    The name proves nothing: it decides only what the page offers.
    Before every write the central executor names the account it really opened, and the hub confirms the named one or replaces it and judges the right again.
    GitHub judges the real account at the write.
+   Before that write the hub also checks again that the person is still a member of the organization, and for a release that they still write in its workgroup and that the approval, its key and the target still hold, exactly as before a merge of its own.
    A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account the central executor has confirmed.
 6. **A release with open conditions keeps its one button.**
    The approval with the passkey takes the act beside it and orders the merge through the person's account in place of the App's.
@@ -114,6 +115,7 @@ Read in the source at `d4304cc5`, before any change.
 9. **Sessions keep their limits.**
    The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
    The central executor takes only a request the person's own identity signed.
+   The person signs the pull request's node ID as well, so the hub can name no other draft to mark ready.
 
 There is no feature switch.
 
@@ -130,8 +132,12 @@ There is no feature switch.
 ## Consequences
 
 - The conditions of the hub's own merges, of auto-merge and of sessions do not change.
-- A write is made once, with the head pinned, and its result is confirmed by the hub's own facts.
-  When the answer is lost, the page says so and the hub's facts show what came of it.
+- A write is made once.
+  GitHub pins the head of a merge and of an approval only; Ready, a close and a reopening take the pull request as it stands at the write, also after a new push, and the dialog says so.
+- The merge of a draft is two writes: Ready, then the merge.
+  When GitHub refuses the merge, the draft stays ready, and the dialog says so before the confirmation.
+- The outcome of an act is the central executor's report of GitHub's answer; only the merge of a release is confirmed by the hub's own facts before it counts as merged.
+  When the answer is lost, the page says so, and the page of the pull request shows what the hub reads of it next.
 - A change of the right at GitHub shows on the page after the next read; the write is judged by GitHub at once.
 - The release text is valid for 24 hours.
   After that its gate outside this repository has to propose the merged release again, which is a change of that gate.

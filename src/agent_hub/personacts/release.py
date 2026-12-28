@@ -15,7 +15,9 @@ grant of the platform and passes its conditions over, each by its name, in the s
   one (`rights`): nothing on GitHub judges this act at a write. The device's gate checks the merge commit itself.
 
 `own` is what the release page offers the asking person, `admit` the same judgement for the approval route, `order`
-stores the act and its merge request (origin `release`, `merge_request.person_act`), `held` is asked before the write.
+stores the act and its merge request (origin `release`, `merge_request.person_act`), `held` is asked before the write:
+the same check of the approval the merge executor makes before its own (`release.gate.check_merge`) and the person's
+write access to the workgroup, since only the merge grant is not asked for.
 """
 
 from __future__ import annotations
@@ -29,9 +31,10 @@ import psycopg
 
 from agent_hub.errors import HubError
 from agent_hub.merging import freeze, grants, requests
+from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import rights, store
 from agent_hub.personacts.store import Judged, Scope
-from agent_hub.release import exception, facts, merge_word
+from agent_hub.release import exception, facts, gate, merge_word
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release, parse
 from agent_hub.requests import store as device_requests
 
@@ -56,12 +59,13 @@ _ORDERED = (
 """The release of this head was ordered already, by whichever way."""
 _REFUSED = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state IN ('refused', 'cancelled', 'failed')"
 _HELD = (
-    "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over FROM hub.person_act a"
+    "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over, m.id FROM hub.person_act a"
     " JOIN hub.release_request q ON q.id = a.release_id"
     " JOIN hub.merge_request m ON m.person_act = a.id AND m.state = 'queued' AND m.id = q.merge_request_id"
     " WHERE a.id = %s FOR UPDATE OF m"
 )
 """Locked until the write is recorded: a cancel (`merging.requests`) comes before it, or finds it written."""
+_REQUEST = f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s"
 
 
 @dataclass(frozen=True)
@@ -159,9 +163,10 @@ def own(
     right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
     if shown.open:
         judged = conditions(connection, scope.org, shown, found)
-        unready = judged.refusal is None and _unready(store.pull(connection, scope, REPO, number))
+        kept = store.pull(connection, scope, REPO, number)
+        unready = judged.refusal is None and _unready(kept)
         refusal = judged.refusal or ("facts_missing" if unready else right.refusal(judged.needs))
-        return _offer(store.MERGE, refusal, judged.conditions, right)
+        return _offer(store.MERGE, refusal, judged.conditions, right, None if kept is None else kept.node_id)
     sha, reason = merged_as(connection, scope.org, number)
     if sha is None:
         return _offer(store.ROLLOUT, reason, (), right)
@@ -171,8 +176,16 @@ def own(
     return _offer(store.ROLLOUT, refusal, (ON_GITHUB,), right)
 
 
-def _offer(act: str, refusal: str | None, held: Sequence[str], right: rights.Right) -> dict[str, Any]:
-    return {"act": act, "refusal": refusal, "conditions": list(held), "right": store.shown_right(right)}
+def _offer(
+    act: str, refusal: str | None, held: Sequence[str], right: rights.Right, node: str | None = None
+) -> dict[str, Any]:
+    return {
+        "act": act,
+        "refusal": refusal,
+        "conditions": list(held),
+        "right": store.shown_right(right),
+        "node_id": node,
+    }
 
 
 def admit(
@@ -242,7 +255,11 @@ def order(
     act = store.insert(
         connection, scope, asked, admitted.right, admitted.conditions, request=request, node_id=node, release=slot
     )
-    grant = grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now)
+    # an own merge pins no grant: hub code that knows no person's act refuses such a request (`grant_revoked`) and
+    # never writes it with the App
+    grant = None
+    if admitted.merged is not None:
+        grant = grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now)
     merge = requests.insert_release(
         connection,
         org=scope.org,
@@ -258,6 +275,8 @@ def order(
         act=requests.Act(act[0], admitted.merged),
     )
     store.audit(connection, act, "ordered", scope.now)
+    if admitted.merged is not None:  # nothing is written on GitHub, so nobody answers it
+        store.audit(connection, store.finish(connection, act[0], scope.now), "ended", scope.now)
     return merge
 
 
@@ -267,18 +286,22 @@ SOUND = Shown(open=True, fresh=True, computed=True, current=True)
 
 def held(connection: Connection, act: UUID, scope: Scope) -> str | None:
     """Why the merge of the release is not written any more, None while it may be: another approval took its place or
-    it was cancelled, the text expired, the facts moved, or a condition came up the person did not pass over;
-    never for a check that moved (`store.uncovered`)."""
+    it was cancelled, the person lost the workgroup, the text expired, the facts moved, the approval, its key or its
+    target does not hold any more (`gate.check_merge`), or a condition came up the person did not pass over; never
+    for a check that moved (`store.uncovered`)."""
     row = connection.execute(_HELD, (act,)).fetchone()
     if row is None:
         return "replaced"
-    text, wg, cancelled, passed_over = row
+    text, wg, cancelled, passed_over, merge = row
     release = parse(text)
     if cancelled:
         return "cancelled"
+    if not org_rights.can(connection, scope.person, org_rights.WG_WRITE, wg_id=wg):
+        return store.RIGHTS_LOST
     if scope.now >= release.not_after:
         return "expired"
-    moved = facts.check(connection, scope.org, release, scope.now)
+    ordered = cast(tuple[Any, ...], connection.execute(_REQUEST, (merge,)).fetchone())
+    moved = facts.check(connection, scope.org, release, scope.now) or gate.check_merge(connection, ordered, scope.now)
     if moved is not None:
         return moved
     found = exception.read(connection, scope.org, release.pull, scope.now, wg)
