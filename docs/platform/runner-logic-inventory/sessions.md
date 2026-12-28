@@ -808,7 +808,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/operations/drain.py` `hold`, `holding`, `begin`, `end`; `src/agent_runner/operations/cli.py` `cmd_drain`, `cmd_resume`; `src/agent_runner/operations/pipeline.py` `Pipeline._execute` (1104-1114)
 - names: agent_runner.operations.drain:hold, agent_runner.operations.drain:holding, agent_runner.operations.drain:begin, agent_runner.operations.drain:end, agent_runner.operations.drain:DRAIN_KEY, agent_runner.operations.drain:MAX_DRAIN_S, agent_runner.operations.cli:cmd_drain, agent_runner.operations.cli:cmd_resume, agent_runner.operations.cli:WAIT_S, agent_runner.operations.cli:MAX_WAIT_S
 - kind: local-state, schedule, threshold
-- decides: that no executor starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
+- decides: that no executor but that of a new test run starts on this device while a marker in its store is younger than 20 minutes; an operator sets and removes it with `agent-runner operations drain|resume` on the device.
 - inputs: the marker `operations_drain` in `runner.sync_state`, the device wall clock.
 - hub knows today: nothing; the operation stays `accepted` at the hub, which keeps placing sessions on the device and expires the operation after 30 minutes.
 - two devices differ: a device left draining looks healthy to the hub while every operation of its sessions hangs.

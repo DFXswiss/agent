@@ -23,7 +23,7 @@ last live-channel connection (`agent_hub.device.features`):
   owner's order of 2026-12-27) - the second program's twin of `subscription_parallel`: the automatic login, the
   record's own mailbox and its check, the registration;
 - `program_screen`: it shows such a login on a screen (and `vnc`) - the twin of `subscription_screen`;
-- `release_review`: it submits the GitHub approval of a release through the person's own account
+- `release_review`: it submits the GitHub approval of a release through the platform's GitHub App
   (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
   is chosen for it (`choose`, below);
 - `person_act`: it carries out an act of a person on GitHub through the person's own account (`github.person_act`,
@@ -94,7 +94,7 @@ PROGRAM_PARALLEL = "program_parallel"
 PROGRAM_SCREEN = "program_screen"
 """The same with every option of the first program's login, and on a screen (module docstring)."""
 RELEASE_REVIEW = "release_review"
-"""The GitHub approval of a release through the person's own account (`github.release_review`, ADR-1821 section 7):
+"""The GitHub approval of a release through the platform's GitHub App (`github.release_review`, ADR-1821 section 7):
 served by central executors only (`choose`)."""
 PERSON_ACT = "person_act"
 """An act of a person on GitHub through their own account (`github.person_act`, ADR-3726): served by central executors

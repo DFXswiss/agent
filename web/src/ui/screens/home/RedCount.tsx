@@ -1,5 +1,5 @@
 // The red count of a navigation entry (06-web.md section 4.0, the prototype's `.count.attn`), shared by the badges of
-// the first load (`Badge.tsx`) and the lazily loaded count of Home's card "Waiting for you" (`WaitingBadge.tsx`).
+// the first load (`Badge.tsx`) and the lazily loaded count of Home's tile "Waiting for you" (`WaitingBadge.tsx`).
 import { badgeText } from '../../../core/attention/view';
 
 /**

@@ -1,13 +1,13 @@
 // The open steps of the signed-in person (ADR-2911, `core/attention/steps.ts`): what only they can do, across every
-// organization, the most urgent and longest waiting first. On Home the first eight above the other cards, and only these
-// are read (calm pages, C3), with "Show all {n}" to the full list at the one sub-page of the situations
-// (`/o/:org/situation?show=steps`, `OpenStepsPage`), which brings the hub's next page while scrolling (C4). A row names
-// the action (the title of the task, the link to it with the exact step), its urgency, its organization and since when
-// it waits; closing the task ends the step. On the full list a search and an order by title work on the titles of the
+// organization, the most urgent and longest waiting first. On Home the tile with the hub's number of them (`StepTile`,
+// ADR-3861: the start page lists no step, so it reads the smallest page alone), the link to the full list at the one
+// sub-page of the situations (`/o/:org/situation?show=steps`, `OpenStepsPage`), which brings the hub's next page while
+// scrolling (C4). A row of the list names the action (the title of the task, the link to it with the exact step), its
+// urgency, its organization and since when it waits; closing the task ends the step. On the full list a search and an order by title work on the titles of the
 // loaded steps (sealed: the hub cannot search them), as on the list of a situation.
 // The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person
-// changes, and after a reconnect; a failed read says so with "Reload" at both places and keeps the rows of the last
-// good one, so nobody takes a failure for "nothing waits". Scrolling reads the hub's next page alone.
+// changes, and after a reconnect; a failed read says so with "Reload" at both places and keeps what the last
+// good one said, so nobody takes a failure for "nothing waits". Scrolling reads the hub's next page alone.
 import '../../../core/i18n/lazy/home';
 import '../../../core/i18n/lazy/tickets';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,7 +23,6 @@ import { parseTime } from '../../../core/encoding/time';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { Overview, OverviewList } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -34,12 +33,10 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useRowInfo, useTitle, useTitles } from '../tasks/hooks';
 import { UrgencyBadge } from '../tasks/tickets';
 import { titleText } from './AttentionGroup';
+import { SummaryTile } from './SummaryTile';
 
 /** The value of `?show=` that names the open steps on the sub-page of the situations. */
 export const STEPS_SHOW = 'steps';
-/** The steps Home shows and reads: with ten the page beside its charts is 75 to 100 px higher than C2 allows on the
- *  desktop, with eight it keeps to it (06-web.md section 4.0). */
-export const HOME_STEPS = 8;
 /** Rows added by a move and the most rows in the DOM (the windows of the other full lists of Home). */
 const STEP = 50;
 const WINDOW = 200;
@@ -106,8 +103,6 @@ export function useOpenSteps(limit: number): StepsRead {
       newest.read += 1;
     };
   }, [app, limit, reload, notices, waiting, take]);
-  const rows = useMemo(() => (read.found?.steps ?? []).map((step) => step.task), [read.found]);
-  useTitles(rows);
   return { ...read, loading, again, next };
 }
 
@@ -144,37 +139,22 @@ const statusOf = ({ found, error, again }: StepsRead) => ({
   testId: 'home.steps',
 });
 
-/** The first open steps on Home, or that they could not be read; nothing while none waits or no read answered yet. */
-export function OpenStepList({ org }: { readonly org: string }) {
+/** The tile of the open steps on Home: the hub's number of them, the link to their list; a dash until the first answer,
+ *  and a failed read says so below it, beside the last good number or a dash. */
+export function StepTile({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const read = useOpenSteps(HOME_STEPS);
-  const { found } = read;
-  const steps = found?.steps ?? [];
-  if (read.error === null && steps.length === 0) return null;
+  // only the number is shown: the smallest page the hub answers names it as well
+  const read = useOpenSteps(1);
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-labelledby="home-steps-title" data-testid="home.steps.card">
-      <h2 id="home-steps-title" className="text-lg font-bold tracking-tight">
-        {t('home.steps.title')}
-      </h2>
+    <div className="flex min-w-0 flex-col gap-1">
+      <SummaryTile
+        label={t('home.steps.title')}
+        count={read.found?.total ?? null}
+        to={`/o/${encodeURIComponent(org)}/situation?show=steps`}
+        testId="home.steps"
+      />
       {read.error !== null && <ReadState {...statusOf(read)} />}
-      {found !== null && steps.length > 0 && (
-        <Overview
-          testId="home.steps"
-          total={found.total}
-          limit={HOME_STEPS}
-          allTo={`/o/${encodeURIComponent(org)}/situation?show=steps`}
-        >
-          <OverviewList
-            items={steps}
-            getKey={stepKey}
-            Row={StepRow}
-            label={t('home.steps.title')}
-            limit={HOME_STEPS}
-            testId="home.steps.list"
-          />
-        </Overview>
-      )}
-    </section>
+    </div>
   );
 }
 
@@ -186,7 +166,9 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
   const read = useOpenSteps(STEPS_PAGE);
   const { found, error, loading, next } = read;
   const steps = found?.steps ?? NO_STEPS;
-  const info = useRowInfo(useMemo(() => steps.map((step) => step.task), [steps]));
+  const rows = useMemo(() => steps.map((step) => step.task), [steps]);
+  useTitles(rows);
+  const info = useRowInfo(rows);
   const text = useCallback((step: OpenStep) => titleText(info.get(stepKey(step))?.title), [info]);
   const sorts = useMemo(
     (): readonly SortDef<OpenStep>[] => [

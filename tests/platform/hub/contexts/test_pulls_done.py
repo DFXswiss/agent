@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.attention import store as attention
@@ -215,3 +216,51 @@ def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -
     assert jobs.pulls_done(context) == 0
     found: dict[str, Any] = task_row(checkpoints, second)
     assert found["state"] == "idle"
+
+
+DONE_TASKS = """
+CREATE TEMP TABLE done_task AS SELECT gen_random_uuid() AS id FROM generate_series(1, 500);
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT id, %(org)s::uuid, %(wg)s::uuid, %(person)s::uuid, 'idle', now(), now(), now() FROM done_task;
+INSERT INTO hub.task_transition (task_id, seq, state, at)
+SELECT id, k, (ARRAY['scheduling', 'starting', 'working', 'idle', 'idle'])[k], now()
+  FROM done_task, generate_series(1, 5) k;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at, outcome_seen_at)
+SELECT %(wg)s::uuid, 1, md5(id::text) || 'aaaaaaaaaaA', id, gen_random_uuid(), now(), 'merged', now(), now()
+  FROM done_task;
+INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
+  subagents_active, updated_at)
+SELECT id, %(org)s::uuid, %(wg)s::uuid, %(person)s::uuid, 'done', 'idle', now(), 1, 0, 0, now() FROM done_task;
+ANALYZE hub.task, hub.task_transition, hub.pr_link, hub.task_attention
+"""
+"""500 idle tasks whose one pull request merged, more than one pass of the job names, each with five transitions, and
+the statistics of these rows: with them the planner reads the whole of `hub.task_transition` for a `NOT EXISTS`."""
+
+
+def test_the_reconciliation_reads_the_transitions_of_its_candidates_alone(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """Both statements of `pulls_ended` - `completion._ENDED_TODOS`, while an open to-do keeps a task open, and
+    `completion._ENDED` - read `hub.task_transition` for each candidate by its task, never the transitions of every task
+    the hub ever had (ADR-1191), and one pass names `RECONCILE_MAX` tasks."""
+    scene = checkpoints.scene
+    for step in DONE_TASKS.split(";\n"):
+        owner.execute(step, {"org": scene.org, "wg": scene.wg, "person": scene.writer.id})
+    parameters = {
+        "final": list(completion.FINAL_OUTCOMES),
+        "running": list(completion.RUNNING),
+        "calm": list(completion.NO_AGENT),
+        "limit": completion.RECONCILE_MAX,
+    }
+    for statement in (completion._ENDED_TODOS, completion._ENDED):
+        row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
+        assert row is not None
+        nodes, read = [row[0][0]["Plan"]], []
+        while nodes:
+            node = nodes.pop()
+            nodes += node.get("Plans", [])
+            if node.get("Relation Name") == "task_transition":
+                read.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
+        assert read, row[0]
+        assert all("(task_id = " in condition for condition in read), row[0]
+    assert len(candidates(checkpoints)) == completion.RECONCILE_MAX

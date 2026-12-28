@@ -20,6 +20,9 @@ written straight into `hub.metric_rollup`.
 - `POST /devices/<id>/quotas {"owner_id", "windows": [{"window", "used_percent", "resets_in_s"?, "severity"?}]}`: the
   subscription windows of an owner as the polling device reports them (`quota` item; the hub accepts it only from the
   device that polls the owner, WEB-10)
+- no route: `MetricsDouble.measured`, after the double stored the login of a further subscription
+  (`scripts/hub_test_requests.py`): its first measurement reached no provider (`quota` item with `failure`), so the hub
+  lists it at once (ADR-1892 section 6d); a spec reports a reading with the route above
 - `POST /devices/<id>/audit {"session_id", "action", "detail"}`: an outbox audit row of a session the device runs (for
   example `session.model_switched`, ADR-081 section 5: the hub stores the row and notifies the task's owner)
 - `POST /devices/<id>/costs {"session_id", "hours": [{"age_h", "source", "quantity", "value_micro_usd"?,
@@ -201,6 +204,11 @@ class MetricsDouble:
         ]
         quota = {"owner_id": str(body["owner_id"]), "windows": windows, "fetched_at": format_time(moment)}
         self.push(device_id, [("quota", quota)])
+
+    def measured(self, device_id: str, owner_id: str, subscription_id: str) -> None:
+        """The outcome of the first measurement of a further subscription: the double reaches no provider."""
+        outcome = {"owner_id": owner_id, "subscription_id": subscription_id, "failure": "unreachable"}
+        self.push(device_id, [("quota", {**outcome, "fetched_at": format_time(now())})])
 
     def rollups(self, device_id: str, body: Json) -> None:
         bucket = int(now().timestamp()) // 300 * 300

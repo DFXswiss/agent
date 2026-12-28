@@ -1,12 +1,12 @@
 """The GitHub approval a release approval orders (ADR-1821 section 7): the hub's side of the device request
 `github.release_review`.
 
-GitHub's ruleset of `main` asks for one approving review. The person who approves a release with their passkey gives it
+GitHub's ruleset of `main` asks for one approving review. The person who approves a release with their passkey orders it
 with the same act: the browser seals a request to the central executor (ADR-538) and hands it in with the approval
-(`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content and never holds the
-person's GitHub token; the central executor checks everything itself and submits the review through the person's own
-connected account (`agent_runner.github.release_review`). No other device takes the request, neither of the
-platform nor of an organization (`requests.store.CENTRAL_ONLY`).
+(`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content; the central executor
+checks everything itself, the passkey signature included, and submits the review through the platform's GitHub App in
+the person's name (`agent_runner.github.release_review`). The person needs no GitHub account. No other device takes the
+request, neither of the platform nor of an organization (`requests.store.CENTRAL_ONLY`).
 
 - `release`: stores the request and thereby releases it to the executor, in the transaction in which the approval was
   verified and only when that approval orders the merge. `POST /v1/device-requests` refuses the kind
@@ -15,7 +15,9 @@ platform nor of an organization (`requests.store.CENTRAL_ONLY`).
 - `keep`: ties the request to the release and the merge request it belongs to (`hub.release_review`).
 - `ask`: whether the executor may write now (`POST /v1/device/requests/{id}/release-review`), below.
 - `record`: the executor's outcome, a plain code beside its sealed answer, before the answer's audit row. `given` moves
-  the pull request's `changed_at`, so the reader builds its facts anew (a live merge request makes them due first).
+  the pull request's `changed_at`, so the reader builds its facts anew (a live merge request makes them due first), and
+  is one `pr.release_approval` audit row `reviewed`: the approving review stands at GitHub for this person's approval.
+  Who writes is named with `ordered`; the hub cannot tell whether this request wrote or a review given before stands.
 - `of_merge`: what the merge waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
 
 A request that ended or expired without an outcome is `review_unanswered`: nobody knows whether a review was written,
@@ -39,8 +41,8 @@ and writes for no other text: what the hub judged and what is written are the sa
 - `write`: one write, recorded as `written_at` in the same transaction, before the executor sends anything.
 
 So a write whose answer was lost, also by a restart of the executor or before a renewed approval, is followed by
-another one only once facts read after it show that no review came of it. The hub never learns which account is the
-person's: the executor compares the lists with the account of the person's record. The merge tree is not judged
+another one only once facts read after it show that no review came of it. The executor compares the lists with the App's
+bot account, which its record names. The merge tree is not judged
 here: it follows from the head and the base, and the merge checks it again (`gate.check_merge`).
 
 **Again after a failure.** A merge request that was refused for want of the review, or because the head did not pass the
@@ -59,6 +61,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -71,6 +74,9 @@ from agent_hub.requests import store
 Connection = psycopg.Connection[Any]
 KIND = store.RELEASE_REVIEW
 GIVEN = "given"
+APP, PERSON = "app", "person"
+"""Who writes the approval and the merge of a release at GitHub (`written_by` of `pr.release_approval`): the platform's
+GitHub App in the approving person's name, or the person's own account (`act`, ADR-3726)."""
 FACTS_MISSING = gate.FACTS_MISSING
 """The hub had no fresh facts of the pull request while the review, or the merge after it, waited for them."""
 SETTLE = timedelta(seconds=60)
@@ -121,7 +127,9 @@ VIEWS = (
 """The reviews of the releases' present merge requests: an approval given again without one shows none."""
 RECORD = (
     "UPDATE hub.release_review v SET outcome = %s, outcome_at = %s FROM hub.release_request q"
-    " WHERE v.request_id = %s AND v.outcome IS NULL AND q.id = v.release_id RETURNING q.org_id, q.number"
+    " WHERE v.request_id = %s AND v.outcome IS NULL AND q.id = v.release_id RETURNING q.org_id, q.number, q.id,"
+    " q.wg_id, v.person_id, q.state, q.reason,"
+    " (SELECT count(*) FROM hub.release_approval a WHERE a.release_id = q.id)"
 )
 ASKED = (
     "SELECT q.org_id, q.text, q.created_at, f.head_sha, f.approved_by, f.approved_no_access, f.read_at,"
@@ -242,8 +250,26 @@ def ask(connection: Connection, request: UUID, now: datetime) -> dict[str, Any]:
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:
     """The executor's outcome of the request (module docstring); the first one stays."""
     found = connection.execute(RECORD, (outcome, now, request)).fetchone()
-    if found is not None and outcome == GIVEN:
-        reread(connection, found[0], found[1], now)
+    if found is None or outcome != GIVEN:
+        return
+    org, number, release_id, wg, person, state, reason, count = found
+    reread(connection, org, number, now)
+    detail = {"event": "reviewed", "pull": int(number), "state": state, "reason": reason, "count": int(count)}
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=person,
+            action="pr.release_approval",
+            result="ok",
+            org_id=org,
+            wg_id=wg,
+            target_kind="release_request",
+            target_id=str(release_id),
+            detail=detail,
+        ),
+    )
 
 
 def reread(connection: Connection, org: UUID, number: int, now: datetime) -> None:
