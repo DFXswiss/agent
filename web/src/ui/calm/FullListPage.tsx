@@ -372,6 +372,7 @@ function Listed<T>(
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
           loaded={items.length}
+          uncounted={props.uncounted === true}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

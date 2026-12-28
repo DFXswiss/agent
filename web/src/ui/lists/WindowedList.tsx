@@ -166,6 +166,8 @@ export type WindowedListProps<T> = Content<T> & {
   readonly byHand?: boolean;
   /** Size of the whole list when the server says it (else the loaded items, or unknown while `hasMore`). */
   readonly total?: number;
+  /** The hub holds no number of the entries: the list says none, to a screen reader neither (KONZEPT E-101). */
+  readonly uncounted?: boolean;
   /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
   readonly empty?: ReactNode;
   /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
@@ -343,8 +345,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   const announce = (next: WindowState, by: WindowConfig) => {
     const { from, to } = windowRange(keys, next, by);
+    const counted = hasMore && props.total === undefined ? 'lists.range.loaded' : 'lists.range';
     setMessage(
-      t(hasMore && props.total === undefined ? 'lists.range.loaded' : 'lists.range', {
+      t(props.uncounted === true ? 'lists.range.uncounted' : counted, {
         from: count(from + 1),
         to: count(to),
         total: count(props.total ?? n),
@@ -693,7 +696,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   );
   const olderEnd = byHand ? olderByHand : olderMark;
   const newerEnd = byHand ? newerByHand : newerMark;
-  const setsize = props.total ?? (hasMore ? -1 : n);
+  // -1: the number is not known (WAI-ARIA)
+  const setsize = props.total ?? (hasMore || props.uncounted === true ? -1 : n);
   const List = props.as ?? 'ul';
   const shownItems = shown.map((index) => items[index]!);
   return (

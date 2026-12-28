@@ -681,6 +681,7 @@
     "starts.cut": "state",
     "starts.empty": "empty",
     "starts.more": "state",
+    "starts.more.over": "state",
     "task.chat.model-access.other": "state",
     "task.chat.model-access.owner": "action",
     "task.chat.model-access.owner.key": "action",

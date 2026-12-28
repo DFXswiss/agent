@@ -48,7 +48,8 @@ export interface TaskQueue {
   readonly prompts: readonly QueuedPrompt[];
   /** The `scope_seq` behind which further prompts wait; null when `prompts` is the whole queue. */
   readonly next: number | null;
-  /** The hub's number of waiting prompts of the whole queue; null when it names none. */
+  /** The hub's number of waiting prompts of the whole queue; null when it names none, and after a withdrawal until the
+   *  queue was read again. */
   readonly total: number | null;
   /** Newest first. */
   readonly withdrawals: readonly Withdrawal[];

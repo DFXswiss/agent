@@ -7,7 +7,8 @@
 // (`peer_outdated`: the device must be updated first). The queue is read when the chat opens and again after changes of
 // the task, its sessions and its prompts (`core/chat/queue.ts`). A task may have thousands queued: only the first ten
 // are asked for, the heading names the hub's number of all, and "Show all {n}" leads to the list page of the queue
-// (`screens/task/QueueScreen.tsx`), which shows the same rows.
+// (`screens/task/QueueScreen.tsx`), which shows the same rows. After a withdrawal the hub's number is known again with
+// the next read; until then, and with a hub that names none, both say no number.
 //
 // The tab "Claude Code" (`look="claude"`, ADR-105 addendum of 2026-12-02) draws each waiting prompt as Claude Code
 // draws a queued message: `❯ text` dimmed on the prompt bar and below it `⎿  Queued · <sender> · <state>` with
@@ -234,15 +235,18 @@ export const PromptQueue = memo(function PromptQueue({
   }, [app, task.task_id]);
   useEffect(() => watch.current!.prompts(prompts), [prompts]);
   const actions = useQueueActions(task, writer, texts);
-  // the hub's number; a hub that names none answers the whole queue
-  const count = queue === null ? 0 : (queue.total ?? queue.prompts.length);
-  if (queue === null || count === 0) return null;
-  // the link compares with the rows that stand here, not with ten: after a withdrawal whose new read failed there are
-  // nine of them, and the tenth prompt is on the list page only
-  const shown = queue.prompts.slice(0, QUEUE_FIRST);
-  const heading = t(`queue.heading.${new Intl.PluralRules(locale).select(count)}`, {
-    count: formatNumber(count, locale),
-  });
+  if (queue === null) return null;
+  const { total, next, prompts: waiting } = queue;
+  if (total === 0 || (waiting.length === 0 && next === null)) return null;
+  const shown = waiting.slice(0, QUEUE_FIRST);
+  // more wait than stand here: by the hub's number, or without one further ones behind its cursor (also after a
+  // withdrawal whose new read failed) or the rest of a queue it answered whole
+  const more = total === null ? next !== null || waiting.length > shown.length : total > shown.length;
+  // the hub's number, or none: the rows here are not counted in its place
+  const heading =
+    total === null
+      ? t('queue.heading.uncounted')
+      : t(`queue.heading.${new Intl.PluralRules(locale).select(total)}`, { count: formatNumber(total, locale) });
   const claude = look === 'claude';
   const Row = claude ? ClaudeQueueRow : QueueRow;
   return (
@@ -251,7 +255,7 @@ export const PromptQueue = memo(function PromptQueue({
       className={claude ? 'flex flex-col' : 'flex flex-col gap-1 py-2 pl-8 text-xs text-gray-500'}
       {...(claude ? { 'aria-label': heading } : { 'aria-labelledby': 'chat-queue-heading' })}
       data-testid="chat.queue"
-      data-count={count}
+      {...(total !== null && { 'data-count': total })}
     >
       {!claude && (
         <h3 id="chat-queue-heading" className="text-xs font-normal text-gray-500" data-testid="chat.queue.heading">
@@ -271,7 +275,7 @@ export const PromptQueue = memo(function PromptQueue({
           ))}
         </ul>
       </QueueContext.Provider>
-      {count > shown.length && (
+      {more && (
         <Link
           className={
             claude
@@ -281,9 +285,11 @@ export const PromptQueue = memo(function PromptQueue({
           {...(claude && { style: { color: CLAUDE.permission } })}
           to={`/o/${encodeURIComponent(task.org_id)}/t/${encodeURIComponent(task.task_id)}/queue`}
           data-testid="chat.queue.show-all"
-          data-total={count}
+          {...(total !== null && { 'data-total': total })}
         >
-          {t('calm.overview.show-all', { count: formatNumber(count, locale) })}
+          {total === null
+            ? t('calm.overview.show-all.more')
+            : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
         </Link>
       )}
     </section>
