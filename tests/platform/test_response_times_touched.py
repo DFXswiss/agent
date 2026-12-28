@@ -627,6 +627,11 @@ def request(at: str, route: str, ms: str) -> str:
     return f"{at} hub.request method=GET route={route} kind=plain status=200 ms={ms} budget=ok statements=1 db_ms=1.0"
 
 
+def marked(line: str) -> str:
+    """A line as `slowest` gives it: marked as one of a measuring run of the volume scenes."""
+    return line + measure.times.VOLUME_MARK
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -928,7 +933,8 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     said = capsys.readouterr()
     kept = "production value kept: GET /c: 300.0 ms, test VM 9.0 ms"
     # the slowest request of /a with the time of its newest one, up to which its row was judged
-    assert said.out == f"{kept}\n{request(NEW, '/a', '120.0')}\n{fast}\n{request(NEW, '/c', '9.0')}\n{gone}\n"
+    given = [marked(request(NEW, "/a", "120.0")), marked(fast), marked(request(NEW, "/c", "9.0")), marked(gone)]
+    assert said.out == "\n".join([kept, *given]) + "\n"
     assert "over 100 ms: GET /a: 1 of 3 requests, the slowest 120.0 ms" in said.err
     assert "left out, no route of the hub: GET /gone" in said.err
     assert ("the scenes failed (pytest ended with 1)" in said.err) == bool(code)
@@ -961,7 +967,7 @@ def test_a_request_the_hub_flags_over_the_bound_puts_its_row_over_it_also_rounde
     volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
     assert volume == f"{values}GET /a,100.01,{NEW}\n"
     said = capsys.readouterr()
-    assert said.out == f"{flagged}\n{request(NEW, '/b', '100.0')}\n"
+    assert said.out == f"{marked(flagged)}\n{marked(request(NEW, '/b', '100.0'))}\n"
     assert "over 100 ms: GET /a: 1 of 2 requests, the slowest 100.01 ms" in said.err
     assert "GET /b:" not in said.err
     again = tmp_path / "again" / "times.csv"
@@ -970,6 +976,7 @@ def test_a_request_the_hub_flags_over_the_bound_puts_its_row_over_it_also_rounde
     again.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
     assert measure.times.main(["--keep-production", "--file", str(again)], io.StringIO(said.out)) == 0
     assert again.read_text("utf-8") == rows
+    assert again.with_name(measure.times.VOLUME_VALUES).read_text("utf-8") == volume
 
 
 def test_the_lines_of_the_volume_scenes_fed_again_give_the_rows_the_run_entered(
@@ -996,9 +1003,33 @@ def test_the_lines_of_the_volume_scenes_fed_again_give_the_rows_the_run_entered(
     entered = f"{HEADER}GET /a,250.0,{NEW},\n"
     assert file.read_text("utf-8") == entered
     out = capsys.readouterr().out
-    assert out == f"{request(NEW, '/a', '250.0')}\n"
+    assert out == f"{marked(request(NEW, '/a', '250.0'))}\n"
     assert measure.times.main(["--keep-production", "--file", str(again)], io.StringIO(out)) == 0
     assert again.read_text("utf-8") == entered
+    # the volume mark carries the value into `volume-values.csv` of the other checkout too, so a later measurement on
+    # a small database keeps the row there as it does in the run's own checkout
+    volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
+    assert volume == f"{values}GET /a,250.0,{NEW}\n"
+    assert again.with_name(measure.times.VOLUME_VALUES).read_text("utf-8") == volume
+    small = io.StringIO(request("2026-12-24T13:00:00.000Z", "/a", "3.0"))
+    assert measure.times.main(["--keep-production", "--file", str(again)], small) == 0
+    assert again.read_text("utf-8") == entered
+    assert "volume value kept: GET /a: 250.0 ms, test VM 3.0 ms" in capsys.readouterr().out
+
+
+def test_the_slowest_lines_leave_out_a_line_that_does_not_parse() -> None:
+    """`slowest`: a `hub.request` line without a timestamp, or with a duration that is no number, beside valid ones is
+    skipped, and the valid ones still give their route's slowest request with the time of its newest one."""
+    lines = [
+        request(OLD, "/a", "40.0"),
+        "hub.request method=GET route=/a kind=plain status=200 ms=900.0 budget=ok statements=1 db_ms=1.0",
+        request(NEW, "/a", "x"),
+        request(NEW, "/b", "-1"),
+        "noise",
+        request(MIDDLE, "/a", "5.0"),
+    ]
+    assert measure.slowest(lines) == [marked(request(MIDDLE, "/a", "40.0"))]
+    assert measure.slowest(["noise", request(NEW, "/b", "x")]) == []
 
 
 def test_the_scenes_run_as_one_pytest_of_the_tests_marked_volume_with_the_recorder(
