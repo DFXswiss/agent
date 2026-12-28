@@ -668,6 +668,7 @@ def test_a_run_by_hand_that_is_run_again_and_fails_shows_its_failure(
         ("refused:github_502", True),
         ("refused:github_422", False),
         ("refused:unsent_timeout", False),
+        ("refused:limited_github_403", False),
     ],
 )
 def test_only_a_start_github_surely_did_not_take_is_called_refused(
@@ -680,6 +681,91 @@ def test_only_a_start_github_surely_did_not_take_is_called_refused(
     assert found.description.startswith(
         "the start is not confirmed" if unclear else "not started: the start was refused"
     )
+
+
+@pytest.mark.parametrize(
+    "case",  # the repository, the outcome of the newest start, the last minute the entry still waits (None: never)
+    [
+        ("DFXswiss/agent", "refused:github_403", None),  # its retries are a person's: nothing follows
+        ("DFXswiss/agent", "failed", 10),  # a run may still come
+        ("DFXswiss/agent", "done", 10),
+        ("DFXswiss/agent", "refused:unsent_throttled", 35),  # planned again after at most 30 minutes
+        ("DFXswiss/agent", "refused:limited_github_403", 35),
+        ("DFXswiss/app", "refused:github_403", 15),  # one recovery follows after 10 minutes
+        ("DFXswiss/app", "done", 15),
+    ],
+)
+def test_the_entry_ends_once_no_start_follows(clock: FixedClock, case: tuple[str, str, int | None]) -> None:
+    """Three merged heads kept `pending` for good on 2026-12-27."""
+    (name, outcome, last), now = case, clock()
+    head = _head(repo=name, review1="clean", start=cistatus.Start(now, now, ("claimed", outcome)))
+
+    def shown(minutes: float, found: cistatus.Head = head) -> Entry:
+        entry = cistatus.waiting(found, now + timedelta(minutes=minutes), PAGE_URL)
+        assert entry is not None
+        return entry
+
+    if last is not None:
+        assert shown(last).state == "pending"
+    after = 0 if last is None else last + 0.1
+    said = cistatus._start(head, now + timedelta(minutes=after))
+    assert shown(after) == Entry("error", said, PAGE_URL)
+    # a hold keeps the planner from the next start, a `stale` one is planned again, a newer one waits
+    assert shown(99, dataclasses.replace(head, held=True)).state == "pending"
+    for start in (cistatus.Start(now, now, ("stale",)), cistatus.Start(now, None, ())):
+        assert shown(99, dataclasses.replace(head, start=start)).state == "pending"
+
+
+@pytest.mark.parametrize("outcome", ["refused:github_403", "done"])
+def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(clock: FixedClock, outcome: str) -> None:
+    """GitHub accepted the first workflow of the start and refused the second one. The kept refusal does not name its
+    workflow, so the run of either one may still come for ten minutes."""
+    now, late = clock(), clock() + timedelta(minutes=10.1)
+    start = cistatus.Start(now, now, ("claimed", outcome))
+    head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
+    states = []
+    for at in (now, now + timedelta(minutes=10), late):
+        entry = cistatus.desired(head, [], at, PAGE_URL)
+        assert entry is not None
+        states.append(entry.state)
+    assert states == ["pending", "pending", "error"]
+    green = cistatus.Run(901, "ci.yml", "completed", "success", now, "workflow_dispatch")
+    url = "https://github.com/DFXswiss/agent/actions/runs/901"
+    waits = Entry("pending", "waits for the run of static.yml", url, 901)
+    assert cistatus.desired(head, [green], now, PAGE_URL) == waits
+    ended = Entry("error", "ended without a result: static.yml", url, 901)
+    assert cistatus.desired(head, [green], late, PAGE_URL) == ended
+
+
+def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(clock: FixedClock) -> None:
+    now = clock()
+    start = cistatus.Start(now, now, ("claimed", "refused:not_found"))
+    head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
+    entry = cistatus.desired(head, [], now, PAGE_URL)
+    assert entry == Entry("error", "not started: the start was refused (not_found)", PAGE_URL)
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_pull_request_that_ended_without_a_run_ends_its_entry_once(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, state: str
+) -> None:
+    now = clock()
+    assert _shown(hub_pool, now)[0] == "pending"
+    owner.execute("UPDATE hub.core_pull SET state = %s, closed_at = %s", (state, now))
+    assert _pass(hub_pool, now + timedelta(minutes=9), Posting()) == {}  # a run just started may still show
+    late = now + timedelta(minutes=10)
+    assert _shown(hub_pool, late) == ("error", cistatus.UNRUN, PAGE_URL)
+    assert _pass(hub_pool, late, Posting()) == {}
+
+
+def test_a_run_of_a_pull_request_that_ended_takes_the_place_of_its_waiting_entry(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now = clock()
+    _shown(hub_pool, now)
+    owner.execute("UPDATE hub.core_pull SET state = 'merged', closed_at = %s", (now,))
+    _run(owner, 901, "in_progress", now)
+    assert _shown(hub_pool, now + timedelta(minutes=10)) == ("pending", "runs", _run_url(901))
 
 
 @pytest.mark.parametrize("outcome", ["failed", "refused:github_502"])
@@ -699,6 +785,7 @@ def test_a_failed_start_of_the_head_before_that_may_have_reached_github_leaves_i
     [
         ("stale", 2, True),
         ("refused:unsent_throttled", 2, True),
+        ("refused:limited_github_403", 2, True),  # GitHub accepted none of its requests
         ("refused:manual_retry", 2, True),
         ("refused:not_found", 2, True),
         ("refused:throttled", 1, True),

@@ -1,18 +1,18 @@
 """Column check of the hub database against the exhaustive list of what the hub sees (04-crypto.md section 7, E2E-09).
 
-Every column of schema `hub` has one entry below: the row of 04-crypto.md section 7 it belongs to (`CATEGORIES`) and
-its content type (`CONTENT`). The check compares the live schema with this map - a column without an entry, an entry
-without a column, or a column whose SQL type does not fit its content type is a deviation - and checks the values of
-the content types `PATTERNS` names: identifiers, states, kinds, codes, hashes and signed JSON documents (strings and
-object keys) consist of tokens only (`TOKEN`: no white space, nothing outside ASCII); a model ID, a route or a target
-may hold any printable ASCII character but a space (`WORD`), a detail of the audit a space as well (`PRINTABLE`). That
-rules out free text with spaces or non-ASCII letters in a column the map calls metadata; a single ASCII word would pass,
-which is why the canary scan (`plaintext_scan.py`, whose canaries include a single-word ASCII one per field) is the
-check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`, `entry`) hold
-words by a recorded decision, and their values are not checked.
+Every column of schema `hub` has one entry below: its category (`CATEGORIES`: mostly a row of 04-crypto.md section 7,
+see ADR-046) and its content type (`CONTENT`). The check compares the live schema with this map - a column without an
+entry, an entry without a column, or a column whose SQL type does not fit its content type is a deviation - and checks
+the values of the content types `PATTERNS` names: identifiers, states, kinds, codes, hashes and signed JSON documents
+(strings and object keys) consist of tokens only (`TOKEN`: no white space, nothing outside ASCII); a model ID, a route
+or a target may hold any printable ASCII character but a space (`WORD`), a detail of the audit a space as well
+(`PRINTABLE`). That rules out free text with spaces or non-ASCII letters in a column the map calls metadata; a single
+ASCII word would pass, which is why the canary scan (`plaintext_scan.py`, whose canaries include a single-word ASCII one
+per field) is the check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`,
+`entry`) hold words by a recorded decision, and their values are not checked.
 Confidential content is only allowed as ciphertext (`ciphertext` category: sealed under keys the hub never holds,
-04-crypto.md section 4). This map is the complete list; ADR-046 gives the reasons where the row of a column does not
-follow from the text of section 7.
+04-crypto.md section 4). This map alone holds every column; ADR-046 gives the reasons for the category of many
+columns that section 7 does not name literally.
 
 `report(columns, bad)` builds the report from the live columns (`COLUMNS_SQL`) and the result of `values_sql(...)`.
 """
@@ -23,7 +23,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-# The rows of 04-crypto.md section 7 ("What the hub sees in plaintext (exhaustive)") plus encrypted content.
+# The rows of 04-crypto.md section 7 ("What the hub sees in plaintext (exhaustive)"), the categories it has no row for
+# yet (ADR-046), encrypted content and the hub's own bookkeeping.
 CATEGORIES: dict[str, str] = {
     "ids": "IDs of orgs, workgroups, tasks, sessions, operations, devices, users, events, whiteboard entries",
     "logs": "Membership and platform logs (roles, accesses, public keys, invite IDs, device assignments, epochs)",
@@ -727,7 +728,7 @@ early_stop_event: tasks | id:uuid case_id:uuid org_id:uuid wg_id:uuid task_id:uu
 event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid
   author_id:uuid kind:code ts:time size:number received_at:time reason:code removed_at:time
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
-  marks:clear form:number
+  marks:clear form:number pages:bytes pages_of:number
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
   defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code
@@ -783,10 +784,12 @@ gh_workflow_run: webhooks | id:number repository_id:number head_sha:code attempt
 github_app_word: webhooks | device_id:uuid slug:code events:codes received_at:time
 github_budget_count: metrics | identity:code resource:code minute:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
-  held_background:number longest_write:number longest_read:number longest_background:number
+  held_background:number longest_write:number longest_read:number longest_background:number share_min:number
+  limit_live:flag
 github_budget_hour: metrics | identity:code resource:code hour:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
   held_background:number longest_write:number longest_read:number longest_background:number limit_live:flag
+  share_min:number hub_share_min:number
 github_budget_report: metrics | id:number device_id:uuid received_at:time budgets:json
 github_budget_window: metrics | identity:code resource:code reset_at:time sessions:uuids
 github_budget_word: metrics | device_id:uuid identity:code resource:code rate_limit:number remaining:number
@@ -798,11 +801,16 @@ github_delivery_count: webhooks | day:time outcome:code reason:code count:number
 github_delivery_raw: webhooks | seq:number delivery_id:code hook_id:uuid event:code action:code owner:code
   repository:code headers:clear body:bytes size:number digest:bytes received_at:time
 github_delivery_relay: webhooks | id:number seq:number relayed_at:time
+github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
+github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
+  written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
+github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number

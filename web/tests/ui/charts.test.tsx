@@ -7,7 +7,7 @@ import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
 import { fitting, nowValues, pointKind, pointTime, splitAt, stepIndex, topPoints } from '../../src/ui/charts/preview';
 import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
-import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
+import { LIGHT, seriesColor, seriesDash, seriesMark } from '../../src/ui/charts/colors';
 import { PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
@@ -120,6 +120,37 @@ describe('sparkline', () => {
   it('cycles the series colors', () => {
     expect(seriesColor(LIGHT, 0)).toBe(SERIES_COLORS[0]);
     expect(seriesColor(LIGHT, SERIES_COLORS.length + 1)).toBe(SERIES_COLORS[1]);
+  });
+
+  it('tells the lines past the end of a palette apart by their dashes, in the drawing and beside the name', () => {
+    const size = LIGHT.series.length;
+    const looks = Array.from({ length: 10 * size }, (_, index) =>
+      seriesMark(seriesColor(LIGHT, index), seriesDash(LIGHT, index)),
+    );
+    expect(new Set(looks).size).toBe(10 * size);
+    expect(seriesDash(LIGHT, size - 1)).toBeUndefined();
+    expect(seriesDash(LIGHT, size)).toEqual([8, 4]);
+    expect(seriesDash(LIGHT, 4 * size)).toEqual([10, 3, 2, 3, 2, 3]);
+    expect(seriesMark('red', undefined)).toBe('red');
+    expect(seriesMark('red', [8, 4])).toBe(
+      'linear-gradient(90deg, red 0.0% 33.3%, transparent 33.3% 50.0%, red 50.0% 83.3%, transparent 83.3% 100.0%)',
+    );
+    const lines = {
+      x: [1, 2],
+      series: [0, 1, 2].map((id) => ({ metric: `line ${id}`, values: [id, id] })),
+    };
+    const palette = LIGHT.series.slice(0, 2).map((light, index) => ({ name: `none-${index}`, light }));
+    const labels = ['A', 'B', 'C'];
+    const dashes = () =>
+      [...document.querySelectorAll('svg path')].map((path) => path.getAttribute('stroke-dasharray'));
+    const own = render(
+      wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" palette={palette} fullSpark />),
+    );
+    expect(dashes()).toEqual([null, null, '8 4']);
+    own.unmount();
+    // the chart tokens in turn stay as they are
+    render(wrap(<Sparkline {...props} data={lines} labels={labels} emptyLabel="none" />));
+    expect(dashes()).toEqual([null, null, null]);
   });
 });
 

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-access-entries.request.json",
+  "title": "GET /v1/orgs/{org}/access/{user}/entries request",
+  "description": "query parameters (03-api.md section 4.3, LISTS-ADMIN): `kind`, the one list the answer gives, `limit` (1 to 200, default 50) and `before`",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "passkey",
+        "agent",
+        "session"
+      ]
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}

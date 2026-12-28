@@ -518,6 +518,12 @@ def test_a_comparison_that_costs_too_much_tells_no_conflict(monkeypatch: pytest.
         # newer versions compare a moved change once more and merge these, older ones find a conflict
         ("b\nb\nc\nc\nb\nb\na\n", "b\nb\na\n\n\n\nc\nc\nb\nb\nb\na\n", "b\nb\nc\nc\nb\nc\nc\nb\nb\na\n"),
         ("\n\na\n", "\na\n\na\n", "\n\n"),
+        # so for the same change on both sides beside another one: its parts are cut otherwise and touch each other
+        (
+            "keep\nb\na\nc\n\nkeep one\nkeep two\n",
+            "keep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+            "x\nc\nkeep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+        ),
         # the other way round
         ("\n\n\n\n", "\n\na\n\n\n\n", "\n\na\n"),
     ],

@@ -10,6 +10,8 @@
   request does only what ADR-1051 did and each pass stays within 100 ms (ADR-1191), and deletes the reports it folded
   in that transaction (the owner's exception to E-66 of 2026-12-22, ADR-1914 gap G6). A failed pass folds and deletes
   nothing; the next one takes the same reports.
+- `github_budgets.quota` (every `QUOTA_SECONDS`): keeps the identity with the smallest current share of the `core` quota
+  (`quota.keep_scarcest`), a figure over all identities that no request of `GET /v1/platform/github-quota` computes.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.db.pool import transaction
-from agent_hub.github_budgets import hub_meter, store
+from agent_hub.github_budgets import hub_meter, quota, store
 from agent_hub.jobs import Job
 
 
@@ -47,7 +49,18 @@ def fold_reports(context: Any) -> int:
         return store.fold(connection)
 
 
+QUOTA_SECONDS = 10.0
+"""The interval of `github_budgets.quota`: an executor reports every 10 s, so the current figures move no faster."""
+
+
+def keep_quota(context: Any) -> str | None:
+    """One pass of `github_budgets.quota` (module docstring); the identity it kept."""
+    with transaction(context.pool) as connection:
+        return quota.keep_scarcest(connection, context.clock())
+
+
 JOBS = (
     Job("github_budgets.hub_meter", hub_meter.FLUSH_SECONDS, flush_hub_meter, initial_delay_seconds=10.0),
     Job("github_budgets.fold", FOLD_SECONDS, fold_reports, initial_delay_seconds=5.0),
+    Job("github_budgets.quota", QUOTA_SECONDS, keep_quota, initial_delay_seconds=6.0),
 )

@@ -54,9 +54,13 @@ light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks
 from the start of its wait, never ordered a second time (`State.running`); the job `rerun` names it.
 
 **Review 2 waits for the light checks** (ADR-3478): after a clean Review 1 the machine orders no Review 2 while the
-light checks of the head have no result (`_light_open`); it waits in `checks` as in point 6, at most `CHECKS_WAIT`. A
-red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs once every light
-check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows make a new head.
+light checks of the head have no result (`_light_open`), queued or running alike, also where a gate holds the head
+until they are green (`checks_pending`, not `checks_held`: `store.wait_of`); it waits in `checks` as in point 6, at most
+`CHECKS_WAIT`. A red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs
+once every light check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows
+make a new head. While nobody has judged the rows yet, the head waits as for a check that runs.
+That job is given once per head: when the checks of the head are pending again meanwhile, because its heavy runs show
+there or a read failed, the job stays the head's and no round is counted (`_checking`).
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
 Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
 checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
@@ -283,7 +287,7 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 ROWS_OPEN = "rows_open"
-"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is not green
+"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is red
 (`agent_hub.automerge.rules.checks.HEAVY_ROWS`, ADR-3478)."""
 FORK_HEAD = "fork_head"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
@@ -604,7 +608,7 @@ class Facts:
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
     rows_open: bool = False
-    """The check of the rows of the heavy runs is on the head and not green, whatever the light checks say
+    """The check of the rows of the heavy runs is red or not judged yet, whatever the light checks say
     (`checks.LIGHT_ALONE`, ADR-3478)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
@@ -1452,13 +1456,14 @@ _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
 
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
-    ended, or the review run has a valid result. The head's steps go on with it. Only these two reasons end so: after
-    any other (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`)."""
+    ended, also with rows of the heavy runs still open (`ROWS_OPEN`), or the review run has a valid result. The head's
+    steps go on with it. Only these two reasons end so: after any other (`rounds`, `no_push`) the job comes again until
+    there is a new head (`_rested`)."""
     order = state.order
     if not facts.leads or order is None:
         return False
     if order.reason == CHECKS_REASON:
-        return facts.ci in ("success", "failure")
+        return facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
     return order.reason == NO_VERDICT and review is not None and review.result != INVALID
 
@@ -2190,7 +2195,12 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
 
 def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
-    checks nobody started (module docstring, "A branch in a fork")."""
+    checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
+    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
+    if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
+        if now - _began(state) <= CHECKS_WAIT:
+            return _waiting(state, facts.wait)
+        return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
         state = _step(state, CHECKS, now)

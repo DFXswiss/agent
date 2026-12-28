@@ -81,7 +81,7 @@
           ]
         },
         "resumed_at": {
-          "description": "The newest resume, null before the first one; the source names it in its next stop or resume.",
+          "description": "The newest attempt, null before the first one: the time of the newest resume, or that value moved on by a repeated stop; the source names it in its next stop or resume.",
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/time"

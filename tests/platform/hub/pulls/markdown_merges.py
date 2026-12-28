@@ -1,6 +1,6 @@
 """Merges of a Markdown file in which a line repeats: the texts at the merge base and on both sides, and whether Git
 finds a conflict (ADR-3588). The tests of the hub, of the comparison and of the script read them, and the last one also
-has Git merge them."""
+has the installed Git merge them, so every version of Git has to agree on each."""
 
 from __future__ import annotations
 
@@ -45,13 +45,6 @@ MERGES: dict[str, tuple[str, str, str, bool]] = {
         paragraphs("one", "two", "three"),
         paragraphs("one", "own", "two", "three"),
         paragraphs("one", "two", "base", "three"),
-        False,
-    ),
-    # both sides moved and added the same lines, which the comparison cuts into other changes on the side with more
-    "the same change beside another one": (
-        "keep\nb\na\nc\n\nkeep one\nkeep two\n",
-        "keep\nnew\na\nb\nc\nkeep one\nkeep two\n",
-        "x\nc\nkeep\nnew\na\nb\nc\nkeep one\nkeep two\n",
         False,
     ),
 }

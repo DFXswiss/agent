@@ -9,19 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from agent_runner.crypto.encoding import format_time
+from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.workvm import reconcile, records
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World
-from .test_placed_vm import OTHER, Reports, carrier, nothing_left, order, over, started, until, world
+from .test_placed_vm import AWAY, OTHER, Reports, carrier, nothing_left, order, over, started, until, world
 from .test_remote_calls_stream import ORG, PLACEMENT
 
 __all__ = ["world"]
@@ -371,6 +374,92 @@ def test_the_disk_goes_after_the_keep_time_of_the_device_without_the_hub(world: 
     world.run(body)
 
 
+def until_then(vms: WorkVms, stop: datetime) -> str:
+    """The hub's `kept_until` of a VM stopped at `stop`."""
+    return format_time(stop + timedelta(seconds=vms.deps.settings.keep_stopped_seconds))
+
+
+@pytest.mark.parametrize("failed", ["volume", "accepted", "started", "restart"])
+def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
+    world: World, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """One minute before its end the disk starts again, and the handover fails after the local boot; from then on the
+    hub is not reachable. The disk goes at the end the hub counts, not a whole keep time later."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        first, end = world.now, until_then(vms, world.now)
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds - 60)
+        reports.script["refused"] = [AWAY] * REPORT_TRIES
+        if failed in ("accepted", "started"):
+            reports.script[failed] = ["stopped"]
+        else:
+
+            async def closed(*_: Any) -> None:
+                if failed == "restart":
+                    await asyncio.Event().wait()
+                raise WorkVmError("workvm_unavailable")
+
+            monkeypatch.setattr(vms, "volume_ready", closed)
+        resume = {**kept("placed", FIRST), "kept_until": end}
+        if failed == "restart":
+            target.follow([resume])
+            async with asyncio.timeout(10):
+                while (await row(vms, vm)).state != "running":
+                    await asyncio.sleep(0.005)
+            vms = WorkVms(world.deps(vms.deps.db))
+            await vms.reconcile()
+        else:
+            await told(target, resume)
+        assert [name for name, _ in world.calls].count("start") == 2
+        found = await row(vms, vm)
+        assert (found.state, found.stopped_at) == ("stopped", first)
+        world.now += timedelta(seconds=59)
+        assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=1)
+        assert await vms.idle_pass() == [vm.id]
+        assert world.instances == {}
+
+    world.run(body)
+
+
+def test_a_start_whose_end_was_not_confirmed_renews_no_keep_time(world: World) -> None:
+    """The start failed and Lima could not end the VM; the slot pass finds it ended later."""
+
+    async def body(vms: WorkVms) -> None:
+        _target, vm = await stopped(vms, Reports())
+        first = world.now
+        await records.update(vms.deps.db, vm.id, state="stopping")
+        world.now += timedelta(hours=1)
+        assert await vms.slot_pass() == [vm.id]
+        found = await row(vms, vm)
+        assert (found.state, found.stopped_at) == ("stopped", first)
+
+    world.run(body)
+
+
+def test_the_disk_stays_as_long_as_the_hub_says(world: World) -> None:
+    """The hub counted a resume whose answer was lost here, and its session stopped the VM again: the list names the
+    later end. An earlier one changes nothing, and none moves the stop past now."""
+
+    async def body(vms: WorkVms) -> None:
+        target, vm = await stopped(vms, Reports())
+        first = world.now
+        world.now += timedelta(hours=2)
+        later = first + timedelta(hours=1)
+        for stop, expected in (
+            (first - timedelta(hours=1), first),
+            (later, later),
+            (first, later),
+            (world.now + timedelta(hours=1), world.now),
+        ):
+            await told(target, {**kept(attempt=FIRST), "kept_until": until_then(vms, stop)})
+            assert (await row(vms, vm)).stopped_at == expected
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("state", ["stopped", "placed"])
 def test_a_stopped_disk_outlives_a_restart_of_the_runner(world: World, state: str) -> None:
     """As a stopped VM of the device's own sessions. The new daemon judges it only once its work VMs are taken up."""
@@ -397,24 +486,150 @@ def test_a_stopped_disk_outlives_a_restart_of_the_runner(world: World, state: st
     world.run(body)
 
 
-@pytest.mark.parametrize("left", ["stopping", "starting"])
-def test_a_stop_or_start_a_crash_cut_off_is_no_running_vm_for_the_next_attempt(world: World, left: str) -> None:
-    """The restart takes the VM up as running, and its session resumed it meanwhile: it stops before it serves."""
+@pytest.mark.parametrize("confirmed", [True, False], ids=["stops-now", "still-runs"])
+@pytest.mark.parametrize("left", ["stopping", "starting", "running"])
+def test_a_stop_or_start_a_crash_cut_off_is_no_running_vm_for_the_next_attempt(
+    world: World, left: str, confirmed: bool
+) -> None:
+    """The restart stops the VM that still runs, and its session resumed it meanwhile: it starts from its disk before
+    it serves. While its end is not confirmed no restart after that takes it for one that served."""
 
     async def body(vms: WorkVms) -> None:
         _former, vm = await stopped(vms, Reports())
         await records.update(vms.deps.db, vm.id, state=left)
         world.instances[vm.lima_name] = "Running"
+        world.fail = set() if confirmed else {"stop", "halt"}
+        before = len(world.calls)
         fresh = WorkVms(world.deps(vms.deps.db))
         await fresh.reconcile()
-        assert (await row(fresh, vm)).state == "running"
-        reports, before = Reports(), len(world.calls)
+        assert (await row(fresh, vm)).state == ("stopped" if confirmed else "running")
+        if not confirmed:
+            world.fail = set()
+            fresh = WorkVms(world.deps(vms.deps.db))
+            await fresh.reconcile()
+            assert (await row(fresh, vm)).state == "stopped"
+        assert list(world.instances.values()) == ["Stopped"]
+        reports = Reports()
         target = carrier(fresh, reports)
         await runs_again(target, reports, times=1)
         assert ends_then_starts(world, before)
         assert attempts(reports, "started") == [FIRST]
         await told(target)
         await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("cut", ["volume", "accepted", "started"])
+def test_a_crash_after_the_boot_of_a_resume_keeps_the_disk(
+    world: World, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """The daemon ends right after the local boot: before the task volume is open, or before the hub answered
+    `accepted` or `started`. The VM ran for nobody and the hub counts its disk as kept, so the next daemon stops it,
+    and the same attempt starts it again."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        former, vm = await stopped(vms, reports)
+        reached = asyncio.Event()
+        post = reports.post
+
+        async def hang(*_: Any) -> None:
+            reached.set()
+            await asyncio.Event().wait()
+
+        async def unanswered(path: str, body: Any) -> Any:
+            if body["event"] == cut:
+                await hang()
+            return await post(path, body)
+
+        former.post = unanswered
+        if cut == "volume":
+            monkeypatch.setattr(vms, "volume_ready", hang)
+        former.follow([kept("placed", FIRST)])
+        await reached.wait()
+        left = await row(vms, vm)
+        assert (left.state, left.stopped_at is None) == ("running", False)
+        assert list(world.instances.values()) == ["Running"]
+
+        before = len(world.calls)
+        fresh = WorkVms(world.deps(vms.deps.db))
+        await fresh.reconcile()
+        assert (await row(fresh, vm)).state == "stopped"
+        assert list(world.instances.values()) == ["Stopped"]
+        assert fresh.placed_left
+        assert "delete" not in {name for name, _ in world.calls}
+        again = Reports()
+        target = carrier(fresh, again)
+        await runs_again(target, again, times=1)
+        assert ends_then_starts(world, before)
+        assert (again.life(), attempts(again, "started")) == (SERVED, [FIRST])
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        await told(target)
+        assert world.instances == {}
+
+    world.run(body)
+
+
+async def counted(vms: WorkVms, vm: WorkVm) -> None:
+    """The hub counts the VM as running, and its row says so."""
+    async with asyncio.timeout(10):
+        while (await row(vms, vm)).stopped_at is not None:
+            await asyncio.sleep(0.005)
+
+
+def test_a_vm_the_hub_counts_as_running_again_goes_with_a_restart(world: World) -> None:
+    """The resume is over with the hub's answer to `started`, so calls may have run in the VM from then on. A start of
+    a call that failed and that the slot pass found running after all is no kept disk either."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        await runs_again(target, reports)
+        await counted(vms, vm)
+        await records.update(vms.deps.db, vm.id, state="stopping", stopped_at=world.now)
+        assert await vms.slot_pass() == [vm.id]
+        assert (await row(vms, vm)).state == "running"
+        await counted(vms, vm)
+        fresh = WorkVms(world.deps(vms.deps.db))
+        await fresh.reconcile()
+        assert await records.delete_reason(vms.deps.db, vm.id) == "restart"
+
+    world.run(body)
+    assert world.instances == {}
+
+
+def test_a_vm_that_stopped_before_the_hub_counted_it_is_kept_from_then_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its placement runs, so its keep time is that of a VM that stopped now, not that of the stop before the resume.
+    A row that cannot be read is looked at again."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        world.now += timedelta(hours=2)
+        post, get, failures = reports.post, records.get, [RuntimeError("away")]
+
+        async def stops_first(path: str, body: Any) -> Any:
+            answer = await post(path, body)
+            if body["event"] == "started":
+                await records.update(vms.deps.db, vm.id, state="stopped")
+                monkeypatch.setattr(records, "get", fails_once)
+            return answer
+
+        async def fails_once(db: Any, workvm_id: str) -> Any:
+            if failures:
+                raise failures.pop()
+            return await get(db, workvm_id)
+
+        target.post = stops_first
+        await runs_again(target, reports)
+        await until(lambda: not failures)
+        async with asyncio.timeout(10):
+            while (await row(vms, vm)).stopped_at != world.now:
+                await asyncio.sleep(0.005)
+        await told(target)
 
     world.run(body)
 

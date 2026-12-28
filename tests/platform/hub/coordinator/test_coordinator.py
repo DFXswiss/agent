@@ -2316,8 +2316,15 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
-    nothing = cast(Any, None)
-    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == (machine.CHECKS_PENDING, None, ())
+    unjudged = found(False, "success")
+    unjudged["light_alone"]["rows"] = "pending"
+    assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
+    nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending
+    # the gate holds a head already while a check of it runs; only without one nothing turns it green
+    gated = found(False, "failure")
+    assert store.wait_of(nothing, UUID(int=1), gated, triage) == (machine.CHECKS_HELD, None, ())
+    assert store.wait_of(nothing, UUID(int=1), {**gated, "checks_running": True}, triage) == pending
 
 
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:

@@ -46,12 +46,13 @@ sessions - the main sessions and the subagents under them, oldest first, at most
 (`sessions_truncated`). A tag without link and without involvement answers the empty form (`link` null, no rows, no
 tasks), so a `404` means only a hub without the route (a client reads the link then). Only rows of the workgroup are
 read, so a reader sees only the workgroups they may read; a pull request of several workgroups has a tag in each
-(another key) and is read once per workgroup.
+(another key) and is read once per workgroup. With `before` or `limit` the route answers one page of the tasks,
+newest first, with their total (`agent_hub.contexts.took_part`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -103,7 +104,7 @@ def _invalid(pointer: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [pointer]})
 
 
-def _row(row: tuple[Any, ...]) -> dict[str, Any]:
+def row_json(row: tuple[Any, ...]) -> dict[str, Any]:
     """`pr_involvement_row` of `_COLUMNS` (without epoch and tag, which the reader named)."""
     return {
         "id": str(row[0]),
@@ -443,7 +444,7 @@ def ask(
         if str(found[1]) != task_id or found[3] != user or not _same(found, epoch, tag, role):
             raise HubError("id_conflict")
         recorder.unchanged()
-        return False, _row(found)
+        return False, row_json(found)
     _audit(
         connection,
         at=now,
@@ -454,7 +455,7 @@ def ask(
         epoch=epoch,
         role=role,
     )
-    return True, _row(stored)
+    return True, row_json(stored)
 
 
 Place = tuple[UUID, int, str]
@@ -474,7 +475,17 @@ _SESSIONS = (
 """The sessions of every listed task, oldest first, at most `SESSIONS_MAX + 1` each (`session_task`)."""
 
 
-def _session(row: tuple[Any, ...]) -> dict[str, Any]:
+EMPTY: Mapping[str, Any] = {
+    "link": None,
+    "involved": [],
+    "truncated": False,
+    "tasks": [],
+    "tasks_truncated": False,
+}
+"""The empty form: neither a link nor a row names the tag (module docstring, "Reading")."""
+
+
+def session_json(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "session_id": str(row[1]),
         "parent_session_id": None if row[2] is None else str(row[2]),
@@ -486,11 +497,11 @@ def _session(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
+def columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
     return [place[0] for place in places], [place[1] for place in places], [place[2] for place in places]
 
 
-def _links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
+def links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
     """The `link` of every place that has one, with its `watch`, `untold` (ADR-608), `auto_merge` (ADR-695 section 10)
     and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one each for
     the auto-merge states and the obligations of all of them, the two watch reads once per workgroup."""
@@ -521,24 +532,24 @@ def read_places(
     connection: Connection, places: list[Place], *, now: datetime, online_seconds: int, named_only: bool = False
 ) -> dict[Place, dict[str, Any]]:
     """The answer for each place (module docstring), read for all of them at once: one statement each for the links,
-    the involvement rows, the tasks and their sessions (plus the link facts of `_links`), never one per place or task.
+    the involvement rows, the tasks and their sessions (plus the link facts of `links`), never one per place or task.
     `named_only`: only the places a link or an involvement row names (the others would answer the empty form)."""
     wanted = list(dict.fromkeys(places))
     if not wanted:
         return {}
-    links = _links(connection, wanted, now=now, online_seconds=online_seconds)
+    linked_places = links(connection, wanted, now=now, online_seconds=online_seconds)
     rows: dict[Place, list[tuple[Any, ...]]] = {place: [] for place in wanted}
-    for row in connection.execute(_ROWS, (*_columns(wanted), INVOLVED_MAX + 1)).fetchall():
+    for row in connection.execute(_ROWS, (*columns(wanted), INVOLVED_MAX + 1)).fetchall():
         rows[(UUID(str(row[0])), int(row[1]), str(row[2]))].append(row[3:])
     # SQL keeps no order across the places' subqueries without an outer ORDER BY: each place's rows by the keys its
     # subquery orders and limits by (`at`, `id`; UUIDs compare as PostgreSQL compares them, byte by byte)
     for listed in rows.values():
         listed.sort(key=lambda row: (row[6], row[0]))
     if named_only:
-        wanted = [place for place in wanted if place in links or rows[place]]
+        wanted = [place for place in wanted if place in linked_places or rows[place]]
     orders: dict[Place, list[UUID]] = {}
     for place in wanted:
-        link = links.get(place)
+        link = linked_places.get(place)
         first = [] if link is None else [UUID(link["task_id"])]
         orders[place] = list(dict.fromkeys(first + [row[1] for row in rows[place][:INVOLVED_MAX]]))
     ids = list(dict.fromkeys(task for order in orders.values() for task in order[:TASKS_MAX]))
@@ -572,13 +583,13 @@ def read_places(
                     "task_id": str(task[0]),
                     "state": task[1],
                     "created_at": format_time(task[2]),
-                    "sessions": [_session(row) for row in listed[:SESSIONS_MAX]],
+                    "sessions": [session_json(row) for row in listed[:SESSIONS_MAX]],
                     "sessions_truncated": len(listed) > SESSIONS_MAX,
                 }
             )
         answers[place] = {
-            "link": links.get(place),
-            "involved": [_row(row) for row in rows[place][:INVOLVED_MAX]],
+            "link": linked_places.get(place),
+            "involved": [row_json(row) for row in rows[place][:INVOLVED_MAX]],
             "truncated": len(rows[place]) > INVOLVED_MAX,
             "tasks": tasks,
             "tasks_truncated": len(order) > TASKS_MAX,

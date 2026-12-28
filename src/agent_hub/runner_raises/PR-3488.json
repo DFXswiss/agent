@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not announce work.placed, so the hub places no work VM from or to its device"}
