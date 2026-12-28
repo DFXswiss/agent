@@ -42,8 +42,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   at most twice. A token the source refuses for the mutation means it was not sent (`TokenRefused`). Once the mutation
   was sent, an answer that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the
   code `unclear`: GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether
-  the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
-  enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
+  the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that
+  before it ends an enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
