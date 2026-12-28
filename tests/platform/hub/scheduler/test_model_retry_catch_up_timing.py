@@ -413,12 +413,21 @@ def _parts(
     return slowest | {f"one task raising: {name}": seconds for name, seconds in raising.items()}
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 @pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
 def test_the_attempts_after_a_credential_go_in_bounded_passes_and_a_raising_one_is_given_up(
     desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
     for name, few in FEW.items():
         monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     monkeypatch.setattr(model_retry, "RETRY_BATCH", FEW_BATCH)
     _parts(desk, migrated_db, statements, monkeypatch, case)
 
