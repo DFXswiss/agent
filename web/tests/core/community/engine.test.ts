@@ -717,20 +717,50 @@ describe('a client behind another page', () => {
     expect(state(reader).messages.map((m) => m.text)).toEqual(['one', 'two', 'three', 'four']);
   });
 
-  it('reads the page after a start that read none, and none after a failed start', async () => {
+  it('reads the page with a start that runs already, and none after a failed start', async () => {
     const { hub, a } = await withHolder();
     const late = connect(hub, hub.signIn(a), true, false);
-    // the start of the background job read no page: the visit that waits for it reads the page itself
+    // the background job started the client: its start reads the page of the screen opened meanwhile, once
     hub.calls.length = 0;
-    await late.engine.visit();
+    const starting = late.engine.start();
+    late.engine.watch();
+    await Promise.all([starting, late.engine.visit()]);
     expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
     expect(state(late).loaded).toBe(true);
-    const failed = connect(hub, hub.signIn(a), true, false);
+    const failed = connect(hub, hub.signIn(a));
     hub.failWith('POST /v1/community/join', new HubError('unavailable', 503));
     hub.calls.length = 0;
     await failed.engine.visit();
     expect(state(failed)).toMatchObject({ phase: 'error', code: 'unavailable', loaded: false });
     expect(messageReads(hub)).toEqual([]);
+  });
+
+  it('reads no message for a screen left before the start or the read before it ended', async () => {
+    const { hub, a, raw } = await withHolder();
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const left = reader.engine.watch();
+    hub.calls.length = 0;
+    const visit = reader.engine.visit();
+    // the join is still on its way
+    left();
+    await visit;
+    expect(state(reader)).toMatchObject({ phase: 'ready', loaded: false, messages: [] });
+    expect(messageReads(hub)).toEqual([]);
+    // a pull ends with the page during which the screen was left, and the reads that wait behind it read nothing
+    for (let i = 0; i < 101; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const leave = reader.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      leave();
+      return result;
+    });
+    await Promise.all([reader.engine.pullNew(), reader.engine.readLatest(), reader.engine.pullNew()]);
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    // the next visit reads the newest page
+    hub.calls.length = 0;
+    reader.engine.watch();
+    await reader.engine.visit();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ seq: 101, text: 'm100' });
   });
 });
 
