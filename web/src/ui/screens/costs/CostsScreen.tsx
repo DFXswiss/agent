@@ -8,7 +8,8 @@
 // `OVERVIEW_ROWS`, the rest on `/o/:org/costs/models`) is a card of its own; the course per bucket is one line chart per
 // type (`CourseCard`, Hour or Day in its tools, the period's "Custom" the last option of the bar). The course stands
 // alone in the full width at every width, the models below it (ADR-3757: a chart never shares its line); from `lg` the
-// people and the tasks stand side by side (`PAIR`), so the page keeps its height (C2). Every
+// people and the tasks stand side by side (`PAIR`). With the models below the course the page is higher than C2 on the
+// desktop, an accepted exception (ADR-3757 point 9, `C2_ACCEPTED` of `e2e/volume/calm.ts`). Every
 // figure is the hub's answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
@@ -161,7 +162,8 @@ export function CostsScreen() {
           )}
           <Headline view={answer} />
           {/* the course per bucket in a card of its own across the full width, open as the prototype's chart, Hour or
-              Day in its tools; the models in the full width below it (ADR-3757) */}
+              Day in its tools; the models in the full width below it (ADR-3757), which takes the page above C2 on the
+              desktop (1 302 px before, 1 584 px after in the measuring rig of #3758; ADR-3757 point 9, `C2_ACCEPTED`) */}
           <CourseCard view={answer} state={state} />
           <ModelsCard view={answer} allTo={`${base}/models${state.search}`} shown={OVERVIEW_ROWS} />
           <div className={PAIR}>

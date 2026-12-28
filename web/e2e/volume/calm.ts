@@ -94,6 +94,14 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // same two charts, and for a platform admin the GitHub quota below them
   'route:/o/:org':
     'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
+  // the two charts of the platform open at load (ADR-3035 point 4, the owner's order of 2026-12-26), since #3758 one
+  // below the other: the second chart's card (162 px) on the 1 340 px of `tr-8fd0cb603556`
+  'route:/platform/fleet':
+    'ADR-3757 point 9: the two charts of the platform stand one below the other in the full width, about 1 502 px on the desktop',
+  // the course per bucket and the models, since #3758 one below the other: 1 302 px before, 1 584 px after on the
+  // desktop in the measuring rig of #3758
+  'route:/o/:org/costs':
+    'ADR-3757 point 9: the course of the costs stands in the full width with the models below it, about 1 584 px on the desktop',
 };
 /** Why the title of a subscription may be an ID (C9). */
 const NAMELESS =

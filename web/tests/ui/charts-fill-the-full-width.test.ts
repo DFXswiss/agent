@@ -18,10 +18,11 @@
 //   span exempts nothing;
 // - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`, the style `columnCount`, `columnWidth` or
 //   `columns`;
-// - a row: `flex-row` or `flex-row-reverse`, `inline-flex`, or `flex` without a `flex-col` of no variant or of the same
-//   variant, once the row holds the chart beside a sibling (an element, text or an expression that renders JSX) or
-//   holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that takes the whole line
-//   (`basis-full`, `w-full`) is no part of the row;
+// - a row: `flex-row` or `flex-row-reverse`, or `flex` or `inline-flex` without a `flex-col` of no variant or of the
+//   same variant (`inline-flex flex-col` is a column), once the row holds the chart beside a sibling (an element, text,
+//   or an expression - one that renders JSX or a plain one such as `{note}` -, but a comment, white space, `null`,
+//   `undefined` or a boolean) or holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that
+//   takes the whole line (`basis-full`, `w-full`) is no part of the row;
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
@@ -30,7 +31,10 @@
 //   `justify-self-…`/`place-self-…`, unless that child takes the full width (`w-full`, or `self-stretch` in a column,
 //   `justify-self-stretch` in a grid); in a row `items-*` and `self-*` align heights only and are allowed;
 // - a width that does not stretch: a maximum width of any size (`max-w-3xl`, `max-w-[40rem]`, the style `maxWidth` of
-//   a length; `max-w-full` and `max-w-none` pass), `w-fit`, `w-min`, `w-max`, `inline-block`, a float;
+//   a length; `max-w-full` and `max-w-none` pass), `w-fit`, `w-min`, `w-max`, an inline box that takes the width of its
+//   content (`inline-block`, `inline-flex`, `inline-grid`; an inline grid of several columns is named for its columns
+//   too), a float, a fixed flex basis (`basis-64`, `basis-px`, `basis-[20rem]`; `basis-full`, `basis-auto`, `basis-0`
+//   and `basis-[100%]` pass);
 // - an indentation between the chart and the page's content column: a horizontal margin (`ml-*`, `mr-*`, `ms-*`,
 //   `me-*`, also `auto`, `mx-*` and `m-*` for their left and right part, `space-x-*` of the element whose children it
 //   spaces, and the style `margin` for its left and right part, `marginLeft`, `marginRight` or `marginInline…`) on any
@@ -57,7 +61,11 @@
 // classes, and whether a chart in a dialog or drawer fills the dialog's content width. The shared charts
 // themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
 //
-// The fixtures at the end prove that each form yields exactly one finding and that what only looks alike passes.
+// A fixed basis is read on every element around the chart, in a row and in a column alike, although in a flex column
+// it sets a height; such a basis around a chart is still left out.
+//
+// The fixtures at the end prove that each form yields exactly one finding per kind and that what only looks alike
+// passes.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -288,16 +296,18 @@ function fractional(base: string): boolean {
   return percent !== null && share(percent[1]!) !== null;
 }
 
-/** The class that makes an element a row (the chart would stand beside its siblings), or null. */
+/** The class that makes an element a row (the chart would stand beside its siblings), or null: `flex-row`,
+ *  `flex-row-reverse`, or `flex` or `inline-flex` without a `flex-col` of no variant or of its own variant
+ *  (`inline-flex flex-col` is a column). */
 function rowOf(classes: readonly Token[]): string | null {
   const reversed = classes.find((token) => /^flex-row(?:-reverse)?$/.test(token.base));
   if (reversed !== undefined) return reversed.name;
-  const inline = classes.find((token) => token.base === 'inline-flex');
-  if (inline !== undefined) return inline.name;
   const column = new Set(
     classes.filter((token) => /^flex-col(?:-reverse)?$/.test(token.base)).map((token) => token.variant),
   );
-  const flex = classes.find((token) => token.base === 'flex' && !column.has('') && !column.has(token.variant));
+  const flex = classes.find(
+    (token) => (token.base === 'flex' || token.base === 'inline-flex') && !column.has('') && !column.has(token.variant),
+  );
   return flex === undefined ? null : flex.name;
 }
 
@@ -306,22 +316,28 @@ function flatChildren(children: ts.NodeArray<ts.JsxChild>): ts.JsxChild[] {
   return children.flatMap((child) => (ts.isJsxFragment(child) ? flatChildren(child.children) : [child]));
 }
 
-/** Whether a node holds JSX (an element or a fragment) anywhere inside. */
-function holdsJsx(node: ts.Node): boolean {
-  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return true;
-  return ts.forEachChild(node, (child) => (holdsJsx(child) ? true : undefined)) === true;
-}
-
 /** Whether a child of an element is content beside a chart: an element, text that is no white space, or an expression
- *  that renders JSX. */
+ *  - one that renders JSX or a plain one (`{note}`, `{count} rows`) - but a comment (`{/* … *\/}`), white space
+ *  (`{' '}`) and `null`, `undefined` or a boolean literal. */
 function content(child: ts.JsxChild): boolean {
   if (ts.isJsxText(child)) return child.text.trim() !== '';
-  if (ts.isJsxExpression(child)) return child.expression !== undefined && holdsJsx(child.expression);
+  if (ts.isJsxExpression(child)) {
+    if (child.expression === undefined) return false;
+    const value = unwrap(child.expression);
+    if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) return value.text.trim() !== '';
+    return !(
+      value.kind === ts.SyntaxKind.NullKeyword ||
+      value.kind === ts.SyntaxKind.TrueKeyword ||
+      value.kind === ts.SyntaxKind.FalseKeyword ||
+      (ts.isIdentifier(value) && value.text === 'undefined')
+    );
+  }
   return true;
 }
 
 /** Whether `inner` lies inside `outer`. */
-const within = (inner: ts.Node, outer: ts.Node) => inner.getStart() >= outer.getStart() && inner.getEnd() <= outer.getEnd();
+const within = (inner: ts.Node, outer: ts.Node) =>
+  inner.getStart() >= outer.getStart() && inner.getEnd() <= outer.getEnd();
 
 /** The tags of a file that render a chart: `Chart`, `LineChart` and every component of the file whose body renders one
  *  of them, level by level (a component that renders a component that renders a chart, up to `DEPTH`). */
@@ -382,11 +398,15 @@ const NARROWS = {
 } as const;
 
 /** A width that does not stretch (ADR-3757 points 6.6 and 6.7): a maximum width of any size (a percent below 100 is
- *  a fractional width already), `w-fit`, `w-min`, `w-max`, `inline-block` and a float. `max-w-full` and `max-w-none`
- *  narrow nothing. */
+ *  a fractional width already), `w-fit`, `w-min`, `w-max`, an inline box that takes the width of its content
+ *  (`inline-block`, `inline-flex`, `inline-grid`), a float, and a fixed flex basis (`basis-64`, `basis-px`,
+ *  `basis-[20rem]`). `max-w-full`, `max-w-none`, `basis-full`, `basis-auto`, `basis-0` and `basis-[100%]` narrow
+ *  nothing. */
 const UNSTRETCHED = (base: string): boolean =>
   (/^max-w-/.test(base) && base !== 'max-w-full' && base !== 'max-w-none' && !fractional(base)) ||
-  /^(w-fit|w-min|w-max|inline-block|float-(left|right|start|end))$/.test(base);
+  /^(w-fit|w-min|w-max|inline-block|inline-flex|inline-grid|float-(left|right|start|end))$/.test(base) ||
+  /^basis-(?!0$)(\d+(?:\.\d+)?|px)$/.test(base) ||
+  (/^basis-\[(.+)\]$/.test(base) && !/^basis-\[(\d+(?:\.\d+)?)%\]$/.test(base));
 
 /** A horizontal margin (`ml-4`, `sm:ml-8`, `mx-4`, `m-4` for its left and right part, `ms-2`, `mr-auto`,
  *  `space-x-4`): an indentation between a chart and the page's content column, forbidden on every element between
@@ -399,7 +419,14 @@ const INDENT = /^(?:(ml|mr|ms|me)-(?!0$)|(m|mx)-(?!0$|auto$)|space-x-(?!0$|rever
 
 /** The style properties of a horizontal margin (point 6.8), of several columns (points 6.1 and 6.2) and of a maximum
  *  width (point 6.6). */
-const STYLE_MARGIN = ['margin', 'marginLeft', 'marginRight', 'marginInline', 'marginInlineStart', 'marginInlineEnd'] as const;
+const STYLE_MARGIN = [
+  'margin',
+  'marginLeft',
+  'marginRight',
+  'marginInline',
+  'marginInlineStart',
+  'marginInlineEnd',
+] as const;
 const STYLE_COLUMNS = ['gridTemplateColumns', 'columnCount', 'columnWidth', 'columns'] as const;
 
 /** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
@@ -468,8 +495,7 @@ function placeOffences(
     const full = own.some(
       (token) =>
         token.variant === '' &&
-        (token.base === 'w-full' ||
-          token.base === (box === 'column' ? 'self-stretch' : 'justify-self-stretch')),
+        (token.base === 'w-full' || token.base === (box === 'column' ? 'self-stretch' : 'justify-self-stretch')),
     );
     const narrow = full
       ? undefined
@@ -600,8 +626,8 @@ describe('every chart fills the full width (ADR-3757)', () => {
 
   it('reads the charts it guards: every file that renders one is read', () => {
     // the guard reads what holds `<Chart` or `<LineChart`; a chart renamed on import would pass unread
-    const renamed = sources().filter(({ path, text }) =>
-      /import\s*\{[^}]*\b(?:Chart|LineChart)\s+as\s+\w+/.test(text) && !SHARED(path),
+    const renamed = sources().filter(
+      ({ path, text }) => /import\s*\{[^}]*\b(?:Chart|LineChart)\s+as\s+\w+/.test(text) && !SHARED(path),
     );
     expect(renamed.map(({ path }) => path)).toEqual([]);
   });
@@ -614,7 +640,10 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="grid gap-2 lg:grid-cols-2"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
         'a grid of several columns (lg:grid-cols-2)',
       ],
-      ['<div className="grid grid-cols-3"><Chart id="a" {...props} /></div>', 'a grid of several columns (grid-cols-3)'],
+      [
+        '<div className="grid grid-cols-3"><Chart id="a" {...props} /></div>',
+        'a grid of several columns (grid-cols-3)',
+      ],
       [
         '<div className="grid md:grid-cols-[minmax(0,1fr)_20rem]"><Chart id="a" {...props} /><aside /></div>',
         'a grid of several columns (md:grid-cols-[minmax(0,1fr)_20rem])',
@@ -644,16 +673,9 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="flex flex-col md:flex-row"><Chart id="a" {...props} /><p>text</p></div>',
         'a row beside other content (md:flex-row)',
       ],
+      ['<div className="flex gap-2"><Chart id="a" {...props} /><p>text</p></div>', 'a row beside other content (flex)'],
       [
-        '<div className="flex gap-2"><Chart id="a" {...props} /><p>text</p></div>',
-        'a row beside other content (flex)',
-      ],
-      [
-        '<span className="inline-flex"><LineChart title="t" series={[]} xLabels={[]} /><span>note</span></span>',
-        'a row beside other content (inline-flex)',
-      ],
-      [
-        "const ROW = 'flex items-start';\n<div className={`${ROW} gap-4`}><Chart id=\"a\" {...props} />{note && <p>{note}</p>}</div>",
+        'const ROW = \'flex items-start\';\n<div className={`${ROW} gap-4`}><Chart id="a" {...props} />{note && <p>{note}</p>}</div>',
         'a row beside other content (flex)',
       ],
       // `flex` with `flex-col` only from a breakpoint: a row below it
@@ -678,7 +700,7 @@ describe('every chart fills the full width (ADR-3757)', () => {
       ['<div className="w-full lg:w-1/2"><Chart id="a" {...props} /></div>', 'a fractional width (lg:w-1/2)'],
       ['<div className="basis-1/3"><Chart id="a" {...props} /></div>', 'a fractional width (basis-1/3)'],
       ['<div className="w-[50%]"><Chart id="a" {...props} /></div>', 'a fractional width (w-[50%])'],
-      ["<div style={{ width: '40%' }}><Chart id=\"a\" {...props} /></div>", 'a fractional width (width: 40%)'],
+      ['<div style={{ width: \'40%\' }}><Chart id="a" {...props} /></div>', 'a fractional width (width: 40%)'],
       // a component of the same file that renders a chart, and one that renders that one
       [
         'function Trend() { return <Chart id="t" {...props} />; }\n<div className="grid lg:grid-cols-2"><Trend /><Trend /></div>',
@@ -716,18 +738,21 @@ describe('every chart fills the full width (ADR-3757)', () => {
       ],
       ['<div className="sm:mx-4"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (sm:mx-4)'],
       ['<div className="flex flex-col space-x-4"><Chart id="a" {...props} /></div>', 'an indentation (space-x-4)'],
-      ["<div style={{ marginLeft: 16 }}><Chart id=\"a\" {...props} /></div>", 'an indentation (marginLeft: 16)'],
+      ['<div style={{ marginLeft: 16 }}><Chart id="a" {...props} /></div>', 'an indentation (marginLeft: 16)'],
       // the shorthand of all sides counts for its left and right part
       ['<div className="md:m-4"><Chart id="a" {...props} /></div>', 'an indentation (md:m-4)'],
-      ["<div style={{ margin: '0 16px' }}><Chart id=\"a\" {...props} /></div>", 'an indentation (margin: 0 16px)'],
+      ['<div style={{ margin: \'0 16px\' }}><Chart id="a" {...props} /></div>', 'an indentation (margin: 0 16px)'],
       // the alignment of a grid that does not stretch (ADR-3757 point 6.7)
       ['<div className="grid items-center"><Chart id="a" {...props} /></div>', 'a grid that narrows it (items-center)'],
       // a width that does not stretch: a maximum width of any size, a width of its content, an inline block, a float
-      ['<div className="w-full max-w-3xl"><Chart id="a" {...props} /></div>', 'a width that does not stretch (max-w-3xl)'],
+      [
+        '<div className="w-full max-w-3xl"><Chart id="a" {...props} /></div>',
+        'a width that does not stretch (max-w-3xl)',
+      ],
       ['<div className="md:w-fit"><Chart id="a" {...props} /></div>', 'a width that does not stretch (md:w-fit)'],
       ['<span className="inline-block"><Chart id="a" {...props} /></span>', '(inline-block)'],
       ['<div className="lg:float-left"><Chart id="a" {...props} /></div>', '(lg:float-left)'],
-      ["<div style={{ maxWidth: '40rem' }}><Chart id=\"a\" {...props} /></div>", '(maxWidth: 40rem)'],
+      ['<div style={{ maxWidth: \'40rem\' }}><Chart id="a" {...props} /></div>', '(maxWidth: 40rem)'],
       // a subgrid, columns added by `auto-cols-*`, several columns in the style
       ['<div className="grid grid-cols-subgrid"><Chart id="a" {...props} /></div>', 'a subgrid'],
       ['<div className="grid auto-cols-fr"><Chart id="a" {...props} /></div>', 'a grid that adds columns'],
@@ -735,13 +760,46 @@ describe('every chart fills the full width (ADR-3757)', () => {
         "<div style={{ display: 'grid', gridTemplateColumns: '1fr 20rem' }}><Chart id=\"a\" {...props} /></div>",
         'several columns (gridTemplateColumns: 1fr 20rem)',
       ],
-      ["<div style={{ columnCount: 2 }}><Chart id=\"a\" {...props} /></div>", 'several columns (columnCount: 2)'],
+      ['<div style={{ columnCount: 2 }}><Chart id="a" {...props} /></div>', 'several columns (columnCount: 2)'],
+      // a sibling given as a plain expression in a row
+      ['<div className="flex gap-2"><Chart id="a" {...props} />{note}</div>', 'a row beside other content (flex)'],
+      [
+        '<div className="flex items-center gap-2"><Chart id="a" {...props} />{count} rows</div>',
+        'a row beside other content (flex)',
+      ],
+      // `inline-flex flex-col` is a column, no row: its finding is the inline box that takes the width of its content
+      [
+        '<div className="inline-flex flex-col gap-2"><Chart id="a" {...props} /><p>text</p></div>',
+        'a width that does not stretch (inline-flex)',
+      ],
+      // a fixed flex basis
+      ['<div className="basis-64"><Chart id="a" {...props} /></div>', 'a width that does not stretch (basis-64)'],
+      [
+        '<div className="lg:basis-[20rem]"><Chart id="a" {...props} /></div>',
+        'a width that does not stretch (lg:basis-[20rem])',
+      ],
     ];
     for (const [text, what] of offenders) {
       const found = placeFindings(path, text);
       expect(found, text).toHaveLength(1);
       expect(found[0], text).toContain(what);
     }
+    // an inline row and an inline grid of several columns are named for both kinds: the row or the columns, and the
+    // inline box that takes the width of its content (one finding per kind)
+    const inlineRow = placeFindings(
+      path,
+      '<span className="inline-flex"><LineChart title="t" series={[]} xLabels={[]} /><span>note</span></span>',
+    );
+    expect(inlineRow).toHaveLength(2);
+    expect(inlineRow[0]).toContain('a row beside other content (inline-flex)');
+    expect(inlineRow[1]).toContain('a width that does not stretch (inline-flex)');
+    const inlineGrid = placeFindings(
+      path,
+      '<div className="inline-grid grid-cols-2"><Chart id="a" {...props} /></div>',
+    );
+    expect(inlineGrid).toHaveLength(2);
+    expect(inlineGrid[0]).toContain('a grid of several columns (grid-cols-2)');
+    expect(inlineGrid[1]).toContain('a width that does not stretch (inline-grid)');
     // what looks alike and is allowed: one column (also by template), a column of flex, `lg:flex-col` without `flex`,
     // `flex` that is a column at its own breakpoint, the chart's own header row of text and controls beside it, a
     // wrapping row whose chart takes the whole line, a chart alone in a row, a full width, a table, a grid or a fraction
@@ -761,7 +819,7 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="w-full min-w-0"><LineChart title="t" series={[]} xLabels={[]} /></div>',
       '<div className="flex flex-col"><table><tbody><tr><td>1</td></tr></tbody></table><Chart id="a" {...props} /></div>',
       '<div className="flex flex-col"><div className="grid grid-cols-2"><span /><span /></div><div className="w-1/2" /><Chart id="a" {...props} /></div>',
-      "<div style={{ width: '100%' }}><Chart id=\"a\" {...props} /></div>",
+      '<div style={{ width: \'100%\' }}><Chart id="a" {...props} /></div>',
       '<div className="w-[100%]"><Chart id="a" {...props} /></div>',
       'function Row() { return <div className="grid grid-cols-2"><span /><span /></div>; }\n<div className="grid lg:grid-cols-2"><Row /><Row /></div>\n<Chart id="a" {...props} />',
       '<div className="grid grid-cols-2"><Chartist /><ChartOf /></div>',
@@ -782,8 +840,15 @@ describe('every chart fills the full width (ADR-3757)', () => {
       // a card's own `p-4` (padding is not read), `mx-auto` without a width below the full, a vertical style margin
       '<section className="flex flex-col rounded-lg border p-4"><Chart id="a" {...props} /></section>',
       '<div className="mx-auto m-0 w-full"><Chart id="a" {...props} /></div>',
-      "<div style={{ margin: '8px 0' }}><Chart id=\"a\" {...props} /></div>",
+      '<div style={{ margin: \'8px 0\' }}><Chart id="a" {...props} /></div>',
       '<div className="flex flex-col"><span className="ml-auto self-end">x</span><Chart id="a" {...props} /></div>',
+      // a row whose other children are a comment, white space or nothing; an inline flex column, an inline grid of
+      // several columns and a fixed basis beside the chart; a basis that fills
+      '<div className="flex">{/* the chart alone */}{open && <Chart id="a" {...props} />}{\' \'}{null}</div>',
+      '<div className="flex flex-col"><span className="inline-flex flex-col">x</span><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-col"><div className="inline-grid grid-cols-2 basis-64"><span /><span /></div><Chart id="a" {...props} /></div>',
+      '<div className="flex flex-wrap"><div className="basis-full"><Chart id="a" {...props} /></div></div>',
+      '<div className="basis-auto basis-0 basis-[100%]"><Chart id="a" {...props} /></div>',
     ];
     for (const text of alike) expect(placeFindings(path, text), text).toEqual([]);
     // the shared charts lay out their own parts: the gutter of the line chart is no second column

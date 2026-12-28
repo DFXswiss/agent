@@ -4640,9 +4640,9 @@ all still shown, in these places:
   The second shows the work the platform carried per step in CPU core hours (`core_hours`).
   On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it.
   Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
-  These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
+  These charts and the five rows of the devices (below) kept the landing page with the charts open and drawn within C2 (§12.3c) while the charts stood side by side, measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
-  The figures of C2 with the charts were measured with the two charts side by side on the desktop; #3758, which sets them one below the other (ADR-3757), measures the page again.
+  One below the other (ADR-3757) the second chart's card adds 162 px on the desktop, about 1 502 px, so the page is an accepted exception of C2 (`C2_ACCEPTED`, ADR-3757 point 9); the phone height is unchanged.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
   A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
   **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".

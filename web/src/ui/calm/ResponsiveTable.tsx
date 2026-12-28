@@ -379,11 +379,7 @@ function BelowRow({
       data-key={id}
       data-testid={`${testId}.below`}
     >
-      <td
-        role="cell"
-        colSpan={columns}
-        className="w-full min-w-0 md:border-b md:border-gray-200 md:px-4 md:py-2"
-      >
+      <td role="cell" colSpan={columns} className="w-full min-w-0 md:border-b md:border-gray-200 md:px-4 md:py-2">
         {children}
       </td>
     </tr>
