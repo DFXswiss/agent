@@ -60,9 +60,9 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     - the commands of a path: an absolute command (`M L H V C Q`) at the start of a template or after a value, with or without a space (`M${x}`, `M ${x}`, `${a} L${b}`), relative commands where a template holds two of them, a command chosen by a condition (`${i ? 'L' : 'M'}`, `(i ? 'L' : 'M') + …`) or joined with `+`;
     - the switch `fullSpark`, and a fixed width or height of the sparkline.
     Its fixtures prove that each form fails and that an ID, a duration or a date that looks alike does not.
-    It cannot see a relative command alone in its template, bars of `<div>`s sized from values in a style, or a path built by a helper of another name; these are for the review (REVIEW.md "Every chart spans its card").
+    It cannot see a relative command alone in its template, a path joined from an array, `<line>` or `<circle>` elements placed from values, bars of `<div>`s sized from values in a style, or a path built by a helper of another name; these are for the review (REVIEW.md "Every chart spans its card").
     The two arrows of the timeline screen are no time series: `ACCEPTED` names their exact code, and the rest of that file is guarded like every other.
-12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and by `web/e2e/devices/ci-timeline.spec.ts`, which opens the timeline of a check in the CI tab at 861 and 1280 px in English and German.
+12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and by `web/e2e/devices/ci-timeline.spec.ts`, which opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
     The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
 
 ## Consequences
