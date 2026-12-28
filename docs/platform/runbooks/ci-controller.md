@@ -762,7 +762,7 @@ comments are ignored.
 The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
+by this command (a member's rerun does that on the same head, `agent-platform task ci-rerun`) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
 number=<n> check=<name>`).
 A light check that ended `failure` or `success` is never run again by a command, also after

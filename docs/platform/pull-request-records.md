@@ -903,7 +903,7 @@ Every switch stays off until the one activation turns them on together; no step 
 - The start of checks as a platform action and the link line, both built before the activation.
   From the activation on the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
   The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
-  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`.
+  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
   After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error`.
   On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.

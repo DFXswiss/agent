@@ -623,6 +623,18 @@ def test_a_release_runs_again_without_a_linked_task_and_nothing_else_does(checkp
     assert (status, body["rerun"]) == (200, True)
 
 
+def test_a_release_another_workgroup_s_task_leads_is_not_run_again(checkpoints: Checkpoints) -> None:
+    """Such a release belongs to the workgroups of its tasks: a writer of this workgroup alone runs nothing of it, also
+    where the controller has no release rule to compare the workgroup with (`staging` -> `main` of this repository)."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    release(checkpoints, 66, "staging", "main", fork=False, branch=None)
+    assert ask(checkpoints, writer, 66, checks=["flow"], rerun=True)[0] == 200  # led by a task of this workgroup
+    release(checkpoints, 67, "staging", "main", fork=False, branch=None)
+    away, _session = checkpoints.outbox.scene.start_session(wg=str(checkpoints.scene.draft.default_wg))
+    desk.execute("UPDATE hub.core_pull_task SET task_id = %s WHERE number = 67", away)
+    assert ask(checkpoints, writer, 67, checks=["flow"], rerun=True)[0] == 404
+
+
 def test_reruns_and_starts_share_the_device_s_page(checkpoints: Checkpoints) -> None:
     writer = checkpoints.scene.writer
     for number in range(70, 70 + store.DEVICE_SHOWN + 1):

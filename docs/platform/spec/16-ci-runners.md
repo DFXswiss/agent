@@ -2256,7 +2256,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    is not started twice, except one whose run ended `error` (a fault of the platform): a new command that names it
    replaces that run (`controller.Controller._order_again`; within one run of the controller never after `failure` or
    `success`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the
-   escape hatch of ADR-889), and the hub's retry
+   escape hatch of ADR-889; a member's rerun runs a check it names again whatever its end, always under a new key,
+   ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).

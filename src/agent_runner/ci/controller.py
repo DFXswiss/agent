@@ -2153,7 +2153,8 @@ class Controller:
         judged - never started afresh under its first key, never audited twice. A run a person's new command orders
         takes the next key, so it runs anew and never joins the old end: a heavy check whatever its end (the escape
         hatch of #889 after a restart), a light check only after an `error` - as within one run of the controller
-        (`_order_again`), or whatever its end when a member's rerun names it (`runs_again`)."""
+        (`_order_again`), or whatever its end when a member's rerun names it (`runs_again`), which never
+        starts under the first key."""
         ordered = orders_check(check, head.orders)
         run = Run(check, now, want=("pending", "queued"), ordered=ordered)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
@@ -2194,6 +2195,10 @@ class Controller:
                 else:
                     run.want = (STATUS_OF[state], describe(state, reason, 0, None))
                     self._name_attempts(run)
+        elif runs_again(check, head.orders):
+            # the ledger names no end of a light check that ended under its first key, but the runner may keep it: the
+            # rerun takes the next key, so it never joins that end
+            run.attempt = 1
         return run
 
     def _save_ledger(self) -> None:
@@ -3039,7 +3044,7 @@ class Controller:
         it orders it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
         applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
-        was (`runs_again`)."""
+        was (`runs_again`), and never joins an end the runner kept of the first key."""
         for run in head.runs:
             named = orders_check(run.check, head.orders)
             again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
@@ -3048,6 +3053,14 @@ class Controller:
                 self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
+                if (
+                    run.state == "queued"
+                    and run.check_id is None
+                    and not run.attempt
+                    and runs_again(run.check, head.orders)
+                ):
+                    # queued under its first key, perhaps after a restart: the runner may still keep an end of that key
+                    run.attempt = 1
         known = {run.check.name for run in head.runs}
         wanted = [
             check

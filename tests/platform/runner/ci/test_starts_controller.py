@@ -81,10 +81,18 @@ class StartsLink(FakeLink):
         """How many of the next answers do not say whose start it is (an older hub or runner)."""
         self.mixed: tuple[str, ...] | None = None
         """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
+        self.keys: dict[str, str] = {}
+        """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "check" and body["key"] in self.keys and not self.fail.get(op):
+            self.calls.append((op, body))
+            return {"check_id": self.keys[body["key"]], "cpus": self.cores(body["check"])}
         if op not in ("starts", "start_end"):
-            return await super().call(op, **body)
+            answer = await super().call(op, **body)
+            if op == "check":
+                self.keys[body["key"]] = answer["check_id"]
+            return answer
         self.calls.append((op, body))
         failing = self.fail.get(op)
         if failing:
@@ -847,6 +855,52 @@ def test_a_rerun_after_a_restart_runs_a_light_check_that_failed_again(tmp_path: 
     before = _lints(link)
     _ticks(again, clock, 4)
     assert _lints(link) == before + 1
+
+
+def _first_end(tmp_path: Path) -> tuple[StartsLink, Any]:
+    """The light check `lint` ran by itself under its first key and failed: the ledger keeps no end of it."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    _ticks(control, clock, 3)
+    begun = [body["check"]["name"] for body in link.ops("check")]
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", "failed")
+    _ticks(control, clock, 2)
+    assert not any(ended["name"] == "lint" for ended in _ledger(tmp_path).get("ended", []))
+    return link, github
+
+
+def _lint_keys(link: FakeLink) -> list[str]:
+    return [body["key"] for body in link.ops("check") if body["check"]["name"] == "lint"]
+
+
+def test_a_rerun_after_a_restart_never_takes_the_first_key_again(tmp_path: Path) -> None:
+    """The runner joins an ended check of a known key, so a rerun under the first key would run nothing."""
+    link, github = _first_end(tmp_path)
+    link.hub.starts[OTHER] = rerun()
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    first = set(_lint_keys(link))
+    _ticks(again, clock, 4)
+    assert len(set(_lint_keys(link)) - first) == 1
+    _ticks(again, clock, 3)
+    assert len(set(_lint_keys(link)) - first) == 1
+
+
+def test_a_rerun_of_a_check_that_waits_after_a_restart_takes_the_next_key(tmp_path: Path) -> None:
+    link, github = _first_end(tmp_path)
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    first = set(_lint_keys(link))
+    link.fits = dict.fromkeys(range(1, 65), False)  # no room: the check waits under its first key
+    _ticks(again, clock, 1)
+    head = again.heads[(REPO.lower(), 7)]
+    (run,) = [run for run in head.runs if run.check.name == "lint"]
+    assert (run.state, run.check_id, run.attempt) == ("queued", None, 0)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(again, clock, 2)
+    link.fits = {}
+    _ticks(again, clock, 2)
+    assert set(_lint_keys(link)) - first
+    assert first.isdisjoint(_lint_keys(link)[len(first) :])
 
 
 def test_a_rerun_of_a_release_counts_only_for_the_workgroup_of_its_repository(tmp_path: Path) -> None:

@@ -48,9 +48,9 @@ and lost the answer to its end, still learns that it orders the light checks alo
 A start with `rerun` runs named checks of the head that ended again, whatever their end was, as "Re-run jobs" does on
 GitHub (ADR-889, amendment of 2026-12-29). It needs the same write rights and the current head of the open pull
 request, and differs in three points. It is not refused for a missing Review 1: the checks ran already, and the
-controller holds every check of a head without one anyway. A release pull request, which no task leads, counts as the
-workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a repository's releases, so the
-device reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open
+controller holds every check of a head without one anyway. A release pull request no task leads (`Pull.led`) counts as
+the workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a repository's releases, so
+the device reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open
 rerun of the head that names one of its checks. The device reads the reruns in a list of their own (`reruns`), never
 in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 """
@@ -140,6 +140,7 @@ PULL = {
     " AND ct.number = p.number AND t.wg_id = %(wg)s), "
     + review_source.held(1, records)
     + f", {RELEASE}"
+    + ", EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number)"
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -148,7 +149,8 @@ PULL = {
 }
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137), as `merging.requests.PULL`
 reads them, with the head's Review 1 and whether a review row of the source the switch `records_decide` names holds it
-(`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`): no row
+(`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`)
+and linked to a task of any workgroup: no row
 for a repository of another organization, one the hub reads only for the overview (`coordinated` false) or an unknown
 number."""
 OPEN_HEAD = (
@@ -232,6 +234,8 @@ class Pull:
     columns (`review_source.held`); the columns of the other source are history and count for nothing."""
     release: bool = False
     """Whether it is a release of the repository's own branches, whose head needs no Review 1 (`RELEASE`)."""
+    led: bool = False
+    """Whether a task of any workgroup is linked to it: a release a task leads belongs to that task's workgroups."""
 
 
 class Refused(HubError):
@@ -252,7 +256,7 @@ def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int,
     row = connection.execute(PULL[records], {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     if row is None:
         return None
-    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]), bool(row[6]))
+    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]), bool(row[6]), bool(row[7]))
 
 
 def state_of(row: tuple[Any, ...], now: datetime) -> str:
@@ -378,7 +382,9 @@ def create(
         return Refused(reason, org=org, wg=wg, user=user, checks=len(names))
 
     found = pull(connection, org=org, wg=wg, repo=name, number=number, records=records)
-    if found is None or not (found.linked or (rerun and found.release)):
+    # a release no task leads has no workgroup of its own: its rerun is taken, and the controller compares the workgroup
+    # with the release rule's; one a task of another workgroup leads is that workgroup's alone
+    if found is None or not (found.linked or (rerun and found.release and not found.led)):
         raise HubError("not_found")
     if found.state != "open":
         raise refuse("not_open")
