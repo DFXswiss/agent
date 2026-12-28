@@ -3185,9 +3185,14 @@ The other task of a link row that the browser has not loaded is looked up once (
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
-- When the main session failed with `model_access_unavailable`, the task's owner sees a card that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
+- When the main session failed with `model_access_unavailable`, or with `combination_unavailable` and the detail
+  `credential` because its task is pinned to a combination of either agent program, the task's owner sees a card
+  that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
   Others see that the owner was asked.
-  The hub continues the task when a model credential is stored (ADR-079 §4, E-05).
+  A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
+  The start page's button for `model_access_missing` (§4.0) names the same access as the card.
+  The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:

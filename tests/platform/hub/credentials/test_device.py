@@ -19,6 +19,7 @@ import pytest
 
 from agent_hub.credentials import jobs, notices, records
 from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
+from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
@@ -269,7 +270,9 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
-def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Desk, kind: str) -> None:
+def test_a_subscription_is_renewed_without_a_request_for_both_programs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
     """`renewal: true` instead of a `request_id` (`subscriptions.api` 7, `subscriptions.primary_renewal`;
     `agent_hub.credentials.renewal.may_renew`), by the one rule of every subscription: the device the hub names for the
     owner in `quota_poll_owners`, by the real election among the owner's online eligible devices, renews the stored
@@ -297,6 +300,8 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Des
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/renewal"]}},
     )
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     # no device measures the owner: only the device that wrote the stored version renews it
     assert (polls(desk, device), polls(desk, other)) == ([], [])
     early = desk.record(writer, kind, author=other, version=2, record_id=record_id, body=renewed)
@@ -310,6 +315,7 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Des
     assert _renew(desk.client(other), writer, by_other, 2).json() == {"version": 3}
     after = desk.record(writer, kind, author=device, version=4, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, after, 3).json() == {"error": "forbidden"}
+    assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
     assert (actor_kind, str(actor_id)) == ("device", other.id)
     # the usual checks: a stale `expected_version` is `409 version_conflict`, the author must be the writing device

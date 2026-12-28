@@ -2398,7 +2398,8 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A main session that fails with a reason the platform is responsible for
   (`vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`, `agent_exited`, `delivery_failed`,
   `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, `context_overflow` (ADR-064
-  section 1a: the attempt starts a new conversation, `context_refused`), `model_access_unavailable` while the owner holds a model credential,
+  section 1a: the attempt starts a new conversation, `context_refused`), `model_access_unavailable`, or `combination_unavailable` with the detail `credential` of a pinned task,
+  while the owner holds a model credential that serves the task (`agent_hub.sessions.model_kinds`),
   and - whatever the owner holds - `model_access_unavailable` or `combination_unavailable` of a start without a model access because of its device
   (its access decision on the device excluded a subscription as `runner_refused` for a reason of the device and held none eligible,
   `agent_hub.scheduler.health.device_access`, task 01a29cae; the attempt avoids that device, §4.6.2)) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
@@ -3920,8 +3921,9 @@ level, `org_id` null, `ref` = `<reason>:<org id>`; once per organization and occ
 the same reason is unread); while a task waits `no_device`, every admin of the organization except the task owner gets
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
 The same requests, and `task.attention` to the task owner with the reason `credit_empty`, `device_missing` or `quota_choice`, come when an agent on an open step starts to wait for one of them, although the record stays `needs_decision/assigned` (ADR-2911 decision 5).
-A stored model credential of a user lets the
-user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
+A stored model credential of a user, of either agent program, lets the
+user's tasks continue that failed for want of the access it gives (`model_access_unavailable`, or
+`combination_unavailable` with the detail `credential` of a pinned task; ADR-079 §4): the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
