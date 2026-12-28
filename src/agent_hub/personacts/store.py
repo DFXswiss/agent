@@ -42,6 +42,7 @@ from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import rights
 from agent_hub.personacts.outcomes import DONE, UNANSWERED
 from agent_hub.pulls import review_source
+from agent_hub.release import gate, trust
 from agent_hub.release import text as release_text
 from agent_hub.release.exception import audited
 from agent_hub.requests import store
@@ -116,6 +117,7 @@ _NEWEST = (
     f"SELECT {_COLUMNS} FROM hub.person_act WHERE org_id = %s AND repo = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
+_TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
 _ASKED = f"SELECT {_COLUMNS} FROM hub.person_act WHERE request_id = %s FOR UPDATE"
 _WRITTEN = "UPDATE hub.person_act SET written_at = %s, account_id = %s, role = %s, role_read_at = %s WHERE id = %s"
 _RECORD = (
@@ -434,22 +436,35 @@ def shown_right(right: rights.Right) -> dict[str, Any]:
     }
 
 
+def release_wg(connection: Connection, scope: Scope) -> UUID | None:
+    """The workgroup a release of DFXswiss/agent is approved in, where the person may write in it: the one of the bound
+    production target (`gate.bound_target`), so its page finds the approval without a merge grant or a linked task."""
+    bound = trust.current()
+    row = None if bound is None else connection.execute(_TARGET, (bound.target, scope.org)).fetchone()
+    if row is None or gate.bound_target(connection, row[0]) is None:
+        return None
+    return cast(UUID, row[0]) if org_rights.can(connection, scope.person, org_rights.WG_WRITE, wg_id=row[0]) else None
+
+
 def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
-    with what holds it, and the newest acts. A merge of a governed release is offered with its approval instead."""
+    with what holds it, and the newest acts. A merge of a governed release is offered with its approval instead, in
+    the workgroup `release_wg`."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     found = pull(connection, scope, repo, number)
     if found is None:
         raise HubError("not_found")
     right = rights.of(connection, scope.person, scope.org, repo, scope.now)
+    governed = release_text.governs(repo, found.base)
     acts = []
     for act in PULL_ACTS:
         judged = of_pull(found, act)
         refusal = _refused(right, judged, act, found.author)
-        if act == MERGE and release_text.governs(repo, found.base):
+        if act == MERGE and governed:
             refusal = "release_approval_required"
         acts.append({"act": act, "refusal": refusal, "conditions": list(judged.conditions)})
     rows = connection.execute(_NEWEST, (scope.org, repo, number, SHOWN)).fetchall()
+    place = release_wg(connection, scope) if governed else None
     return {
         "repo": repo,
         "number": number,
@@ -459,6 +474,7 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
         "head_sha": found.head_sha,
         "right": shown_right(right),
         "acts": acts,
+        "release_wg": None if place is None else str(place),
         "newest": [view(row, scope.now) for row in rows],
     }
 

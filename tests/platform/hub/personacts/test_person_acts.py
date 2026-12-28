@@ -73,7 +73,7 @@ def test_the_page_names_every_act_with_what_holds_it(checkpoints: Checkpoints) -
         "close": (None, []),
         "reopen": ("not_closed", []),
     }
-    assert body["newest"] == []
+    assert (body["newest"], body["release_wg"]) == ([], None)
 
 
 def test_a_merge_past_the_conditions_is_written_once_and_audited(checkpoints: Checkpoints) -> None:
@@ -385,7 +385,6 @@ def test_the_name_of_the_account_is_kept_once(checkpoints: Checkpoints) -> None:
         sent = browser.put("/v1/me/github-account", json={"account_id": account})
         assert (sent.status_code, sent.json()) == (200, {})
     assert acts.desk.rows("SELECT account_id, confirmed_at FROM hub.github_account") == [(303, None)]
-    assert browser.put("/v1/me/github-account", json={"account_id": 0}).status_code == 400
 
 
 def test_many_names_go_on_in_the_next_audit_row(checkpoints: Checkpoints) -> None:

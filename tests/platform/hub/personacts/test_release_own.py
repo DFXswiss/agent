@@ -385,8 +385,10 @@ def test_only_exactly_the_release_of_the_text_is_rolled_out(checkpoints: Checkpo
 
 def test_an_expired_text_rolls_nothing_out(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints, confirmed=True)
+    release.text = release_text(release.hub.clock(), hours=1)
+    release.seq, release.signed = release.target.propose(release.text)
     release.merged_on_github()
-    release.hub.clock.advance(timedelta(hours=13).total_seconds())
+    release.hub.clock.advance(timedelta(hours=2).total_seconds())
     right(checkpoints, "admin", name=AGENT)
     assert reason(release.approve("merged_on_github", rollout=True))[2] == "expired"
 
@@ -435,3 +437,21 @@ def test_the_page_of_a_release_without_a_task_names_the_act(checkpoints: Checkpo
     release = Release(checkpoints)
     assert release.rows("core_pull_task") == 0
     assert release.own()["act"] == "merge"
+
+
+def test_the_page_names_the_workgroup_the_release_is_approved_in(checkpoints: Checkpoints) -> None:
+    """Without a merge grant and a linked task: the workgroup of the bound target, for who may write in it."""
+    release = Release(checkpoints)
+    scene = checkpoints.scene
+
+    def place(person: Any) -> Any:
+        params = {"repo": "DFXswiss/agent", "number": NUMBER}
+        status, body = error(person.browser.get(f"/v1/orgs/{scene.org}/person-acts", params=params))
+        assert status == 200, body
+        assert {item["act"]: item["refusal"] for item in body["acts"]}["merge"] == "release_approval_required"
+        return body["release_wg"]
+
+    assert place(release.writer) == str(scene.wg)
+    assert place(scene.reader) is None
+    release.desk.execute("UPDATE hub.deploy_target SET retired_at = now(), retired_by = created_by")
+    assert place(release.writer) is None
