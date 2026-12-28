@@ -43,6 +43,7 @@ device's desired state").
   nothing.
   The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock time of the end), so a restarted
   controller judges it for the rest of its 300 s instead of starting the check afresh.
+  With it the ledger keeps whether a command had ordered the check (`ordered`: its run again starts on a draft without the label `ci` as well) and whether its own status is posted (`own`: a heavy check's always), both absent when false.
   It follows the pull request for that also when it is a draft without the label `ci` now, but only for a decision of
   the base's current definition, the only one it can restore; when the pull request has a newer head now, the old
   head gets `error` "superseded by a newer head", and a closed one gets no further status.

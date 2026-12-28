@@ -50,8 +50,8 @@ obtain the VM and start the command. A refused claim (the row is no longer place
 target was offline, or `lost` and run on the controller's device) starts nothing. So the hub's rule holds: a `placed`
 row never ran anywhere, a `running` one may have. Only an order in state `placed` starts the claim: a listed `running`
 order this runner knows nothing of (it restarted after its claim, its VM, if any, gone with it) is reported ended with
-a sealed result `error` `runner_restarted` without starting a VM, so a check that may have run is never run again by
-itself; a listed `placed` order it does not know was never claimed, so it never ran, and its claim starts it.
+a sealed result `error` `runner_restarted` without starting a VM, so the target never runs a check again that may have
+run: only its controller does, by the hub's retry schedule and as a new check (contracts/changes/CI-RETRY.md); a listed `placed` order it does not know was never claimed, so it never ran, and its claim starts it.
 
 **Sealing** (04-crypto.md section 4.11e): `MAGIC || epoch (4 bytes) || nonce (12) || AES-256-GCM(k, canonical JSON,
 aad)`, base64url without padding; `k = HKDF(WK_e, info = P || "ci-placement")`; `aad = P || "ci-placement" || 0x00 ||
@@ -563,7 +563,7 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
         else:
             # `running` at the hub, unknown here: this runner restarted after its claim - in the gap before its VM, or
             # while the check ran, its VM gone with it (the work VM reconciliation deletes what was left). Ended without
-            # a VM: a check that may have run never runs again by itself (D-14, spec 16 section 18.1a point 3)
+            # a VM: this target never runs a check again that may have run (D-14, spec 16 section 18.1a point 3)
             if kept.area is not None:
                 kept.area.log(f"runner.ci placed_restarted placement={ident}")
             await _ended(hub, keys, order, RESTARTED_RESULT, kept)

@@ -18,8 +18,8 @@ never the command's own time limit: that ends a check `timed_out`, which is no `
 
 A heavy check has a schedule of its own (`heavy`): one a restart of the runner cut (`HEAVY_REASONS`) runs again by
 itself once (`HEAVY_ATTEMPTS` runs, the first included) on the same head after the same wait. A release of the platform
-restarts the runners and does not wait for a check, whose VM may live longer than a drain may last; the check then stayed
-`error` for good and held the release pull request it ran for (production 2026-12-28, ADR-1929 amendment). Every other
+restarts the runners and does not wait for a check, whose VM may live longer than a drain may last; the check then
+stayed `error` for good and held the release pull request it ran for (production 2026-12-28, ADR-1929 amendment). Every other
 end of a heavy check waits for a person's command, as before (ADR-902).
 """
 
