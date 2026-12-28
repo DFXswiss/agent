@@ -26,6 +26,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import jsonschema
+import psycopg
 import pytest
 
 from agent_hub.capacity import disk, held, rebalance, starts
@@ -39,7 +40,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
-from tests.platform.hub.capacity.test_moves import ROOM, Moves, _examined
+from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import (
     NEW_MINI,
@@ -55,6 +56,7 @@ from tests.platform.hub.capacity.test_work_start_placed_timing import _first_row
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
 from tests.platform.hub.tasks.support import Desk
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -727,21 +729,54 @@ def test_no_path_of_a_placed_work_vm_that_judges_nothing_waits_for_a_lock(
     assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
 
 
-def test_the_orders_of_a_target_read_only_the_live_placements(scene: Moves) -> None:
-    """`store.ORDERS_SQL` reads `hub.work_placement` by a partial index of the live placements: of an estate's history
-    of ended ones it examines no row (`_examined`)."""
-    task, session, ended = placed_on_room(scene)
-    release = {"placement_id": ended, "reason": "released"}
-    assert scene.fleet.client(scene.short).post(CANCEL, json=release).json() == {"state": "cancelled"}
-    live = child(scene, task, session)
-    placed = poll(scene, live, 2)
-    assert (placed["state"], placed["device_id"]) == ("placed", scene.room.id)
+OTHERS_SQL = """
+WITH ticket AS (
+  INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+    retry_at, target)
+  SELECT %(session)s, %(other)s, lpad(to_hex(1000 + n), 16, '0'), 'work', 1, 4096, 61440, %(now)s, %(now)s, %(now)s,
+    %(other)s
+  FROM generate_series(1, %(count)s) n
+  RETURNING seq
+)
+INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, state,
+  created_at, expires_at, ended_at)
+SELECT gen_random_uuid(), ticket.seq, %(session)s, %(task)s, %(other)s, kept.target, 1, 4096, 61440, kept.state,
+  %(now)s, %(now)s, kept.ended_at
+FROM ticket, (VALUES (%(other)s::uuid, 'placed', NULL::timestamptz), (%(target)s::uuid, 'ended', %(now)s::timestamptz))
+  kept(target, state, ended_at)
+WHERE kept.state = 'placed' OR ticket.seq %% 20 = 0
+"""
+"""`count` live placements on another device and a twentieth of that many ended ones on the target itself."""
+
+
+def test_the_orders_of_a_target_read_only_its_own_live_placements(scene: Moves, owner: psycopg.Connection[Any]) -> None:
+    """`store.ORDERS_SQL` looks its target up in `work_placement_target`: beside 2,000 live placements of another device
+    and 100 ended ones of its own it examines its one live placement and no other row. The planner chooses by the
+    tables' real statistics, no setting forces it; the owner of the tables seeds and analyzes them (the hub's writer
+    may not), in a transaction that is rolled back."""
+    task, session, placement = placed_on_room(scene)
     read = work.orders_read(UUID(scene.room.id))
-    indexes, examined = _examined(scene, read.query, read.params, "work_placement")
-    assert indexes
-    assert indexes <= {"work_placement_live", "work_placement_target"}
-    assert examined == 1
-    assert listed(scene, scene.room) == [(placed["placement_id"], "placed")]
+    values = {
+        "task": task,
+        "session": session,
+        "target": scene.room.id,
+        "other": scene.short.id,
+        "now": scene.now(),
+        "count": 2000,
+    }
+    with owner.transaction(force_rollback=True):
+        owner.execute(OTHERS_SQL, values)
+        owner.execute("ANALYZE hub.work_placement, hub.task")
+        row = owner.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + read.query, read.params).fetchone()
+    assert row is not None
+    plan = row[0][0]["Plan"]
+    [scan] = [node for node in _nodes(plan) if node.get("Relation Name") == "work_placement"]
+    assert _own_indexes(scan) == {"work_placement_target"}, plan
+    [lookup] = [node for node in _nodes(plan) if node.get("Index Name") == "work_placement_target"]
+    assert "target = " in lookup.get("Index Cond", ""), plan
+    returned = int(scan["Actual Rows"]) * int(scan["Actual Loops"])
+    assert returned + _reads(plan, "work_placement")[1] == 1, plan
+    assert listed(scene, scene.room) == [(placement, "placed")]
 
 
 def test_a_placement_reserves_its_disk_on_its_target_not_on_its_caller(scene: Moves) -> None:
