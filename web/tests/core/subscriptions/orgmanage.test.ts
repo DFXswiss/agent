@@ -452,9 +452,11 @@ describe('changing a managed subscription', () => {
     }
     const writes = w.hub.puts.length;
     const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
-    await expect(use).resolves.toEqual({ pool: true, orgs: [] });
+    // beside the own sessions, which the first one serves
+    const both = { pool: true, orgs: [w.t.me.id] };
+    await expect(use).resolves.toEqual(both);
     expect(w.hub.puts).toHaveLength(writes + 1);
-    expect(await w.opened(MINE)).toMatchObject({ use: { pool: true, orgs: [] } });
+    expect(await w.opened(MINE)).toMatchObject({ use: both });
   });
 
   it('stores no record again whose address nobody can name', async () => {
