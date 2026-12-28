@@ -49,8 +49,8 @@ Status: Accepted (2026-12-27).
    The base is read by the scan of the branch with the registry of the base, so a finer scan adds no finding of the branch, and a newly registered kind makes the lists that leave it out findings of the branch that registers it.
    A renamed file is compared with its old name.
    In GitHub Actions the checkout is shallow, so the script fetches develop's history there first, without file contents, as `scripts/runner_raises.py` does.
-   Each git command that may fetch, the comparison of renamed files included, may take 60 s.
-   When one takes longer or fails, or no merge base can be found, the list alone decides and the output names the reason.
+   Each git command that may fetch, the comparison of renamed files included, may take 60 s; the fetches and that comparison run up to three times, 5 s and then 15 s apart, and all repeats of one run take 140 s at most.
+   When one still takes longer or fails, or no merge base can be found, the list alone decides and the output names the reason, with git's exit code and the end of its error output.
    It counts per file and shape and not per function or constant: with names in the key, a pull request of somebody else that moved or renamed a listed place turned develop red without a conflict and without a new difference.
    Fewer places than listed are no failure but a hint with the command that shortens the list (`--shrink`, which never adds a place): two pull requests that are each green would otherwise turn develop red together when one repairs a place the other lists.
    The price is that a new place in a file with a repaired one stays unseen until the list is shortened, and that a new place that replaces another of the same shape is not told apart; the review sees both.
