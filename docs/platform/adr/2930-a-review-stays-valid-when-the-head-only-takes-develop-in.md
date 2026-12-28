@@ -42,6 +42,7 @@ Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-t
    Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the head gets a new review.
    Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
+   A patch that does not hold every added and removed line GitHub counts for the file is read as none.
    GitHub answers a renamed image whose content changed like one whose content did not, so a missing patch never counts as an unchanged file.
    The mode of every file has to be the same at both heads and at both merge bases as well, because no patch names it.
    What is no regular file, such as a symbolic link, is the same only when its content is, also under the path of a list.

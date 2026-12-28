@@ -3,7 +3,8 @@
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address the hub returned with the entry,
 // sealed for the session's organization and opened here (another person's own one too: its owner seals it for the
-// organizations it is a member of), never by its owner's name (ADR-703 §6, ADR-754 §9), one without an address by why,
+// organizations it is a member of; also one the reader held at the use and gave away since), never by its owner's name
+// (ADR-703 §6, ADR-754 §9), one without an address by why,
 // its ID and the repair - with its tokens
 // (and the four counts), requests, provider, its share of the session's tokens and its first and last use; the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
@@ -107,20 +108,25 @@ export function useSubscriptionRows(wanted: boolean): RowsRead {
   return rows;
 }
 
-/** What an entry of another owner carried: its subscription and its address as the hub returned it. */
+/** What an entry carried: its subscription and its address as the hub returned it. */
 const carried = (served: ServedBy): string => JSON.stringify([served.subscriptionId, served.address]);
 
-/** The addresses of the subscriptions of other owners that served `blocks`, opened from the address each entry
- *  carried (`openAddressOf`) with the member keys the browser holds now (opened again when they or the answers
+/** The reader held the subscription at the use, but the list of the reader's own ones (`rows`) does not hold it any
+ *  more, and its entry carries an address or why there is none: it is named like one of another owner. */
+const givenAway = (served: ServedBy, rows: RowsRead): boolean =>
+  served.address !== null && rows !== null && rows !== 'failed' && !rows.has(served.subscriptionId);
+
+/** The addresses of the subscriptions that served `blocks` and are named by what their entry carried (`byEntry`),
+ *  opened from it (`openAddressOf`) with the member keys the browser holds now (opened again when they or the answers
  *  change); nothing is kept beyond the page. Keyed by what the entry carried (`carried`), so an address belongs to the
  *  answer it came with. */
 function useServedAddresses(
   blocks: readonly (SessionSubscriptions | null)[],
-  me: string | null,
+  byEntry: (served: ServedBy) => boolean,
 ): ReadonlyMap<string, RowAddress> {
   const { app } = useAppEnv();
   const orgs = useStore((state) => state.orgs, app.store);
-  const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
+  const others = blocks.flatMap((block) => block?.served.filter(byEntry) ?? []);
   const wanted = [...new Set(others.map(carried))].sort().join('\n');
   const [opened, setOpened] = useState<ReadonlyMap<string, RowAddress>>(new Map());
   useEffect(() => {
@@ -147,13 +153,14 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   const me = useStore((state) => state.me.userId, app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
-  const addresses = useServedAddresses(blocks, me);
+  const byEntry = useCallback((served: ServedBy) => served.ownerId !== me || givenAway(served, rows), [me, rows]);
+  const addresses = useServedAddresses(blocks, byEntry);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address its entry
-      // carried, opened for the reader (`titleById`, also of another person's own one), never its owner's name
-      if (served.ownerId !== me)
+      // every subscription by its e-mail address (owner order of 2026-12-23): one the reader does not hold by the
+      // address its entry carried, opened for the reader (`titleById`, also of another person's own one), never its owner's name
+      if (byEntry(served))
         return titleById(
           served.subscriptionId,
           addresses.get(carried(served)) ?? { status: 'missing', reason: 'loading' },
@@ -163,6 +170,6 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
       if (row !== undefined) return fullName(row);
       return missingText(absentReason(rows), served.subscriptionId);
     },
-    [me, rows, addresses, fullName, titleById, missingText],
+    [byEntry, rows, addresses, fullName, titleById, missingText],
   );
 }

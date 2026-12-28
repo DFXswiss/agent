@@ -22,8 +22,9 @@ from .fakes.sessions import state_of as sessions_of
 from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
+from .test_admit import team
 from .test_orgsubs import _jwt
-from .test_subscriptions import body, reading, sealed
+from .test_subscriptions import _sealed_for, _shared_row, body, reading, sealed
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.000Z"}
@@ -120,6 +121,57 @@ def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
     assert titles[0] != titles[1]
     assert [item["title"] for item in found["served"]] == titles
     assert found["now"]["title"] == titles[0]
+
+
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_subscription_the_user_gave_away_is_named_by_the_address_its_entry_carries(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """The user held it at the use and holds another one of the same program now: the address the hub returns with the
+    entry, or why there is none; "no longer in your list" only for an entry of an older hub that carries neither."""
+    acme = team(tool, "Acme")
+    if provider == "openai":
+        _own_program(monkeypatch, "decodable")
+    else:
+        add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    given, unstored, silent = uuid7(), uuid7(), uuid7()
+    known = _sealed_for(tool, acme, given, "given@example.com")
+    entries = [_served(record, account.id, 0.3, provider=provider) for record in (given, unstored, silent)]
+    entries[0]["address"], entries[1]["address"] = known, {"sealed": None, "missing": "admins"}
+    sessions_of(hub).served[session] = _block("subscription", _now(entries[0]), *entries)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    assert [item["title"] for item in found["served"]] == [
+        "given@example.com",
+        subaddresses.missing("admins", unstored, org=account.id)["title"],
+        subaddresses.missing("gone", silent)["title"],
+    ]
+    assert found["now"]["title"] == "given@example.com"
+    assert "sealed" not in found["served"][0]
+
+
+@pytest.mark.parametrize("workspace", [True, False])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_usage_names_a_subscription_the_user_gave_away_as_the_shared_one_it_is_now(
+    tool: Tool, hub: HubFake, account: User, provider: str, workspace: bool
+) -> None:
+    """The hub names the owner at the use, here the user, and says `own` false: the subscription is named by its row
+    among the shared ones; one that is not shared with the user has no row."""
+    acme, record = team(tool, "Acme"), uuid7()
+    address = _sealed_for(tool, acme, record, "given@example.com")
+    row = _shared_row(record, None, pool=False, org=acme, owner=acme, address=address, provider=provider)
+    state_of(hub).shared = [row] if workspace else []
+    entry = {**_entry(record, account.id, _person(account.id)), "own": False, "workspace": workspace}
+    state_of(hub).usage = {"period": "week", "subscriptions": [{**entry, "provider": provider}]}
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    [shown] = found["subscriptions"]
+    assert (shown["own"], shown["provider"], shown["label"]) == (False, provider, f"shared-{record[-8:]}")
+    # as every other shared one: by its address and label, never by an owner
+    assert "owner_id" not in shown
+    assert shown["title"] == ("given@example.com" if workspace else subaddresses.missing("gone", record)["title"])
 
 
 def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub: HubFake, account: User) -> None:

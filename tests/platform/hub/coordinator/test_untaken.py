@@ -303,8 +303,9 @@ def test_the_new_session_takes_the_job(ops: Ops) -> None:
 
 
 def _worked_unreported(ops: Ops, published: MemoryPublisher) -> tuple[str, str, str, datetime]:
-    """#3336 at e023c97a (2026-12-27, 15:38:45 to 15:54:48 UTC): the hub ordered `quick_checks`, the session went
+    """#3336 at e023c97a (2026-12-27, 15:38:45 to 15:54:48 UTC): the hub ordered a job, the session went
     `working` a second later and `idle` after 2:42 minutes, its work done, and the device never reported the delivery.
+    The first job of a head was `quick_checks` then and is Review 1 now (ADR-3486).
     The order lies 46 minutes back, so a report of the test comes after the device was told twice. Returns
     `(task, session, job, time of the order)`."""
     task, session = _on(ops)
@@ -314,7 +315,7 @@ def _worked_unreported(ops: Ops, published: MemoryPublisher) -> tuple[str, str, 
     _sweep(ops, now)
     order = _state(ops, task).order
     assert order is not None
-    assert order.kind == machine.QUICK
+    assert order.kind == machine.REVIEW_1
     _ended(ops, session, "working", now + timedelta(seconds=1))
     _ended(ops, session, "idle", now + timedelta(minutes=2, seconds=42))
     for minute in (16, 46):
@@ -323,7 +324,7 @@ def _worked_unreported(ops: Ops, published: MemoryPublisher) -> tuple[str, str, 
         assert _hinted(published) == [str(ops.device.id)]  # the session that did the work is told the same job again
         assert [(job["id"], job["session_id"]) for job in _jobs(ops)] == [(str(order.id), session)]
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
-    assert (hub[-1]["job"], hub[-1]["reason"]) == (machine.QUICK, "undelivered")
+    assert (hub[-1]["job"], hub[-1]["reason"]) == (machine.REVIEW_1, "undelivered")
     assert _main_sessions(ops, task) == [(session, "idle", None)]
     return task, session, str(order.id), now
 
@@ -332,10 +333,11 @@ def test_a_job_done_but_never_reported_goes_on_in_its_session_once_the_told_devi
     ops: Ops, published: MemoryPublisher
 ) -> None:
     """The case of #3336. Red on the old state: the device was told once, after 15 minutes, and never again. Told again
-    after 45 minutes, it reports the prompt its session already took (`agent_runner.notices.delivery`), and the hub
-    orders Review 1 of the same head in the same session: no quick check is repeated and no session starts."""
+    after 45 minutes, it reports the prompt its session already took (`agent_runner.notices.delivery`). Its turn left no
+    review and nobody works on one, so the hub orders Review 1 again in the same session (ADR-3364): none starts."""
     task, session, job, now = _worked_unreported(ops, published)
     assert _post(ops, job, session).status_code == 200
+    assert not _state(ops, task).waiting
     # the turn ran before the report, so the delivered job holds the next one for `DELIVERY_BOUND` (`store._running`)
     _sweep(ops, now + timedelta(minutes=62))
     order = _state(ops, task).order
@@ -349,8 +351,8 @@ def test_a_job_done_but_never_reported_goes_to_a_new_session_while_the_device_st
     ops: Ops, published: MemoryPublisher
 ) -> None:
     """The case of #3336 to its end: the device reports nothing, however often it is told. Red on the old state: the
-    pull request rested without an end. One hour after the session came to rest a new one gets the job, and Review 1
-    follows on the same head."""
+    pull request rested without an end. One hour after the session came to rest a new one gets the job, Review 1 of
+    the same head."""
     task, session, job, now = _worked_unreported(ops, published)
     rested = now + timedelta(minutes=2, seconds=42)
     _able(ops, rested, both=False)

@@ -1761,9 +1761,9 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
-(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family; for a session of an
-admin's private organization also a pin to the second program's subscription, below), a device that opens
-none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
+(`auto` or `subscription`, also as the access kind of a pinned combination, of the first and of the second agent
+program alike; a session's own combination in `hub.session_combination` before its task's), a device that opens
+none of the subscriptions the session may run on - the organization's of that program and the owner's own, for `auto`
 also the owner's own API key; for a session of an admin's private organization also those of the admin organizations
 served on that device, below - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
@@ -1774,9 +1774,15 @@ since the record's current version - in an order for a reason of the device (`ru
 `model_not_served`: for a released record with that version as `identity`, for an own record stored after the record's
 `updated_at`; no time ends it) or when the runner fetched the
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
-its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
-that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
-For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
+its ID, or `<owner>:<kind>` for the owner's own subscription or API key and for an organization's primary record of
+the second program; e.g. `wrap_unauthorized`); for a session of the first program, whose logins they are, a platform
+device that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+One path serves both programs (`reach.subscriptions`), in every organization; the records of the program are its data:
+for the first program the releases of the one rule (`shared.released_in`), for the second the organization's records of
+the pinned kind (`shared.ORG_PROGRAM`), the primary one on every device and a further one only on a device whose runner
+opens further records (`model.program_records`, ADR-1882).
+The order in which the access decision walks the records plays no part.
+For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.subscriptions` with `private`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
 (`ON_DEVICE` over all candidates in one statement) with the volume bound counted once over the union of the devices'
@@ -1787,15 +1793,14 @@ private organization and of the admin organizations served on that device, and t
 a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
 record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
 the operator's token files, and on a device whose runner opens further records (`model.program_records`, ADR-1882)
-also the further records of the private organization and of those admin organizations (`shared.org_further`,
+also the further records of the private organization and of those admin organizations (`shared.ORG_PROGRAM`,
 `shared.admin_further`).
 The served records are read once over the private organization and the union of the organizations served on any
 candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
-When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
-program not at all).
-Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, a session with an
+When the rule serves no organization on any candidate, the session is judged as one of any organization.
+Only while the switch is off is the organization read alone (`load.ORG_OF`); while it is on, a session with an
 owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
 is private (`load.PRIVATE_ORG_OF`) instead - for a new task's and a follow-up's main session in the scheduler's worker
 right after the answer, never in their request (#2763, ADR-2431 decision 9 as amended; §4.6.1, §4.6.3), and in the
@@ -3550,7 +3555,8 @@ both `null` withdraws it, one without the other or the record's own chosen insta
 the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
 another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`provider`: the provider family of the record's agent program, `claude` or `openai`, the same field in every list of subscriptions, SUB-PROVIDER) (`need`:
-what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
+what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading without a need and without a stored one:
+the usage endpoint refused the reading alone (`403`), or an older device reported it (the hub derives it, no client does; a stored need goes before it, also while the platform's own login runs or after it stopped at a check for humans), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
 `since` since when – or `null`; kept in `subscription_need` from the measuring device's `quota.need` until a reading without one; SUB-NEED, 05-runner.md §10.6a) (`duplicate`: the primary record's account is already a subscription of one of the caller's organizations, the selection skips it;
 HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (the primary record's from the owner's quota windows of the newest measuring device, a further one's from `subscription_quota`;
 KOR-69, ADR-090) and, with a reading, its `state {usable,binding,release}` by the rule of the summary of `GET /v1/orgs/{org}/quotas` over the windows the reading shows (binding window: highest use of `five_hour`/`seven_day`, a passed reset counting 0, the week on a tie; `release` of an exhausted one or `null`; the primary record also by its latest limit, as that summary counts it;
@@ -4290,9 +4296,11 @@ row a reader does not see.
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
     `summary.paused` counts the devices whose `pause` is set, online or not.
     One state per device (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_state`): every device carries `status:{state,reasons:[{code,since?}]}`, exactly one `state` of `offline`, `paused`, `restricted` and `online`, by the precedence offline > paused > restricted > online.
-    A device is `restricted` while it is online and not paused but `capacity_low`, below the minimum runner version (`below_minimum_version`), out of the placement for its start failures (`start_failures`), in a device state other than `active` (`not_active`) or not reachable by its newest sample (`not_reachable`).
+    A device is `restricted` while it is online and not paused but `capacity_low`, below the minimum runner version (`below_minimum_version`), in a device state other than `active` (`not_active`) or not reachable by its newest sample (`not_reachable`).
+    Failed starts are no reason (contracts/changes/FLEET-STATE-STARTS.md, 08-monitoring.md §1.2 "VM lifecycle failures are no host health"): the device's `start_failures` is a detail of the scheduling and changes neither `status` nor `summary.states`; a hub before that change also sent the code `start_failures`, which a client reads as another reason.
     `reasons` names every reason that applies, also those a state of higher precedence hides, in that order; `since` is present where the hub knows it (the last contact of an offline device, the pause, the newest sample).
     `summary.states:{online,paused,restricted,offline}` counts the devices per state and always adds up to `summary.devices`.
+    `summary.capacity_low` counts the devices whose `capacity_low` is true, whatever their state, and `summary.test_vms_total` the test VMs of both kinds together (contracts/changes/FLEET-SUMMARY-TOTALS.md); both over the whole platform before any cap, a device beyond the bound of the list from the same row as its state.
     In an answer that cuts the device list, the hub classifies each device beyond the limit exactly like a listed one, with every reason (`agent_hub.platform.fleet.unlisted_states`, ADR-3035 point 2).
     It reads those devices' rows page by page of at most `DEVICES_MAX` keys, each page in the bounded parts of the device read, so every statement stays as bounded as the device read of the answer.
     One load figure per device: `load_use:{pct,binding,measured_at,fresh}` or null, `pct` = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
@@ -4333,7 +4341,8 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
     The window is that of the capacity charts (as `GET /v1/monitoring/capacity`, steps of 300, 1800, 7200 or 21600 s, at most 360 points), one point per step, `ts` its start.
-    `load_pct` is the load figure of the runner devices (`load_use`) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`), null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
+    `load_pct` is the load figure of the runner devices (`load_use`; each measurement's rounded up to a whole percent as `load_use.pct` is, then averaged exactly) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`).
+    It is null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
     `core_hours` is the work the platform carried: the CPU core-hours the sessions and work VMs measured in the step (the term of the runner usage, ADR-477), null when none measured CPU.
     The request reads only the steps the hub's background pass stored (`hub.fleet_platform_step`, job `monitoring.fleet_steps`); a step that starts at or after `computed_through` or before the back-fill reached it is `computed: false` with null figures and 0 counts.
     The central executors' hosts, also one removed since, are no devices here; every read is in the audit (`read.platform.fleet_series`).
@@ -4341,6 +4350,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct}]}` (`agent_hub.platform.fleet_series`).
     Every figure comes from the device's load measurements (`hub.device_load`): `cpu_pct` and `memory_pct` the averaged CPU and memory use of the whole device, `disk_pct` the averaged use of the room a new VM may be promised on its disk (100 less the disk share of the free figure), `load_pct` the averaged load figure.
+    Each measurement's load figure is rounded up to a whole percent as `load_use.pct` of `GET /v1/platform/fleet` is (a steady free figure of 0.399 reads 61 in both).
     `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure.
     The request reads only the stored steps (`hub.fleet_device_step`); a device that is no runner device of the fleet (removed or unknown, or a central executor's host) is `404 not_found`; every read is in the audit (`read.platform.fleet_device_series`).
 - Endpoint: `PUT /v1/platform/devices/{device}/pause`
@@ -5837,6 +5847,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a runner that obeys access orders no longer reads the list, a runner before it skips that own subscription in its selection).; `vm_switch:[vm_id]` – the device's live workgroup VMs a member asked to switch to the newest golden now, oldest request first, until the VM is current or deleted; always present, so the runner knows the hub reads `upgrade`/`replaced_by` of `vm_state` (ADR-093 §5);
     `vm_switch_at:{vm_id:time}` – the time of each request; `vm_upgrade_version` (always 2) – the hub also reads the hold reason `checkpoint_impossible` and the hold field `checkpoint_at` (a runner reports `checkpoint_missing` without `checkpoint_at` to a hub without it; ADR-093 addendum HOT-24).
     `subscriptions.usage_unknown` (ADR-103 §1) is the constant true, sent by every hub that accepts `usage.subscription_unknown`; absent from an older hub.
+    `subscriptions.primary_renewal` is the constant true, sent by every hub that accepts the renewal of a person's `claude_subscription` without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/claude_subscription` below); absent from an older hub, and a runner then renews no such login.
+    A runner renews it only as a central executor (05-runner.md §10.6a).
     `subscriptions.admin_private` (ADR-1907) is the constant true, named only while the switch `admin_private_accesses` is on.
     While it is named, the runner and the central relay admit an order of a session of an admin's private organization on a subscription the row releases for an organization its owner is an active admin of in their verified logs, while the sealed use allows that organization (`agent_runner.model.hosted.admin_orgs`).
     Absent (the switch off, or an older hub), they check as before.
@@ -5959,12 +5971,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device eligible for owner's CK
   - Request → Response: → record
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
-  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of the second agent program's subscription login (`renewal: true`) only the device the hub elects to measure the owner (`quota_poll_owners`, with the central executors that take the measurement; `agent_hub.credentials.renewal.measures_owner`)
+  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of a primary subscription login of either program (`renewal: true`) only the device the hub elects to measure the owner (`quota_poll_owners`, with the central executors that take the measurement; `agent_hub.credentials.renewal.measures_owner`)
   - Request → Response: `{record,expected_version,request_id,bot_id?}` or `{record,expected_version,renewal:true}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
   - A write answering a `program.login` binds the request to its record (`requests.store.bind_record`, `hub.request_binding`) without a lock on the request's row: a repeat that names another record is `400 request_invalid` with the pointer `/record/header/id`, and nothing is stored.
     The same answer has a write whose request names another subscription in its `slot`.
-  - Renewal (the owner decision of 2026-12-14, `subscriptions.api` 7): exactly one of `request_id` and `renewal`, else `400 request_invalid` with the pointer `/renewal`;
-    `renewal: true` only for `openai_subscription` and only from the elected measuring device, any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found` (a new login comes with its request `program.login`).
+  - Renewal (the owner decision of 2026-12-14; `subscriptions.api` 7 for `openai_subscription`, `subscriptions.primary_renewal` for `claude_subscription`): exactly one of `request_id` and `renewal`, else `400 request_invalid` with the pointer `/renewal`;
+    `renewal: true` only for these two kinds and only from the elected measuring device, any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found` (a new login comes with its request or from the owner).
     The rules 1 and 4 of the first program's further subscriptions (`PUT /v1/device/subscriptions/{id}` below: a re-seal under an older epoch, the author of the stored version) do not hold here: the owner's rotation of `CK` re-seals a user's record,
     and an admin's rotation of the organization's credential key re-seals the organization's record (`orgowned.rotate_org` with the records of `program_records` of `GET /v1/orgs/{org}/subscriptions`, all or nothing).
     The record is checked as every device write (form, author = the device, header owner and kind, the current epoch, `409 version_conflict` against `expected_version`).
@@ -6621,9 +6633,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `monitor` also carries the restart prompt of a monitor's main session the hub placed after a failed one (ADR-1495 §1), listed only to the device on which that session is live, after the orchestrator notices: `id` and `covers` the message (`hub.monitor_message`), `prompt_id` a UUIDv7 with the message's time and bits of SHA-256 over `monitor.restart:<id>`.
     The orchestrator's prompt also carries the owner's open dead-man messages (ADR-1495 §2, `hub.monitor_message` channel `orchestrator`: the dead-man alert and the test message) with the notices, in the order of their time, one line each: `Pass this message to the user word for word, nothing else: «<text>»`; their IDs are in `covers`, and the newest listed item, notice or message, is `id`.
     A message is never superseded: a notice of its task never takes its place, nor it a notice's.
-    `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
-    The jobs of a task's open pull requests are listed one after another, each its own prompt (ADR-1417, addendum "Every open pull request").
-    The hub gives a task one job at a time, so the listing holds at most one job of a task.
+    `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each open pull request of a task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered.
+    While the hub leads, a session whose turn runs (`working`) gets them too, except a job that writes the head its turn is on ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
+    All jobs of one session are one prompt with the hub's text: `id` the oldest job's ID, `covers` the IDs of all, `prompt_id` derived from the oldest and the session (as an auto-fix order's); what exceeds the longest `text` is a further prompt.
     The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
     Its text names the pull request by its repository and number, or by the IDs of the task's operations on it when the hub cannot name it.
     While the switch `work_through` is on, no job of the kind `coordinator`, `hand_back` included, is listed to a session whose early stop may still be continued, at most 15 minutes after the report of that stop (ADR-1417, addendum "An early stop no job continues").
@@ -6655,11 +6667,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `held` (the session cannot take a prompt now) and `refused` (the guest refused it, with its `code`) change nothing: the notice stays listed (`state` `open`) and is never dropped.
     A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
     A device below the minimum runner version still reports the outcome of a notice it was handed before.
-    `kind` `coordinator` (ADR-1417 §5): `delivered` marks the task's current job delivered once (audit `task.mode_driver {mode, step}` by the device); `held` and `refused` change nothing.
+    `kind` `coordinator` (ADR-1417 §5): `delivered` marks each job of `covers` delivered once, in one write (audit `task.mode_driver {mode, step}` per job by the device); `held` and `refused` change nothing.
     A job of another pull request of the task is marked the same way, and its audit row also names its `number` (ADR-1417, addendum "Every open pull request").
     `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
     An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`; a repeat of a delivered one answers `delivered`.
-    A job that is not the current job of a session the device runs is `404`, `covers` other than the job alone `400`; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
+    A prompt of which no job is a current job of a session the device runs is `404`, `covers` without `id` `400`; a job of `covers` that is no longer current changes nothing beside the others; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
     The current jobs of a task are those of its newest and of every other open pull request of it (ADR-1417, addendum "Every open pull request").
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.

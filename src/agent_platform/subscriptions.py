@@ -1325,7 +1325,8 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
-    waits its `retry_after` and is read again in the next round."""
+    waits its `retry_after` and is read again in the next round. Every result names its `provider`: each login is one of
+    the first program (`claude.login`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
@@ -1365,7 +1366,11 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    shown = [
+        {"name": entry["name"], **results[record_id], "provider": FIRST_PROVIDER}
+        for record_id, entry, _prepared in started
+    ]
+    return {"subscriptions": shown}
 
 
 def _point(text: str) -> dict[str, float]:
@@ -1732,8 +1737,11 @@ class OwnNames:
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
         `status` and `code`), the own login of the second program by its token's address, another owner's record by the
         address the hub returns with the entry (else with its row of the list; `foreign_label`), never by its owner's
-        name."""
-        own = entry["owner_id"] == self.account.user_id
+        name. Whether it is the user's own is what the hub says (`own` of `subscriptions usage`): `owner_id` is the
+        owner at the use, also after the user gave the subscription away. An entry without `own` (a session's) goes by
+        `owner_id`, and one the user holds no longer by the address it carries."""
+        said = entry.get("own")
+        own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         # the sealed address is opened below, never shown
         shown = {
@@ -1750,15 +1758,20 @@ class OwnNames:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
             record_id = str(entry["subscription_id"])
-            return {**shown, **(self.own_program(record_id) or subaddresses.missing("gone", record_id))}
+            if "address" in entry:
+                return {**shown, **(self.own_program(record_id) or self.carried(entry))}
+            return {**shown, **self.title(record_id)}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
+        return {**foreign_label(shown), **self.carried(entry)}
+
+    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry`, else the reason it gives."""
         owner = entry.get("owner_id")
-        title = subaddresses.named(
+        return subaddresses.named(
             self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
         )
-        return {**foreign_label(shown), **title}
 
 
 TITLE_DETAIL = "{title} ({detail})"

@@ -1,8 +1,10 @@
 // The organization's subscriptions a login or a move could not be compared with, because their records do not open in
 // this browser (ADR-1882, "One account, one record"): whether one of them is of the same account is unknown, and the
 // page says so with the short ID of each (the whole one is its tooltip and its copy) - such a record tells no name and
-// no address - and its reason.
+// no address -, its provider and its reason. Only subscriptions of the second program are compared, so the provider is
+// known without opening the record.
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { ShortId } from '../calm/ShortId';
 import { useRefusal } from './refusal';
 
@@ -22,7 +24,11 @@ export function NotComparedNote({
       <ul className="list-disc pl-6">
         {items.map(({ id, code }) => (
           <li key={id} data-code={code}>
-            <ShortId id={id} testId={`${testId}.id`} /> {refusal(code)}
+            <ShortId id={id} testId={`${testId}.id`} />{' '}
+            <span className="text-gray-600" data-testid={`${testId}.provider`}>
+              {providerName('openai')}
+            </span>{' '}
+            {refusal(code)}
           </li>
         ))}
       </ul>
