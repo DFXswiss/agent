@@ -251,7 +251,9 @@ class Shown:
 def listed(connection: Connection, caller: UUID, platform: PlatformState | None) -> Listed:
     """The subscriptions the page lists for the caller (module docstring)."""
     released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
-    stored = owner_records(connection, caller)
+    # the caller's own subscriptions of both agent programs, by one rule: the primary one serves the caller's sessions, a
+    # further one those its use names
+    stored = [*owner_records(connection, caller), *(item.identity for item in family_records(connection, caller))]
     # the hub's own verdict of every record, as `summary._records` judges it (`verdict_rule`)
     verdicts = verdict_rule.verdicts(connection, caller, stored, platform)
     own = {
@@ -261,11 +263,6 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         for identity in stored
     }
     kinds = {identity.id: identity.kind for identity in stored}
-    # the caller's own subscriptions of a further agent program: the primary one serves the caller's sessions, a further
-    # one those its use names, as those of the first program
-    for identity in (record.identity for record in family_records(connection, caller)):
-        own[identity.id] = WORKSPACE if identity.primary or identity.id in released else VIEW
-        kinds[identity.id] = identity.kind
     shared = {}
     for item in usable_by(connection, caller, platform):
         shared[item.id] = item.workspace()

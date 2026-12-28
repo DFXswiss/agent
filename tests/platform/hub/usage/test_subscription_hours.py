@@ -293,7 +293,8 @@ def test_a_persons_further_record_counts_by_its_release(
     meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """ADR-1882, amendment of 2026-12-27: a person's further record of either program is in "DFX Workspace" while its
-    use releases it and "view only" while it does not, in the lines of the hours as in the summary."""
+    use releases it and "view only" while it does not, in the lines of the hours as in the summary; one that does not
+    verify is in "DFX Workspace" without a release as well."""
     writer, desk, provider = meter.scene.writer, meter.desk.org, provider_of(kind)
     released = _record(meter, writer, kind, primary=False)
     _release(meter, released, writer, [desk])
@@ -301,6 +302,10 @@ def test_a_persons_further_record_counts_by_its_release(
     _use(meter, released, owner=writer, person=writer, slot=_at(9, 5), tokens=30)
     _use(meter, kept, owner=writer, person=writer, slot=_at(10, 5), tokens=50)
     meter.sum_hours()
+    span = {"since": format_time(_at(9)), "until": format_time(_at(11))}
+    # the test records do not verify: both are in "DFX Workspace", also the one no use releases
+    assert _lines(writer, **span) == [("workspace", provider, [30, 50])]
+    assert _course(writer) == [("workspace", provider)]
     # both records verify (the hub's verdict, here given), so that only the release tells them apart
     real = verdict_rule.verdicts
 
@@ -310,7 +315,6 @@ def test_a_persons_further_record_counts_by_its_release(
         return dict.fromkeys(real(connection, owner, identities, platform, check=check), verdict_rule.VERIFIED)
 
     monkeypatch.setattr(verdict_rule, "verdicts", verified)
-    span = {"since": format_time(_at(9)), "until": format_time(_at(11))}
     assert _lines(writer, **span) == [("workspace", provider, [30, 0]), ("view", provider, [0, 50])]
     assert _course(writer) == [("workspace", provider), ("view", provider)]
     # without its release the first one is only to look at as well

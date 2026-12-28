@@ -647,13 +647,14 @@ def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: U
     organization only while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid`
     (pointer `/slot`), also the one of a further one that was removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
-    device must keep the program's subscriptions by their ID (`model.program_records`), a person's further one too
-    (`model.program_personal`): an older runner would write the login into the primary record or refuse it, so it is
-    `409 peer_outdated` with that device."""
+    device must take a login by an ID: an organization's with `model.program_records`, a person's with
+    `model.program_personal`, also of the primary record. An older runner would write the login into the primary record,
+    or refuse every login of a person that names a record (`upstream_error`), so it is `409 peer_outdated` with that
+    device; the login without a slot still goes to it."""
     found = load_subscription(connection, slot)
     named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner == owner
-    person = owner.kind == USER and not (found is not None and named and found.primary)
-    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_PERSONAL if person else PROGRAM_RECORDS)
+    feature = PROGRAM_PERSONAL if owner.kind == USER else PROGRAM_RECORDS
+    outdated = outdated_devices(connection, [str(device_id)], feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
     if not named and (found is not None or (owner.kind == ORG and not create)):
