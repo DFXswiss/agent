@@ -126,13 +126,14 @@ class Stored:
 
 
 PRESENT = (
-    "SELECT a.seq, NULL::bigint FROM hub.audit a"
-    " JOIN unnest(%s::bigint[], %s::text[]) AS r(seq, hash) ON a.seq = r.seq AND a.hash = r.hash"
-    " UNION ALL SELECT NULL::bigint, w.id FROM hub.audit_read_wait w"
-    " JOIN unnest(%s::bigint[], %s::timestamptz[], %s::uuid[]) AS r(id, at, actor)"
+    "SELECT true, r.n FROM unnest(%s::bigint[], %s::text[]) WITH ORDINALITY AS r(seq, hash, n)"
+    " JOIN hub.audit a ON a.seq = r.seq AND a.hash = r.hash"
+    " UNION ALL SELECT false, r.n FROM unnest(%s::bigint[], %s::timestamptz[], %s::uuid[]) WITH ORDINALITY"
+    " AS r(id, at, actor, n) JOIN hub.audit_read_wait w"
     " ON w.id = r.id AND w.at = r.at AND w.actor_id IS NOT DISTINCT FROM r.actor"
 )
-"""The rows of a list of `Stored` that are there: one statement by the primary keys of both tables."""
+"""The rows of a list of `Stored` that are there, each by its place in its list (`present`): one statement by the
+primary keys of both tables, which matches the whole identity of each row."""
 
 
 def present(connection: Any, rows: Iterable[Stored]) -> set[Stored]:
@@ -151,9 +152,7 @@ def present(connection: Any, rows: Iterable[Stored]) -> set[Stored]:
             [row.actor for row in waiting],
         ),
     ).fetchall()
-    seqs = {seq for seq, _id in found if seq is not None}
-    ids = {ident for _seq, ident in found if ident is not None}
-    return {row for row in chained if row.seq in seqs} | {row for row in waiting if row.waiting in ids}
+    return {(chained if in_chain else waiting)[place - 1] for in_chain, place in found}
 
 
 @dataclass(eq=False)
