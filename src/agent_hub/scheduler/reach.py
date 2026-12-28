@@ -21,15 +21,15 @@ The placement now asks the same facts the access decision reads, per candidate d
   (`agent_hub.subscriptions.shared.released_in`, named by the organization), for the second program the
   organization's own records of the pinned kind - the primary one on every device, each further one only on a device
   whose runner opens further records (`model.program_records`, ADR-1882), as the access decision there.
-  The crossing rules of the decision hold (`agent_hub.models.access.walk`): while the own subscription may serve, the
-  organizations' records count only where the owner's setting `fallback_own_to_dfx` or the task's consent lets the
-  session cross (`_own_rules`), so a device that opens only those lacks one. An own subscription its provider
-  refused, or one that needs a login, serves no session and bars nothing; a used-up one bars, as the session waits
-  for it. The order in which the decision takes them plays no part otherwise.
-  For `auto` the owner's own API key counts as well (the
-  primary `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
-  takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
-  it opens of the rest.
+  The crossing rules of the decision hold (`agent_hub.models.access.walk`): while the owner has an own access of the
+  walk, the organizations' records count only where the owner's setting `fallback_own_to_dfx` or the task's consent
+  lets the session cross (`_crosses`), so a device that opens only those lacks one. An own subscription its provider
+  refused, or one that needs a login, serves no session and bars nothing (`_own_serves`); a used-up one bars, as the
+  session waits for it. The order in which the decision takes them plays no part otherwise.
+  For `auto` the owner's own API key is such an own access as well (the primary `anthropic_api_key` record; `auto`
+  exists only without a pin of the second program), alone and beside an own subscription that serves no session: a
+  device that opens it serves the session, and one whose runner refused it lacks one, whatever it opens of the
+  organizations' records, until the session may cross.
 - **Which device opens one** (`lacking`): the device holds the key of the record's owner - the rule the access
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
@@ -288,35 +288,30 @@ class Subscriptions:
         return found
 
 
-def _own_rules(
-    connection: Connection,
-    owner: UUID | str,
-    walk: Walk,
-    *,
-    now: datetime,
-    task: UUID | str | None,
-    session: UUID | str | None,
-) -> tuple[bool, bool]:
-    """Whether the own subscription `owner` holds may serve a session, and whether it bars the organizations' from it -
-    the rules of the access decision (`agent_hub.models.access`), the same for both agent programs: one its provider
-    refused or that needs a login serves no session (`own_refusal`), one of the first program whose account already is
-    a subscription of an organization of the owner serves from there alone (`duplicate_owners`; the hub compares no
-    accounts of the second program's), and any other bars the organizations' unless the session may cross
-    (`_CROSSING`)."""
+def _own_serves(connection: Connection, owner: UUID | str, walk: Walk, now: datetime) -> bool:
+    """Whether the own subscription `owner` holds may serve a session, by the rules of the access decision
+    (`agent_hub.models.access`), the same for both agent programs: one its provider refused or that needs a login
+    serves no session (`own_refusal`), and one of the first program whose account already is a subscription of an
+    organization of the owner serves from there alone (`duplicate_owners`; the hub compares no accounts of the second
+    program's)."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the models area imports the scheduler
-    from agent_hub.profiles.model import ORCHESTRATOR  # noqa: PLC0415 - kept beside the other lazy imports
     from agent_hub.subscriptions.accounts import duplicate_owners  # noqa: PLC0415 - its imports reach the scheduler
 
     person = UUID(str(owner))
     key = limits.own_key(str(owner), None if walk.program is None else walk.program.family)
     held = limits.active(connection, [key], now).get(key, [])
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
-        return False, False
-    if walk.program is None and duplicate_owners(connection, [person]):
-        return False, False
-    names = {"owner": person, "task": task, "session": session, "orchestrator": ORCHESTRATOR}
+        return False
+    return walk.program is not None or not duplicate_owners(connection, [person])
+
+
+def _crosses(connection: Connection, owner: UUID | str, *, task: UUID | str | None, session: UUID | str | None) -> bool:
+    """Whether a session of `owner` may run on an organization's subscription beside an own access (`_CROSSING`)."""
+    from agent_hub.profiles.model import ORCHESTRATOR  # noqa: PLC0415 - kept beside the other lazy imports
+
+    names = {"owner": owner, "task": task, "session": session, "orchestrator": ORCHESTRATOR}
     row = connection.execute(_CROSSING, names).fetchone()
-    return True, not (row is not None and row[0])
+    return row is not None and bool(row[0])
 
 
 @dataclass(frozen=True)
@@ -416,10 +411,10 @@ def subscriptions(
     decision reads it, never the configuration of the route or job that places), so the organizations the one rule
     serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`).
 
-    While an own subscription that may serve at `now` bars the organizations' (`_own_rules`, by the setting of
-    `owner`, the consent of `task` and the order of `session`, each None before it is stored), the own accesses are
-    all the session may run on. An own subscription that serves no session counts only for a placement that has
-    nothing else to judge a device by.
+    While `owner` has an own access of the walk - a subscription that may serve at `now` (`_own_serves`), for `auto`
+    also an API key - and the session may not cross (`_crosses`, by the setting of `owner`, the consent of `task` and
+    the order of `session`, each None before it is stored), the own accesses are all the session may run on. An own
+    subscription that serves no session counts only for a placement that has nothing else to judge a device by.
 
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
     device could open it: a further one of the second program while a device of its organization opens those
@@ -431,11 +426,9 @@ def subscriptions(
     own = str(owner) if walk.own_kind in kinds else None
     api_key = str(owner) if walk.kind == AUTO and OWN_API_KEY in kinds else None
     family = None if walk.program is None else walk.program.family
-    serves = bars = False
-    if own is not None:
-        serves, bars = _own_rules(connection, owner, walk, now=now, task=task, session=session)
-    if bars:
-        return Subscriptions((), own, api_key, family=family, own_kind=walk.own_kind)
+    serves = own is not None and _own_serves(connection, owner, walk, now)
+    if (serves or api_key is not None) and not _crosses(connection, owner, task=task, session=session):
+        return Subscriptions((), own if serves else None, api_key, family=family, own_kind=walk.own_kind)
     asked = str(org)
     wanted = [str(device) for device in devices or ()]
     served: dict[str, tuple[str, ...]] = {}

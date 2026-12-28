@@ -1831,6 +1831,7 @@ for the first program the releases of the one rule (`shared.released_in`), for t
 the pinned kind (`shared.ORG_PROGRAM`), the primary one on every device and a further one only on a device whose runner
 opens further records (`model.program_records`, ADR-1882).
 The order in which the access decision walks the records plays no part.
+While the owner has an own access of the walk - an own subscription that may serve, for `auto` also the own API key - the organizations' records count only where the session may cross (the setting `fallback_own_to_dfx` or the task's consent), as in the access decision (ADR-818 section 2).
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.subscriptions` with `private`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`

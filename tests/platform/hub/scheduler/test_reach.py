@@ -715,20 +715,33 @@ def test_a_hosted_orchestrator_is_not_barred_by_its_owners_own_subscription(two:
     assert [item for item, _owner in offered_to(two, walk, task).released] == [record]
 
 
-def test_an_auto_session_on_its_owners_api_key_is_served_by_a_device_without_the_organizations_records(
-    two: Desk,
-) -> None:
-    """Review 1 of #1992: the walk of `auto` takes the owner's own API key before the organization's subscriptions, so a
-    device that opens the owner's key serves such a session whatever it opens of the organization's records; it lacks
-    one only while its runner refused the API key too."""
-    writer, device = two.scene.writer.id, two.scene.device.id
-    record = stored(two, writer)
+@pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside-a-refused-subscription"])
+def test_an_own_api_key_bars_the_organizations_records_until_an_auto_session_may_cross(two: Desk, beside: bool) -> None:
+    """The walk of `auto` counts the owner's own API key as an own access (`access.walk`), alone and beside an own
+    subscription its provider refused, which is none: a device that opens the key serves the session whatever it opens
+    of the organization's records (Review 1 of #1992), and one whose runner refused the key lacks one, although it opens
+    the organization's, until the owner's setting lets the session cross. A walk of the subscriptions alone reads no
+    API key."""
+    writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
+    auto, key = reach.Walk(reach.AUTO), limits.own_api_key(writer)
+    record = released(two, two.org)
+    if beside:
+        own_record(two, writer, reach.OWN_SUBSCRIPTION)
+        limited(two, own_key(auto, writer), limits.BLOCKED)
+    assert [item for item, _owner in offered_to(two, auto).released] == [record]
     own_record(two, writer, reach.OWN_API_KEY)
+    assert offered_to(two, auto) == reach.Subscriptions((), None, writer)
+    assert [item for item, _owner in offered_to(two, FIRST).released] == [record]
+    refuse(two, record, other_device, version=1)
+    assert lacking(two, offered_to(two, auto)) == set()
+    refuse(two, key, device)
+    assert lacking(two, offered_to(two, auto)) == {device}
+    crossing(two)
+    allowed = offered_to(two, auto)
+    assert ([item for item, _owner in allowed.released], allowed.own, allowed.api_key) == ([record], None, writer)
+    assert lacking(two, allowed) == set()
     refuse(two, record, device, version=1)
-    key = reach.Subscriptions(released=((record, writer),), own=None, api_key=writer)
-    assert lacking(two, key) == set()
-    refuse(two, limits.own_api_key(writer), device)
-    assert lacking(two, key) == {device}
+    assert lacking(two, offered_to(two, auto)) == {device}
 
 
 @pytest.mark.parametrize(("setting", "needed"), [("api_key", False), ("platform", False), ("subscription", True)])

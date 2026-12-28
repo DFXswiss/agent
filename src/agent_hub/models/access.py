@@ -180,8 +180,8 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
-reported the record's token expired or refused, `hub.subscription_need`; or the session ran on a
-token file), `blocked` and `deferred` (a central limit), `used_up`
+reported the record's token expired or refused, or its renewal refused, `LOGIN_CAUSES`, `hub.subscription_need`; or the
+session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
