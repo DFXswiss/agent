@@ -549,6 +549,23 @@ def test_the_overrun_of_the_base_holds_no_newer_failure(
     assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
 
 
+@pytest.mark.parametrize(
+    ("base", "covered"),
+    [
+        ("2026-12-29T23:00:00Z", True),
+        ("2026-12-29T23:00:00+00:00", True),
+        ("2026-12-30T00:00:00+05:00", False),  # four hours earlier, although its text is the later one
+        ("", False),
+    ],
+)
+def test_a_time_of_the_base_is_compared_however_it_is_written(base: str, covered: bool) -> None:
+    """Red on the old state: the texts were compared, so an extended time was none and the same one was longer."""
+    run = due.results.Run("2026-12-24T09:00:00Z", "1.000", "4", "fail", "2026-12-29T23:00:00Z")
+    old = run._replace(last_run="2026-12-24T09:00:00+00:00", ignored_until=base)
+    assert due.covers(old, TASK, run, "") is covered
+    assert due.covers(old, OVER, run, OVER) is covered  # the same run
+
+
 def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
