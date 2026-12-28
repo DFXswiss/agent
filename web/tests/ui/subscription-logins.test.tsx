@@ -321,7 +321,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(within(used).getByTestId('subuse.save'));
     await screen.findByTestId('subuse.saved');
-    expect('use' in (await hub.opened(A))).toBe(false);
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     const measured = await screen.findByTestId(`subcard.${A}`);
     fireEvent.click(within(measured).getByTestId('subcard.use.close'));
     choose(measured, 'logout');
@@ -388,8 +388,10 @@ describe('SubscriptionCard', () => {
     expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
-    // it is changed on "Model access", where the card leads
+    // its use is the one change here, everything else is changed on "Model access", where the card leads
+    fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
+    const offered = within(primary).getAllByRole('menuitem');
+    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',

@@ -907,6 +907,14 @@ EXCLUDED: Mapping[str, str] = {
         "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_pull_acts": (
+        "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
+        " derived: the restored hub's job personacts.offers works it out again within seconds"
+    ),
+    "release_own": (
+        "what a person may do with a release as its page shows it (migration 20261228164000_person_offers), derived:"
+        " the restored hub's job personacts.offers works it out again within seconds"
+    ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"
@@ -1034,7 +1042,7 @@ EXCLUDED: Mapping[str, str] = {
     "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
     "github_held_total": "the platform's held GitHub requests per hour and minute (ADR-1914): no org's data",
     "github_quota_identity": "the newest hour of each GitHub identity of the platform (ADR-1914): no org's data",
-    "github_quota_scarcest": "the GitHub identity of the platform with the least quota left (ADR-1914): no org's data",
+    "github_quota_scarcest": "the platform's free GitHub quota and its scarcest identity (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",

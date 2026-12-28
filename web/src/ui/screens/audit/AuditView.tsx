@@ -1,11 +1,13 @@
-// The audit view (06-web.md section 9.2), used by the audit screen and the task tab "Audit" (task filter fixed).
+// What the list page of the audit (`AuditScreen.tsx`) and the task tab "Audit" (`AuditTab.tsx`: the task filter fixed,
+// the first ten rows and the link to the list page) share (06-web.md section 9.2): the rows with their names, the
+// filter card, the cells of a row and the verification of the chain.
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
 // applies every one of them, the time window too (rule E-58). Rows are newest
 // first with the kit's log time (`TimeLabel` `log`: local HH:MM:SS, the date in front when not today), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
-// and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
+// and a link to the referenced event. The list page reads on with the hub's cursor while it is scrolled. Admins verify the chain
 // (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): the hub's `state` (intact,
 // not every row verified yet, broken, broken at the row of `broken_seq`), the last verified row with its time, the
 // rows not verified yet, the newest re-check from row 1, the head and the newest checkpoint.
@@ -13,11 +15,11 @@
 // the anchor's row and time, and its re-check line names the anchor's row as where re-checks start instead of row 1
 // (the stored re-check it shows may have started before the anchor).
 //
-// In the DFX Work design the filters are one card and the rows the design's card table with sortable heads: the action,
-// its result as the ring with its word, the time, then actor, target, workgroup and details (left out on a phone); an
-// ID the page has no name for is shortened (`ShortId`: eight characters in the monospace, the whole ID on hover and to
-// copy), never a raw UUID in the text. "Verify chain" is the tool of the card's head, its answer above the rows.
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+// In the DFX Work design the filters are one card; a row names the action, its result as the ring with its word, the
+// time, then actor, target, workgroup and details (the card table of the task tab leaves these out on a phone). No
+// control orders the rows: the hub's order is the log's, and a loaded part of it is none to order. An ID the page has no name for is shortened (`ShortId`: eight characters in the monospace, the whole ID on hover and to
+// copy), never a raw UUID in the text. "Verify chain" is the tool of the page's head, its answer above the rows.
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadAgents } from '../../../core/agents/list';
@@ -52,21 +54,19 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type PickerOption, PickerSelect } from '../../lists/PickerSelect';
-import type { RowAttributes } from '../../lists/WindowedList';
+import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
 import { Card } from '../../calm/Card';
-import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import type { Column } from '../../calm/ResponsiveTable';
 import { SHORT_ID, ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
-import { useTableSort } from '../../calm/useTableSort';
 import { BUTTON } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
-import { PAGE, useRowWindow } from '../members/lists';
-import { WindowMoves } from '../members/WindowMoves';
+import { PAGE } from '../members/lists';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
 import { supportText } from '../../names/support';
@@ -344,7 +344,7 @@ const STATE_KEY: Readonly<Record<VerifyState, string>> = {
 const shownState = (result: VerifyResult): VerifyState => result.state ?? (result.ok ? 'intact' : 'broken');
 
 /** "Verify chain": the quiet tool of the audit card's head (admins only). */
-function VerifyButton({ org }: { readonly org: string }) {
+export function VerifyButton({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
@@ -362,7 +362,7 @@ function VerifyButton({ org }: { readonly org: string }) {
 }
 
 /** The answer of "Verify chain" (or its failure) at the top of the audit card, nothing before the first run. */
-function VerifyResultBlock({ org }: { readonly org: string }) {
+export function VerifyResultBlock({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
@@ -459,7 +459,7 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
 }
 
 /** One row with everything it shows resolved by the list (one selector per list, none per row). */
-interface AuditItem {
+export interface AuditItem {
   readonly org: string;
   readonly row: AuditRow;
   /** The actor's display name (an agent actor's text), null when not known. */
@@ -471,19 +471,22 @@ interface AuditItem {
   readonly device: string | null;
   /** `agentMarker`: undefined without agent, null for an agent that is not the user's. */
   readonly agent: string | null | undefined;
+  /** The local day of the hub clock the row is shown on: its time names the date when it is of another day, so a row
+   *  that is kept past midnight renders again. */
+  readonly day: string;
 }
 
-/** The most rows the card table renders (ADR-086 section 1, `useRowWindow`): two pages. An audit row is a heavy row
+/** The most rows the list page renders (ADR-086 section 1): two pages. An audit row is a heavy row
  *  (the action, the result with its ring, the time with its exact-time control, the actor with the agent marker, the
  *  target with its short ID and copy control, the task link, the device, the workgroup and "Details": about 30
- *  elements), so the list sets its window from that weight, below the 200 of a plain table (ADR-086 section 1, "Weight,
+ *  elements), so the list sets its window from that weight, below the 200 of a plain list (ADR-086 section 1, "Weight,
  *  not only rows"; 06-web.md: heavy rows fewer): with the window of 200 the volume gate measured 6 718 to 7 133 elements
  *  on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35). */
 export const MAX_ROWS = 2 * PAGE;
 
-const keyOf = (item: AuditItem): string => String(item.row.seq);
+export const keyOf = (item: AuditItem): string => String(item.row.seq);
 
-const attributes = (item: AuditItem): RowAttributes => ({
+export const attributes = (item: AuditItem): RowAttributes => ({
   'data-testid': 'audit.row',
   'data-seq': item.row.seq,
   'data-action': item.row.action,
@@ -562,178 +565,170 @@ function AuditDetail({ org, row }: { readonly org: string; readonly row: AuditRo
   );
 }
 
-/** The columns of the audit's card table (module comment): the action as the row's title, its result as the ring with
- *  its word, the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup
- *  and the details (with the referenced event), each left out on a phone. */
-function useAuditColumns(org: string, now: () => number, day: string): readonly Column<AuditItem>[] {
-  const { t } = useI18n();
-  return useMemo(
-    (): readonly Column<AuditItem>[] => [
-      {
-        id: 'action',
-        header: t('audit.column.action'),
-        kind: 'title',
-        sortable: true,
-        sortValue: (item) => item.row.action,
-        // one line: the action's code (the app has no words for the actions), cut with the whole code on hover
-        cell: (item) => (
-          <span
-            className="block min-w-0 truncate whitespace-nowrap md:max-w-[18rem]"
-            title={item.row.action}
-            data-testid="audit.row.action"
-          >
-            {item.row.action}
+/** The time of a row (06-web.md section 12.4): the kit's absolute local HH:MM:SS, the date in front when not today. */
+function AuditTime({ item }: RowProps<AuditItem>) {
+  const { app } = useAppEnv();
+  return <TimeLabel at={Date.parse(item.row.at)} variant="log" now={app.tasks.now()} testId="audit.row.time" />;
+}
+
+type Cell = (item: AuditItem) => ReactNode;
+
+/** The cells of a row, for the table of the task tab and for a row of the list page. */
+const cellsOf = (t: T): Readonly<Record<'action' | 'result' | 'actor' | 'target' | 'wg' | 'detail', Cell>> => ({
+  action: (item) => (
+    <span
+      className="block min-w-0 truncate whitespace-nowrap md:max-w-[18rem]"
+      title={item.row.action}
+      data-testid="audit.row.action"
+    >
+      {item.row.action}
+    </span>
+  ),
+  result: (item) => (
+    <StateLabel
+      label={t(`audit.result.${item.row.result}`)}
+      tone={item.row.result === 'ok' ? 'good' : 'bad'}
+      testId="audit.row.result"
+      data={{ 'data-result': item.row.result }}
+    />
+  ),
+  actor: (item) => {
+    const actor = item.actor ?? t(`audit.actor.${item.row.actor_kind}`);
+    const agent =
+      item.agent === undefined
+        ? null
+        : item.agent === null
+          ? t('audit.row.by-unknown-agent')
+          : t('audit.row.by-agent', { name: item.agent });
+    return (
+      <span
+        className="block min-w-0 truncate whitespace-nowrap md:max-w-[16rem]"
+        title={agent === null ? actor : `${actor} · ${agent}`}
+      >
+        <span data-testid="audit.row.actor" data-actor-kind={item.row.actor_kind}>
+          {actor}
+        </span>
+        {agent !== null && (
+          <span className="text-xs text-gray-600" data-testid="audit.row.agent">
+            {` · ${agent}`}
           </span>
-        ),
-      },
-      {
-        id: 'result',
-        header: t('audit.column.result'),
-        kind: 'status',
-        sortable: true,
-        sortValue: (item) => t(`audit.result.${item.row.result}`),
-        cell: (item) => (
-          <StateLabel
-            label={t(`audit.result.${item.row.result}`)}
-            tone={item.row.result === 'ok' ? 'good' : 'bad'}
-            testId="audit.row.result"
-            data={{ 'data-result': item.row.result }}
-          />
-        ),
-      },
+        )}
+      </span>
+    );
+  },
+  target: (item) => {
+    const { row } = item;
+    const task = row.task_id;
+    return (
+      // one line: the target with its short ID, the task and the device beside it, each cut where it is long
+      <span className="flex min-w-0 items-center gap-x-2 whitespace-nowrap [&>*]:min-w-0 [&>*]:truncate">
+        {row.target_kind !== null && (
+          <span className="inline-flex min-w-0 flex-nowrap items-center gap-x-2" data-testid="audit.row.target">
+            {item.target ?? (
+              <>
+                {/* the kind gives way in a narrow cell, so the ID's copy control keeps its whole width */}
+                <span className="min-w-0 truncate">{row.target_kind}</span>
+                {row.target_id !== null && (
+                  <>
+                    {' '}
+                    <span className="shrink-0">
+                      <IdValue id={row.target_id} />
+                    </span>
+                  </>
+                )}
+              </>
+            )}
+          </span>
+        )}
+        {task !== null && (
+          <Link
+            // a target of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line keeps 20 px)
+            className="-my-0.5 inline-block min-w-0 py-0.5 hover:underline"
+            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task)}`}
+            data-testid="audit.row.task"
+          >
+            {item.title ?? <NoName t={t} text={t('names.task.unknown')} id={task} />}
+          </Link>
+        )}
+        {row.device_id !== null && (
+          <span data-testid="audit.row.device">
+            {t('audit.row.device', { name: item.device ?? t('names.device.unknown') })}
+          </span>
+        )}
+      </span>
+    );
+  },
+  wg: (item) =>
+    item.row.wg_id === null ? null : <span data-testid="audit.row.wg">{item.wg ?? t('names.workgroup.unknown')}</span>,
+  detail: (item) => <AuditDetail org={item.org} row={item.row} />,
+});
+
+/** The columns of the card table of the task tab: the action as the row's title, its result as the ring with its word,
+ *  the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup and the
+ *  details (with the referenced event), each left out on a phone. */
+export function useAuditColumns(): readonly Column<AuditItem>[] {
+  const { t } = useI18n();
+  return useMemo((): readonly Column<AuditItem>[] => {
+    const cells = cellsOf(t);
+    const extra = (id: 'actor' | 'target' | 'wg' | 'detail', cell: Cell): Column<AuditItem> => ({
+      id,
+      header: t(`audit.column.${id}`),
+      kind: 'extra',
+      cell,
+    });
+    return [
+      { id: 'action', header: t('audit.column.action'), kind: 'title', cell: cells.action },
+      { id: 'result', header: t('audit.column.result'), kind: 'status', cell: cells.result },
       {
         id: 'time',
         header: t('audit.column.time'),
         kind: 'time',
-        sortable: true,
         numeric: true,
-        sortValue: (item) => Date.parse(item.row.at),
-        // a log's time (06-web.md section 12.4): the kit's absolute local HH:MM:SS, the date in front when not today
-        cell: (item) => <TimeLabel at={Date.parse(item.row.at)} variant="log" now={now()} testId="audit.row.time" />,
+        cell: (item) => <AuditTime item={item} />,
       },
-      {
-        id: 'actor',
-        header: t('audit.column.actor'),
-        kind: 'extra',
-        sortable: true,
-        sortValue: (item) => item.actor ?? t(`audit.actor.${item.row.actor_kind}`),
-        // one line: the actor (and the agent marker) cut at the column's width, the whole text on hover
-        cell: (item) => {
-          const actor = item.actor ?? t(`audit.actor.${item.row.actor_kind}`);
-          const agent =
-            item.agent === undefined
-              ? null
-              : item.agent === null
-                ? t('audit.row.by-unknown-agent')
-                : t('audit.row.by-agent', { name: item.agent });
-          return (
-            <span
-              className="block min-w-0 truncate whitespace-nowrap md:max-w-[16rem]"
-              title={agent === null ? actor : `${actor} · ${agent}`}
-            >
-              <span data-testid="audit.row.actor" data-actor-kind={item.row.actor_kind}>
-                {actor}
-              </span>
-              {agent !== null && (
-                <span className="text-xs text-gray-600" data-testid="audit.row.agent">
-                  {` · ${agent}`}
-                </span>
-              )}
-            </span>
-          );
-        },
-      },
-      {
-        id: 'target',
-        header: t('audit.column.target'),
-        kind: 'extra',
-        // the column that takes the width the others leave: its one line is cut there, the table never widens the page
-        fill: true,
-        cell: (item) => {
-          const { row } = item;
-          const task = row.task_id;
-          return (
-            // one line: the target with its short ID, the task and the device beside it, each cut where it is long
-            <span className="flex min-w-0 items-center gap-x-2 whitespace-nowrap [&>*]:min-w-0 [&>*]:truncate">
-              {row.target_kind !== null && (
-                <span className="inline-flex min-w-0 flex-nowrap items-center gap-x-2" data-testid="audit.row.target">
-                  {item.target ?? (
-                    <>
-                      {/* the kind gives way in a narrow cell, so the ID's copy control keeps its whole width */}
-                      <span className="min-w-0 truncate">{row.target_kind}</span>
-                      {row.target_id !== null && (
-                        <>
-                          {' '}
-                          <span className="shrink-0">
-                            <IdValue id={row.target_id} />
-                          </span>
-                        </>
-                      )}
-                    </>
-                  )}
-                </span>
-              )}
-              {task !== null && (
-                <Link
-                  // a target of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line keeps 20 px)
-                  className="-my-0.5 inline-block min-w-0 py-0.5 hover:underline"
-                  to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
-                  data-testid="audit.row.task"
-                >
-                  {item.title ?? <NoName t={t} text={t('names.task.unknown')} id={task} />}
-                </Link>
-              )}
-              {row.device_id !== null && (
-                <span data-testid="audit.row.device">
-                  {t('audit.row.device', { name: item.device ?? t('names.device.unknown') })}
-                </span>
-              )}
-            </span>
-          );
-        },
-      },
-      {
-        id: 'wg',
-        header: t('audit.column.wg'),
-        kind: 'extra',
-        sortable: true,
-        sortValue: (item) => (item.row.wg_id === null ? null : (item.wg ?? t('names.workgroup.unknown'))),
-        cell: (item) =>
-          item.row.wg_id === null ? null : (
-            <span data-testid="audit.row.wg">{item.wg ?? t('names.workgroup.unknown')}</span>
-          ),
-      },
-      {
-        id: 'detail',
-        header: t('audit.column.detail'),
-        kind: 'extra',
-        cell: (item) => <AuditDetail org={org} row={item.row} />,
-      },
-    ],
-    // `day` is no input of a cell, but the time cells read the clock (`now()`): new columns once the local day changed
-    // render every row again (the table's rows are memoized), so a kept row gets the date in front like a new one
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` names the local day the time cells are shown for
-    [t, org, now, day],
+      extra('actor', cells.actor),
+      // the column that takes the width the others leave: its one line is cut there, the table never widens the page
+      { ...extra('target', cells.target), fill: true },
+      extra('wg', cells.wg),
+      extra('detail', cells.detail),
+    ];
+  }, [t]);
+}
+
+/** A row of the list page: the action with its result and time, below them everything else, on every width. */
+export function AuditLine({ item }: RowProps<AuditItem>) {
+  const { t } = useI18n();
+  const cells = cellsOf(t);
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 font-medium">
+        {cells.action(item)}
+        {cells.result(item)}
+        <AuditTime item={item} />
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-gray-700">
+        {cells.actor(item)}
+        {cells.target(item)}
+        {cells.wg(item)}
+        {cells.detail(item)}
+      </div>
+    </div>
   );
 }
 
 /**
- * The audit rows of a view: a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`
- * rendered), server paging with the hub's cursor through "Load more". The titles of the rows' tasks are pulled once
+ * The audit rows of a view with everything a row shows. The titles of the rows' tasks are pulled once
  * per list (`core/tasks/list.ts` `titles`, newest `task.meta` pages per workgroup) and read with one selector; so are the names of the agents.
  */
-function AuditRows(props: {
-  readonly org: string;
-  readonly listId: 'audit' | 'task.audit';
-  readonly rows: readonly AuditRow[];
-  readonly names: AuditNames & { readonly wg: (id: string) => string | null; readonly person: (id: string) => string };
-  readonly paging: ListPaging;
+function useAuditItems(
+  org: string,
+  rows: readonly AuditRow[],
+  names: AuditNames & { readonly wg: (id: string) => string | null; readonly person: (id: string) => string },
   /** The agent actors of the loaded pages (session ID → agent). */
-  readonly actors: AuditActors;
-}) {
+  actors: AuditActors,
+): readonly AuditItem[] {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const { org, rows, names, paging, actors } = props;
+  const { t } = useI18n();
   const tasks = useMemo(() => tasksOf(rows), [rows]);
   const tasksKey = tasks.map((ref) => `${ref.wg}/${ref.task}`).join(' ');
   const titles = useStore(
@@ -782,7 +777,9 @@ function AuditRows(props: {
     },
     [actors, labels, names, t],
   );
-  const items = useMemo(
+  // the local day of the hub clock at this render
+  const day = new Date(app.tasks.now()).toDateString();
+  return useMemo(
     () =>
       rows.map((row): AuditItem => ({
         org,
@@ -793,53 +790,15 @@ function AuditRows(props: {
         title: row.task_id === null ? null : (titles.get(row.task_id) ?? null),
         device: row.device_id === null ? null : names.device(row.device_id),
         agent: agentMarker(row, (id) => agents.get(id)!),
+        day,
       })),
-    [org, rows, names, titles, agents, actorOf],
-  );
-  const now = useCallback(() => app.tasks.now(), [app]);
-  // the local day of the hub clock at this render (`useAuditColumns`)
-  const columns = useAuditColumns(org, now, new Date(app.tasks.now()).toDateString());
-  const sorted = useTableSort(columns, items, { locale });
-  const window = useRowWindow(sorted.rows, MAX_ROWS);
-  return (
-    <>
-      {items.length > 0 && (
-        <ResponsiveTable
-          label={t('audit.title')}
-          columns={columns}
-          rows={window.rows}
-          limit={window.rows.length}
-          getKey={keyOf}
-          sort={sorted.sort}
-          onSort={sorted.onSort}
-          rowAttributes={attributes}
-          listId={props.listId}
-          testId="audit.rows"
-        />
-      )}
-      <div className="px-4 empty:hidden [&:not(:empty)]:pb-4">
-        <WindowMoves
-          window={window}
-          above="lists.newer"
-          below="lists.older"
-          paging={paging}
-          testId="audit.rows"
-          loadMoreTestId="audit.more"
-        />
-      </div>
-    </>
+    [org, rows, names, titles, agents, actorOf, day],
   );
 }
 
-export function AuditView({
-  org,
-  task,
-  listId,
-}: {
-  readonly org: string;
-  readonly task: string | null;
-  readonly listId: 'audit' | 'task.audit';
-}) {
+/** The audit of `org`, or of one `task` of it, under the filters of the address: the rows the hub sent, the filter card
+ *  and what the view says of itself. `limit`: only the first rows, for a page that shows anything else as well. */
+export function useAuditView(org: string, task: string | null, limit?: number) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [search, setSearch] = useSearchParams();
@@ -850,7 +809,7 @@ export function AuditView({
   const parsed = parseFilters(search);
   const filters: AuditFilters = task === null ? parsed : { ...parsed, task };
   const query = filterQuery(filters);
-  const key = viewKey(org, filters);
+  const key = viewKey(org, filters, limit);
   const view = useStore((s) => auditView(s.audit, key), app.store);
   useEffect(() => {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
@@ -866,8 +825,8 @@ export function AuditView({
     void loadOrgSupport(app.tasks, org);
   }, [app, org]);
   useEffect(() => {
-    void loadAudit(app.tasks, org, parseFilters(new URLSearchParams(query)));
-  }, [app, org, query]);
+    void loadAudit(app.tasks, org, parseFilters(new URLSearchParams(query)), false, limit);
+  }, [app, org, query, limit]);
   const apply = (next: AuditFilters) => {
     const params = new URLSearchParams(filterQuery(task === null ? next : { ...next, task: null }));
     const tab = search.get('tab');
@@ -926,8 +885,16 @@ export function AuditView({
     failed: view.status === 'error',
     loadMore: () => void loadAudit(app.tasks, org, filters, true),
   };
-  return (
-    <div className="flex min-w-0 flex-col gap-4 md:gap-6" data-testid="audit.view">
+  const none = loading ? 'audit.loading' : 'audit.empty';
+  return {
+    /** The filters of the address as its query, the fixed task among them. */
+    query,
+    admin,
+    items: useAuditItems(org, rows, names, view.actors),
+    /** The hub has more rows than the loaded ones. */
+    more: view.next !== null,
+    paging,
+    filterCard: (
       <Card testId="audit.filters.card">
         <div className="p-4">
           <Filters
@@ -940,26 +907,18 @@ export function AuditView({
           />
         </div>
       </Card>
-      {view.status === 'error' && (
-        <p className="text-sm text-red-800" role="alert" data-testid="audit.error">
-          {t('audit.failed', { code: view.code! })}
-        </p>
-      )}
-      {/* no number beside the card's title: the log is read in pages (rule E-58) */}
-      <Card {...(admin && { tools: <VerifyButton org={org} /> })} testId="audit.log">
-        {admin && <VerifyResultBlock org={org} />}
-        {rows.length === 0 && !loading && (
-          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="audit.empty">
-            {t('audit.empty')}
-          </p>
-        )}
-        <AuditRows org={org} listId={listId} rows={rows} names={names} paging={paging} actors={view.actors} />
-        {rows.length === 0 && loading && (
-          <p className="px-4 pb-4 text-sm text-gray-600" role="status" data-testid="audit.loading">
-            {t('audit.loading')}
-          </p>
-        )}
-      </Card>
-    </div>
-  );
+    ),
+    failure: view.status === 'error' && (
+      <p className="text-sm text-red-800" role="alert" data-testid="audit.error">
+        {t('audit.failed', { code: view.code! })}
+      </p>
+    ),
+    /** What stands in place of the rows while there is none; nothing where a page without a row names a next one
+     *  (03-api.md, `GET /v1/orgs/{org}/audit`): the list is not empty then. */
+    none: (loading || view.next === null) && (
+      <p className="text-sm text-gray-600" {...(loading && { role: 'status' })} data-testid={none}>
+        {t(none)}
+      </p>
+    ),
+  };
 }

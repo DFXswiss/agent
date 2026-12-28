@@ -8,5 +8,6 @@
   "run_id": null,
   "workflow": "ci.yaml",
   "branch": "feature",
+  "node_id": null,
   "approval": null
 }

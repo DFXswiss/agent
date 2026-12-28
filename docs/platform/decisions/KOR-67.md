@@ -44,7 +44,8 @@ person) and E-19 (the class, not the single case).
    The one substitution is the package source: an archive of the checkout with the
    layout of GitHub's, so the gate tests the package it ships.
    The test needs the network of the device (it says so
-   when it fails) and is bounded at 60 s.
+   when it fails).
+   It was bounded at 60 s until ADR-3753; since then it prints its time and judges no bound, and only a run that hangs ends after 180 s.
 7. The hint of `release_unavailable` named `pip install --upgrade`; it now names the guide topic `install-tool`.
 
 ## Every example runs (goal 2, findings 2 to 8)

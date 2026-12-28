@@ -49,6 +49,7 @@ import {
   type ModelFamily,
   modelFamily,
   modelLabel,
+  MORE_COUNTED,
   type Origin,
   readAgain,
   type SessionRole,
@@ -857,7 +858,11 @@ function OrgStarts({ org }: { readonly org: string }) {
         <>
           {starts.more > 0 && (
             <p className="text-sm text-gray-600" data-testid="starts.more" data-count={starts.more}>
-              {t('starts.more', { count: formatNumber(starts.more, locale), max: formatNumber(TASKS_MAX, locale) })}
+              {/* the hub counts up to one above `MORE_COUNTED`, which says "more than" that */}
+              {t(starts.more > MORE_COUNTED ? 'starts.more.over' : 'starts.more', {
+                count: formatNumber(Math.min(starts.more, MORE_COUNTED), locale),
+                max: formatNumber(TASKS_MAX, locale),
+              })}
             </p>
           )}
           {starts.sessionsCut && (

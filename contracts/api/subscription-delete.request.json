@@ -2,9 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-delete.request.json",
   "title": "DELETE /v1/subscriptions/{id} request",
-  "description": "No query parameters; hard delete of an own subscription record and its reading (03-api.md section 4.8, ADR-090).",
+  "description": "Hard delete of an own subscription record and its reading (03-api.md section 4.8, ADR-090). Without query parameters whatever is stored; with version and sig only the record the caller opened.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "version": {
+      "description": "the version of the signed header of the record the caller opened; only together with sig",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,8}$"
+    },
+    "sig": {
+      "description": "the signature of the record the caller opened; only together with version",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

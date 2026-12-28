@@ -42,6 +42,9 @@ describe('upgradeOf', () => {
       sessions: [S2],
       status: 'held',
       without_state: [],
+      holds_total: 1,
+      sessions_total: 1,
+      without_state_total: 0,
     });
     expect(
       upgradeOf({
@@ -68,6 +71,15 @@ describe('upgradeOf', () => {
         { session_id: S1, checkpoint_at: SINCE },
         { session_id: S2, checkpoint_at: null },
       ],
+      holds_total: 2,
+      sessions_total: 1,
+      without_state_total: 2,
+    });
+    // the numbers of an answer that names the first rows only
+    expect(upgradeOf({ ...UPGRADE, holds_total: 12, sessions_total: 64, without_state_total: 11 })).toMatchObject({
+      holds_total: 12,
+      sessions_total: 64,
+      without_state_total: 11,
     });
     // the hub's `moves` as sent; a missing or unknown status never reads as "moves by itself"
     expect(upgradeOf({ ...UPGRADE, status: 'moves' })?.status).toBe('moves');
@@ -79,6 +91,9 @@ describe('upgradeOf', () => {
       sessions: [],
       status: 'held',
       without_state: [],
+      holds_total: 0,
+      sessions_total: 0,
+      without_state_total: 0,
     });
     expect(upgradeOf({ ...UPGRADE, status: 'later_status', without_state: 'x' })).toMatchObject({
       status: 'held',
@@ -140,8 +155,19 @@ describe('the outdated VMs of a workgroup', () => {
       ['d2', 'vm-dddddddd'],
     ]);
     expect(vms[0]!.upgrade.sessions).toEqual([S2]);
+    expect(found.outdatedTotal).toBe(2);
     expect(outdatedVms([])).toEqual([]);
     expect(shortId(S1)).toBe('000000a1');
+  });
+
+  it('asks for the first ones alone and takes the number of all from the hub', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/workgroups/${t.wg}`;
+    const vm = { vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade: UPGRADE };
+    t.client.on(route, () => ({ outdated_total: 14, devices: [{ device_id: 'd1', vms: [vm] }], members: [] }));
+    const found = await loadWorkgroupDevices(t.context, t.wg, 10);
+    expect(t.client.of(route)[0]!.target).toBe(`/v1/workgroups/${t.wg}?outdated=10`);
+    expect([found.outdatedTotal, outdatedVms(found.devices).length]).toEqual([14, 1]);
   });
 });
 

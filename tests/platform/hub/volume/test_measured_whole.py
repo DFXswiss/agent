@@ -11,6 +11,8 @@ import pytest
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.volume import overrun
+from tests.platform.hub.volume.test_fields_subtasks_at_volume import Steps
+from tests.platform.hub.volume.test_fields_subtasks_at_volume import judge as follow_judge
 from tests.platform.hub.volume.test_hub_calls_at_volume import Bench, Call, Cell, measured_whole
 
 
@@ -52,3 +54,44 @@ def test_in_a_measuring_run_every_overrun_fails_the_test_once_at_its_end(
     )
     assert overrun.FOUND == []
     overrun.judge()
+
+
+def test_a_slow_step_of_the_follow_job_of_fast_statements_fails_a_measuring_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`workitems.follow`: a step of 150 ms whose statements each took 10 ms is an overrun like any other
+    (`Steps.over`), reported outside a measuring run and judged in one; steps within the bound are none."""
+    slow = Steps(5, seconds=[0.02, 0.15], statements=[3, 3], longest_statement=0.01)
+    fast = Steps(5, seconds=[0.02, 0.09], statements=[3, 3], longest_statement=0.01)
+    assert (slow.over, fast.over) == (True, False)
+    over = [each.line() for each in (slow, fast) if each.over]
+    monkeypatch.setattr(statement_budget, "JUDGES", False)
+    with overrun.judged():
+        follow_judge([], over)
+    assert "1 over 100 ms" in capsys.readouterr().out
+    monkeypatch.setattr(statement_budget, "JUDGES", True)
+    named = r"job steps with 5 sub-tasks: 2 steps.*1 over 100 ms"
+    with pytest.raises(pytest.fail.Exception, match=named), overrun.judged():
+        follow_judge([], over)
+
+
+def test_every_test_of_the_scenes_runs_inside_the_judgement_of_its_overruns(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The autouse fixture of `conftest.py` beside the scenes wraps each of their tests in `overrun.judged`: an overrun
+    of an earlier test is forgotten when the next one starts, and a test's own is judged after it."""
+    assert "overruns_judged" in request.fixturenames
+    assert overrun.FOUND == []
+    monkeypatch.setattr(statement_budget, "JUDGES", True)
+    overrun.FOUND.append("left by an earlier test")
+
+    def next_test() -> None:
+        with overrun.judged():
+            assert overrun.FOUND == []
+            overrun.report("steps", ["120.0 ms"])
+
+    with pytest.raises(pytest.fail.Exception, match=r"^1 .*\nsteps: 120.0 ms$"):
+        next_test()
+    assert overrun.FOUND == []
+    with overrun.judged():
+        pass

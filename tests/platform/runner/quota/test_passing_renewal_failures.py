@@ -6,8 +6,8 @@ monitoring counts the time, the login is read and renewed again soon, and the fi
 need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
 Every test runs the pollers of the task `quota` for the subscriptions of the first program, a person's primary one
-(`PRIMARY`) and the further ones, and for the records of the second one, of a person and of an organization, against one
-transport that plays both provider endpoints.
+(`PRIMARY`) and the further ones, and for the records of the second one, a person's primary and further one
+(`PROGRAM_FURTHER`) and an organization's, against one transport that plays both provider endpoints.
 
 The parts below: one device at a time renews (`quota.claims`), an answered renewal is kept whatever fails after it
 (`quota.renewal`, step 3), and a record that stays closed is named to the hub (`quota.unopened`)."""
@@ -29,7 +29,7 @@ import httpx
 import pytest
 
 from agent_cli.pg import create_database, drop_database
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.quota import claims, need, program_quota, program_renewal, refusals, renewal, unopened
 from agent_runner.quota.further import FurtherPoller, owners
@@ -51,6 +51,9 @@ NOW = 1_000_000.0
 DAY = 86_400.0
 PRIMARY = "first-primary"
 """The `kind` of a scene for a person's primary record of the first program."""
+PROGRAM_FURTHER = "second-further"
+"""The `kind` of a scene for a person's further record of the second program, which a hub names from
+`program_records.PERSONAL_API` on."""
 USAGE_URL = "https://usage.example.test/api/oauth/usage"
 FIRST_WINDOWS = {
     "five_hour": {"utilization": 12.0, "resets_at": "2027-01-01T00:00:00+00:00"},
@@ -161,7 +164,7 @@ class Scene:
 
     @property
     def record_kind(self) -> str:
-        return PROGRAM_KIND if self.kind == PROGRAM_KIND else KIND
+        return record_kind(self.kind)
 
     @property
     def primary(self) -> bool:
@@ -214,8 +217,22 @@ class Scene:
 Body = Callable[[Scene, Provider], Awaitable[None]]
 EVERY_LOGIN = pytest.mark.parametrize(
     ("kind", "owner"),
-    [(PRIMARY, ALICE), (KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-primary", "first-person", "first-organization", "second-person", "second-organization"],
+    [
+        (PRIMARY, ALICE),
+        (KIND, ALICE),
+        (KIND, ORG_A),
+        (PROGRAM_KIND, ALICE),
+        (PROGRAM_FURTHER, ALICE),
+        (PROGRAM_KIND, ORG_A),
+    ],
+    ids=[
+        "first-primary",
+        "first-person",
+        "first-organization",
+        "second-primary",
+        "second-person",
+        "second-organization",
+    ],
 )
 PASSING = pytest.mark.parametrize(
     "failure",
@@ -232,8 +249,13 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """Of the second program these tests give a person the primary record alone."""
+    """A person's record of the second program is the primary one, unless the scene is `PROGRAM_FURTHER`."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
+
+
+def record_kind(kind: str) -> str:
+    """The kind of the record a scene of `kind` measures."""
+    return PROGRAM_KIND if kind in (PROGRAM_KIND, PROGRAM_FURTHER) else KIND
 
 
 def login_of(kind: str, label: str) -> dict[str, object]:
@@ -243,7 +265,7 @@ def login_of(kind: str, label: str) -> dict[str, object]:
         "refresh_token": f"refresh-{label}",
         "expires_at": time_text(NOW + 30 * DAY),
         "kind": "oauth_login",
-        **({"email": None, "scopes": ["user:profile"]} if kind != PROGRAM_KIND else {"account_id": "acct-1"}),
+        **({"email": None, "scopes": ["user:profile"]} if record_kind(kind) == KIND else {"account_id": "acct-1"}),
     }
 
 
@@ -254,11 +276,12 @@ def run(dsn: str, kind: str, owner: str, body: Body, *, login: dict[str, object]
             env.hub.renewers.add(owner)
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
-            hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
-            stored = PROGRAM_KIND if kind == PROGRAM_KIND else KIND
-            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
+            api = program_records.PERSONAL_API if kind == PROGRAM_FURTHER else program_quota.RECORDS_API
+            hub = SubscriptionHub(env.hub, state_api=api).install()
+            stored, primary = record_kind(kind), is_primary(kind, owner)
+            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=primary)
             provider = Provider(refused={"access-0"})
-            scene = Scene(env, hub, provider, kind, owner, record)
+            scene = Scene(env, hub, provider, kind, owner, record, api)
             if kind == PRIMARY:
                 await scene.notice()
             await body(scene, provider)
@@ -348,7 +371,7 @@ def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
             await scene.tick(float(at))
         assert (provider.asked, provider.reads) == (0, 4 * ["access-0"])
         items = await scene.items()  # the renewal of the second program reports the need once with an item of its own
-        assert (set(items), len(items)) == ({(False, None)}, 5 if kind == PROGRAM_KIND else 4)
+        assert (set(items), len(items)) == ({(False, None)}, 5 if scene.record_kind == PROGRAM_KIND else 4)
         [(record, since, wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
         provider.forbidden.clear()
@@ -564,20 +587,21 @@ async def _pair(dsns: tuple[str, str], kind: str, owner: str, *, announced: bool
     provider, election = Rotating(refused={"access-0"}), Election()
     async with kit_env(dsns[0]) as first, kit_env(dsns[1]) as second:
         scenes: list[Scene] = []
-        stored = PROGRAM_KIND if kind == PROGRAM_KIND else KIND
+        stored = record_kind(kind)
+        api = program_records.PERSONAL_API if kind == PROGRAM_FURTHER else program_quota.RECORDS_API
         record = ""
         for name, env in (("a", first), ("b", second)):
             await env.add_ck(owner=owner)
             env.hub.renewers.add(owner)
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
-            hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
+            hub = SubscriptionHub(env.hub, state_api=api).install()
             if scenes:  # one hub: both devices read and write the same records
                 hub.served, env.hub.records = scenes[0].hub.served, scenes[0].env.hub.records
             else:
                 record = hub.add(login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
             election.install(env, hub, name, owner)
-            scenes.append(Scene(env, hub, provider, kind, owner, record, claims=announced))
+            scenes.append(Scene(env, hub, provider, kind, owner, record, api, claims=announced))
             if kind == PRIMARY:
                 await scenes[-1].notice()
         yield Pair(scenes[0], scenes[1], provider, election)

@@ -3,15 +3,14 @@
 // are the card "Sign-in and recovery" below it (`sections/recovery`).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { passkeysOf } from '../../../../core/account/passkeys';
-import { useStore } from '../../../hooks/useStore';
+import { formatNumber } from '../../../../core/i18n';
 import { useI18n } from '../../../i18n';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { Sheet } from '../../../responsive/Sheet';
-import { useAppEnv } from '../../../shell/context';
 import { QUIET } from '../../../screens/task/look';
 import { AddPasskey } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
+import { usePasskeyPages } from './rows';
 
 export function PasskeysSection() {
   return (
@@ -21,11 +20,11 @@ export function PasskeysSection() {
   );
 }
 
-/** The number of passkeys beside the card's title (nothing before the profile is read). */
+/** The hub's number of passkeys beside the card's title (nothing before it is read). */
 export function PasskeyCount() {
-  const { app } = useAppEnv();
-  const profile = useStore((state) => state.me.profile, app.store);
-  return profile === null ? null : <>{passkeysOf(profile).length}</>;
+  const { locale } = useI18n();
+  const { total } = usePasskeyPages(1);
+  return total === null ? null : <>{formatNumber(total, locale)}</>;
 }
 
 /** The tools of the card: "Recover account" and "Add a passkey", which opens the adding in the one dialog. */

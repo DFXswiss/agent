@@ -50,6 +50,7 @@ from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A, ORG_B
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRepo, GitHub
 
 HOST = "github-double.test"
@@ -789,7 +790,7 @@ def test_the_scope_is_one_keyed_statement(writer: psycopg.Connection[Any]) -> No
             found = scope.refresh(writer)
         worst = max(worst, time.perf_counter() - started)
         assert len(found) == 300
-    print(f"the scope's statement took {worst * 1000:.1f} ms at most")
+    measured("github_access.scope", worst, "the slowest of 20 refreshes")  # the row `WORK github_access.scope`
     plan = writer.execute("EXPLAIN " + github_access.AUTHORIZED, (ORG_A,)).fetchall()
     assert any("core_repo" in str(row[0]) and "Index" in str(row[0]) for row in plan), plan
     assert scope.permits(ORG_A, "Synthetic-Org/Repo-007")

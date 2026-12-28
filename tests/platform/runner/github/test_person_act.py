@@ -53,8 +53,10 @@ def act_of(name: str, **changes: Any) -> Json:
     return {**EMPTY, "act": name, "repo": REPO, **ACTS[name], **changes}
 
 
-def sealed(act: Json, approval: Any = None) -> Json:
-    return {**act, "approval": approval}
+def sealed(act: Json, approval: Any = None, node: Any = None) -> Json:
+    """The body the person signed; Ready names its draft unless `node` is another one."""
+    named = NODE if node is None and act["act"] == "ready" else node
+    return {**act, "node_id": named, "approval": approval}
 
 
 def released(**changes: Any) -> Json:
@@ -76,6 +78,12 @@ def ended(reason: str) -> Json:
     return {"state": "ended", "reason": reason, "act": None, "node_id": None}
 
 
+def marked(repo: str = "DFXswiss/services", number: int = 7, base: str = "develop") -> httpx.Response:
+    """GitHub marked this pull request ready."""
+    found = {"isDraft": False, "number": number, "baseRefName": base, "repository": {"nameWithOwner": repo}}
+    return httpx.Response(200, json={"data": {"markPullRequestReadyForReview": {"pullRequest": found}}})
+
+
 class GitHub:
     """api.github.com for one request: every call in order, answered as GitHub does or by `answers`."""
 
@@ -92,7 +100,7 @@ class GitHub:
                 raise answer
             return answer
         if request.url.path == "/graphql":
-            return httpx.Response(200, json={"data": {"markPullRequestReadyForReview": {}}})
+            return marked()
         if request.url.path.endswith("/merge"):
             return httpx.Response(200, json={"merged": True, "sha": "c" * 40})
         return httpx.Response(204 if request.url.path.endswith("/dispatches") else 201, json={})
@@ -195,14 +203,46 @@ def test_ready_names_exactly_the_pull_request(store_dsn: str) -> None:
 
 def test_a_draft_is_marked_ready_before_its_merge(store_dsn: str) -> None:
     github, act = GitHub(), act_of("merge")
-    assert run(store_dsn, github, sealed(act), write(act, NODE))[1] == "done"
+    assert run(store_dsn, github, sealed(act, node=NODE), write(act, NODE))[1] == "done"
     assert github.calls == [READY_CALL, ("PUT", f"{PATH}/merge", {"sha": HEAD, "merge_method": "squash"})]
 
 
 def test_a_draft_github_keeps_is_not_merged(store_dsn: str) -> None:
     refused = httpx.Response(200, json={"data": None, "errors": [{"type": "FORBIDDEN", "message": "no"}]})
     github, act = GitHub(refused), act_of("merge")
-    ends(run(store_dsn, github, sealed(act), write(act, NODE)), "act_no_access")
+    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), "act_no_access")
+    assert github.calls == [READY_CALL]
+
+
+@pytest.mark.parametrize("name", ["merge", "ready", "approve", "close", "reopen"])
+def test_a_draft_the_person_did_not_sign_is_never_marked_ready(store_dsn: str, name: str) -> None:
+    """The hub names another node, or one beside an act that marks nothing ready."""
+    github, act = GitHub(), act_of(name)
+    ends(run(store_dsn, github, sealed(act), write(act, "PR_other")), "act_invalid")
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        marked("dfxswiss/other"),
+        marked(number=8),
+        httpx.Response(200, json={"data": {"markPullRequestReadyForReview": None}}),
+        httpx.Response(200, json={"data": {"markPullRequestReadyForReview": {"pullRequest": {"number": 7}}}}),
+    ],
+)
+def test_nothing_is_merged_when_github_marked_another_pull_request(store_dsn: str, answer: httpx.Response) -> None:
+    github, act = GitHub(answer), act_of("merge")
+    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), "act_unclear")
+    assert github.calls == [READY_CALL]
+
+
+@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "done")])
+def test_a_draft_that_goes_into_another_branch_by_now_is_not_merged(store_dsn: str, name: str, outcome: str) -> None:
+    """Its head is the same, so GitHub's pin of the merge would let it through. The Ready alone was written as asked;
+    red before: `act_unclear`."""
+    github, act = GitHub(marked(base="main")), act_of(name)
+    assert run(store_dsn, github, sealed(act, node=NODE), write(act, NODE))[1] == outcome
     assert github.calls == [READY_CALL]
 
 
@@ -229,7 +269,12 @@ def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
     "body",
     [
         pytest.param({**sealed(act_of("merge")), "act": "delete"}, id="another act"),
-        pytest.param(act_of("merge"), id="no approval field"),
+        pytest.param({**act_of("merge"), "node_id": None}, id="no approval field"),
+        pytest.param({**act_of("merge"), "approval": None}, id="no node field"),
+        pytest.param(sealed(act_of("merge"), node="PR node"), id="a node of no form"),
+        pytest.param(sealed(act_of("merge"), node=7), id="a node that is a number"),
+        pytest.param(sealed(act_of("close"), node=NODE), id="a node beside an act that marks nothing ready"),
+        pytest.param({**sealed(act_of("ready")), "node_id": None}, id="ready without its node"),
         pytest.param({**sealed(act_of("merge")), "force": True}, id="a further field"),
         pytest.param(sealed(act_of("merge", method=None)), id="a field missing"),
         pytest.param(sealed(act_of("merge", run_id=1)), id="a field of another act"),
@@ -277,6 +322,7 @@ def test_another_act_than_the_hub_judged_writes_nothing(store_dsn: str, other: J
         ("replaced", "act_stale"),
         ("right_missing", "act_no_access"),
         ("right_unread", "act_no_access"),
+        ("rights_lost", "act_no_access"),
         ("account_unknown", "act_no_access"),
         ("written", "act_unclear"),
     ],

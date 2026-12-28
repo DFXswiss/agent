@@ -13,6 +13,7 @@
   next pass) or `held` - and `without_state`, the sessions a switch by hand continues without the state of the old VM
   (a `checkpoint_impossible` hold with its session, HOT-24) with the save each continues from (`checkpoint_at`, null:
   fresh). Derived at every read from the stored report, so nothing stored depends on it. None stays None (current).
+- `first(status, most)`: a `shown` status with at most `most` of its holds and sessions, and the number of all of each.
 - `requested(connection, device)`: the VMs of the device with a request that are still live and outdated, oldest
   request first, with the time of the request (the desired state's `vm_switch` and `vm_switch_at`). The time is the
   hub's clock; the device compares it with the time it first reported a hold, so the usual clock skew between the two
@@ -106,6 +107,16 @@ def shown(upgrade: dict[str, Any] | None) -> dict[str, Any] | None:
         if hold["reason"] == "checkpoint_impossible" and "session_id" in hold
     ]
     return {**upgrade, "status": status, "without_state": without}
+
+
+CUT = ("holds", "sessions", "without_state")
+"""The lists of a switch status `first` cuts."""
+
+
+def first(status: dict[str, Any], most: int) -> dict[str, Any]:
+    """A `shown` status for a page that names the first of each list: at most `most` rows of it, and `<list>_total`."""
+    rows = {name: status[name][:most] for name in CUT}
+    return {**status, **rows, **{f"{name}_total": len(status[name]) for name in CUT}}
 
 
 def requested_read(device: UUID) -> Read:

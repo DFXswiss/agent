@@ -18,7 +18,7 @@
 //   text wrong (ADR-3726): merge the release as GitHub lets them, or roll out one that was merged on GitHub.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
-import { type GithubRight, isOffer, isRight, type Offer } from '../personacts/acts';
+import { type GithubRight, isNodeOrNull, isOffer, isRight, type Offer } from '../personacts/acts';
 import type { RequestsContext } from '../requests/client';
 import { RELEASE_REPOSITORY } from './releaseText';
 
@@ -76,6 +76,7 @@ export interface Brings {
 /** What the person may do with their own GitHub account, with what they pass over (ADR-1821 section 16). */
 export interface OwnRelease extends Offer<'merge' | 'rollout'> {
   readonly right: GithubRight;
+  readonly node_id: string | null;
 }
 
 export interface ReleaseOverview {
@@ -196,7 +197,8 @@ const isOwn = isOffer(['merge', 'rollout']);
 
 function ownOf(value: unknown): OwnRelease | null {
   if (value === undefined) return null;
-  return isOwn(value) && isRight((value as Partial<OwnRelease>).right) ? (value as OwnRelease) : invalid();
+  const { right, node_id: node } = value as Partial<OwnRelease>;
+  return isOwn(value) && isRight(right) && isNodeOrNull(node) ? (value as OwnRelease) : invalid();
 }
 
 /** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
@@ -332,6 +334,14 @@ export interface Exception {
 /** The checks an exception must name now, each with its state. */
 export const openChecks = (overview: Pick<Checks, 'checks' | 'open'>): ExceptedCheck[] =>
   overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
+
+/** The exception for exactly the open checks a page names, null where nobody may give one or the page names only some of
+ *  them: what a person confirms, they saw. */
+export function shownException(overview: ReleaseOverview & Partial<ShownOverview>): Exception | null {
+  const checks = openChecks(overview);
+  const exception = { head: overview.head, checks };
+  return covers(exception, overview) ? exception : null;
+}
 
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
 const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean =>

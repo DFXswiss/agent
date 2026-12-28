@@ -20,6 +20,9 @@ import { Assumptions, methodAssumptions, PeriodAssumptions, QUIET, Tiers, ValueI
 import { PriceEditor, usePriceForm } from './prices';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
+/** The page shows none of the answer's lists: the fewest rows the hub sends of each. */
+const NO_LIST = 1;
+
 /** The key of the address that holds the open price editor (`?prices=1`). */
 const PRICES_KEY = 'prices';
 
@@ -39,7 +42,7 @@ function OrgAssumptions({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const period = useCostPeriod();
   const { view } = useValueView();
-  const read = useValueRead(org, period.query, view);
+  const read = useValueRead(org, period.query, view, NO_LIST);
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
   const form = usePriceForm(org, stored, read);

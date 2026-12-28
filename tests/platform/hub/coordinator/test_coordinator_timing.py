@@ -693,7 +693,8 @@ OPERATIONS = 1_000
 
 def _leading(pool: HubPool, task_id: UUID, pull_id: UUID, led: bool) -> None:
     """Whether auto-fix leaves the pull request's conflict to the machine (`store.leading`), as `led` says: one
-    statement (`store._LEADING`), which finds no row while the workgroup of the task leads no longer."""
+    statement (`store._LEADING`), which reads the setting of the task's workgroup as a column of its row, so it runs
+    the same once the workgroup leads no longer."""
     with transaction(pool) as connection:
         assert store.leading(connection, task_id, pull_id) is led
 

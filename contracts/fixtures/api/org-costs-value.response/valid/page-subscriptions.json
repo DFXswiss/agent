@@ -1,0 +1,36 @@
+{
+  "org_id": "01930000-0000-7000-8000-000000000001",
+  "currency": "USD",
+  "at": "2026-12-14T12:00:00.000Z",
+  "period": "7d",
+  "from": "2026-12-07T12:00:00.000Z",
+  "to": "2026-12-14T12:00:00.000Z",
+  "bucket": "day",
+  "time_zone": "Europe/Zurich",
+  "recorded_since": "2026-12-12T10:00:00.000Z",
+  "part": "subscriptions",
+  "subscriptions": [
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000a",
+      "tier": "max_20x",
+      "created_at": "2026-11-01T08:00:00.000Z",
+      "active_days": 7.0,
+      "cost_micro_usd": 46666667,
+      "counted_by": "both",
+      "owner_id": "01930000-0000-7000-8000-000000000005",
+      "pool": false
+    },
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000b",
+      "tier": null,
+      "created_at": "2026-10-01T08:00:00.000Z",
+      "active_days": 7.0,
+      "cost_micro_usd": 0,
+      "counted_by": "served",
+      "owner_id": null,
+      "pool": true
+    }
+  ],
+  "next_before": null,
+  "total": 2
+}

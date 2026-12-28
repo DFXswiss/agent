@@ -16,7 +16,7 @@ FAILURES = (
 the hub's own facts tell what came of it."""
 OUTCOMES = frozenset({DONE, *FAILURES})
 UNANSWERED = "act_unanswered"
-"""The request ended without an outcome; never stored on the act."""
+"""The request ended without an outcome (`store.unanswered`)."""
 UNCONFIRMED = "act_unconfirmed"
 """The executor reported the merge as done, and the hub's facts never showed it (`settle`)."""
 REFUSALS = frozenset({*FAILURES, UNANSWERED, UNCONFIRMED})

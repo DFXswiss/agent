@@ -399,3 +399,12 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 - The launcher check in the part `web`: it adds 88 to 120 s to the longest part of the run and passes the budget as well.
 - A cache of `npm` for the part `web`: no measurement shows that its restore and save cost less than the `npm ci` it saves on the runs that use it, so it is left out.
 - A matrix job: its check runs would carry `check (...)` names that the hub's `check_matches` does not take for `check`, and a skipped entry would not show which part it is.
+
+## Amendment of 2026-12-28: the samples of the workflow table hold no run
+
+This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; no decision, limit or figure of the budget changes.
+
+- That amendment takes 12 s, 25 s and 17 s for the three short jobs of a push from the samples of `tests/platform/ci_workflows.py`.
+  Those samples were measured on 2026-12-17, and the module records them no longer: their `created_at` was not recorded, and each of their files runs other jobs or steps since.
+- The longest measured run of each of these jobs stands in `docs/ci-runner-budget.md`, which is the budget evidence.
+- The runtimes of the workflow table (`docs/ci-workflows.md`) are means and no budget evidence, and they read `—` until a measurement is recorded.

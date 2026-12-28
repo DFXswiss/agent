@@ -58,7 +58,7 @@ of every entry of the index it counts, each on a page of its own at worst, so th
 volume (ADR-1191: 10,001 rows read from disk took 120.9 ms)."""
 COLUMNS = (
     "id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch, header_text, ct, sig, created_by,"
-    " created_at, updated_by, updated_at, retired_by, retired_at"
+    " created_at, updated_by, updated_at, retired_by, retired_at, ask_total"
 )
 
 
@@ -84,6 +84,9 @@ class Target:
     updated_at: datetime
     retired_by: UUID | None
     retired_at: datetime | None
+    ask_total: int
+    """How many people `ask` holds, counted by the database when it is written (migration
+    `20261228124942_deploy_target_ask_total`)."""
 
     @property
     def device_sig_raw(self) -> bytes:
@@ -126,6 +129,7 @@ def _target(row: Sequence[Any]) -> Target:
         updated_at=row[15],
         retired_by=row[16],
         retired_at=row[17],
+        ask_total=int(row[18]),
     )
 
 
@@ -155,7 +159,7 @@ def readable(connection: Connection, user: UUID, target_id: UUID) -> Target:
 
 def view(target: Target, *, people: int | None = None) -> dict[str, Any]:
     """The answer form of one target (`contracts/api/objects.json`-style `deploy_target` of the deploy contracts); with
-    `people` only the first so many to ask, and how many there are (contracts/changes/LISTS-REST.md)."""
+    `people` only the first so many to ask, and the kept number of all of them (contracts/changes/LISTS-REST.md)."""
     return {
         "id": str(target.id),
         "wg": str(target.wg_id),
@@ -163,7 +167,7 @@ def view(target: Target, *, people: int | None = None) -> dict[str, Any]:
         "device_kem": b64u_encode(target.device_kem),
         "reader_kem": b64u_encode(target.reader_kem),
         "ask": [str(user) for user in target.ask[:people]],
-        **({} if people is None else {"ask_total": len(target.ask)}),
+        **({} if people is None else {"ask_total": target.ask_total}),
         "version": target.version,
         "record": {
             "header": _header_of(target.header_text),

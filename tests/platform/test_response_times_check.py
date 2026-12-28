@@ -221,6 +221,22 @@ def test_a_row_without_a_route_is_named_and_does_not_decide(root: Path, capsys: 
     )
 
 
+def test_a_row_of_measured_work_is_judged_like_a_route(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`measured-work.csv` beside the file names work that is no route; its row is due like a route's, also in a
+    commit, whose files hold the work file as well."""
+    work = root / "docs/platform/measurements" / check.times.WORK_FILE
+    work.parent.mkdir(parents=True)
+    work.write_text("work,test\nhubfacts.due,tests/platform/hub/test_x.py::test_y\n", encoding="utf-8")
+    assert judged(root, *ROWS) == 1
+    assert out(root)["reasons"] == {"no_row": ["WORK hubfacts.due"]}
+    assert judged(root, *ROWS, f"WORK hubfacts.due,120.0,{FRESH}") == 0
+    assert (out(root)["routes"], out(root)["over_budget"]) == (4, {"WORK hubfacts.due": "120.0"})
+    capsys.readouterr()
+    work.write_text("work,test\nhubfacts.due\n", encoding="utf-8")
+    assert judged(root, *ROWS) == 2
+    assert f"no row of its own of {','.join(check.times.WORK_HEADER)}" in capsys.readouterr().out
+
+
 def test_blank_lines_between_the_rows_change_no_verdict(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert judged(root, *ROWS) == 0
     dense, text = out(root), capsys.readouterr().out
@@ -265,10 +281,11 @@ def test_a_verdict_that_cannot_be_written_is_not_judged(root: Path, capsys: pyte
 def test_it_judges_a_commit_and_runs_nothing_of_it(
     root: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    judged(root, *ROWS)
+    judged(root, *ROWS, f"WORK x,3.0,{FRESH}")
     (root / "out.json").unlink()
     counts = root / "docs/platform/measurements/request-counts.csv"
     counts.write_text(f"endpoint,requests,over_100_ms,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
+    counts.with_name(check.times.WORK_FILE).write_text("work,test\nx,tests/x.py::test_x\n", encoding="utf-8")
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):
         subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
@@ -282,7 +299,7 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     answer = tmp_path_factory.mktemp("answer") / "out.json"
     options = ["--url", root.as_uri(), "--json", str(answer)]
     assert check.main(["--commit", head, *options], NOW) == 0
-    assert json.loads(answer.read_text("utf-8"))["routes"] == 3
+    assert json.loads(answer.read_text("utf-8"))["routes"] == 4  # the work file came with the commit
     assert list(json.loads(answer.read_text("utf-8"))["logs_over_budget"]) == [A]
     # an entry beside the file counts as well (ADR-3245), here one that takes the measurement away
     folder = check.times.entries.folder(root / check.times.FILE.relative_to(check.times.ROOT))

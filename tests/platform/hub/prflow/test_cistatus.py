@@ -999,6 +999,8 @@ def test_an_entry_that_ended_without_a_run_keeps_its_words_until_a_run_shows(clo
         assert cistatus.desired(head, [], now, PAGE_URL) == kept
         green = cistatus.Run(901, "ci.yml", "completed", "success", now, "workflow_dispatch")
         assert cistatus.desired(head, [green], now, PAGE_URL) == Entry("success", "passed", _run_url(901), 901)
+    noted = _head(left=True, noted=True)  # its first entry never came
+    assert cistatus.desired(noted, [], now, PAGE_URL) == Entry("error", cistatus.UNRUN, PAGE_URL)
 
 
 def _behind_row(kept: Entry) -> list[Any]:
@@ -1587,6 +1589,33 @@ def test_two_pull_requests_with_one_head_share_the_entry_of_the_lower_number(
     )
     assert _shown(hub_pool, clock())[2] == PAGE_URL
     assert _pass(hub_pool, clock(), Posting()) == {}
+    # the refused row of the higher number is named too, with its pull request. Red before: nothing said it
+    refused = json.dumps(OWN_ROW)
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = 8", (refused,))
+    said = _shown(hub_pool, clock())
+    assert (said[1], said[2]) == (f"{UNLED}; ignore_own_task: #8 hub/pull request flow", PAGE_URL)
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s", (refused,))
+    assert _shown(hub_pool, clock())[1] == f"{UNLED}; ignore_own_task: #7 hub/pull request flow (+1 more)"
+
+
+def test_a_refused_row_that_changes_is_told_also_when_the_mirror_holds_the_run_no_more(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Review 2 of #3780. Red before: the entry kept its first words for ever."""
+    _facts(owner, repo, **OWN_ROW)
+    _run(owner, 901, "completed", clock(), conclusion="success")
+    assert _shown(hub_pool, clock())[1] == "passed; ignore_own_task: hub/pull request flow"
+    owner.execute("DELETE FROM hub.gh_workflow_run")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, check_details={"ignores": [["web", "ignore_task_closed"]]})
+    assert _shown(hub_pool, clock()) == ("success", "passed; ignore_task_closed: web", _run_url(901))
+    _facts(owner, repo)
+    assert _shown(hub_pool, clock()) == ("success", "passed", _run_url(901))
+
+
+def test_a_row_is_shown_on_one_line() -> None:
+    said = cistatus._with_refused(Entry("pending", "waits", PAGE_URL), [("a\nb\u2028c", "ignore_unnamed")]).description
+    assert said == "waits; ignore_unnamed: a b c"
 
 
 def test_a_failed_write_is_tried_again_later_and_later(
@@ -1676,6 +1705,26 @@ def test_the_first_entry_of_a_head_without_a_turn_still_comes_after_the_pull_req
     late = now + cistatus.NO_RUN
     assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
     assert _pass(hub_pool, late, Posting()) == {}
+
+
+@pytest.mark.parametrize("why", [RATE_LIMITED, cistatus.LATER, "held:unreachable"])
+def test_the_first_entry_of_a_head_that_ended_without_a_run_says_so(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, why: str
+) -> None:
+    """Review 2 of #3766: the scan of the ended ones found the head, which then got no entry at all."""
+    now, pace = clock(), live.Pace()
+    if why == cistatus.LATER:
+        pace.hold(now + live.HOLD)
+    refused = why if why != cistatus.LATER else RATE_LIMITED
+    assert _pass(hub_pool, now, Posting(refused), pace=pace) == {why: 1}
+    assert owner.execute("SELECT state FROM hub.core_head_light").fetchall() == [(None,)]
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    assert _pass(hub_pool, late - timedelta(seconds=1), Posting()) == {}
+    assert _shown(hub_pool, late) == ("error", cistatus.UNRUN, PAGE_URL)
+    assert _pass(hub_pool, late, Posting()) == {}
+    _run(owner, 901, "completed", now, conclusion="success")  # and a late run still takes its place
+    assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
 
 
 def test_the_rate_limit_neither_uses_up_a_try_of_an_open_head_nor_lengthens_its_wait(
