@@ -116,9 +116,19 @@ def test_the_follow_up_of_an_owners_own_login_stays_the_owners(resumed: list[tup
 
 
 def test_an_admin_logs_the_organizations_subscription_in(sent: list[tuple[str, Any, Any]]) -> None:
-    older = SimpleNamespace(call=lambda _method, _path: {})  # a hub that does not name the record of the login
-    assert _run("--org", ORG, "--wait", "5", account=older)["step"] == "done"
+    """An organization without a subscription yet: the login first reads the organization's list for a record an older
+    device would write anew (`orgsubs.losing_record`, its cases are `test_org_program_commands`'s), finds none and names
+    none. The hub's view of the request does not name the record of the login, as an older hub's."""
+    read: list[tuple[str, str]] = []
+
+    def call(method: str, path: str) -> dict[str, Any]:
+        read.append((method, path))
+        return {"subscriptions": [], "records": [], "kas": None} if path == listed else {}
+
+    listed = f"/v1/orgs/{ORG}/subscriptions?records=sealed&list=one"
+    assert _run("--org", ORG, "--wait", "5", account=SimpleNamespace(call=call))["step"] == "done"
     assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, "owner": ORG}, ORG)]
+    assert read == [("GET", listed), ("GET", "/v1/device-requests/r1")]
 
 
 def test_without_the_organization_the_login_stays_the_owners_own(sent: list[tuple[str, Any, Any]]) -> None:
