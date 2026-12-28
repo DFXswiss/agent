@@ -358,9 +358,10 @@ def test_a_build_without_standing_answers_of_the_repository_is_not_remembered(la
     ruled: dict[str, Any] = {"gated": (), "repairing": ()}
     job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
     built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
-    assert hubfacts._seen(lane.stored.context, read, job, built, (), finished=False) is not None
+    named: dict[str, Any] = {"finished": False, "used": hubfacts.Used()}
+    assert hubfacts._seen(lane.stored.context, read, job, built, (), **named) is not None
     standing.STANDING.forget()
-    assert hubfacts._seen(lane.stored.context, read, job, built, (), finished=False) is None
+    assert hubfacts._seen(lane.stored.context, read, job, built, (), **named) is None
 
 
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:

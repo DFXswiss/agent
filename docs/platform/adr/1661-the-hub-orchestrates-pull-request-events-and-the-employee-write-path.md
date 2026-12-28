@@ -124,9 +124,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
-- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out asks a person (`ci_lost`).
+- `ci_recover` dispatches once more when the assessment still reports no light run `CI_WAIT_SECONDS` (600 s) after the dispatch, also when a run of the head was seen and is gone (changed by section 8); the next wait after the recovery was carried out records the question `ci_lost`, which no code sends to a person yet.
   Amended on 2026-12-28 (#3643): the same question follows at once when every attempt of the dispatch or of the recovery was lost (`plan.TRIES`), so no head without light checks ends in silence.
-  It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`).
+  It is also recorded for the pull requests whose light checks start without a review (`measured.kept`, `unled.kept`), and on the kept facts alone, whatever their age, when every attempt of the dispatch was lost (`plan.record_dispatch`, #3667).
   Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
@@ -177,6 +177,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Draft holds: a recorded hold is repeated no more only until a view of the head showed its draft (`Done.transition_shown`); a person's next Ready click on the same held head is returned to draft again.
 - CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
 - `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
+  Amended on 2026-12-28 (#3643): it also comes without a recovery that was carried out, at once when every attempt of the dispatch or of the recovery was lost (section 5).
+  In DFXswiss/agent, which has no recovery, it comes `CI_WAIT_SECONDS` after the dispatch.
 - A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
 - Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
 - An earlier or unknown read never changes the state and never clears `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
