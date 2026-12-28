@@ -392,7 +392,8 @@ def _assert_sums(database: HubDatabase, now: datetime) -> None:
         admin.execute("SET TIME ZONE 'UTC'")
         for name, (kept, expected) in checks.items():
             found = admin.execute(cast(Any, kept)).fetchone()
-            assert found is not None and all(found), name  # two empty sums would compare as equal
+            assert found is not None, name
+            assert all(found), name  # two empty sums would compare as equal
             assert found == admin.execute(cast(Any, expected), {"folded": folded}).fetchone(), name
 
 
@@ -491,15 +492,20 @@ class Planned:
         return self.connection.transaction()
 
 
+OWN = {rollup.SLICE_END, rollup.TOUCHED, rollup.ROLLUP, rollup.USAGE_ENTITY_FILL}
+"""Statements every pass of the scenes plans with its own values, `USAGE_ENTITY_FILL` the one `OWN_PLANS` came for."""
+KEPT = {rollup.PRUNE_SAMPLES, rollup.PRUNE_ROLLUPS, rollup.FLEET_MARKED, rollup.FLEET_MARK}
+"""The statements of a pass that may keep their plans: the prunes (`KEPT_PLANS`) and the marks after them."""
+
+
 def _assert_own_plans(ran: list[tuple[str, str]]) -> None:
-    """The pass plans every statement with its own values up to the prunes, which keep their plans (`OWN_PLANS`,
-    `KEPT_PLANS`)."""
+    """The setting at each statement itself: after the pass's setup every one but those of `KEPT` ran with plans of its
+    own values, wherever `OWN_PLANS` and `KEPT_PLANS` stand."""
     queries = [query for query, _ in ran]
-    own, kept = queries.index(rollup.OWN_PLANS), queries.index(rollup.KEPT_PLANS)
-    assert rollup.LOCK in queries[:own]
-    assert {mode for _, mode in ran[own + 1 : kept + 1]} == {"force_custom_plan"}
-    assert {mode for _, mode in ran[kept + 1 :]} == {"auto"}
-    assert rollup.OWN_PLANS not in queries[own + 1 :]
+    work = ran[queries.index(rollup.OWN_PLANS) + 1 :]
+    assert {*OWN, rollup.PRUNE_SAMPLES, rollup.PRUNE_ROLLUPS} <= {query for query, _ in work}
+    for query, mode in work:
+        assert mode == ("auto" if query in KEPT else "force_custom_plan"), NAMES.get(query, query)
 
 
 def test_the_passes_over_a_history_lose_nothing_and_count_nothing_twice(watch: Watch, migrated_db: HubDatabase) -> None:
