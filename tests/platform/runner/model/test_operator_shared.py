@@ -305,7 +305,7 @@ def test_the_record_of_the_owners_own_sessions_is_shared_like_any_other(
         listing(monkeypatch, [(both, ALICE)])
         pool = await operator.refreshed(env.context)
         assert pool is not None
-        assert sorted(pool.entries()) == ["sub-" + both]
+        assert sorted(pool.shared) == ["sub-" + both]
 
     run(store_dsn, body)
 

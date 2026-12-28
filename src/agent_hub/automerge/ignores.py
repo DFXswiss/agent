@@ -18,7 +18,8 @@ check `heavy test rows` of the repository judges the time and the form of the re
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
   So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
   overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
-  Where no entry of the pull request has the run and the time of the base, the row is none of the pull request.
+  Where the run and the time that count come from the base alone, no entry of the pull request having both, the row is
+  none of the pull request, whatever its entries name for an older run.
   The reason is the one of the run that counts, and only where that one names none the task of another run, never the
   overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
@@ -183,7 +184,10 @@ def _longer(
         old = list_entries.moment(held[-1])
         why = list_entries.reason_of(form, lines[name], values)
         ran = form.time
-        own = any((line[ran], line[-1]) == (values[ran], values[-1]) for _file, line, _why in lines[name])
+        counts = (list_entries.moment(values[ran]), until)  # as moments: a line may write one time in another form
+        own = any(
+            counts == (list_entries.moment(line[ran]), list_entries.moment(line[-1])) for _, line, _ in lines[name]
+        )
         near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
         if old is None or until > old or (why and (near or values[ran] != held[ran])):
             found[name] = values, why

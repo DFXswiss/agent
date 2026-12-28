@@ -24,9 +24,9 @@ tool's.
   `name` (the default, as on the page: the subscriptions that serve the own sessions first, then by the name
   in lower case - a record without a name or one that does not open by its key -, then by key), `least-free`
   (the hub's rank by the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable
-  again); the subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
-  among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next` are the
-  tool's own: the page's sentence below the chart gives the count per reason (a written exception of
+  again); the subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the
+  same order among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next`
+  are the tool's own: the page's sentence below the chart gives the count per reason (a written exception of
   `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`). From a hub that sends
   `owner_requests` (SUB-REFUSED) also the subscriptions that ask the caller for a login or a check - the figure
   "Action needed" of the page and its list "Waiting for your login or check": `owner_requests` with the hub's `count`

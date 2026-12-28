@@ -1006,8 +1006,9 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
         assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
-    # the pull request into main alone starts it: an event of develop or of a pull request into develop costs nothing
-    assert set(ci_workflows.triggers(files[GATE])) == {"pull_request"}
+    # the pull request into main alone starts it, and once the automation that opened that pull request, whose own run
+    # GitHub holds (ADR-1821 section 15): an event of develop or of a pull request into develop costs nothing
+    assert set(ci_workflows.triggers(files[GATE])) == {"pull_request", "workflow_dispatch"}
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
     # ADR-1478: the coordinator can start both before Review 1; the gate checks the dispatch history for each and only
     # starts missing workflows (test_ci_start_rule runs the script)
