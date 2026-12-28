@@ -495,7 +495,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
   - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
-    A write that ended without being carried out stands only for a record from before its claim (#3633): what the planner recorded after it is a step of its own.
+    A write that ended without being carried out stands only for a record from before its claim (#3633) that could still run then (#3690): what the planner recorded after it is a step of its own, and one whose hour had passed is a step nobody carried out.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
@@ -551,6 +551,12 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The table `parity_waits.FORBIDS` says of every reason which orders it forbids, and a test asks the coordinator's machine itself for each, so a new reason or another meaning fails it.
     A gap, a wait that began later than a pass, and a reason that forbids nothing leave the case `unexplained`, whatever another period shows.
     One task alone drives a pull request at a time, and the one that no longer does writes no row of that; so of several the one with the newest row counts (`parity_waits.together`).
+    Since #3690 the coordinator is judged by what was so at that time, as the next lines say.
+    From the link of another task with the mode on no row keeps which of them was the one, so nobody takes today's responsible task for that time: a row without a number that can be of either pull request counts for neither (`jobs_cut`), and the time before that link stays with the task that had it.
+    `checks_pending` explains no Review 2 once the kept light runs of the head were green for longer than an hour.
+    A day explains or accuses by a reason only when the hub led every pull request all of it (`hub_leads_pulls`, kept as `leads_since` in the rows `compared`).
+    While it does not lead, an ended reason writes no row and an open turn names none, so only a job says something, and every other order nothing followed is `reason_not_kept`: such a day is no evidence of parity for the orders of the coordinator.
+    The switch changes with a deployment and no row keeps when, so one that was off for less than the time between two comparisons is not seen.
     Where the same reason stands in two cases of which one lets the order pass, the case is not judged (`reason_not_kept`).
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.

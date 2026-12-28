@@ -666,7 +666,7 @@ class Coordinated(World):
 
     def drive(self) -> Drive:
         heads = {self.head, *self.left}
-        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1)),))
+        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1), None),))
 
     # --- the starts GitHub refuses, and the runs without an event
     def write(self, place: int, key: str) -> None:

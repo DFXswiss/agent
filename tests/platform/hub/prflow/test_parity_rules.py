@@ -1655,7 +1655,7 @@ def test_only_the_planners_record_of_the_same_transition_is_the_hubs_own(name: s
     """In the same stay, and before the step was undone."""
     into = name == "draft_hold"
     texts = (str(not into).lower(), str(into).lower())
-    own = Intent(name, A, _at(90), "hub", outcomes=frozenset({outcome}), claimed=_at(90))
+    own = Intent(name, A, _at(50), "hub", outcomes=frozenset({outcome}), claimed=_at(50))
     ended = {
         "done": ("unexplained", "nothing_followed"),
         "stale": ("explained", "stale"),
@@ -1663,14 +1663,16 @@ def test_only_the_planners_record_of_the_same_transition_is_the_hubs_own(name: s
     }[outcome]
     for between, one in (
         ((), True),
-        ((Change("closed", _at(70), "open", "closed"), Change("reopened", _at(80), "closed", "open")), False),
-        ((Change("head", _at(70), A, B), Change("head", _at(80), B, A)), False),
-        ((Change("draft", _at(80), *reversed(texts)),), False),
+        ((Change("closed", _at(30), "open", "closed"), Change("reopened", _at(40), "closed", "open")), False),
+        ((Change("head", _at(30), A, B), Change("head", _at(40), B, A)), False),
+        ((Change("draft", _at(40), *reversed(texts)),), False),
         ((Change("draft", _at(120), *reversed(texts)),), True),
     ):
         rows: Rows = {"intents": (own,), "changes": between}
         found = _judged(name, _history(name, _intent(name), rows))
-        assert found == ([ended] if one else [("unexplained", "nothing_followed"), ended]), between
+        # the record's own hour had not passed when the pull request left it
+        gone = ("explained", "head_left") if between and between[0].kind != "draft" else NOTHING
+        assert found == ([ended] if one else [gone, ended]), between
 
 
 @pytest.mark.parametrize("step", [-1, 0, 1])
@@ -2275,3 +2277,54 @@ def test_only_an_intent_itself_reads_when_it_was_recorded() -> None:
         assert not [node.lineno for node in reads if id(node) not in inside], module.__name__
         assert bool(reads) is (module is parity)
     assert "at" not in Intent.__dataclass_fields__
+
+
+STALE = ("explained", "stale")
+
+
+@pytest.mark.parametrize("name", ["ready", "draft_hold"])
+@pytest.mark.parametrize(
+    ("claimed", "expected"),
+    [(5, [STALE]), (60, [STALE]), (61, [STALE, NOTHING]), (600, [STALE, NOTHING])],
+)
+def test_a_stale_write_stands_for_no_record_that_could_not_run_any_more(
+    name: str, claimed: float, expected: list[tuple[str, str]]
+) -> None:
+    """The planner recorded the step at 0 and nobody carried it out; hours later the hub's own write was stale."""
+    late = Intent(name, A, _at(claimed), "hub", {"cycle": "0"}, frozenset({"stale"}), _at(claimed))
+    found = _judged(name, _history(name, _intent(name), {"intents": (late,)}))
+    assert sorted(found) == sorted(expected)
+
+
+LONG_GREEN: list[tuple[Rows, tuple[str, str]]] = [
+    ({"runs": _both(-60, -50)}, NOTHING),  # green for all of the time the order was owed
+    ({"runs": _both(-60, 20)}, NOTHING),  # for more than an hour of it
+    ({"runs": _both(-60, 40)}, WAITED),  # not long enough to be sure the coordinator read it
+    ({"runs": _both(-60, 95)}, WAITED),
+    ({"runs": (*_both(-60, -50), *_both(20, 50, first=11))}, WAITED),  # they ran again in between
+]
+
+
+@pytest.mark.parametrize(("runs", "expected"), LONG_GREEN)
+def test_checks_pending_explains_no_review_2_of_a_head_that_is_green_for_long(
+    runs: Rows, expected: tuple[str, str]
+) -> None:
+    drive = _drive((-5, "checks", "checks_pending"))
+    clean: Rows = {"reviews": KINDS["review_2"].state["reviews"]}
+    history = _history("review_2", _intent("review_2"), runs, LEFT, state=clean, drives=(drive,))
+    assert _judged("review_2", history) == [expected]
+    # the mirror does not say the runs: the coordinator's own word stands
+    assert _judged("review_2", replace(history, runs=None)) == [WAITED]
+
+
+def test_no_kept_reason_explains_an_order_while_the_hub_does_not_lead() -> None:
+    history = _history("review_1", _intent("review_1"), LEFT, drives=(_drive(TURN),))
+    assert _judged("review_1", history) == [WAITED]
+    unled = replace(history, leads=False)
+    assert _judged("review_1", unled) == [("not_judged", "reason_not_kept")]
+    assert _judged("review_1", replace(unled, jobs=(("review_1", A, _at(50)),))) == [("agree", "matched")]
+    # a job the session got stands until a row of its end
+    given = Drive((Standing(_at(-5), "review_1", "review_running", own="review_1"),))
+    assert _judged("review_1", replace(unled, drives=(given,))) == [WAITED]
+    # nothing says that nothing held the order
+    assert _judged("review_1", replace(unled, drives=(DRIVEN,))) == [("not_judged", "reason_not_kept")]

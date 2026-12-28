@@ -85,10 +85,12 @@ REPOS = (
     " FROM hub.core_repo r WHERE r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL ORDER BY r.id"
 )
 NEWEST = (
-    "SELECT a.detail ->> 'day', a.detail ->> 'event' FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
+    "SELECT a.detail ->> 'day', a.detail ->> 'event', (a.detail ->> 'leads_since')::timestamptz"
+    " FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
     " AND a.action = 'pr.parity' ORDER BY (- a.seq) LIMIT 1"
 )
-"""The day and the event of the repository's newest row, by the index `audit_org_target_action_newest`."""
+"""The day and the event of the repository's newest row, and since when every comparison found that the hub leads, by
+the index `audit_org_target_action_newest`."""
 OPEN = (
     "SELECT p.number FROM hub.core_pull p WHERE p.repo_id = %s AND p.state = 'open' AND p.number > %s"
     " AND p.created_at < %s ORDER BY p.number LIMIT %s"
@@ -165,17 +167,19 @@ STOPS = (
 )
 """When the task was closed, by the key of its transitions, and when its mode was switched off, by the index above."""
 LINKS = (
-    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), bool_and(p.responsible_task IS NULL"
-    " OR p.responsible_task = ct.task_id OR NOT EXISTS (SELECT 1 FROM hub.task_mode om"
-    f"   WHERE om.task_id = p.responsible_task AND om.mode = '{coordinator.MODE}'))"
-    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id LEFT JOIN hub.core_pull p"
-    " ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.task_id = %s AND "
+    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), (SELECT min(ot.at) FROM hub.core_pull_task ot"
+    "   WHERE ot.repo_id = ct.repo_id AND ot.number = ct.number AND ot.task_id <> ct.task_id"
+    "   AND (ot.role = 'created' OR ot.source = 'title') AND EXISTS (SELECT 1 FROM hub.task_mode om"
+    f"   WHERE om.task_id = ot.task_id AND om.mode = '{coordinator.MODE}'))"
+    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id WHERE ct.task_id = %s AND "
     + coordinator._TASK_LINK
-    + " GROUP BY ct.repo_id, ct.number ORDER BY min(ct.at) LIMIT %s"
+    + " GROUP BY ct.repo_id, ct.number, ct.task_id ORDER BY min(ct.at) LIMIT %s"
 )
 """The pull requests of the task by the links the coordinator drives one by (`coordinator.store._TASK_LINK`), by the
-index `core_pull_task_task`: each with the time of its first link, whether it is of the repository, and whether no other
-task with the coordinator mode is the responsible one, which then drives it alone (`coordinator.store.SOLE`)."""
+index `core_pull_task_task`: each with the time of its first link, whether it is of the repository, and the first such
+link of another task that ever had the mode, by the index `core_pull_task_pull`. Until then the task drove it alone;
+from then on `coordinator.store.SOLE` chose one of them by what no row keeps (the responsible task, the mode, a
+hand-back, a closed task as they were then), so nobody takes today's answer for that time."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
@@ -386,7 +390,7 @@ def _driven(
     linked = min((link[1] for link in links if link[0] == number and link[2]), default=None)
     if linked is None:
         return [], parity_waits.Drive()
-    newest = [(int(link[0]), link[1]) for link in links if link[3]]
+    newest = [(int(link[0]), link[1], link[3]) for link in links]
     begin = max(since, linked) - parity_waits.PASS
     stops = [parity_waits.Row(row[0], parity_waits.OFF) for row in connection.execute(STOPS, (task, ROWS, task))]
     rows: list[Any] = []
@@ -419,9 +423,11 @@ def read(
     now: datetime,
     mirrored: bool,
     known: Mapping[str, routes.Chain],
+    leads: bool,
 ) -> parity.History:
     """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole.
-    `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`)."""
+    `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`), `leads`
+    whether the hub led all of that day."""
     pull = (repo.id, number)
     row = connection.execute(PULL, pull).fetchone()
     head, responsible, pull_id, base, ref, alias, fork, measuring, waited, earlier = row
@@ -479,7 +485,8 @@ def read(
     begin = _judged_from(history, since - parity.LEFT_WITHIN)
     driven = [_driven(connection, pull, task, heads, begin) for task in sorted(tasks)]
     jobs = [job for given, _ in driven for job in given]
-    history = replace(history, jobs=(*jobs, *orders), drives=tuple(drive for _, drive in driven))
+    drives = tuple(drive for _, drive in driven)
+    history = replace(history, jobs=(*jobs, *orders), drives=drives, leads=leads)
     seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
     statuses = [parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""}) for row in seen]
     return replace(history, intents=(*history.intents, *statuses))
@@ -499,6 +506,14 @@ def _next(connection: Any, repo: Repo) -> date | None:
     if row is None:
         return None
     return date.fromisoformat(row[0]) + timedelta(days=0 if row[1] == BEGUN else 1)
+
+
+def _leads_since(connection: Any, repo: Repo, now: datetime, *, leads: bool) -> datetime | None:
+    """Since when every comparison of the repository found that the hub leads (`coordinator.store.leads`), this one at
+    `now` included; None while it does not. The switch changes with a deployment only and no row keeps that, so one
+    that was off for less than the time between two comparisons is not seen."""
+    row = connection.execute(NEWEST, (repo.org_id, str(repo.id))).fetchone() if leads else None
+    return (row[2] if row is not None and row[2] is not None else now) if leads else None
 
 
 def _begin(pool: Any, repo: Repo, day: date, now: datetime) -> None:
@@ -528,6 +543,7 @@ def rows_of(
     *,
     judged: int,
     unread: Sequence[int],
+    led: datetime | None = None,
 ) -> list[AuditRow]:
     """The audit rows of a repository's day, `compared` last (module docstring)."""
     kept = list(cases)
@@ -561,6 +577,7 @@ def rows_of(
             "listed": len(listed),
             "unlisted": len(differences) - len(listed) + max(len(unread) - LISTED, 0),
             "no_data": totals["compared"] == 0,
+            **({"leads_since": format_time(led)} if led is not None else {}),
         }
     )
     return _audited(repo, day, now, details)
@@ -586,27 +603,36 @@ def _audited(
 
 
 def compare(
-    pool: Any, repo: Repo, day: date, now: datetime, *, mirrored: bool, known: Mapping[str, routes.Chain]
+    pool: Any,
+    repo: Repo,
+    day: date,
+    now: datetime,
+    *,
+    mirrored: bool,
+    known: Mapping[str, routes.Chain],
+    led: datetime | None = None,
 ) -> dict[str, int]:
-    """Compare a day of the repository and record its result once; the totals (empty when it was recorded already)."""
+    """Compare a day of the repository and record its result once; the totals (empty when it was recorded already).
+    `led`: since when the hub leads (`_leads_since`)."""
     since = datetime.combine(day, time(), UTC)
     until = since + timedelta(days=1)
     with transaction(pool) as connection:
         numbers, ended = pulls(connection, repo, since, until)
+    leads = led is not None and led <= since - parity.LEFT_WITHIN
     cases: list[tuple[int, parity.Case]] = []
     unread: list[int] = []
     judged = 0
     for number in numbers:
         try:
             with transaction(pool) as connection:
-                history = read(connection, repo, number, since, now=now, mirrored=mirrored, known=known)
+                history = read(connection, repo, number, since, now=now, mirrored=mirrored, known=known, leads=leads)
             found = parity.judge(history, since, until)
             cases += [(number, case) for case in found]
             judged += bool(found) or number not in ended  # one that ended before the day counts for its cases alone
         except TooMany:  # it would not read whole the next time either; every other error leaves the day due (`run`)
             LOG.warning("prflow.parity repo=%s number=%d day=%s has too many rows", repo.id, number, day)
             unread.append(number)
-    rows = rows_of(repo, day, now, cases, judged=judged, unread=unread)
+    rows = rows_of(repo, day, now, cases, judged=judged, unread=unread, led=led)
     with transaction(pool) as connection:
         # under the lock of the chain, so two hub processes never record the same day twice
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
@@ -637,12 +663,13 @@ def run(context: Any) -> dict[str, int]:
         try:
             with transaction(context.pool) as connection:
                 following = _next(connection, repo)
+                led = _leads_since(connection, repo, now, leads=coordinator.leads(switches))
             day = due(following, now)
             if day is None:
                 continue
             if following is None:
                 _begin(context.pool, repo, day, now)
-            found = compare(context.pool, repo, day, now, mirrored=mirrored, known=known)
+            found = compare(context.pool, repo, day, now, mirrored=mirrored, known=known, led=led)
         except Exception:  # one repository's failure never stops the others; its day stays due
             LOG.exception("prflow.parity repo=%s failed", repo.id)
             counted["failed"] += 1

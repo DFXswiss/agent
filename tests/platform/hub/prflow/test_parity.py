@@ -273,6 +273,11 @@ class Scene:
                 " VALUES (%s, %s, 1, 'on', %s, 'web', %s, %s)",
                 (other, mode, uuid7(), AT, self.wg),
             )
+            admin.execute(
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+                " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', %s)",
+                (uuid7(), self.org, self.repo, other, uuid7(), AT + timedelta(minutes=5)),
+            )
 
     def audited(
         self, action: str, at: datetime, detail: Mapping[str, str | int | None], mode: str = "coordinator"
@@ -433,6 +438,13 @@ def _chains(monkeypatch: pytest.MonkeyPatch) -> None:
     chain = routes.Chain.of(("develop", "staging", "main"))
     known = {**jobs.chains(), OWN: chain, "invented-org/invented-other": chain, BACKEND: chain}
     monkeypatch.setattr(jobs, "chains", lambda: known)
+
+
+@pytest.fixture(autouse=True)
+def _led(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub led long before the first compared day, but in the test of that itself."""
+    if request.function is not test_a_day_is_led_only_after_a_comparison_before_it_found_it_so:
+        monkeypatch.setattr(parity_store, "_leads_since", lambda *_, **__: AT - timedelta(days=99))
 
 
 @pytest.fixture
@@ -1143,7 +1155,8 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     "an order of a pull request another task is responsible for": (
         OWN,
         _undone(lambda s: s.job(None, AT), lambda s: s.other_task("coordinator")),
-        {("review_1", "not_judged", "no_coordinator")},
+        # until the other task's link this one drove it, and one of both did from then on
+        {("review_1", "unexplained", "nothing_followed")},
     ),
     "an order of a pull request a task without the mode is responsible for": (
         OWN,
@@ -2402,3 +2415,22 @@ def test_a_head_the_branch_returned_to_and_a_reopened_pull_request() -> None:
     assert parity._stay(history, B, _at(9)) == (_at(3), _at(4))
     assert parity._stay(history, A, _at(9)) == (_at(4), None)
     assert parity._stay(history, C, _at(9)) is None
+
+
+def test_a_day_is_led_only_after_a_comparison_before_it_found_it_so(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody knows it of the first day, nor of one after a comparison that found the switch off."""
+    scene(OWN).pull()
+    asked: list[bool] = []
+    whole = parity_store.read
+
+    def read(*given: Any, leads: bool, **more: Any) -> parity.History:
+        asked.append(leads)
+        return whole(*given, leads=leads, **more)
+
+    monkeypatch.setattr(parity_store, "read", read)
+    on, now = SWITCHES | {features.HUB_LEADS_PULLS}, clock()
+    for days, enabled in enumerate((on, on, on, SWITCHES, on, on, on)):
+        _pass(hub_pool, now + timedelta(days=days), enabled)
+    assert asked == [False, False, True, False, False, False, True]

@@ -34,7 +34,17 @@ from agent_hub.prflow.parity_waits import (
     together,
 )
 from tests.platform.hub.coordinator.test_leads_machine import led
-from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, REPO, clean, delivered, make_id, step
+from tests.platform.hub.coordinator.test_machine import (
+    HEAD,
+    NOW,
+    OTHER,
+    REPO,
+    clean,
+    delivered,
+    facts,
+    make_id,
+    step,
+)
 
 MINUTE = timedelta(minutes=1)
 WANTS: dict[str, dict[str, Any]] = {
@@ -141,19 +151,22 @@ def _shown(facts: dict[str, Any]) -> Shown:
     return frozenset(fact for fact, shows in said.items() if shows)
 
 
-def _answers() -> dict[tuple[str, str, str | None], dict[tuple[str, Shown], set[bool]]]:
+def _answers(*, leads: bool) -> dict[tuple[str, str | None, str | None], dict[tuple[str, Shown], set[bool]]]:
     """Per step, reason and job given last, for each order at a head that shows some facts: whether the machine gives
-    it, or waits for that reason instead."""
-    found: dict[tuple[str, str, str | None], dict[tuple[str, Shown], set[bool]]]
+    it, or waits for that reason instead; while the hub does not lead also without one, as long as its job stands."""
+    found: dict[tuple[str, str | None, str | None], dict[tuple[str, Shown], set[bool]]]
     found = defaultdict(lambda: defaultdict(set))
     for state, holds, later, kinds in WAITS:
+        if state.order is not None:
+            state = replace(state, order=replace(state.order, leads=leads))  # noqa: PLW2901 - the same job
         answers = {}
         for kind in kinds:
-            facts = {**WANTS[kind], **holds, **(WANTS[kind] if kind == "conflict" else {})}
-            answers[kind, _shown(facts)] = step(led(**facts), state, later)
+            shows = {**WANTS[kind], **holds, **(WANTS[kind] if kind == "conflict" else {})}
+            answers[kind, _shown(shows)] = step(facts(leads=leads, **shows), state, later)
         given = {key for key, after in answers.items() if after.order is not None and _ident(after) != _ident(state)}
         for key, after in answers.items():
-            if after.wait_reason is None:
+            stands = not leads and after.step == state.step and _ident(after) == _ident(state) is not None
+            if after.wait_reason is None and not stands:
                 continue
             own = None if state.order is None or after.step != state.step else state.order.kind
             for other in {key, *given}:  # the orders that come although the reason stands for another one
@@ -164,7 +177,7 @@ def _answers() -> dict[tuple[str, str, str | None], dict[tuple[str, Shown], set[
 def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_wait() -> None:
     """Where the machine always waits for a reason the table may forbid the order, and only there."""
     seen = set()
-    for (at, reason, own), answers in _answers().items():
+    for (at, reason, own), answers in _answers(leads=True).items():
         one = Standing(NOW, at, reason, own=own)
         for (kind, shows), waits in answers.items():
             held = one.held(kind, HEAD, shows.__contains__)
@@ -179,6 +192,50 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
     named |= {"light_missing", "read_failed"}
     assert seen >= named
+
+
+def test_while_the_hub_does_not_lead_only_a_job_holds_an_order_and_nothing_is_free() -> None:
+    """The machine gives four orders then that it does not give while the hub leads, and ends a reason without a
+    row: so no reason explains an order, and none that is missing makes one owed."""
+    given, sure = set(), set()
+    for (at, reason, own), answers in _answers(leads=False).items():
+        one = Standing(NOW, at, reason, own=own)
+        for (kind, shows), waits in answers.items():
+            if (kind, own) == (RETRY, machine.RERUN):
+                continue
+            held = one.held(kind, HEAD, shows.__contains__, leads=False)
+            assert held is not False, (at, reason, own, kind)
+            assert held is None or waits == {True}, (at, reason, own, kind)
+            sure |= {(own, kind)} if held else set()
+            led_too = one._replace(reason=reason or parity_waits.DELIVERED[at]).held(kind, HEAD, shows.__contains__)
+            given |= {(own, kind)} if led_too and waits != {True} else set()
+    assert given == parity_waits.UNLED
+    assert {(kind, kind) for kind in WANTS} - sure == {(RETRY, RETRY)}  # every job holds its own kind
+    assert Standing(NOW, "observe", "turn_open").held("review_1", HEAD, leads=False) is None
+    drive = _of((0, "observe", {"reason": "turn_open"}))
+    assert drive.waited("review_1", HEAD, NOW, None) is True
+    assert drive.waited("review_1", HEAD, NOW, None, leads=False) is None
+
+
+@pytest.mark.parametrize("kind", WANTS)
+def test_a_job_no_session_got_holds_every_order_while_the_hub_does_not_lead(kind: str) -> None:
+    state = step(facts(**WANTS[kind]), State())
+    assert state.order is not None
+    one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
+    for other, wants in WANTS.items():
+        assert _ident(step(facts(**wants), state, MINUTE)) == _ident(state), other
+        own = (kind, other) == (RETRY, RETRY)
+        assert one.held(other, HEAD, leads=False) is not own
+    assert one.held("review_1", OTHER, leads=False) is None
+
+
+@pytest.mark.parametrize("at", ["checks", "observe", "fixing", "conflict"])
+def test_checks_that_are_green_for_long_hold_no_review_2(at: str) -> None:
+    one = Standing(NOW, at, "checks_pending")
+    assert one.held("review_2", HEAD) is True
+    assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: False}.get) is True
+    green = one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get)
+    assert green is (at == "conflict")  # its job stands until GitHub reports the head clean
 
 
 @pytest.mark.parametrize("reason", ["fix_running", "checks_pending", "work_running"])
@@ -274,10 +331,12 @@ def test_a_pass_of_the_coordinator_is_twice_its_interval() -> None:
 LINKED = ((7, -90),)
 
 
-def _of(*rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[int, float]] = LINKED, **more: Any) -> Drive:
+def _of(*rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[float, ...]] = LINKED, **more: Any) -> Drive:
+    """`links`: number, since when, and since when another task could drive it."""
     named = {"handed_back": {"number": 7}}  # a hand-back names its pull request
     kept = [Row(NOW + minutes * MINUTE, name, **{**named.get(name, {}), **fields}) for minutes, name, fields in rows]
-    return Drive.of(kept, 7, (HEAD,), [(number, NOW + at * MINUTE) for number, at in links], **more)
+    named_links = [(int(n), NOW + at * MINUTE, NOW + o[0] * MINUTE if o else None) for n, at, *o in links]
+    return Drive.of(kept, 7, (HEAD,), named_links, **more)
 
 
 def _told(drive: Drive) -> list[tuple[float, str, str | None]]:
@@ -476,3 +535,32 @@ def test_a_conflict_job_holds_the_head_until_github_reports_it_clean() -> None:
     # the coordinator went on within the pass, or stood in another step then
     after = _of((0, "conflict", job), (31, "observe", {"reason": "turn_open"}))
     assert after.cleared([NOW - MINUTE, NOW + 30 * MINUTE, NOW + 40 * MINUTE]) == after
+
+
+@pytest.mark.parametrize(
+    ("rows", "links", "told"),
+    [
+        # taken over later: until then it was the task's, whoever is responsible today
+        ([(0, "observe", {}), (20, "checks", {})], ((7, -90, 10), (3, -90)), [(0, "observe"), (20, UNREAD)]),
+        # nobody knows whether the row is of #9 or of #7
+        ([(0, "observe", {}), (20, "checks", {})], ((7, -90), (9, 5, 10)), [(0, "observe"), (20, UNREAD)]),
+        # a head says which one it is of
+        ([(20, "review_1", JOB)], ((7, -90), (9, 5, 10)), [(20, "review_1")]),
+        ([(20, "review_1", {"job": "review_1", "head": OTHER})], ((7, -90), (9, 5, 10)), []),
+        # it is the only one the row can be of
+        ([(20, "observe", {})], ((7, -90, 10),), [(20, "observe")]),
+        ([(20, "observe", {})], ((9, -90, 10), (8, -90), (7, -90)), []),
+        # a number says it itself
+        ([(20, "observe", {"number": 7})], ((7, -90), (9, 5, 10)), [(20, "observe")]),
+        # the other task's link comes after the row
+        ([(20, "observe", {})], ((7, -90, 21), (3, -90)), [(20, "observe")]),
+    ],
+)
+def test_a_row_without_a_number_is_unknown_where_another_task_could_drive_the_newest_one(
+    rows: list[tuple[float, str, dict[str, Any]]], links: Sequence[tuple[float, ...]], told: list[tuple[float, str]]
+) -> None:
+    """No row keeps which of several tasks with the mode drove a pull request then (`coordinator.store.SOLE`)."""
+    drive = _of(*rows, links=links)
+    assert [(at, name) for at, name, _ in _told(drive)] == told
+    if told and told[-1][1] == UNREAD:
+        assert drive.driven(NOW + 30 * MINUTE) is None

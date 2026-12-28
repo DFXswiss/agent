@@ -468,6 +468,8 @@ class History:
     reviews: tuple[Review, ...] = ()
     jobs: tuple[tuple[str, str, datetime], ...] = ()
     """The kind of intent, the head and the time of each job of the coordinator and each auto-fix order."""
+    leads: bool = True
+    """The hub led every pull request all of the compared day (`parity_store._leads_since`)."""
     drives: tuple[Drive, ...] = ()
     """What the coordinator of each task of the pull request did with it."""
     runs: tuple[Run, ...] | None = None
@@ -1015,7 +1017,7 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
             return UNEXPLAINED, NOTHING_FOLLOWED
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
-    said = {drive.waited(intent.kind, intent.head, *span, shown) for span in drove.stood}
+    said = {drive.waited(intent.kind, intent.head, *span, shown, leads=history.leads) for span in drove.stood}
     if False in said:
         return UNEXPLAINED, NOTHING_FOLLOWED
     if drove.cut:
@@ -1034,6 +1036,8 @@ def _shown(history: History, head: str, fact: str, *, since: datetime, until: da
         return {*(before[-1:] or ["missing"]), *later} == {"defects"}
     if history.platform_runs or _unread(history) is not None:
         return None
+    if fact == parity_waits.LIGHT_GREEN:
+        return _long_green(history, head, since, until)
     runs = [run for run in history.runs or () if run.head == head]
     times = [since, *(at for run in runs for at in (_began(run), run.ended) if at > since)]
     return all(
@@ -1043,6 +1047,22 @@ def _shown(history: History, head: str, fact: str, *, since: datetime, until: da
         for at in times
         if at == since or last is None or at < last
     )
+
+
+def _long_green(history: History, head: str, since: datetime, until: datetime | None) -> bool:
+    """The kept light runs of `head` were green without a break for longer than `LEFT_WITHIN` from `since` to `until`,
+    or are green to the end where the time has none: the coordinator read that long ago."""
+    runs = [run for run in history.runs or () if run.head == head]
+    turns = {at for run in runs for at in (_began(run), run.ended) if at > since and (until is None or at < until)}
+    began: datetime | None = None
+    for at in sorted({since, *turns}):
+        if _lights(history, head, at) == "passed":
+            began = began or at
+            continue
+        if began is not None and at - began > LEFT_WITHIN:
+            return True
+        began = None
+    return began is not None and (until is None or until - began > LEFT_WITHIN)
 
 
 def _standing(history: History, intent: Intent) -> list[tuple[datetime, datetime | None]]:
@@ -1777,10 +1797,11 @@ def _unrecorded(
     history: History, writes: Iterable[Intent], intents: Sequence[Intent], turns: Sequence[datetime]
 ) -> list[Intent]:
     """The `intents` without the planner's record beside each of the hub's `writes` (`_beside`). One that ended without
-    being carried out stands for no record from after its claim: the planner then still wanted the step."""
+    being carried out stands for no record from after its claim: the planner then still wanted the step. Nor does it
+    for one that could not run any more at its claim: nobody carried that out in its hour."""
     rest = list(intents)
     for own in writes:
-        near = [i for i in rest if i.mode != "hub" and (_lost(own) is None or i.sent <= own.sent)]
+        near = [i for i in rest if i.mode != "hub" and (_lost(own) is None or i.sent <= own.sent <= i.expires)]
         record = _beside(history, own, near, turns)
         if record is not None:
             rest.remove(record)

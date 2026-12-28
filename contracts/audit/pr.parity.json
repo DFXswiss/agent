@@ -61,6 +61,10 @@
       "description": "the time of the intent, or without one the time of what happened",
       "$ref": "../common.json#/$defs/time"
     },
+    "leads_since": {
+      "description": "in compared: since when every comparison of the repository found that the hub leads its pull requests (the switch hub_leads_pulls); absent while it does not and in the rows of an older hub",
+      "$ref": "../common.json#/$defs/time"
+    },
     "pulls": {
       "description": "the pull requests that were judged",
       "type": "integer",

@@ -19,7 +19,12 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   or while the task has no other open one, or one that names the pull request in its place by its number. A hand-back
   without a number is of a place that names no pull request, so never of one the coordinator drove.
 - One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
-  row of that: of several that seem to, the one with the newest row does (`together`).
+  row of that: of several that seem to, the one with the newest row does (`together`). From the link of another task
+  with the mode on no row keeps which of them drove it: a row without a number is of one of the pull requests the
+  task may have had as its newest, and only a head it names says which (`_places`); else nobody knows it (`UNREAD`).
+- While the hub does not lead (`coordinator.store.leads`) an ended reason writes no row, and while a session's turn
+  runs the coordinator names nothing. Then only a step and its job say something, and what they do not hold is not
+  known (`Standing._unled`).
 
 `FORBIDS` says of every reason which orders the coordinator does not give while it stands, by the coordinator's own
 decision (`coordinator.machine`), never by what the rows of a day happened to show: a test asks the machine itself, and
@@ -31,7 +36,7 @@ cause of a missing order. What a running fix holds beside its own kind depends o
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -151,8 +156,10 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     ),
 }
 """Which orders of a head a kept reason forbids, and which others in a step of its own (module docstring)."""
-REVIEW_2_FLAWED, LIGHT_RED = "review_2_flawed", "light_red"
-"""What the head shows while a fix runs: its newest Review 2 has defects, or a light check is red."""
+REVIEW_2_FLAWED, LIGHT_RED, LIGHT_GREEN = "review_2_flawed", "light_red", "light_green"
+"""What the head shows: its newest Review 2 has defects or a light check is red, all of the time a fix runs; or its
+light checks were green for longer than the coordinator can take to read them, so `checks_pending` holds no Review 2
+any more."""
 BESIDE_FIX: Mapping[tuple[str, str], str | None] = {
     # a red check goes before the wait for the fix of a Review 1, never before the one of a Review 2 (`_head`)
     (machine.FIX_REVIEW, "fix_checks"): REVIEW_2_FLAWED,
@@ -180,13 +187,21 @@ DELIVERED: Mapping[str, str] = {
 }
 """The reason of a step from the delivery of its job on (`machine._BY_STEP`, and the quick checks until
 ADR-3486; a test keeps both equal), which the coordinator writes with its next pass only."""
+UNLED = frozenset(
+    {
+        (machine.FIX_CHECKS, "review_1"),
+        *((machine.CONFLICT, kind) for kind in ("fix_review", "fix_checks", RETRY)),
+    }
+)
+"""The orders a delivered job holds only while the hub leads: else a red check ends no wait for the reviews before a
+clean Review 1 (`_ends_wait`), and an unknown merge state no conflict (`_conflict_stands`)."""
 NOT_SAID = "reason_not_kept"
 """Why a case is not judged where only an order `Held.unsure` stood in the way."""
 
 
 class Said(Protocol):
-    """Whether the head showed a fact of `BESIDE_FIX` all of a time (without an end: since then); None where no row
-    says it."""
+    """Whether the head showed a fact (`LIGHT_RED` and the others) in a time (without an end: since then); None where
+    no row says it."""
 
     def __call__(self, fact: str, *, since: datetime, until: datetime | None) -> bool | None: ...
 
@@ -222,11 +237,18 @@ class Standing(NamedTuple):
     def driven(self) -> bool:
         return self.step not in UNDRIVEN and self.step != UNREAD
 
-    def held(self, kind: str, head: str, fact: Callable[[str], bool | None] = lambda fact: None) -> bool | None:
+    def held(
+        self, kind: str, head: str, fact: Callable[[str], bool | None] = lambda fact: None, *, leads: bool = True
+    ) -> bool | None:
         """The coordinator, while it drives the pull request, gives no order of `kind` for `head` while this stands.
         `fact`: whether the head showed one of `BESIDE_FIX` all that time. None where no row says it. Once it gave the
-        re-run itself nothing it waits for excuses the missing attempt (`RETRY`)."""
+        re-run itself nothing it waits for excuses the missing attempt (`RETRY`). `leads`: the hub led then."""
         if kind == RETRY and machine.RERUN in (self.step, self.job):
+            return False
+        if not leads:
+            return self._unled(kind, head, fact)
+        pending = self.reason == machine.CHECKS_PENDING and self.step != machine.CONFLICT
+        if pending and kind == "review_2" and fact(LIGHT_GREEN):
             return False
         if self.job is not None:
             found = UNDELIVERED.get(self.job, Held(BUT_CONFLICT)) if self.head == head else FREE
@@ -245,6 +267,15 @@ class Standing(NamedTuple):
             unsure = unsure or shown is not False
         return None if unsure else False
 
+    def _unled(self, kind: str, head: str, fact: Callable[[str], bool | None]) -> bool | None:
+        """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its
+        head, and a delivered one what it holds in the table but `UNLED`. No reason is asked, and nothing is free."""
+        if self.job is not None:
+            return True if self.head == head else None
+        if self.own is None or (self.own, kind) in UNLED:
+            return None
+        return self._replace(reason=DELIVERED.get(self.step)).held(kind, head, fact) or None
+
 
 @dataclass(frozen=True)
 class Drive:
@@ -259,12 +290,12 @@ class Drive:
         rows: Sequence[Row],
         number: int,
         heads: Iterable[str],
-        links: Iterable[tuple[int, datetime]],
+        links: Iterable[tuple[int, datetime, datetime | None]],
         *,
         whole: bool = True,
     ) -> Drive:
         """The `rows` of the task in their order, read for the pull request `number` with its `heads`; `links`: the
-        pull requests of the task, each with the time it was linked."""
+        pull requests of the task, each with the time it was linked, and since when another task could drive it."""
         own, linked = set(heads), list(links)
         beside: set[int] = set()
         """The pull requests of the task that are not its newest one, whatever their number: named by their number while
@@ -275,6 +306,7 @@ class Drive:
         found: list[Standing] = []
         last: Standing | None = None
         paused, closed = False, 0
+        mine: bool | None
         for row in rows:
             if row.step == OFF:
                 last, paused = None, False
@@ -282,7 +314,8 @@ class Drive:
                 continue
             if row.step == machine.HANDED_BACK and row.number is None:
                 continue  # of a place that names no pull request
-            known = {n for n, at in linked if at <= row.at} - beside
+            known = {n for n, at, _ in linked if at <= row.at} - beside
+            shared = {n for n, _, other in linked if other is not None and other <= row.at}
             newest = max(known - handed, default=0)
             if row.number is not None:
                 mine = row.number == number and (row.head is None or row.head in own)
@@ -297,13 +330,13 @@ class Drive:
                     handed.clear()
                     newest = max(known, default=0)
                 closed = newest if row.step == machine.CLOSED else 0
-                if row.head is not None:
-                    named[newest] = row.head in own
-                mine = named.get(newest, newest == number)
+                mine = _mine(row, _places(known - handed, shared), number, own, named)
                 if paused and last is not None:
                     found.append(last._replace(at=row.at))
                 paused = False
-            if mine and row.reason not in BESIDE:
+            if mine is None:
+                found.append(Standing(row.at, UNREAD))
+            elif mine and row.reason not in BESIDE:
                 last = _next(last, row)
                 if not (paused and last.driven):
                     found.append(last)
@@ -342,19 +375,26 @@ class Drive:
         return [(began, end) for began, end in _joined(spans) if end is None or end - began >= least]
 
     def waited(
-        self, kind: str, head: str, since: datetime, until: datetime | None, fact: Said = _unsaid
+        self,
+        kind: str,
+        head: str,
+        since: datetime,
+        until: datetime | None,
+        fact: Said = _unsaid,
+        *,
+        leads: bool = True,
     ) -> bool | None:
         """The kept rows forbid an order of `kind` for `head` in each of the `periods` from `since` to `until`, without
         a gap from at most a pass after its begin to its end: who starts to drive the pull request again decides anew,
         and while nobody does nobody owes the order. None where no row says it at some time. `fact`: what the head
-        showed meanwhile (`BESIDE_FIX`)."""
+        showed meanwhile; `leads`: the hub led all that time."""
         said: set[bool | None] = set()
         for first, last in self.periods(since, until):
             for one, end in self._spans():
                 began, over = max(one.at, first), min((at for at in (end, last) if at is not None), default=None)
                 if over is not None and (over <= began or (over <= first + PASS and over != last)):
                     continue  # of another time, or over before the pass that decides
-                said.add(one.held(kind, head, partial(fact, since=began, until=over)))
+                said.add(one.held(kind, head, partial(fact, since=began, until=over), leads=leads))
         return False if False in said else None if None in said else True
 
     def cleared(self, times: Iterable[datetime]) -> Drive:
@@ -382,6 +422,28 @@ def together(drives: Iterable[Drive]) -> Drive:
             found.append(newest._replace(at=at))
         last = newest
     return Drive(tuple(found))
+
+
+def _places(known: Iterable[int], shared: Iterable[int]) -> list[int]:
+    """The pull requests of the task a row without a number can be of: its newest one, and below each that another
+    task may have driven (`shared`) the next one."""
+    found: list[int] = []
+    for number in sorted(known, reverse=True):
+        found.append(number)
+        if number not in shared:
+            break
+    return found
+
+
+def _mine(row: Row, places: Sequence[int], number: int, own: Set[str], named: dict[int, bool]) -> bool | None:
+    """A `row` without a number is of the pull request `number` with the heads `own`; `places`: those it can be of,
+    `named`: whose head the rows of a place named. None where nobody knows it."""
+    if len(places) > 1:
+        return row.head in own if row.head is not None or number not in places else None
+    newest = max(places, default=0)
+    if row.head is not None:
+        named[newest] = row.head in own
+    return named.get(newest, newest == number)
 
 
 def _numbered(step: str, number: int, newest: int, beside: set[int], handed: set[int]) -> None:

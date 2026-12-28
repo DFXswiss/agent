@@ -321,7 +321,8 @@ def reruns(told: Told) -> None:
     acts = at < left and (hub or told.odds(0.8 if told.driven else 0.2))
     red = [one for one in own if one.conclusion in RED]
     # what the hub selects at its claim; a session is asked for what was there when the planner recorded the step
-    asked = [one for one in red if (one.ended <= at if hub else one.began <= 0)]
+    # and ended before the pull request left the head
+    asked = [one for one in red if (one.ended <= at if hub else one.began <= 0 and one.ended < left)]
     chosen = [one for one in red if one.ended <= at] if acts else []
     if len(chosen) > 1 and told.odds(0.15):
         chosen.remove(told.chance.choice(chosen))
@@ -343,7 +344,7 @@ def reruns(told: Told) -> None:
         if younger:  # nobody asked the session for a run that began after the record: it is a step of its own
             told.loose = True
             if not [one for one in asked if one.known is not False]:
-                right = {WHY, OPEN, *(right if younger[0].began <= CLOCKS else ())}
+                right = {WHY, OPEN, *(right if any(one.began <= CLOCKS for one in younger) else ())}
         told.intent("ci_rerun", 0, right)
 
 
@@ -356,7 +357,8 @@ def _reran(told: Told, asked: Sequence[Try], chosen: Sequence[Try], left: int) -
         missed = NO if told.driven else OPEN  # no coordinator drove it: nobody decided the step
         return {missed, *((WHY,) if left <= HOUR or nobody else ()), *((OPEN, WHY) if unsure else ())}
     if [one for one in asked if one not in chosen]:
-        return {NO, *((OPEN, WHY) if unsure or late or left <= HOUR else ())}
+        doubt = unsure or late or left <= HOUR
+        return {NO, *(() if told.driven else (OPEN,)), *((OPEN, WHY) if doubt else ())}
     # no agreement where no row proves that one of them is the pull request's; and the rows keep the end of an attempt
     # alone, so one that ended after the departure may have begun after it
     known = any(one.known for one in chosen)
@@ -390,7 +392,7 @@ def cancels(told: Told) -> None:
         told.intent("ci_cancel", 0, {WHY} if back <= at else {WHY, NO, OPEN}, "live", "stale")
         return
     right = _ended(told, cancelled, sent, back) if cancelled else _went(told, sent, back)
-    if cancelled and not hub and any(one.goes(0) and one.mine and CLOCKS < one.ended < at for one in told.tries):
+    if cancelled and not hub and any(one.goes(0) and one.mine and CLOCKS < one.ended <= at for one in told.tries):
         right |= {NO, OPEN}  # the session came so late that one of the runs the planner named had ended by itself
     second = {one.ident for one in told.tries if one.attempt == 2 and one not in cancelled}
     if any(one.attempt == 1 and one.ended <= sent + CLOCKS and one.ident in second for one in told.tries):
@@ -458,7 +460,9 @@ def readies(told: Told) -> None:
                 later += PASS
             told.intent("ready", later, {WHY} if told.gone(later) - later <= HOUR else {NO})
     left = told.gone(before)
-    if told.stay(before) == told.stay(at if done else stale or 0):
+    sent = at if done else stale or 0
+    # a write that was lost stands for no record whose hour had passed: nobody carried that one out
+    if told.stay(before) == told.stay(sent) and (done or sent - before <= HOUR):
         told.intent("ready", before, ())
     else:
         told.intent("ready", before, {WHY} if left - before <= HOUR else {NO})

@@ -6,8 +6,9 @@ with intents of their own, `OPEN` open ones, all of a task the coordinator drove
 ended and as many earlier pull requests as its text can name, and one pull request with nearly as many rows as a
 statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses, changes, reviews with
 their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
-the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests
-among `AUDIT` audit rows, and a repository with a long record of comparisons.
+the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests,
+each of which `RIVALS` other tasks with the mode created as well, among `AUDIT` audit rows; and a repository with a long
+record of comparisons.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -41,6 +42,8 @@ HEADS = 300
 AUDIT = 100_000
 STOPPED = 100
 """How often the task was closed."""
+RIVALS = 5
+"""The other tasks with the mode that created each pull request of the task."""
 ORG, WG, TASK = (UUID(f"01930000-0000-7000-8000-00000000000{n}") for n in (2, 3, 4))
 NAME, REPO = "invented-org", "dfxswiss/agent"
 NUMBER = ENDED + 1
@@ -57,6 +60,7 @@ SEEDED = (
     "hub.core_review",
     "hub.pull_record",
     "hub.core_pull_task",
+    "hub.task_mode",
     "hub.gh_pull",
     "hub.gh_pull_event",
     "hub.gh_workflow_run",
@@ -188,6 +192,18 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             " SELECT gen_random_uuid(), %s, %s, n, %s, gen_random_uuid(), 'created', 'operation', %s"
             " FROM generate_series(1, %s::integer) n",
             (ORG, repo, TASK, now, ROWS),
+        )
+        run(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+            " SELECT gen_random_uuid(), %s, %s, n, md5('t' || k)::uuid, gen_random_uuid(), 'created', 'operation', %s"
+            " FROM generate_series(1, %s::integer) n, generate_series(1, %s::integer) k",
+            (ORG, repo, now, ROWS, RIVALS),
+        )
+        run(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, wg_id)"
+            " SELECT md5('t' || k)::uuid, 'coordinator', 1, 'on', gen_random_uuid(), 'web', %s, %s"
+            " FROM generate_series(1, %s::integer) k",
+            (now, WG, RIVALS),
         )
         run(
             "INSERT INTO hub.task_transition (task_id, seq, state, at) SELECT %s, n, CASE WHEN n %% 2 = 0 THEN 'closed'"
