@@ -20,12 +20,6 @@ RECORD_STEPS = (
 """The step rows of the records, one per element with a value of their packed rows (migration
 20261226203500_subscription_course), in the columns of the former `hub.subscription_step` and the version (`xmin`)
 of the packed row that holds it."""
-FILE_STEPS = (
-    f"(SELECT s.device_id, s.label, s.step, {_STEP}, e.at, e.read, e.general, e.fable, s.xmin::text AS version"
-    " FROM hub.operator_course s CROSS JOIN LATERAL unnest(s.at, s.read, s.general, s.fable) WITH ORDINALITY"
-    " AS e(at, read, general, fable, k) WHERE e.at IS NOT NULL)"
-)
-"""The same of the token files (the former `hub.operator_step`)."""
 
 
 def drained(hub: Any) -> int:

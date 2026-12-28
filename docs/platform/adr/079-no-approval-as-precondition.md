@@ -4,7 +4,8 @@ Status: Accepted (2026-11-24).
 Amends ADR-026 (platform access), ADR-052 (operator subscriptions), ADR-053 (protected
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): decision (c): the operator pool is served by the central executor from further subscriptions of the operator, not by a runner device from `OPERATOR_SUBSCRIPTION_DIR`, which a runner device of the platform refuses from P6; the root-signed list of organizations stays.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): decision (c): the operator pool is served by the central executor from further subscriptions of the operator, not by a runner device from `OPERATOR_SUBSCRIPTION_DIR`; the root-signed list of organizations stays.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401), decision (c): a token file is no subscription any more, and the entries `org_operator_subscriptions` of the platform log alone release the operator's subscriptions; the list in the environment grants nothing.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191), section 4 (g):
 the transaction that stores a model credential creates the attempts of at most two tasks (five until #3004), oldest failure first, each
 waiting for the scheduler's worker, which places it right after the answer.
@@ -81,7 +82,7 @@ New platform-log entry types
 | Type | Body | Effect |
 |---|---|---|
 | `platform_policy` | `{name, on}`; `name` ∈ `open_platform_access`, `open_platform_invites` | a switch; the latest entry of a name counts; without one it is off |
-| `org_operator_subscriptions` | `{org, granted}` | the organization's members use the operator's subscription pool (ADR-052); the latest entry of an org counts |
+| `org_operator_subscriptions` | `{org, granted}` | the organization's members use the operator's subscription pool; the latest entry of an org counts |
 
 The platform role `operator` joins `inviter` (`role_grant` / `role_revoke`): users with it receive the requests of §4.
 The state gains `policies` and `operator_subscriptions` (both in `projection()` and the shared vectors).
@@ -121,16 +122,13 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
   `platform_invite_required` (b) is unchanged.
 - **Operator subscriptions (c).**
   The runner serves a session from the pool when the session's organization is
-  granted by its latest `org_operator_subscriptions` in the **verified platform log**; an organization without such
-  an entry is served while `OPERATOR_SUBSCRIPTION_ORGS` lists it (the move into the log; **an entry of the log wins**,
-  also a revocation).
+  granted by its latest `org_operator_subscriptions` in the **verified platform log**; an organization without such an entry is not served.
+  Until 2026-12-27 it was served while `OPERATOR_SUBSCRIPTION_ORGS` listed it (the move into the log).
   The main session of a user's hosted orchestrator is judged for the first organization of that
   user the pool serves this way, not for its private organization (ADR-320, change of 2026-12-04).
   A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
   grant serves the next start, a revocation withdraws the access of bound sessions at the next renewal (ADR-052 §7).
-  `OPERATOR_SUBSCRIPTION_DIR` alone is now valid; the list without it stays `config_invalid`.
-  The move ends when every
-  listed organization has an entry in the log; then the variable is removed at the next restart.
+  Both settings, `OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS`, are ignored with a log line since 2026-12-27 (ADR-538 section 5a).
   All members of a
   granted organization use the pool without an approval of their own; since E-18 an admin can add members to a
   granted organization without the operator, which widens who uses the operator's personal subscriptions – part of
@@ -223,6 +221,7 @@ Rows in
   from the environment into the log without interruption (runner update first – it honours both – then
   `grant-operator-subscriptions` for each listed organization, then `OPERATOR_SUBSCRIPTION_ORGS` can be removed at the
   next restart).
+  Since 2026-12-27 the settings have no effect: an organization the log does not name is not served (ADR-538 section 5a).
 - **Costs (F1).**
   With the default start credit of 0 (`AGENT_HUB_BILLING_START_CREDIT_USD`) the switches cost nothing:
   an organization without credit is never placed on a platform device (KOR-31).

@@ -315,8 +315,8 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
 
 def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(keys: Keys) -> None:
     """The rows of a device's push name the person whose live sessions they concern: the owner of the session it
-    reported on, the owner of an own subscription and of a further subscription's record; a token file of the
-    platform names nobody."""
+    reported on, the owner of an own subscription and of a further subscription's record; the key of a
+    former token file of the platform, as a row left over from an earlier hub has it, names nobody."""
     writer = keys.bill.scene.writer.id
     session, _pooled = _waiting(keys)
     record = _further(keys, writer, 20)
@@ -342,7 +342,7 @@ def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(key
         ]
     )
     assert _me(keys)["pending"] == 3
-    # the token file's row is served to the platform's operators (`GET /v1/me` of a user with a platform role)
+    # the row that names nobody is served to the platform's operators (`GET /v1/me` of a user with a platform role)
     with keys.hub.pool.connection() as connection:
         served = pending.open_count(connection, UUID(writer), platform=True)
     assert served["platform"] == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}

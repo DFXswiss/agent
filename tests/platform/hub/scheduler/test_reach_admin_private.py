@@ -324,7 +324,7 @@ def test_the_records_of_each_organization_count_on_the_devices_the_decision_take
     found = judged(scene, walk)
     assert found.served == {device: frozenset(), other_device: frozenset({record})}
     assert found.fetched == ({} if walk.program is None else {record: f"{org}:{walk.own_kind}"})
-    assert (found.own, found.owner, found.files) == ((), None, walk.program is None)
+    assert (found.own, found.owner) == ((), None)
     assert reaches(scene) == [False, True]
     own = released(scene, scene.org) if walk.program is None else program_record(scene, scene.org, "org")
     holds_key(scene, scene.org, device)
@@ -350,9 +350,9 @@ def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, wal
 
 
 @JUDGED
-def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(scene: Desk, walk: reach.Walk) -> None:
-    """The private-only device reports token files of the operator, logins of the first program: the decision may
-    serve a session of that program from them, never one of the second."""
+def test_a_leftover_snapshot_of_token_files_serves_neither_program(scene: Desk, walk: reach.Walk) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): a snapshot an earlier hub kept of the private-only
+    device serves a session of neither program."""
     offered(scene, walk, admin_org(scene))
     scene.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
@@ -361,7 +361,7 @@ def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(sce
         json.dumps([{"name": "max-01"}]),
         scene.hub.clock(),
     )
-    assert reaches(scene) == [walk.program is None, True]
+    assert reaches(scene) == [False, True]
 
 
 def test_several_records_of_an_organization_count_where_the_runner_opens_them(scene: Desk) -> None:

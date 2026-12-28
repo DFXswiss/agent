@@ -35,7 +35,6 @@ import {
   isUnchecked,
   listedReading,
   type PairOptions,
-  entry,
   factor,
   figure,
   headline,
@@ -125,6 +124,13 @@ async function serveRecord(t: CredWorld, n: number, body: unknown, options: Para
   return record;
 }
 
+/** The own subscription of the second provider served as `serveRecord` serves one of the first. */
+async function serveSecond(t: CredWorld, n: number) {
+  const body = { token: 'second-token-not-real', kind: 'oauth_login', email: 'my-gpt@example.com' };
+  const record = await storedRecord(t, 'openai_subscription', body, { id: id(n) });
+  t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+}
+
 /** The platform role `operator` with the operator subscriptions of the world's org granted. */
 async function operator(t: CredWorld) {
   const root = await ed25519KeyPair(await seed('platform root'));
@@ -182,9 +188,6 @@ const lastQuery = (t: CredWorld) => new URLSearchParams(t.client.of(SUMMARY).at(
 /** Opens the row menu of a row of the list. */
 const openRowMenu = (node: HTMLElement) => fireEvent.click(within(node).getByTestId('subscriptions.row.actions.more'));
 
-const FILE_A = entry('team-a', { used_percent: 40, resets_at: iso(NOW + 3 * H), fetched_at: iso(FRESH) });
-const FILE_B = entry('team-b', { state: 'later' });
-
 /** The subscriptions of `fullWorld` with the switch "Fable" off, in the hub's order. */
 const GENERAL_SUBS = [
   sub(id(1), {
@@ -211,15 +214,13 @@ const GENERAL_SUBS = [
   }),
   sub(id(6), { category: 'view' }),
   sub(id(7), { verdict: 'unverifiable', measured_at: iso(FRESH) }),
-  sub('operator:team-a', {
-    source: 'operator',
+  sub(id(8), {
     measured_at: iso(FRESH),
     state: 'usable',
     figure: figure(60, true, NOW + 3 * H),
-    factors: [factor('fullest', 40, NOW + 3 * H, 60)],
-    entry: FILE_A,
+    factors: [factor('five_hour', 40, NOW + 3 * H, 60)],
   }),
-  sub('operator:team-b', { source: 'operator', state: 'other', entry: FILE_B }),
+  sub(id(9)),
 ];
 
 const WORKSPACE_PARTS = [
@@ -228,8 +229,8 @@ const WORKSPACE_PARTS = [
   part(id(4), null, 'unreadable'),
   part(id(5), 90),
   part(id(7), null, 'unverifiable'),
-  part('operator:team-a', 60),
-  part('operator:team-b', null, 'failed'),
+  part(id(8), 60),
+  part(id(9), null, 'failed'),
 ];
 const VIEW_PARTS = [part(id(3), null, 'failed'), part(id(6), null, 'failed')];
 
@@ -237,11 +238,11 @@ const WORKSPACE_TOTALS = { headline: headline(48.75, 4, OLD), unreadable: 1, cou
 
 const GENERAL = variant(NOW, GENERAL_SUBS, {
   orders: {
-    least_free: ranked([id(1), id(2), 'operator:team-a', id(5), [id(3), id(4), id(6), id(7), 'operator:team-b']]),
+    least_free: ranked([id(1), id(2), id(8), id(5), [id(3), id(4), id(6), id(7), id(9)]]),
     // usable now share rank 0: the page orders them by name
     usable_again: ranked([
-      [id(5), id(1), 'operator:team-a', id(2)],
-      [id(4), id(3), id(6), id(7), 'operator:team-b'],
+      [id(5), id(1), id(8), id(2)],
+      [id(4), id(3), id(6), id(7), id(9)],
     ]),
   },
   sections: [section('workspace', WORKSPACE_PARTS, WORKSPACE_TOTALS), section('view', VIEW_PARTS, { view_only: 2 })],
@@ -274,7 +275,8 @@ const FABLE = variant(
   },
 );
 
-/** Every kind of row: own, further, not logged in, not readable, not measured, unverifiable, two token files. */
+/** Every kind of row: own, further, not logged in, not readable, not measured, unverifiable, and two more of the pool,
+ *  one of them never measured. */
 async function fullWorld(): Promise<CredWorld> {
   const t = await world();
   t.client.on(LIST, () => ({
@@ -292,6 +294,8 @@ async function fullWorld(): Promise<CredWorld> {
       // its reading, which the hub's row of it names (`measured_at`); a time of the last change that is no time - never
       // the hub's, for the page's robustness: left out of the check of the order (`assertRecordOrder`)
       item(7, { updated_at: 'never', reading: measured() }),
+      item(8, { reading: measured() }),
+      item(9),
     ],
   }));
   await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', note: 'night shifts', use: { pool: true, orgs: [t.org] } });
@@ -306,13 +310,10 @@ async function fullWorld(): Promise<CredWorld> {
   await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Delta' });
   // a record that does not verify (an author that is no writer, ADR-082 section 9.14)
   await serveRecord(t, 7, { ...SUBSCRIPTION, name: 'Ghost' }, { author: await actor('no writer') });
+  await serveRecord(t, 8, { ...SUBSCRIPTION, name: 'team-a', use: POOL });
+  await serveRecord(t, 9, { ...SUBSCRIPTION, name: 'team-b', use: POOL });
   // the hub names Beta as asking its owner (`owner_keys`: a verified record whose need names a blocker); not Ghost,
-  // which it does not verify, nor the token files, which can be read
-  // The summary lists two token files although this world does not hold the role `operator`: the hub sends token files
-  // only to its holder with a granted organization (`operator`). The page shows the rows the hub sends without checking
-  // the role, and the role changes only how the figures are read - with the keys of the names, waiting for the opened
-  // records (`summaryTarget`, `useSubscriptions`) -, which the tests of this world check without it; the test of the
-  // query grants it where it matters ("never tells the hub what the browser could open ...").
+  // which it does not verify
   summary(t, asked(NOW, [id(4)], GENERAL, FABLE));
   await assertServedPair(t.client);
   return t;
@@ -881,7 +882,7 @@ describe('the page', () => {
     });
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
     expect((await screen.findAllByText('Team')).length).toBeGreaterThan(0);
-    // the figures were not read again for the names: only the operator sends them
+    // the figures were not read again for the names: they never go to the hub
     expect(shownReads(t)).toHaveLength(1);
   });
 
@@ -995,20 +996,17 @@ describe('the page', () => {
     // the figures depend only on the database (owner rule 2026-12-10): no verdict of the browser goes to the hub
     expect(query.get('skip')).toBeNull();
     expect(query.get('unloaded')).toBeNull();
-    // without the platform role `operator` the hub shows no token file: no keys of names
     expect(query.get('names')).toBeNull();
     cleanup();
-    // the holder of the role with a granted organization: every opened record with a name, by the key of its name –
-    // never the name
+    // nor for the holder of the role `operator` with a granted organization: the overview, whose chart reads the
+    // course, sends no key of a name and opens no list for it
     await operator(t);
-    // the overview, whose chart reads the course; only for this holder it opens the list for the names
+    const lists = t.client.of(LIST).length;
     mount(t, ALL, '/subscriptions');
     await screen.findByTestId('subscriptions.overview.figures');
     query = lastQuery(t);
-    const names = query.get('names')!.split(',');
-    expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
-    expect(names.every((found) => /^[0-9a-f-]{36}:[0-9a-f]{16}$/.test(found))).toBe(true);
-    expect(query.toString()).not.toContain('Team');
+    expect(query.get('names')).toBeNull();
+    expect(t.client.of(LIST)).toHaveLength(lists);
     // the window of the default range (24 hours in 5-minute steps) with its lead step, and the chart's preview as long
     // as the range
     expect(query.get('step')).toBe('300');
@@ -1050,17 +1048,7 @@ describe('the page', () => {
     await openedRows();
     expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
     expect(document.querySelectorAll('[data-list]')).toHaveLength(1);
-    expect(shownKeys()).toEqual([
-      id(2),
-      id(7),
-      id(4),
-      id(6),
-      id(5),
-      id(3),
-      id(1),
-      'operator:team-a',
-      'operator:team-b',
-    ]);
+    expect(shownKeys()).toEqual([id(2), id(7), id(4), id(6), id(5), id(3), id(1), id(8), id(9)]);
     // the ones only to look at say so in their row
     expect(shownKeys().filter((key) => account(key!).dataset.viewOnly === 'yes')).toEqual([id(6), id(3)]);
     expect(screen.getAllByTestId('subscriptions.account.view').map((found) => found.textContent)).toEqual([
@@ -1095,7 +1083,7 @@ describe('the page', () => {
       ['state-desc', 'state, Z to A'],
     ]);
     // the ones without a figure or a time stand last, by name
-    const rest = [id(7), id(4), id(6), id(3), 'operator:team-b'];
+    const rest = [id(7), id(4), id(6), id(3), id(9)];
     const order = (value: string) => {
       fireEvent.change(control, { target: { value } });
       // nothing is left out by an order
@@ -1103,49 +1091,19 @@ describe('the page', () => {
       return shownKeys();
     };
     // by the hub's ranks; within one rank alphabetical (the one that does not verify by its key, which sorts first)
-    expect(order('least-free')).toEqual([id(1), id(2), 'operator:team-a', id(5), ...rest]);
+    expect(order('least-free')).toEqual([id(1), id(2), id(8), id(5), ...rest]);
     // the usable ones share rank 0: the own one first, then Gamma, Team, team-a
-    expect(order('usable-again')).toEqual([id(2), id(5), id(1), 'operator:team-a', ...rest]);
-    expect(order('most-free')).toEqual([id(5), 'operator:team-a', id(2), id(1), ...rest]);
+    expect(order('usable-again')).toEqual([id(2), id(5), id(1), id(8), ...rest]);
+    expect(order('most-free')).toEqual([id(5), id(8), id(2), id(1), ...rest]);
     // by the hub's time of the next reset
-    expect(order('reset')).toEqual([id(1), id(5), 'operator:team-a', id(2), ...rest]);
+    expect(order('reset')).toEqual([id(1), id(5), id(8), id(2), ...rest]);
     // by the word of the state: "Login needed", "measurement failed", "not verifiable", "usable"
-    expect(order('state')).toEqual([
-      id(4),
-      id(6),
-      id(3),
-      'operator:team-b',
-      id(7),
-      id(2),
-      id(5),
-      id(1),
-      'operator:team-a',
-    ]);
+    expect(order('state')).toEqual([id(4), id(6), id(3), id(9), id(7), id(2), id(5), id(1), id(8)]);
     // the other way round, as a second click on a head of the former table: the own one first and the ones without a
     // time last all the same
-    expect(order('name-desc')).toEqual([
-      id(2),
-      'operator:team-b',
-      'operator:team-a',
-      id(1),
-      id(3),
-      id(5),
-      id(6),
-      id(4),
-      id(7),
-    ]);
-    expect(order('reset-desc')).toEqual([id(2), 'operator:team-a', id(5), id(1), ...rest]);
-    expect(order('state-desc')).toEqual([
-      id(2),
-      id(5),
-      id(1),
-      'operator:team-a',
-      id(7),
-      id(6),
-      id(3),
-      'operator:team-b',
-      id(4),
-    ]);
+    expect(order('name-desc')).toEqual([id(2), id(9), id(8), id(1), id(3), id(5), id(6), id(4), id(7)]);
+    expect(order('reset-desc')).toEqual([id(2), id(8), id(5), id(1), ...rest]);
+    expect(order('state-desc')).toEqual([id(2), id(5), id(1), id(8), id(7), id(6), id(3), id(9), id(4)]);
     expect(order('name')[0]).toBe(id(2));
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
@@ -1287,7 +1245,7 @@ describe('the page', () => {
 
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
     const t = await fullWorld();
-    const fableOrder = [id(2), id(1), 'operator:team-a', id(5), id(3), id(4), id(6), id(7), 'operator:team-b'];
+    const fableOrder = [id(2), id(1), id(8), id(5), id(3), id(4), id(6), id(7), id(9)];
     // kept as it was, no answer the hub sends (`unchecked`): the order of the variant `fable` puts 24 % before 5 %, so
     // the test sees the page follow the variant's order and not a figure; written before the check of `answer`
     summary(
@@ -1501,14 +1459,13 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'own sessions'],
       ['listed', 'listed'],
-      ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
     expect(
       within(account(id(2)))
         .getAllByRole('term')
         .map((term) => term.textContent),
-    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
+    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Changed']);
     // every record is changed on "Manage subscriptions" (ADR-642), the one of the own sessions too
     expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/subscriptions/manage');
     expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent(
@@ -1519,7 +1476,6 @@ describe('the page', () => {
       ['note', 'night shifts'],
       ['use', 'pool, 1 organization'],
       ['listed', 'listed'],
-      ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveAttribute(
@@ -1547,7 +1503,6 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'pool'],
       ['listed', 'listed'],
-      ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
     expect(facts(id(5))[2]).toEqual(['use', '1 organization']);
@@ -1558,23 +1513,10 @@ describe('the page', () => {
       ['note', '—'],
       ['use', '—'],
       ['listed', 'listed'],
-      ['plan', '—'],
       ['changed', '—'],
     ]);
-    // a token file: listed as such, its plan from its entry, no record to change
-    expect(facts('operator:team-a')).toEqual([
-      ['status', 'measured'],
-      ['note', '—'],
-      ['use', 'pool'],
-      ['listed', 'token file'],
-      ['plan', 'usable'],
-      ['changed', '—'],
-    ]);
-    expect(within(account('operator:team-a')).queryByTestId('subscriptions.account.manage')).toBeNull();
-    expect(facts('operator:team-b')[4]).toEqual(['plan', 'later']);
-    expect(within(account('operator:team-b')).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'measurement failed',
-    );
+    // one never measured says so in place of its figure
+    expect(within(account(id(9))).getByTestId('subscriptions.account.none')).toHaveTextContent('measurement failed');
     expect(fact(id(6), 'use')).toBe('measure only');
     expect(screen.getAllByTestId('subscriptions.account.login')).toHaveLength(1);
     expect(screen.getAllByTestId('subscriptions.need.action')).toHaveLength(1);
@@ -1887,7 +1829,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 
   /** Night: its own mailbox, the provider's check for humans stopped the platform's login 13 hours ago; Spare: no
    *  mailbox, its login ends soon; Own: the one of the own sessions, its owner logs it in; Auto: the platform is at
-   *  work; a token file the operator logs in again. */
+   *  work. */
   async function needWorld(): Promise<CredWorld> {
     const t = await world();
     const since = iso(NOW - 13 * H);
@@ -2126,18 +2068,20 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(await screen.findByTestId('subscriptions.login.failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('keeps the switch of an operator with token files only while the variant switched to is read', async () => {
+  it("keeps the switch of a user with the second program's login only while the variant switched to is read", async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    const file = sub('operator:team-a', {
-      source: 'operator',
+    t.client.on(LIST, () => ({
+      subscriptions: [item(40, { provider: 'openai', primary: true, reading: measured() })],
+    }));
+    await serveSecond(t, 40);
+    const login = sub(id(40), {
+      provider: 'openai',
       measured_at: iso(FRESH),
       state: 'usable',
       figure: figure(60, true, NOW + 3 * H),
-      factors: [factor('fullest', 40, NOW + 3 * H, 60)],
-      entry: FILE_A,
+      factors: [factor('five_hour', 40, NOW + 3 * H, 60)],
     });
-    const body = answer(NOW, variant(NOW, [file]));
+    const body = answer(NOW, variant(NOW, [login]));
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
     // the other variant (the one switched to) waits until the test releases it
@@ -2145,67 +2089,12 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       if (target.includes('variant=fable')) await held;
       return body;
     });
-    await operator(t);
     mount(t, ALL, '/subscriptions/all');
-    // no own record: the page lists the token file of the figures only
     fireEvent.click(await screen.findByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
     await act(async () => release());
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
-  });
-
-  it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
-    // the operator without an own record: the page lists the token files of the figures only
-    const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    // as the hub sends them (`file_row`, `subscription`, `totals`), by label: one no device has read yet (no reading,
-    // no figure, its part "failed"), and a file read 30 hours ago that was not readable (its reading unreadable, no
-    // figure, its part "unreadable"); both in the state `usable`, which the hub counts as usable
-    const files = [
-      sub('operator:new-file', {
-        source: 'operator',
-        state: 'usable',
-        entry: entry('new-file', { readable: false }),
-      }),
-      sub('operator:night-file', {
-        source: 'operator',
-        measured_at: iso(NOW - 30 * H),
-        unreadable: true,
-        state: 'usable',
-        entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
-      }),
-    ];
-    const parts = [part('operator:new-file', null, 'failed'), part('operator:night-file', null, 'unreadable')];
-    const counts = { counted: 2, unreadable: 1, usable: 2 };
-    // the hub names both as asking (`owner_keys`: token files that cannot be read), in the order of its rows
-    const keys = ['operator:new-file', 'operator:night-file'];
-    summary(t, asked(NOW, keys, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
-    await assertServedPair(t.client);
-    await operator(t);
-    mount(t, ALL, '/subscriptions/all?waiting=1');
-    await screen.findByTestId('subscriptions.all.rows');
-    // each says in its row that it needs its owner; the operator replaces a token file on the device (`rowAction`), so
-    // their rows have no action
-    expect(new Set(shownKeys())).toEqual(new Set(keys));
-    for (const key of keys) {
-      const file = within(account(key));
-      expect(account(key)).toHaveAttribute('data-status', 'login_needed');
-      expect(file.queryByTestId('subscriptions.need.action')).toBeNull();
-      expect(file.queryByTestId('subscriptions.row.actions.more')).toBeNull();
-    }
-    // the one read: the cause of its need (the browser's, from the hub's `readable`)
-    expect(within(account('operator:night-file')).getByTestId('subscriptions.need.why')).toHaveTextContent(
-      /^the provider does not show the quota · /,
-    );
-    // the one never read has no need: its measurement failed, and that stands in place of its figure (section 6d)
-    expect(within(account('operator:new-file')).queryByTestId('subscriptions.need')).toBeNull();
-    expect(within(account('operator:new-file')).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      /^measurement failed$/,
-    );
-    cleanup();
-    mount(t, ALL, '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '2');
   });
 
   /** Four records whose needs name a blocker, none read yet, where the browser and the hub see them differently, as
@@ -2653,12 +2542,8 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     ]);
     // each one's own row on the list says its figure or why it has none
     for (const named of ['@', 'team-a', 'team-b', id(4), id(7)]) expect(why).not.toHaveTextContent(named);
-    // a reading's figure and a token file's: each rule named
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent(
       'Each figure from a reading: 5 hours × week.',
-    );
-    expect(within(why).getByTestId('subscriptions.why.mode.file')).toHaveTextContent(
-      'Each figure from a token file: the one fullest window it names.',
     );
     expect(within(why).getByTestId('subscriptions.why.scope')).toHaveTextContent(
       'Subscriptions only to look at never count here',
@@ -2714,7 +2599,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     },
   );
 
-  it('explains the total of "View only" and, with "Fable", only the rule of the figures it counts', async () => {
+  it('explains the total of "View only" and, with "Fable", its rule', async () => {
     const t = await world();
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
     const of = () =>
@@ -2732,7 +2617,6 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     const why = explain(screen.getByTestId('subscriptions.section.why'));
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent('with “Fable only”');
-    expect(within(why).queryByTestId('subscriptions.why.mode.file')).toBeNull();
     expect(within(why).getByTestId('subscriptions.why.scope')).toHaveTextContent('No session uses these subscriptions');
     expect(within(why).queryAllByTestId('subscriptions.why.left')).toHaveLength(0);
     cleanup();
@@ -2776,13 +2660,6 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     // a reading without a week of Fable with the switch on
     const team = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(within(team).getByTestId('subscriptions.why.fable')).toHaveTextContent('this reading has no week of Fable');
-    fireEvent.click(within(team).getByTestId('subscriptions.account.why.close'));
-    // a token file names its fullest window, with the switch on too
-    const file = explain(within(account('operator:team-a')).getByTestId('subscriptions.account.why'));
-    expect(within(file).getByTestId('subscriptions.why.file')).toHaveTextContent(
-      'the fullest of its 5 hours, week and week of Fable',
-    );
-    expect(within(file).getByTestId('subscriptions.why.measured')).toHaveTextContent('token file');
   });
 
   it('explains a window: what is used and free, a reset passed, and whether it is multiplied', async () => {
@@ -2808,12 +2685,11 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(within(reset).getByTestId('subscriptions.why.window.role')).toHaveTextContent('one factor');
   });
 
-  it('explains a used-up subscription with and without a known release, and one the hub counts as neither', async () => {
+  it('explains a used-up subscription with and without a known release or windows', async () => {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3), item(4)] }));
+    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(4)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Bo', use: POOL });
-    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Cy', use: POOL });
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Dee', use: POOL });
     const subs = [
       sub(id(1), {
@@ -2824,27 +2700,11 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       }),
       // used up, no reading: no window, no measurement
       sub(id(2), { state: 'exhausted', figure: figure(0, false, null) }),
-      // a record measured by a token file of its name that the hub counts as neither
-      sub(id(3), {
-        measured_at: iso(FRESH),
-        state: 'other',
-        figure: figure(0, false, null),
-        factors: [factor('fullest', 30, null, 70)],
-        by_file: true,
-      }),
-      // a record measured by a used-up token file of its name that names no window: no factor, still the file's rule
-      sub(id(4), { measured_at: iso(FRESH), state: 'exhausted', figure: figure(0, false, null), by_file: true }),
-      sub('operator:team-c', {
-        source: 'operator',
-        measured_at: iso(FRESH),
-        state: 'other',
-        figure: figure(0, false, null),
-        entry: entry('team-c', { state: 'blocked', fetched_at: iso(FRESH) }),
-      }),
+      // used up by a reading that names no window
+      sub(id(4), { measured_at: iso(FRESH), state: 'exhausted', figure: figure(0, false, null) }),
     ];
     // kept as it was, no answer the hub sends (`unchecked`): every part 0 % although Bo has no reading
-    // ("failed") and the token file's row is counted; the test reads the (i) of each row, written before the check
-    // of `answer`
+    // ("failed"); the test reads the (i) of each row, written before the check of `answer`
     summary(
       t,
       unchecked(
@@ -2854,7 +2714,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
             section(
               'workspace',
               subs.map((found) => part(found.key as string, 0)),
-              { headline: headline(0, 4, FRESH) },
+              { headline: headline(0, 3, FRESH) },
             ),
           ],
         }),
@@ -2875,27 +2735,18 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(bo).not.toHaveTextContent('Measured windows:');
     expect(within(bo).queryByTestId('subscriptions.why.measured')).toBeNull();
     fireEvent.click(within(bo).getByTestId('subscriptions.account.why.close'));
-    const cy = explain(within(account(id(3))).getByTestId('subscriptions.account.why'));
-    expect(within(cy).getByTestId('subscriptions.why.other')).toHaveTextContent(
-      'This subscription is measured by the token file of its name',
-    );
-    expect(within(cy).getByTestId('subscriptions.why.file')).toHaveTextContent('fullest window');
-    expect(cy).not.toHaveTextContent('null');
-    fireEvent.click(within(cy).getByTestId('subscriptions.account.why.close'));
     for (const fable of [false, true]) {
       if (fable) fireEvent.click(screen.getByTestId('subscriptions.fable'));
       const dee = explain(within(account(id(4))).getByTestId('subscriptions.account.why'));
       expect(within(dee).queryAllByTestId('subscriptions.why.factor')).toHaveLength(0);
-      expect(within(dee).getByTestId('subscriptions.why.file')).toHaveTextContent(
-        fable ? 'the fullest of its 5 hours, week and week of Fable' : 'A token file names only its fullest window',
-      );
-      expect(within(dee).queryByTestId('subscriptions.why.general')).toBeNull();
-      expect(within(dee).queryByTestId('subscriptions.why.fable')).toBeNull();
+      if (fable)
+        expect(within(dee).getByTestId('subscriptions.why.fable')).toHaveTextContent(
+          'this reading has no week of Fable',
+        );
+      else expect(within(dee).getByTestId('subscriptions.why.general')).toBeVisible();
+      expect(within(dee).queryByTestId(`subscriptions.why.${fable ? 'general' : 'fable'}`)).toBeNull();
       fireEvent.click(within(dee).getByTestId('subscriptions.account.why.close'));
     }
-    const file = explain(within(account('operator:team-c')).getByTestId('subscriptions.account.why'));
-    expect(within(file).getByTestId('subscriptions.why.other')).toHaveTextContent('(“blocked”)');
-    expect(within(file).getByTestId('subscriptions.why.file')).toBeVisible();
   });
 
   it('names an unnamed subscription by its address once and offers "Log in now" also with a last measurement', async () => {

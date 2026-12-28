@@ -22,7 +22,7 @@ this device saw. `of_request` reads a `usage` record with it:
   the relay resolves and whose order it may follow before this device sees it, or a session from before the set was
   kept - it counts as named; the hub keeps a row only for a record that may serve the session
   (`agent_hub.subscriptions.outbox`). Any other record is not taken from the guest;
-- null: the access has no record (a token file of the operator, another access);
+- null: the access has no record;
 - no field: an older guest or relay, or a request nothing was sent for. The session's record counts while it held
   exactly one and never an access without one; otherwise none is named and nothing is guessed.
 
@@ -83,9 +83,9 @@ def _record_id(value: object) -> str | None:
 
 
 def record_of(stamp: Stamp) -> str:
-    """The subscription record the provisioning `stamp` was opened from: the one of a pool entry `sub-<record ID>`, else
-    the login's own; `NONE` for a token file of the operator and an access that is no subscription, `UNKNOWN` for a
-    subscription whose record the stamp does not name."""
+    """The subscription record the provisioning `stamp` was opened from: the one of a pool entry `sub-<record ID>`,
+    else the login's own; `NONE` for a token file an earlier runner bound and an access that is no subscription,
+    `UNKNOWN` for a subscription whose record the stamp does not name."""
     if stamp.access != "subscription":
         return NONE
     if stamp.operator is not None:
@@ -126,7 +126,7 @@ async def _ordered(
     if order.subscription_id is not None:
         return _record_id(order.subscription_id) or UNKNOWN
     if order.source != orders.OWN:
-        return NONE  # a token file of the operator
+        return NONE  # a token file, which only an older hub orders
     kind = provision.CREDENTIAL_KINDS.get(provision.family_of(program) or "", {}).get("subscription")
     if owner is None or kind is None:
         return UNKNOWN

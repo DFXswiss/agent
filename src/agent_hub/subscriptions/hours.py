@@ -19,8 +19,8 @@ providers. A line of `workspace` or `view` is listed when a subscription the pag
 holds tokens; in the order of the categories (`workspace`, `view`, `other`) and in each by the provider's ID, as the
 summary orders its lines. Every line has one value per hour. `hours[].tokens` is the sum of the lines of the hour, so
 the hours add up to the overview's totals of its subscriptions (`total.tokens`, and the caller's row on the others) for
-the answer's span. Only `hub.subscription_usage` holds tokens: a token file of a platform device (the operator's
-subscriptions) has no rows there, adds nothing and makes no line (ADR-896 section 7).
+the answer's span. Only `hub.subscription_usage` holds tokens: the use of the operator's token files before 2026-12-27
+has no rows there, adds nothing and makes no line (ADR-896 section 7).
 
 The span: `since` (required) and `until` (default now), at most 92 days (`agent_hub.analysis.reads.period`), and
 `minute` (default 0): the minute after the full UTC hour at which the viewer's hours begin (a multiple of 5 from 0 to

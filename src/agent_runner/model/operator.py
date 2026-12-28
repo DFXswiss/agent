@@ -1,38 +1,30 @@
-"""Operator subscriptions: the operator's Claude subscriptions for approved organizations (05-runner.md sections 1.3,
-10.1, 10.2; ADR-052; KOR-23).
+"""The organization's pool: further subscriptions shared with it (05-runner.md sections 10.1, 10.2; ADR-090 section 3;
+ADR-538).
 
-The operator puts access tokens of Claude subscriptions into `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, one file
-`<name>.token` per subscription holding one line. The files are replaced from outside (atomically, `rename`) whenever
-the token is renewed. Sessions of the organizations the verified platform log grants the operator's subscriptions
-(`org_operator_subscriptions`, root-signed, ADR-079) may use this pool; an organization without such an entry may use
-it while it is listed in `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` (the list of ADR-052, kept for the move into the
-log; an explicit entry of the log wins over it). A change of the log takes effect at the runner's next refresh of
-the platform log, without a restart; for every other organization nothing changes. Towards the hub and the web
-client the access kind is `claude_subscription` (`subscription`); that the operator's pool was used is only in the
-runner log and the metrics.
+Sessions of an organization may run on a further subscription of a user that is shared with it, or that the
+operator shares with every organization the verified platform log grants the operator's subscriptions
+(`org_operator_subscriptions`, root-signed, ADR-079). A change of the log takes effect at the runner's next refresh of
+the platform log, without a restart. Towards the hub and the web client the access kind is `claude_subscription`
+(`subscription`); that the pool was used is only in the runner log.
 
-- **Files** (`Pool.scan`): the directory must be a directory of the runner account, not a symbolic link, with no
-  rights for group and others (0700); otherwise the whole pool is unusable. A token file must be a regular file of the
-  runner account with no rights for group and others (0600); it is opened with `O_NOFOLLOW` and checked with `fstat`
-  before a single byte is read, so a symbolic link, a file of another owner, a wider mode or anything else than a
-  regular file is ignored, reported once in the log (`runner.model operator_file_ignored file=<name>
-  reason=<reason>`) and never read. The content must be one access token of a Claude subscription (`sk-ant-oatNN-…`,
-  the format check of the subscription login); a refresh token or anything else is ignored with `reason=format`.
-  A file is read again only when its identity (device, inode, modification time, size) changed, so a renewed token is
-  picked up at the next scan and an unchanged file costs one `open`/`fstat`.
+- **No token files** (ADR-538, owner rule of 2026-12-27: a subscription always has a mail address): until then the
+  operator put token files into `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`. A token file is no subscription and no access
+  any more: none is read, measured or reported, an order that names one is refused (`missing`, `model.ordered.entry`),
+  and a gateway that still holds the token of one gets the test of an ended release (`Pool.ended`). A further
+  subscription with `use: pool` replaces it. The two settings are accepted and ignored (`config.RETIRED_NAMES`), and
+  the runner deletes no file.
 - **No choice** (KONZEPT E-73, ADR-818 sections 1 and 10): the hub decides which subscription a session runs on and
   sends it as the session's access order (`model.orders`). This device ranks no entry, estimates no load, keeps no
   block, no deferral and no exhaustion of an entry and moves no session to another one: it reads the entries, checks
-  the ordered one (`model.ordered.entry`) and reports what its gateway observed (`model.orders.observed`). An entry is
-  `usable` (this device reads a token from it) or `ignored`, and nothing else.
-- **Binding** (`bind`, table `runner.operator_binding`): the entry a session's gateway was provisioned from - a file,
-  never a value. The gateway of the guest holds the token it was provisioned with; whenever the identity of the bound
-  file changes the runner provisions the current content again (`model.gateways`, the task `operator_subscriptions`
-  checks every `tasks.TICK_S`), so a short-lived token replaced in the file never ends the session. The binding
-  survives a restart of the daemon. It records what was carried out (the usage of the session names the subscription
-  that served it, `model.served`); nothing is decided with it.
-- **Shared subscriptions** (KOR-69, ADR-090 section 3): Claude subscriptions of users that the desired state
-  lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
+  the ordered one (`model.ordered.entry`) and reports what its gateway observed (`model.orders.observed`).
+- **Binding** (`bind`, table `runner.operator_binding`): the entry a session's gateway was provisioned from - its name,
+  never a value. The gateway of the guest holds the token it was provisioned with; whenever the version of the bound
+  record changes the runner provisions the current token again (`model.gateways`, the task `operator_subscriptions`
+  checks every `tasks.TICK_S`), so a renewed short-lived token never ends the session. The binding survives a restart
+  of the daemon. It records what was carried out (the usage of the session names the subscription that served it,
+  `model.served`); nothing is decided with it.
+- **Shared subscriptions** (KOR-69, ADR-090 section 3): subscriptions of users that the desired state
+  lists (`subscriptions.shared`) are the pool's entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
   **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of
   such a session may hold the record's token - a binding is written before a delivery and proves none, so the holder
@@ -42,41 +34,33 @@ runner log and the metrics.
   organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of the
   placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
   **sealed** `use` allows - `orgs` names it (a record of the organization itself without a use: that organization), or
-  `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool by the rule
-  of the token files (`allows`). The hub names an organization for the pool only while the verified platform log grants
-  it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c). A record
-  without a token, with a use out of form or that does not open is no entry. The list names the second program's
-  records too, each with its `kind`: they never enter the pool (`_shared_rows`), and `model.ordered` checks their
-  release and sealed use by the same two rules. A session bound to an entry that is no longer
+  `pool` and the owner holds the platform role `operator` while the organization may use the operator's pool
+  (`allows`). The hub names an organization for the pool only while the verified platform log grants it (ADR-788
+  section 2 c). A record without a token, with a use out of form or that does not open is no entry. The list names the
+  second program's records too, each with its `kind`: they never enter the pool (`_shared_rows`), and `model.ordered`
+  checks their release and sealed use by the same two rules. A session bound to an entry that is no longer
   released for its organization (`Pool.ended`: the hub's list no longer names the organization for this device - also
   when the device lost the owner's key eligibility, ADR-788 section 2 h -, or the sealed use no longer allows it)
   loses its access at once (`model.gateways`, ADR-788 section 4) - it never keeps the token of a subscription the
   list no longer shows; what it runs on next is the hub's order. The entry's identity is its record version. A pool
-  exists without the directory once the desired state lists a shared subscription (`ensure`); metrics, `doctor` and
-  `operator_quota` show the token files only. A token file named `sub-...` is no part of the pool (the prefix is
-  reserved). The device's copy of a record is not trusted beyond its token (HOT-26): when the token's `expires_at`
-  passed, the record is fetched from the hub before the entry is used again (at most every `FETCH_RETRY_S`) - a
-  renewal of the measuring device whose `credentials` hint this device missed would else hand a session the expired
-  token ("401 OAuth access token has expired"). While the hub has nothing newer an expired entry is no entry: the
-  runner's check refuses the order for it (`token_expired`).
-- Tokens are kept in memory only (the cache of the current content of each file) and handed to the guest in the
-  provisioning body; they never appear in a log line, a metric, an error or the store.
+  exists once the desired state lists a shared subscription (`ensure`). The device's copy of a record is not trusted
+  beyond its token (HOT-26): when the token's `expires_at` passed, the record is fetched from the hub before the entry
+  is used again (at most every `FETCH_RETRY_S`) - a renewal of the measuring device whose `credentials` hint this
+  device missed would else hand a session the expired token ("401 OAuth access token has expired"). While the hub has
+  nothing newer an expired entry is no entry: the runner's check refuses the order for it (`token_expired`).
+- Tokens are kept in memory only and handed to the guest in the provisioning body; they never appear in a log line, a
+  metric, an error or the store.
 """
 
 from __future__ import annotations
 
 import asyncio
-import errno
-import os
 import re
-import stat
 import time
-from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from agent_runner.credentials import subscriptions
@@ -88,22 +72,14 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records as session_records
 
 ATTRIBUTE = "model_operator_pool"
-SUFFIX = ".token"
-NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]{0,63})\.token$")
 TOKEN_PREFIX = "sk-" + "ant-oat"
 TOKEN_RE = re.compile(re.escape(TOKEN_PREFIX) + r"[0-9]{2}-[A-Za-z0-9_-]{16,4000}")
 """The access token of a Claude subscription (the format check of `login.setup_token.TOKEN_RE`)."""
 MAX_BYTES = 4096
-FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
-USABLE = "usable"
-IGNORED = "ignored"
-STATES = (USABLE, IGNORED)
-"""What this device knows of an entry: it reads a token from it, or not. Whether a subscription is used up, blocked
-or deferred is the hub's knowledge (`hub.access_limit`, ADR-818 section 6)."""
 
 Identity = tuple[int, int, int, int]
-"""Device, inode, modification time (ns) and size of a token file (a shared subscription: `(0, 0, version, 0)`)."""
+"""`(0, 0, version, 0)`: the record version of an entry; the other places held a token file's identity."""
 SHARED_PREFIX = "sub-"
 OPERATOR_ROLE = "operator"
 FETCH_RETRY_S = 60.0
@@ -125,28 +101,17 @@ class Use:
 
 @dataclass(frozen=True)
 class Entry:
-    """One `<name>.token` of the last scan: its identity and token, or the reason it is ignored."""
+    """The current token of a further subscription and the identity of the record version that holds it."""
 
-    identity: Identity | None
-    token: str | None
-    reason: str | None
+    identity: Identity
+    token: str
 
     def __repr__(self) -> str:
-        return f"Entry(identity={self.identity!r}, token=<redacted>, reason={self.reason!r})"
-
-
-@dataclass(frozen=True)
-class Summary:
-    """What the metrics and `doctor` show: no token, no organization."""
-
-    problem: str | None
-    states: dict[str, int]
-    sessions: dict[str, int]
-    newest_age_s: float | None
+        return f"Entry(identity={self.identity!r}, token=<redacted>)"
 
 
 def parse_token(data: bytes) -> str | None:
-    """The token of a file's content (one line), or None."""
+    """The access token of a record's body (one line), or None."""
     if len(data) > MAX_BYTES:
         return None
     try:
@@ -156,36 +121,15 @@ def parse_token(data: bytes) -> str | None:
     return text if TOKEN_RE.fullmatch(text) else None
 
 
-def _identity(info: os.stat_result) -> Identity:
-    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
-
-
-def problem_of(info: os.stat_result, uid: int) -> str | None:
-    """Why an opened directory or token file must not be used (owner, rights), or None."""
-    if info.st_uid != uid:
-        return "owner"
-    if info.st_mode & 0o077:
-        return "mode"
-    return None
-
-
-DIRECTORY_ERRORS = {errno.ENOENT: "missing", errno.ENOTDIR: "not_directory"}
-
-
 @dataclass
 class Pool:
-    """The operator's pool of token files of one daemon (module docstring)."""
+    """The organization's pool of one daemon (module docstring)."""
 
-    directory: Path | None
-    orgs: frozenset[str]
     clock: Callable[[], float] = time.monotonic
     wall: Callable[[], float] = time.time
     log: Callable[[str], None] = lambda _text: None
-    uid: int = field(default_factory=os.geteuid)
-    files: dict[str, Entry] = field(default_factory=dict)
-    problem: str | None = None
     bindings: dict[str, str] = field(default_factory=dict)
-    """Session ID -> file name (mirror of `runner.operator_binding`)."""
+    """Session ID -> entry name (mirror of `runner.operator_binding`)."""
     loaded: bool = False
     reported: dict[str, object] = field(default_factory=dict)
     platform: Callable[[], PlatformState | None] = lambda: None
@@ -225,20 +169,12 @@ class Pool:
     data")."""
 
     def __repr__(self) -> str:
-        return f"Pool(files={sorted(self.files)!r}, shared={sorted(self.shared)!r}, problem={self.problem!r})"
-
-    def entries(self) -> dict[str, Entry]:
-        """The token files and the shared subscriptions."""
-        return {**self.files, **self.shared}
+        return f"Pool(shared={sorted(self.shared)!r})"
 
     def allowed(self, name: str, org_id: str | None) -> bool:
-        """`name` may serve a session of `org_id`: a file when the organization may use the pool (`allows`), a shared
-        subscription when the hub releases it for the organization and its sealed use allows the organization as well
-        (module docstring)."""
-        use = self.uses.get(name)
-        if use is None:
-            return name in self.files and self.allows(org_id)
-        return self.lists(name, org_id) and self._sealed(use, org_id)
+        """`name` may serve a session of `org_id`: the hub releases it for the organization and its sealed use allows
+        the organization as well (module docstring)."""
+        return self.lists(name, org_id) and self.seals(name, org_id)
 
     def former(self, name: str, org_id: str | None) -> bool:
         """A session of `org_id` already running on `name` may stay on it by the former rules: the list names it in a
@@ -258,15 +194,18 @@ class Pool:
 
     def _sealed(self, use: Use, org_id: str | None) -> bool:
         """The sealed use allows the organization (`sealed_allows`, ADR-090 section 3)."""
-        return sealed_allows(self.platform(), self.orgs, use, org_id)
+        return sealed_allows(self.platform(), use, org_id)
 
     def ended(self, name: str, org_id: str | None) -> bool:
-        """The shared entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
-        once read, does not release it for the organization, or its sealed use no longer allows it. A token file, an
+        """The entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
+        once read, does not release it for the organization, or its sealed use no longer allows it. A token file is
+        released for nobody (ADR-538): a session still bound to one, or whose gateway holds one, always gets True. An
         entry that is still released but cannot be opened right now (a failed fetch, an expired token), an entry the
         list names without valid `orgs` (`unknown`), an entry a list with an unreadable row does not name (`partial`)
         and a pool that has read no list yet are never ended: their sessions keep the existing rules."""
-        if not name.startswith(SHARED_PREFIX) or self.released is None or name in self.unknown or self.unsettled(name):
+        if not name.startswith(SHARED_PREFIX):
+            return True
+        if self.released is None or name in self.unknown or self.unsettled(name):
             return False
         if not self.lists(name, org_id):
             return True
@@ -280,91 +219,28 @@ class Pool:
         return name.startswith(SHARED_PREFIX) and self.partial and not listed
 
     def serves(self, org_id: str | None) -> bool:
-        """The organization may use the files or a shared subscription of the pool."""
+        """The organization may use the operator's pool (`allows`) or a shared subscription of this device."""
         return self.allows(org_id) or any(self.allowed(name, org_id) for name in self.shared)
 
     def releases_nothing(self, org_id: str | None) -> bool:
         """Every entry of the pool has ended for a session of `org_id`, whichever it may hold: a complete list was read
-        (not `partial`, no row without valid `orgs`) that releases no shared entry for the organization, and the
-        organization may use no token file (`allows`). The verified end for a gateway whose entry is not known (an
-        unknown holder with only its origin on the pool, `model.gateways._origin_ended`); never a guess."""
-        if self.released is None or self.partial or self.unknown or self.allows(org_id):
+        (not `partial`, no row without valid `orgs`) that releases no shared entry for the organization. The verified
+        end for a gateway whose entry is not known (an unknown holder with only its origin on the pool,
+        `model.gateways._origin_ended`); never a guess."""
+        if self.released is None or self.partial or self.unknown:
             return False
         return not any(org_id in orgs for orgs in self.released.values())
 
     def allows(self, org_id: str | None) -> bool:
-        """The organization may use the pool: by its latest `org_operator_subscriptions` in the verified platform log,
-        and without one by the environment list (ADR-079 section 3; `pool_allows`)."""
-        return pool_allows(self.platform(), self.orgs, org_id)
+        """The organization may use the operator's pool by the verified platform log (`pool_allows`)."""
+        return pool_allows(self.platform(), org_id)
 
     def note(self, key: str, value: object, text: str) -> None:
-        """Log `text` when `key` changes to `value` (one line per change, not per scan)."""
+        """Log `text` when `key` changes to `value` (one line per change, not per refresh)."""
         if self.reported.get(key) != value:
             self.reported[key] = value
             if value is not None:
                 self.log(f"runner.model {text}")
-
-    # -- files -------------------------------------------------------------------------------------------------------
-
-    def scan(self) -> None:
-        """Read the directory again (module docstring); without a directory there are no files."""
-        if self.directory is None:
-            self.files = {}
-            return
-        try:
-            descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError as exc:
-            link = self.directory.is_symlink()  # macOS answers ENOTDIR for O_DIRECTORY | O_NOFOLLOW on a link
-            self._unusable("symlink" if link else DIRECTORY_ERRORS.get(exc.errno or 0, "unreadable"))
-            return
-        try:
-            problem = problem_of(os.fstat(descriptor), self.uid)
-            if problem is not None:
-                self._unusable(problem)
-                return
-            found: dict[str, Entry] = {}
-            for entry in sorted(os.listdir(descriptor)):
-                match = NAME_RE.fullmatch(entry)
-                if match is not None and not match.group(1).startswith(SHARED_PREFIX):
-                    found[match.group(1)] = self._entry(descriptor, entry, self.files.get(match.group(1)))
-        finally:
-            os.close(descriptor)
-        self.problem = None
-        self.note("dir", None, "")
-        self.files = found
-        for name in [*self.reported]:
-            if name.startswith("file:") and name[5:] not in found:
-                del self.reported[name]
-        for name, item in found.items():
-            self.note(f"file:{name}", item.reason, f"operator_file_ignored file={name} reason={item.reason}")
-
-    def _unusable(self, problem: str) -> None:
-        self.problem = problem
-        self.files = {}
-        self.note("dir", problem, f"operator_dir_unusable reason={problem}")
-
-    def _entry(self, directory: int, entry: str, cached: Entry | None) -> Entry:
-        try:
-            descriptor = os.open(entry, FLAGS, dir_fd=directory)
-        except OSError as exc:
-            return Entry(None, None, "symlink" if exc.errno == errno.ELOOP else "unreadable")
-        try:
-            info = os.fstat(descriptor)
-            identity = _identity(info)
-            problem = "not_regular" if not stat.S_ISREG(info.st_mode) else problem_of(info, self.uid)
-            if problem is not None:
-                return Entry(identity, None, problem)
-            if cached is not None and cached.identity == identity and cached.reason is None:
-                return cached
-            data = os.read(descriptor, MAX_BYTES + 1)
-        finally:
-            os.close(descriptor)
-        token = parse_token(data)
-        return Entry(identity, token, None if token is not None else "format")
-
-    def state(self, name: str) -> str:
-        entry = self.entries().get(name)
-        return IGNORED if entry is None or entry.token is None else USABLE
 
     def lapses(self, name: str) -> bool:
         """The token of the shared entry `name` cannot be good any more: its `expires_at` passed, with
@@ -379,32 +255,10 @@ class Pool:
         token lapsed since it entered the pool (`lapses`). The one read of a token every consumer takes
         (`gateways.bound_target`, `ordered.entry`); the verified sealed use of the record stays for the release
         decision (`uses`, `ended`)."""
-        entry = self.entries().get(name)
-        if entry is None or entry.token is None or self.lapses(name):
+        entry = self.shared.get(name)
+        if entry is None or self.lapses(name):
             return None
-        assert entry.identity is not None  # a token was read from an opened file or record
         return entry.token, entry.identity
-
-    # -- summary -----------------------------------------------------------------------------------------------------
-
-    def summary(self) -> Summary:
-        states = dict.fromkeys(STATES, 0)
-        for name in self.files:
-            states[self.state(name)] += 1
-        sessions = Counter({name: 0 for name in self.files if self.files[name].token is not None})
-        sessions.update(self.bindings.values())
-        stamps = [entry.identity[2] for entry in self.files.values() if entry.identity is not None]
-        newest = None if not stamps else max(self.wall() - max(stamps) / 1e9, 0.0)
-        return Summary(problem=self.problem, states=states, sessions=dict(sessions), newest_age_s=newest)
-
-
-def configured(config: Any) -> tuple[Path, frozenset[str]] | None:
-    """The directory and the environment's organizations of a configuration with the pool on (a directory), else
-    None."""
-    directory = getattr(config, "operator_subscription_dir", None)
-    if not isinstance(directory, Path):
-        return None
-    return directory, frozenset(getattr(config, "operator_subscription_orgs", None) or ())
 
 
 def platform_of(context: Any) -> Callable[[], PlatformState | None]:
@@ -414,18 +268,13 @@ def platform_of(context: Any) -> Callable[[], PlatformState | None]:
     return lambda: book_for(context).platform_state
 
 
-def pool_allows(state: PlatformState | None, env_orgs: frozenset[str], org_id: str | None) -> bool:
+def pool_allows(state: PlatformState | None, org_id: str | None) -> bool:
     """The organization may use the operator's pool: by its latest `org_operator_subscriptions` in the verified platform
-    log `state`, and without one by the environment list `env_orgs` (ADR-079 section 3). The rule of `Pool.allows`;
-    it needs no token directory, so a central executor without `OPERATOR_SUBSCRIPTION_DIR` applies it too."""
-    if org_id is None:
-        return False
-    if state is not None and org_id in state.operator_subscriptions:
-        return state.operator_subscribed(org_id)
-    return org_id in env_orgs
+    log `state` (ADR-079 section 3). The rule of `Pool.allows`; a central executor applies it too."""
+    return org_id is not None and state is not None and state.operator_subscribed(org_id)
 
 
-def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Use, org_id: str | None) -> bool:
+def sealed_allows(state: PlatformState | None, use: Use, org_id: str | None) -> bool:
     """The sealed use of a subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
     is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
     (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
@@ -435,39 +284,21 @@ def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Us
         return True
     if not use.pool or state is None or not state.has_role(use.owner, OPERATOR_ROLE):
         return False
-    return pool_allows(state, env_orgs, org_id)
+    return pool_allows(state, org_id)
 
 
 def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> bool:
     """The sealed use `value` of a subscription of `owner`, of either program, allows `org_id` on this device:
-    `sealed_allows` with the daemon's verified platform state (`platform_of`) and the environment's organizations of a
-    configured pool (none without one). A central executor has no `OPERATOR_SUBSCRIPTION_DIR` and needs none (ADR-538
-    section 3a). A use out of form allows nothing, and none at all what `_use` says."""
+    `sealed_allows` with the daemon's verified platform state (`platform_of`; ADR-538 section 3a). A use out of form
+    allows nothing, and none at all what `_use` says."""
     use = _use(owner, 0, value)
-    if use is None:
-        return False
-    settings = configured(getattr(context, "config", None))
-    return sealed_allows(platform_of(context)(), frozenset() if settings is None else settings[1], use, org_id)
+    return use is not None and sealed_allows(platform_of(context)(), use, org_id)
 
 
 def pool_for(context: Any) -> Pool | None:
-    """The pool of a daemon context, built at first use; None when it is not configured."""
-    if context is None:
-        return None
+    """The pool of a daemon context (`ensure` makes it), None without one."""
     found = getattr(context, ATTRIBUTE, None)
-    if isinstance(found, Pool):
-        return found
-    settings = configured(getattr(context, "config", None))
-    if settings is None:
-        return None
-
-    def log(text: str) -> None:
-        context.log.write(text + "\n")
-        context.log.flush()
-
-    created = Pool(directory=settings[0], orgs=settings[1], log=log, platform=platform_of(context))
-    setattr(context, ATTRIBUTE, created)
-    return created
+    return found if isinstance(found, Pool) else None
 
 
 # -- bindings (`runner.operator_binding`) ------------------------------------------------------------------------------
@@ -496,9 +327,9 @@ async def load(context: Any, pool: Pool, conn: Any = None) -> None:
 
 
 async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
-    """The file `session_id` is bound to; None when the pool is off or the session is not bound. The pool is that of
-    `ensure`: after a restart one made of shared subscriptions only exists before its first use as well, so the
-    binding of a session still running on it is seen."""
+    """The entry `session_id` is bound to; None without a pool or when the session is not bound. The pool is that of
+    `ensure`: after a restart it exists before its first use as well, so the binding of a session still running on it
+    is seen."""
     pool = ensure(context)
     if pool is None:
         return None
@@ -549,13 +380,14 @@ async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
 
 
 async def unbind(context: Any, session_id: str) -> None:
-    """The session no longer uses the pool (its order names another access)."""
+    """The session no longer uses the pool (its order names another access). Without a pool - none is made while the
+    desired state lists no shared subscription - the row of an earlier daemon goes all the same: a pool made later
+    would else load the stale binding (`load`) and take the session for one of that entry."""
     pool = pool_for(context)
-    if pool is None:
-        return
-    await load(context, pool)
-    if pool.bindings.pop(session_id, None) is None:
-        return
+    if pool is not None:
+        await load(context, pool)
+        if pool.bindings.pop(session_id, None) is None:
+            return
     async with store_session(context.pool) as conn:
         await conn.execute("DELETE FROM runner.operator_binding WHERE session_id = %s", (session_id,))
 
@@ -629,11 +461,10 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
 
 
 def ensure(context: Any, *, held: bool = False) -> Pool | None:
-    """The pool of the daemon; one without the directory is made once the desired state lists a shared
-    subscription (module docstring), or - `held`: a session of this device holds or is bound to a shared entry by
-    its persisted state (`gateways._pool_evidence`) - once the desired state has the complete list, also an empty one,
-    so a daemon restarted after the list dropped that entry evaluates the list against what the session holds
-    (Review 2 of #2371, finding 1)."""
+    """The pool of the daemon, made once the desired state lists a shared subscription (module docstring), or - `held`:
+    a session of this device holds or is bound to an entry by its persisted state (`gateways._pool_evidence`) - once the
+    desired state has the complete list, also an empty one, so a daemon restarted after the list dropped that entry
+    evaluates the list against what the session holds (Review 2 of #2371, finding 1)."""
     found = pool_for(context)
     if found is not None or context is None or getattr(context, "identity", None) is None:
         return found
@@ -645,7 +476,7 @@ def ensure(context: Any, *, held: bool = False) -> Pool | None:
         context.log.write(text + "\n")
         context.log.flush()
 
-    created = Pool(directory=None, orgs=frozenset(), log=log, platform=platform_of(context))
+    created = Pool(log=log, platform=platform_of(context))
     setattr(context, ATTRIBUTE, created)
     return created
 
@@ -733,7 +564,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
     pool.reported.pop(f"shared:{record_id}", None)
     if found.version >= pool.handed_over.get(name, found.version):
         pool.handed_over.pop(name, None)  # a verified record of at least the handed-over version
-    return _published(pool, name, Entry((0, 0, found.version, 0), token, None), use, expiry)
+    return _published(pool, name, Entry((0, 0, found.version, 0), token), use, expiry)
 
 
 def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | None) -> bool:
@@ -744,7 +575,6 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
     (`Pool.handed_over`) is never published: its token was replaced at the provider, and the end the renewal brought
     stays."""
     pool.uses[name] = use
-    assert entry.identity is not None  # an entry of an opened record or of a renewal
     if entry.identity[2] < pool.handed_over.get(name, entry.identity[2]):
         pool.lapsed.add(name)
         return False
@@ -766,7 +596,6 @@ def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool
     verified use of the record. Whatever the new token is, its version is marked handed over (`Pool.handed_over`) and
     the former entry leaves the pool, so no later refresh publishes a lower version of the device's copy again
     (Review 2 of #2371 at 3ef3e7ad)."""
-    assert entry.identity is not None  # the identity of the version that will hold the token
     handed(pool, name, entry.identity[2])
     use = pool.uses.get(name)
     if use is not None and _published(pool, name, entry, use, _expiry(expires_at)):
@@ -875,12 +704,10 @@ async def _installed(context: Any) -> set[str]:
 
 
 async def refreshed(context: Any) -> Pool | None:
-    """The pool (`ensure`) with its bindings loaded, the directory scanned and the shared subscriptions read
-    again."""
+    """The pool (`ensure`) with its bindings loaded and the shared subscriptions read again."""
     pool = ensure(context)
     if pool is None:
         return None
     await load(context, pool)
     await refresh_shared(context, pool)
-    pool.scan()
     return pool

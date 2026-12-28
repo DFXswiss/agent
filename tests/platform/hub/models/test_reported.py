@@ -1,5 +1,5 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 section 6): a fact a runner reports about a model access - an observation, a
-refusal of its order, a reading of a subscription or of the token files - makes the hub decide again for the sessions
+refusal of its order, a reading of a subscription - makes the hub decide again for the sessions
 concerned, but never inside the outbox push that reports it. The push holds the lock of the audit chain (its events
 are stored first, an earlier item wrote an audit row), a decision made again locks the task rows of other sessions,
 and every other writer of a session takes the task row first: the handler keeps the fact and one open row per session
@@ -23,7 +23,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models import outbox as handlers
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import MemoryPublisher
@@ -208,27 +208,26 @@ def test_a_reading_decides_after_the_push_committed(keys: Keys, watch: Watch) ->
     assert len(watch.locked) == 1
 
 
-def test_a_snapshot_of_the_token_files_decides_after_the_push_committed(keys: Keys, watch: Watch) -> None:
+def test_a_snapshot_of_the_token_files_of_an_earlier_runner_decides_nothing(keys: Keys, watch: Watch) -> None:
+    """The item `operator_quota` is accepted and dropped (ADR-538, amended 2026-12-27): it stores no reading, leaves no
+    row to decide and moves no session, whatever it says of the files."""
+    writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-
-    def snapshot(*entries: Json) -> tuple[str, Json]:
-        keys.hub.clock.advance(1)
-        return "operator_quota", {"at": format_time(_now(keys)), "subscriptions": list(entries)}
-
-    taken = format_time(_now(keys))
-    files = snapshot(_file("max-01", 10, fetched_at=taken), _file("max-02", 40, fetched_at=taken))
-    assert _report(keys, device, files) == [("ok", None)]
+    record = _further(keys, writer, 40, fetched=_now(keys))
     session, order = _placed(keys, device)
-    assert order == Order("subscription", FILE, "operator:max-01")
-    assert watch.locked == []
-    keys.hub.clock.advance(1)
-    taken = format_time(_now(keys))
-    full = snapshot(_file("max-01", 100, fetched_at=taken), _file("max-02", 40, fetched_at=taken))
-    assert _report(keys, device, full) == [("ok", None)]
-    assert _current(keys, session)[:4] == (2, "subscription", FILE, "operator:max-02")
-    assert watch.pushed[-1] is True
-    assert watch.locked == [(_task(keys, session), False)]
+    assert order == Order("subscription", SHARED, record)
+    waiting = _session(keys, device)  # without an order: a session a new access could serve
+    for used in (1, 100):
+        keys.hub.clock.advance(1)
+        taken = format_time(_now(keys))
+        body = {"at": taken, "subscriptions": [_file("max-01", used, fetched_at=taken)]}
+        assert _report(keys, device, ("operator_quota", body)) == [("ok", None)]
+    assert keys.rows("SELECT count(*) FROM hub.access_pending") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.operator_quota") == [(0,)]
+    assert (len(_log(keys, session)), len(_log(keys, waiting))) == (1, 0)
+    assert _current(keys, session)[:4] == (1, "subscription", SHARED, record)
+    assert (watch.pushed, watch.locked) == ([], [])
 
 
 def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decisions(

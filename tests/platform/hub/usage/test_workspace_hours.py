@@ -147,7 +147,7 @@ def _hours(actor: Actor, org: str, **query: str) -> Any:
         ((False, True, True), "platform", None, "provider", "own_subscription"),  # the owner's primary record
         ((False, False, True), "own", "api_key", "list_price", "shared"),  # released to the session's organization
         ((False, False, False), "platform", "subscription", "list_price", "platform"),  # may not serve: the runner's
-        (None, "operator", "subscription", "list_price", "pool"),  # an operator token file
+        (None, "operator", "subscription", "list_price", "pool"),  # a token file, by a runner of before 2026-12-27
         (None, "platform", "api_key", "list_price", "platform"),
         (None, "own", "subscription", "list_price", "own_subscription"),
         (None, "own", "api_key", "list_price", "own_key"),
@@ -194,7 +194,7 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
     _push(meter, session, pooled, access_origin="operator", model="m-1")  # nobody named: the session's owner
     # a record that may not serve the session: its tokens count by the runner's access
     _push(meter, session, elsewhere, triggered_by=reader.id, access_origin="platform", model="m-1")
-    _push(meter, session, None, access_origin="operator", model="m-2")  # a token file of the operator
+    _push(meter, session, None, access_origin="operator", model="m-2")  # a token file, by a former runner
     _push(meter, session, None, triggered_by=meter.scene.stranger.id)  # no prompt of the stranger: the owner's
     # ADR-103 section 1: the runner cannot say which subscription served it, so the session's access now says nothing
     _push(meter, session, None, access_origin="own", model="m-3", subscription_unknown=True)

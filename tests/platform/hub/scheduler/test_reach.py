@@ -359,22 +359,19 @@ def test_nothing_lacks_without_a_subscription_to_open(two: Desk) -> None:
     assert lacking(two, reach.Subscriptions(released=())) == set()
 
 
-def test_a_device_that_reports_token_files_opens_one(two: Desk) -> None:
-    """The access decision may serve a session on such a device from the operator's token files, which this check
-    does not judge: it never lacks a subscription. An empty snapshot is no file."""
+def test_a_leftover_snapshot_of_token_files_opens_no_subscription(two: Desk) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): a device whose snapshot an earlier hub kept lacks
+    what any other device lacks."""
     stranger = reach.Subscriptions(released=((str(uuid7()), new_id()),))
     device = two.scene.device.id
-    for snapshot in ([], [{"name": "max-01"}]):
-        two.execute(
-            "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)"
-            " ON CONFLICT (device_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
-            device,
-            two.hub.clock(),
-            json.dumps(snapshot),
-            two.hub.clock(),
-        )
-        expected = {two.scene.other_device.id} | (set() if snapshot else {device})
-        assert lacking(two, stranger) == expected
+    two.execute(
+        "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
+        device,
+        two.hub.clock(),
+        json.dumps([{"name": "max-01"}]),
+        two.hub.clock(),
+    )
+    assert lacking(two, stranger) == {device, two.scene.other_device.id}
 
 
 def test_no_device_lacks_when_none_is_asked(two: Desk) -> None:
@@ -595,7 +592,7 @@ def only_own(
     """The own accesses the hub holds of `owner` for a session that walks `walk`, beside the records `released`."""
     with desk.hub.pool.connection() as connection:
         own = reach._own_accesses(connection, owner, walk)
-    return reach.Subscriptions(released, own, owner, files=walk.program is None)
+    return reach.Subscriptions(released, own, owner, first_program=walk.program is None)
 
 
 @pytest.mark.parametrize("walk", [reach.Walk(reach.AUTO), FIRST, SECOND], ids=["auto", "first", "second"])
@@ -603,19 +600,19 @@ def test_the_subscriptions_name_the_owners_own_records(two: Desk, walk: reach.Wa
     """The owner's own subscription of the walk's program always, never the other program's; the own API key only for
     `auto` (its walk takes it before the organization's subscriptions); none of them without a record."""
     writer = two.scene.writer.id
-    files = walk.program is None
+    first = walk.program is None
     other = reach.OWN_SUBSCRIPTION if walk.program is not None else PROGRAM.credential_kind
     own_record(two, writer, other)
     with two.hub.pool.connection() as connection:
         found = reach.subscriptions(connection, two.org, writer, walk)
-    assert found == reach.Subscriptions((), files=files)
+    assert found == reach.Subscriptions((), first_program=first)
     api_key, record = own_record(two, writer, reach.OWN_API_KEY), own_record(two, writer, walk.own_kind)
     own = [reach.Own(record, record, f"{writer}:{walk.own_kind}")]
     if walk.kind == reach.AUTO:
         own.append(reach.Own(limits.own_api_key(writer), api_key, f"{writer}:{reach.OWN_API_KEY}"))
     with two.hub.pool.connection() as connection:
         found = reach.subscriptions(connection, two.org, writer, walk)
-    assert found == reach.Subscriptions((), tuple(own), writer, files=files)
+    assert found == reach.Subscriptions((), tuple(own), writer, first_program=first)
 
 
 @WALKS

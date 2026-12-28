@@ -645,7 +645,8 @@ Size limits from `04-crypto.md` E8.
     index `session_access_placed` (`key`, COALESCE(`placed_at`, `decided_at`)) WHERE `key` IS NOT NULL AND `applied` (rule E-87, hub migration `20261224094832_session_access_placed`, built concurrently; it replaced the index (`key`) of hub migration 20261210100509_access_decisions):
     a decision counts the placements on a candidate after its reading from it (`agent_hub.models.access.PLACED_SINCE`), and reads the live ones from `session_live` (`PLACED`), never the orders of every session ever placed
   - Notes: the current model access order of a session, decided by the hub (ADR-818 §1, §5; `agent_hub.models.access`): `seq` grows with every new order, `kind` NULL means no access (`cause.reason` says why);
-    `key` is the record ID of a subscription (`own`, since hub migration `20261227182400_subscription_own_use`, and `shared`) or `operator:<label>` of a token file (`file`); an older order of the source `own` without a key means the record `hub.subscription_unnamed` names, `wait` is `{until, dfx_choice}`;
+    `key` is the record ID of a subscription (`own`, since hub migration `20261227182400_subscription_own_use`, and `shared`); an older order of the source `own` without a key means the record `hub.subscription_unnamed` names, `wait` is `{until, dfx_choice}`;
+    the source `file` with the key `operator:<label>` is only in orders from before 2026-12-27, and the hub decides again for a live session that still has one (ADR-538 §5a);
     `applied` once a runner carries the order out - only then it is a placement that later choices count (ADR-818 §4, §7); replaced by the newest order, never deleted (the grants hold no DELETE, E-66); every replaced order is kept in `row_history` by the trigger `session_access_history`, selected by its session (§2.10, hub migration `20261210163000_session_access_history`); exported with the org
   - Partial index `session_access_unserved` (`session_id`) WHERE `kind` IS NULL (rule E-87, hub migration `20261217172331_quota_push_indexes`): the orders without an access, which `agent_hub.models.limits._UNSERVED` reads on a quota push, not every order ever kept.
 - Table: `access_observation`
@@ -653,8 +654,9 @@ Size limits from `04-crypto.md` E8.
     `record_version` integer NULL CHECK >= 1 (the record version a `401`, `403` or `402` of a subscription names, ADR-818 §6 amendment 2026-12-14, hub migration 20261214165218_observation_record_version);
     indexes (`access_key`,`at`) WHERE `access_key` IS NOT NULL, (`session_id`,`at`), (`org_id`,`received_at`) (hub migration 20261210100510_access_limits)
   - Notes: what the runners observed of the model accesses (ADR-818 §6, outbox item `access_observation`) and the successes that end a streak or the probation of a record (from `usage` items; `at` the request's time, `received_at` the hub's);
-    `access_key` is the access the order `seq` stood for (the record ID of a subscription of either agent program, whoever owns it, `operator:<label>`, `dfxkey:<device>`; `agent_hub.models.limits.ACCESS_KEY`);
+    `access_key` is the access the order `seq` stood for (the record ID of a subscription of either agent program, whoever owns it, `dfxkey:<device>`; `agent_hub.models.limits.ACCESS_KEY`);
     the keys `own:<owner>` and `own:<family>:<owner>` of rows before hub migration `20261227182400_subscription_own_use` stay as written, and their limits that still held were copied to the record;
+    `operator:<label>` stands for a token file in rows from before 2026-12-27, and an observation of one since then has the effect `none` and makes no limit;
     NULL: none), `effect` what the hub made of it (`deferred`, `counted`, `blocked`, `exhausted`, `refused_model`, `grace`, `limited`, `none`, `success`); append-only by its grants and never deleted (E-66); exported with the org
 - Table: `access_limit`
   - Columns: `id` PK, `access_key`, `kind` CHECK in (`exhausted`,`blocked`,`deferred`,`refused_model`,`runner_refused`), `model` NULL (set exactly for `refused_model`), `identity` NULL (the record version the limit was found for), `at`, `until` NULL, `ended_at` NULL, `org_id`, `session_id`, `device_id` (no FK), `created_at`, `reason` NULL (for `runner_refused` the reason the runner gave,
@@ -668,12 +670,12 @@ Size limits from `04-crypto.md` E8.
     except the organization's record of a further program, which a refusal by a central executor that serves the session's relay bars for the sessions that relay serves (`access.org_program_steps`, ADR-1882 decision 4);
     a `runner_refused` limit with the reason `model_not_served` holds for its `session_id` alone, because the device's catalog lacks that session's model and not the credential (`limits.refuses`, second review of #2229, L1; no column changes);
     for a session whose task is pinned to a further program's family (ADR-1027) the own API key is `apikey:<family>:<owner>`, apart from the first program's `apikey:<owner>` (`limits.own_api_key`, `LIMIT_KEY`); a subscription of either program is kept under its record ID;
-    read by the decision of a session's access, "My subscriptions" and the model picker alike (`agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); never deleted (the grants hold no DELETE, E-66); exported with the org
+    read by the decision of a session's access, "My subscriptions" and the model picker alike (`agent_hub.models.quotas.further_usage`, `own_release`); limits under a key `operator:<label>` are history from before 2026-12-27 and read by nothing; never deleted (the grants hold no DELETE, E-66); exported with the org
 - Table: `access_decision`
   - Columns: `id` PK, (`session_id`,`seq`) UNIQUE, `org_id`, `device_id` (no FK), `trigger`, `kind` NULL, `source` NULL, `chosen` NULL, `wait` jsonb NULL, `reason` NULL, `candidates` jsonb (array), `applied` bool, `decided_at`; index (`org_id`,`decided_at`) (hub migration 20261210100509_access_decisions)
   - Notes: the log of every decision of a session's model access (ADR-818 §8): the trigger (`start`, `child`, and for a session that has an order:
     `observation`, `reading`, `refusal`, `runner`, `setting`, `consent`, `model`, `credential`, `release`, `timer`, `urgency` - `agent_hub.models.access`, ADR-818 §6), the chosen access and every candidate among the organization's subscriptions `{key, source, eligible, reason, free, measured_at, placements, rank, until}`; append-only by its grants (SELECT and INSERT only) and never deleted (E-66);
-    partial index `access_decision_served` (`org_id`,`decided_at`) WHERE `wait` IS NULL AND `source` IN (`shared`,`file`) (hub migration `20261214221240_model_access_none`: the newest order of an organization on one of its subscriptions without a wait, `agent_hub.notifications.rules._SERVED`);
+    partial index `access_decision_served` (`org_id`,`decided_at`) WHERE `wait` IS NULL AND `source` IN (`shared`,`file`) (hub migration `20261214221240_model_access_none`: the newest order of an organization on one of its subscriptions without a wait, `agent_hub.notifications.rules._SERVED`; decisions with the source `file` are from before 2026-12-27);
     exported with the org
     The `reason` `urgency_hold` names an order the urgency rule holds: it keeps the access the walk gave and waits until the hub's next look (ADR-1148 §4).
     The trigger `urgency` is the decision made again after the answer for the rule of the hold by urgency: after a change of a task's urgency, or for a hold that a decision inside a request would begin or end (ADR-1148 §4).
@@ -1115,7 +1117,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5, hub migration `20261218193540_core_pull_intent_run`, `agent_hub.prflow.live`): at most one claim, committed before the GitHub call, and one outcome per intent, metadata only; an intent with a claim is never run again and counts as carried out at the time of its claim.
     The outcome `refused:unsent_<code>` names a claimed write that provably never left the hub; the planner records its next attempt as an intent of its own (#2801), and a Ready with it uses up no attempt (#3056).
     The outcome `refused:again_<code>` names one that may have reached GitHub and failed for a reason that passes by itself; at most three further attempts in a row follow it (#3056).
-    The outcome `refused:limited_<code>` names a start of the light checks (detail `records`) that GitHub answered with its rate limit before it accepted any request of it, such as `refused:limited_github_403`; at most six further starts of one head, open cycle and reason follow such refusals (#3639).
+    The outcome `refused:limited_<code>` names a start of the light checks (detail `records`) that GitHub answered with its rate limit before it accepted any request of it, such as `refused:limited_github_403`; at most six further starts of one head, open cycle and reason follow such refusals (#3639), not counted among the 24 attempts of a write that was lost otherwise (#3643).
     A `403` for a missing permission is `refused:github_403`.
     The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
 - Table: `core_head_light` **(new, #2915)**
@@ -2953,7 +2955,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Written no more since hub migration `20261227182400_subscription_own_use`: `subscription_limit` keeps it by record; the rows stay (E-66)
 - Table: `operator_quota`
   - Columns: `device_id` PK, `at`, `snapshot` jsonb (array), `received_at`
-  - Notes: the newest `operator_quota` snapshot of a platform device (file names, states, windows; never a token)
+  - Notes: empty since the hub migration `20261227165119_no_token_files`: a token file is no subscription any more, and the hub drops the item `operator_quota` (ADR-538 §5a); its last rows are in `row_history`, and the table stays for a rollback to the hub code before
 - Table: `subscription_sample`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
@@ -2962,29 +2964,28 @@ The backup exports none of them: a restored hub projects its audit again.
     with the states of a subscription and the limits of the record's ID
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
-  - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read,
-    from which the hub, as it stores the sample, computes for the course of `GET /v1/me/subscriptions/summary` (`operator_course`, `operator_newest`) its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
-    read for 90 days, older ones kept in `row_history` (§2.10), the newest sample of each file a device lists now whatever its age
+  - Notes: history: the samples of the token files of the platform devices from before 2026-12-27 (SUB-HISTORY, hub migration 0062_subscription_history); written and read by nothing since then (ADR-538 §5a);
+    the job `subscriptions.prune_history` moves them to `row_history` (§2.10) after 90 days, the newest sample of a file included
 - Table: `subscription_course`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `step` CHECK in (300, 1800, 7200, 21600), `owner_id`) PK, `since` (on the grid of `step`), `at` timestamptz[], `general` double precision[], `fable` double precision[]; the arrays have the same length, the first and the last `at` are not null
   - Notes: per record, owner and step length the steps of the course packed into one row (hub migration `20261226203500_subscription_course`, ADR-3046): element `k` is the step that starts at `since + (k - 1) * step`, with the figure of the owner's newest sample before the step's end (`at` null: no value);
     from the oldest step the length keeps up to the step that holds the newest sample; written with the sample (an element takes only a sample that is not older, `hub.course_merge`), for the samples kept before by the job `subscriptions.fill_steps`; derived, no history
 - Table: `operator_course`
   - Columns: (`device_id`, `label`, `step`) PK, `since`, `at`, `read` boolean[], `general`, `fable` as `subscription_course`
-  - Notes: the same per token file of a platform device; the job writes its steps only while no push of the device runs and the read samples they come from are still stored (ADR-2721)
+  - Notes: formerly the same per token file of a platform device; empty since the hub migration `20261227165119_no_token_files` and used by no code (ADR-538 §5a), kept for a rollback
 - Table: `subscription_step`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `step` CHECK in (300, 1800, 7200, 21600), `ts`, `owner_id`) PK, `at`, `general` NULL, `fable` NULL
   - Notes: the steps of the course one row per step (hub migration `20261224091001_subscription_step`); empty since `20261226203500_subscription_course` moved its rows into `subscription_course`, kept so the previous hub code still starts on the schema; no code of the hub reads or writes it
 - Table: `operator_step`
   - Columns: (`device_id`, `label`, `step`, `ts`) PK, `at`, `read` bool, `general` NULL, `fable` NULL
-  - Notes: the same per token file, empty since then as well (its rows in `operator_course`)
+  - Notes: formerly the same per token file; empty since `20261226203500_subscription_course`, and emptied again by `20261227165119_no_token_files`
 - Table: `subscription_newest`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `owner_id`) PK, `at`, `starts` timestamptz[], `general` double precision[], `fable` double precision[]; the three arrays have the same length, `starts` begins with `at`
   - Notes: the figures the owner's newest sample of the record gives from its time on (hub migration `20261224221700_subscription_newest`, ADR-2721): from `starts[i]` until the next one `general[i]`, with the switch "Fable" on `fable[i]` (null: no figure); every step of the course after that sample reads them; written with the sample, only by one that is not older; derived, no history.
-    The job `subscriptions.check_newest` checks these rows and those of `operator_newest` against the stored samples once after each start of the hub and removes those of a pair without any sample.
+    The job `subscriptions.check_newest` checks these rows against the stored samples once after each start of the hub and removes those of a pair without any sample.
 - Table: `operator_newest`
   - Columns: (`device_id`, `label`, `read` bool) PK, `at`, `starts`, `general`, `fable` as `subscription_newest`
-  - Notes: the same per token file of a platform device, one row for the newest sample that read the file and one for the newest that did not
+  - Notes: formerly the same per token file of a platform device; empty since `20261227165119_no_token_files` and used by no code (ADR-538 §5a), kept for a rollback
 - Table: `dfx_issuer`
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device
@@ -3787,8 +3788,8 @@ the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.fin
 rows of sessions ended an hour ago are deleted (RUN-14) |
 
 Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
-`operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
-to, file name only, ADR-052: what was carried out, nothing is decided with it; KOR-50 / ADR-081: `access_limit` –
+`operation_result`, `metric_pending`, `read_event`, `operator_binding` – the entry of the operator's pool a session's gateway was provisioned from,
+its name `sub-<record ID>` only (before 2026-12-27 also a file name): what was carried out, nothing is decided with it; KOR-50 / ADR-081: `access_limit` –
 formerly the used-up or blocked subscription accesses of this device; since ADR-818 §10 the hub keeps the limits
 (`hub.access_limit`) and the runner neither reads nor writes this table, whose rows stay until the runner's tables
 are stripped (ADR-538 §6) -, `model_pause` – main sessions paused by an access order of the hub (kind `wait` with

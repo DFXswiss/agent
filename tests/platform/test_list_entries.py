@@ -428,6 +428,41 @@ def test_a_task_of_another_run_counts_only_where_the_own_run_names_no_reason() -
         assert entries.reason_of(TESTS, entries.lines(TESTS, own | other)["a"], newer) == found
 
 
+@pytest.mark.parametrize("why", ["TASK", "OVER"])
+def test_the_script_keeps_the_reason_of_the_run_that_counts(tmp_path: Path, why: str) -> None:
+    """A later file names another task for an older run with the same time. Red on the old state: a new failure took
+    that task, also in place of an overrun, and naming it for the run that counts wrote nothing."""
+    made = Tests(tmp_path)
+    until = f"{at(24 * 60):%Y-%m-%dT%H:%M:%SZ}"
+    own = {"TASK": TASK, "OVER": OVER}[why]
+    texts = {
+        file(11): entries.text_of(TESTS, MARK, {"a": ran(10, "fail", until)}, {"a": own}),
+        file(12): entries.text_of(TESTS, MARK, {"a": ran(5, "fail", until)}, {"a": OTHER}),
+    }
+    folder = entries.folder(made.file)
+
+    def reason() -> str:
+        found: dict[str, str] = entries.reasons(TESTS, entries.held(made.file), made.held())
+        return found["a"]
+
+    def start() -> None:
+        for path in folder.glob("*.csv"):
+            path.unlink()
+        for name, content in texts.items():
+            (folder / name).write_text(content, encoding="utf-8")
+
+    start()
+    assert reason() == own
+    results.ignore(made.file, "a", until, at(13), OTHER)
+    assert reason() == OTHER
+    start()
+    made.renew("a", 20, bad=True)
+    kept = why == "TASK"  # an overrun counts for its own run alone
+    assert made.held()["a"] == ran(20, "fail", until if kept else "")
+    if kept:
+        assert reason() == TASK
+
+
 OVER = "106.2 ms: SELECT 1"
 LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 

@@ -13,9 +13,6 @@
     "agent_runner.quota.openrouter": {
       "STALE_S": "MQ-47"
     },
-    "agent_runner.quota.operator": {
-      "POLL_S": "MQ-48"
-    },
     "agent_runner.quota.reader": {
       "MAX_RETRY_AFTER_S": "MQ-47",
       "RATE_LIMIT_MIN_S": "MQ-47",

@@ -40,8 +40,6 @@ login."""
 CAUSES: tuple[str, ...] = get_args(Cause)
 NO_DEVICE = "no_device"
 """The hub's own cause: no device reported an outcome within `WAIT`."""
-UNNAMED = "unnamed"
-"""The cause of a token file without a reading (`summary.file_row`): its device reports a state and no cause."""
 WAIT = timedelta(minutes=2)
 """How long a changed record waits for its first outcome before the hub names `NO_DEVICE`."""
 EXPIRED_AT_ONCE = 200

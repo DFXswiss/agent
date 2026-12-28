@@ -350,9 +350,9 @@ def _ordered(monkeypatch: pytest.MonkeyPatch, released: frozenset[str], desired:
     `released` and whose sealed use names `ADMINED`."""
     context = _daemon(monkeypatch, desired)
     name = operator.SHARED_PREFIX + RECORD
-    pool = operator.Pool(directory=None, orgs=frozenset())
+    pool = operator.Pool()
     pool.released = {name: released}
-    pool.shared[name] = operator.Entry((0, 0, 1, 0), "TOKEN", None)
+    pool.shared[name] = operator.Entry((0, 0, 1, 0), "TOKEN")
     pool.uses[name] = operator.Use(owner=RECORD_OWNER, pool=False, orgs=frozenset({ADMINED}), version=1)
 
     async def refreshed(_context: Any) -> Any:

@@ -111,7 +111,7 @@ OPERATOR = "operator"
 SHARED_ANSWER = 5000
 """The most subscriptions of other owners one answer of `GET /v1/me/subscriptions` and of its summary holds within the
 8 MiB the signed clients accept (about 0.6 KB a row of the list and 1.1 KB of the summary; the summary also holds 200
-own records and 1000 token files). Reported when exceeded, never a cut (module docstring)."""
+own records). Reported when exceeded, never a cut (module docstring)."""
 OWNER_IN_ORG = (
     "({owner}::text = {org} OR EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner}"
     " AND m.org_id::text = {org} AND m.removed_seq IS NULL))"

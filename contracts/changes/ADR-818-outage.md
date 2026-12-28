@@ -4,7 +4,7 @@ ADR-027 section 3 (additive in form; three meanings of existing fields change, n
 Decision: `docs/platform/adr/818-the-hub-chooses-the-subscription-of-a-session.md`, section 6, "Amendment 2026-12-15".
 
 ## API (`api/objects.json`)
-- `notification_kind` adds `model.access_none`: to every admin of an organization once per outage, while every subscription of the organization (its further subscriptions, the subscriptions of the second agent program it holds and the token files it is granted) is used up as a whole or exhausted or blocked by a limit the hub keeps.
+- `notification_kind` adds `model.access_none`: to every admin of an organization once per outage, while every subscription of the organization (its further subscriptions and the subscriptions of the second agent program it holds) is used up as a whole or exhausted or blocked by a limit the hub keeps.
   A row of it has an `org_id`, no workgroup and no task, and opens the organization's home (`target` `{kind: org, org}`).
 - `notification_ref` adds the form of `model.access_none`: the earliest release of the organization's subscriptions as the hub's time text, or null while one of them has no known release.
 - `notification_detail` adds `{until}` for `model.access_none`: that release, null while it is unknown.

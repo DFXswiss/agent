@@ -571,7 +571,6 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await expect(page.getByTestId('subscriptions.why.mode')).toContainText(
     'from a reading with “Fable only”: 5 hours × the fuller of the week and the week of Fable',
   );
-  await expect(page.getByTestId('subscriptions.why.mode.file')).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
 

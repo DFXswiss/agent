@@ -265,7 +265,6 @@
     "subscriptions.failure.no_windows": "error",
     "subscriptions.failure.provider_error": "error",
     "subscriptions.failure.rate_limited": "error",
-    "subscriptions.failure.unnamed": "error",
     "subscriptions.failure.unopened": "error",
     "subscriptions.failure.unreachable": "error",
     "subscriptions.github.none": "state",

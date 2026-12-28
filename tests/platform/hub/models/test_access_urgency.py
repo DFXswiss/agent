@@ -25,7 +25,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import OPEN_PULL_GUARD, Switches
 from agent_hub.models import access, occasions
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications import signals as notifications
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
@@ -907,21 +907,23 @@ def test_the_variant_of_a_session_on_a_fable_model(keys: Keys) -> None:
     assert dict(variants) == {fable: "fable", opus: "general"}
 
 
-def test_the_figure_counts_the_token_files_of_a_granted_organization(keys: Keys) -> None:
-    """The verified platform state reaches the rule (`Facts.verified`): a session on the operator's token file of a
-    granted organization is held by the file's figure."""
+def test_the_figure_counts_the_operators_pool_of_a_granted_organization(keys: Keys) -> None:
+    """The verified platform state reaches the rule (`Facts.verified`): a session of a granted organization on a
+    subscription of the operator's pool is held by that subscription's figure. A snapshot of a token file an earlier
+    hub kept, nearly unused, changes nothing: it is no subscription."""
+    writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+    _grant_operator_subscriptions(keys, writer)
     _settings(keys, "subscription")
-    _files(keys, device, _file("max-01", 96, fetched_at=format_time(_now(keys))))
+    _files(keys, device, _file("max-01", 1, fetched_at=format_time(_now(keys))))
+    record = _further(keys, writer, orgs=[], pool=True)
+    _used(keys, record, 96)
     session = _obeying(keys, device)
-    assert _placed(keys, session) == Order(
-        "subscription", FILE, "operator:max-01", _now(keys) + NEXT, False, rule.REASON
-    )
+    assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
     assert _holds(keys, session) == [("normal", None, None)]
 
 
-def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> None:
+def test_without_a_platform_reader_the_kept_figure_still_decides(keys: Keys) -> None:
     """`Facts.verified` absent: the rule still reads the kept figure, through a pass without a platform state."""
     record = _low(keys)
     session = _obeying(keys)

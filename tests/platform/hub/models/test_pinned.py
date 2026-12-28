@@ -241,7 +241,7 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     # the organization holds DFX access (a live DFX key) and no subscription: `auto` runs on DFX access
     _dfx(keys)
     assert current(writer.id) == platform
-    # ... unless the organization's subscriptions serve it (released for it, or the operator's)
+    # ... unless the organization's subscriptions serve it (the one rule releases one for it)
     monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
     assert current(writer.id) == ALLOWED[0]
     monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
@@ -251,8 +251,9 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
         def operator_subscribed(found: str) -> bool:
             return found == str(org)
 
+    # the grant of the operator's pool alone serves nobody: no subscription in the pool, no release (ADR-538)
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
-    assert current(writer.id) == ALLOWED[0]
+    assert current(writer.id) == platform
     monkeypatch.undo()
     assert current(writer.id) == platform
     # an own API key, then an own subscription come first (the walk of `auto`)

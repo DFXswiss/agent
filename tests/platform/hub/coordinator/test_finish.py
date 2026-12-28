@@ -141,9 +141,39 @@ def test_an_unanswered_request_for_changes_ends_at_the_person() -> None:
     assert (waiting.step, waiting.waiting, waiting.wait_reason) == ("done", False, "person_merge")
 
 
-def test_without_the_switch_or_the_facts_a_finished_head_waits_as_before() -> None:
-    for found in (replace(ended("pr_text"), leads=False), ended("pr_text", hold_read=False)):
-        assert step(found, DONE, 10 * HOUR).order is None
+def test_without_the_switch_a_finished_head_waits_as_before() -> None:
+    assert step(replace(ended("pr_text"), leads=False), DONE, 10 * HOUR).order is None
+
+
+def test_a_hold_the_hub_cannot_read_has_the_same_hour() -> None:
+    """ADR-3398. Red on the old state: `ready_pending` without an end while the facts lacked a field."""
+    waiting = step(ended(hold_read=False), DONE)
+    assert (waiting.order, waiting.wait_reason) == (None, "ready_pending")
+    assert step(ended(hold_read=False), waiting, HOUR).order is None
+    assert order_of(step(ended(hold_read=False), waiting, HOUR + MINUTE)).reason == "not_merged"
+
+
+def test_a_check_run_that_never_ends_holds_the_hour_no_longer_than_the_checks() -> None:
+    """ADR-3398. Red on the old state: a run GitHub never ends held the finished head for ever."""
+    running = ended(checking=True)
+    waiting = step(running, DONE)
+    assert step(running, waiting, machine.CHECKS_WAIT).order is None
+    assert order_of(step(running, waiting, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
+
+
+def test_a_wait_for_a_person_holds_ready_and_the_merge_alone() -> None:
+    """ADR-3398: what a session can remove is still ordered; then the wait is the person's until that wait ends."""
+    assert order_of(step(ended("pr_text", held=True), DONE)).reason == "pr_text"
+    for hold in (None, "earlier_open", "not_admin"):
+        waiting = step(ended(hold, held=True), DONE)
+        assert (waiting.step, waiting.order, waiting.wait_reason) == ("done", None, "person_wait")
+        assert step(ended(hold, held=True), waiting, 10 * HOUR).order is None
+    freed = step(ended(), waiting, 10 * HOUR)
+    assert (freed.wait_reason, freed.hub_since) == ("ready_pending", NOW + 10 * HOUR)
+    late = delivered(step(ended(), freed, 11 * HOUR + MINUTE))
+    assert order_of(late).reason == "not_merged"
+    over = step(ended(held=True), late, 11 * HOUR + 2 * MINUTE)  # the wait came during that job
+    assert (over.step, over.waiting, over.wait_reason) == ("done", False, "person_wait")
 
 
 @pytest.mark.parametrize(

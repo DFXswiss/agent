@@ -190,11 +190,6 @@ describe('assertListPair', () => {
         summary([account(ONE, { measured_at: reading.fetched_at })], []),
       ),
     ).toThrow(/the reading of/);
-    // a record that takes a token file's reading
-    assertListPair(
-      { subscriptions: [listed(ONE, {})] },
-      summary([account(ONE, { measured_at: reading.fetched_at, by_file: true })], []),
-    );
   });
 
   it("refuses records out of the hub's order: newest change first, then the ID descending", () => {
@@ -242,6 +237,13 @@ describe('assertHubAnswer', () => {
       ['view', [90, 90]],
     ]);
     check(rows)();
+  });
+
+  it('refuses a row or a reading of a token file: only an older hub sent them', () => {
+    const file = usable('operator:team-a', 50, { source: 'operator' });
+    expect(check([file])).toThrow(/the source of operator:team-a/);
+    expect(check([usable(ONE, 50, { by_file: true })])).toThrow(/by_file of/);
+    check([usable(ONE, 50)])();
   });
 
   it('refuses a named record the hub does not verify', () => {

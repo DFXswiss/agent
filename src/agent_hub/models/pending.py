@@ -118,8 +118,8 @@ _PLATFORM_COUNT = (
     "SELECT count(*), min(requested_at), count(*) FILTER (WHERE attempts > 0) FROM hub.access_pending"
     " WHERE user_id IS NULL AND decided_at IS NULL"
 )
-"""The open rows that name no person - the platform's token files - for the platform's operators
-(`access_pending_open`: only the open rows are read)."""
+"""The open rows that name no person - only the platform's token files of before 2026-12-27 (ADR-538) did - for the
+platform's operators (`access_pending_open`: only the open rows are read)."""
 
 
 @dataclass(frozen=True)
@@ -182,8 +182,8 @@ def sessions(connection: Connection, effects: Effects, found: Sequence[UUID], tr
 
 
 def owners(connection: Connection, keys: Sequence[str]) -> dict[str, UUID | None]:
-    """The person each access key names (`limits.ACCESS_KEY`): the owner of a subscription's record; None for the
-    platform's token files (`operator:<label>`), which belong to no person."""
+    """The person each access key names (`limits.ACCESS_KEY`): the owner of a subscription's record; None for a key that
+    names no person."""
     found: dict[str, UUID | None] = dict.fromkeys(keys)
     records = [key for key in keys if limits.RECORD_RE.fullmatch(key)]
     if records:
@@ -235,7 +235,7 @@ def open_count(connection: Connection, user: UUID, *, platform: bool = False) ->
     """`access_decisions` of `GET /v1/me`: how many decisions that concern the person's live sessions are still open,
     the time of the oldest one's change (null while none is open) and how many of them failed and wait for their
     next try; for a person with a platform role (`platform`) also `platform`, the same of the rows that name no
-    person - the decisions after the readings of the platform's token files."""
+    person."""
     found = _counted(connection.execute(_COUNT, (user,)).fetchone())
     if platform:
         found["platform"] = _counted(connection.execute(_PLATFORM_COUNT).fetchone())
