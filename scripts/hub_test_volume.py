@@ -83,6 +83,7 @@ from agent_hub.community import store as community_store
 from agent_hub.contexts import store as context_store
 from agent_hub.credentials import records as credential_records
 from agent_hub.credentials.given import Given
+from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto import context as context_format
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import directmessage as dm_format
@@ -193,6 +194,11 @@ COUNTS: dict[str, int] = {
     "rules": 2_000,
     "rules_live": 200,
     "rule_runs": 500,
+    "browser_actions": 120,
+    "credits": 120,
+    "founder_passkeys": 12,
+    "ended_agents": 12,
+    "push_devices": 3,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -254,7 +260,12 @@ seventh dropped, more than two pages of the hub's list (50), so the card shows t
 more than one page; the small task, whose few events let the browser's bounded walk open every text.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
-`blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows."""
+`blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows.
+`browser_actions`: the action record of the big session's browser, more than one page of 100 of its list page.
+`credits`: the credit entries of the volume org, more than one page of 50; its usage covers the 30 days of the billing
+page for `value_people` members (`Seeder.billing`).
+`founder_passkeys`: the sign-in passkeys of the founder, more than the ten of the member's dialog.
+`ended_agents`, `push_devices`: the ended agents and the push devices of the joined user (`Seeder.own_devices`)."""
 READ_CORE_SECONDS = 60.0
 """How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
@@ -544,6 +555,12 @@ def insert_org_device(connection: Connection, actor: Actor, org: str, at: dateti
     runner_version.record(connection, actor.id, runner_version.Reported(runner_version.MINIMUM))
 
 
+def p256_point() -> bytes:
+    """The uncompressed public point of a fresh P-256 key, whose private half nobody keeps."""
+    key = ec.generate_private_key(ec.SECP256R1()).public_key()
+    return key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
 def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
@@ -569,6 +586,21 @@ NEVER_SEEDED = {
     "list:subscriptions.org-waiting": (
         "the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting"
         " ones of an organization is empty"
+    ),
+    "list:settings.confirmations": (
+        "an open confirmation needs a request of an agent of the member and ends after minutes (ADR-1750): none waits"
+    ),
+    "list:subscriptions.paused": (
+        "the volume data set has no readings of a quota below a threshold, so no task is held by its urgency (ADR-1148)"
+    ),
+    "list:settings.mailboxes": (
+        "a mailbox is a record the member's client seals after a sign-in at the mail provider: the member has none"
+    ),
+    "list:settings.mailboxes.workgroups": (
+        "the workgroups of a mailbox need a mailbox, and the member has none (`list:settings.mailboxes`)"
+    ),
+    "list:billing.prices": (
+        "a price list in force switches the billing of the whole volume hub on, so the data set holds none"
     ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
@@ -761,7 +793,9 @@ class Seeder:
         lap("shared subscriptions")
         tasks = self.tasks(founder, org, counts["tasks"], 2 + counts["live_sessions"])
         lap("tasks")
-        big = self.chat_task(founder, org, tasks[0], counts["chat_per_kind"], big_items=True)
+        big = self.chat_task(
+            founder, org, tasks[0], counts["chat_per_kind"], big_items=True, browser=counts["browser_actions"]
+        )
         lap("chat")
         small = self.chat_task(founder, org, tasks[1], counts["small_per_kind"], big_items=False)
         lap("small chat")
@@ -782,8 +816,8 @@ class Seeder:
         lap("monitors")
         self.value(org, tasks[2 + counts["live_sessions"] :], [member.id for member in members], shared, counts)
         lap("ai value")
-        self.value_usage(org, [member.id for member in members], counts)
-        lap("ai value usage")
+        self.accounts(founder, org, [member.id for member in members], counts)
+        lap("ai value usage, billing and passkeys")
         self.core_pulls(
             org,
             tasks[0],
@@ -992,14 +1026,16 @@ class Seeder:
             )
         return session
 
-    def chat_task(self, founder: Actor, org: Org, task: str, per_kind: int, *, big_items: bool) -> Json:
-        """`per_kind` items of every chat kind in one task, interleaved (so every window shows every kind)."""
+    def chat_task(
+        self, founder: Actor, org: Org, task: str, per_kind: int, *, big_items: bool, browser: int = 0
+    ) -> Json:
+        """`per_kind` items of every chat kind in one task, interleaved (so every window shows every kind), after
+        `browser` entries of the action record of its session's browser (no item of the chat)."""
         assert self.device is not None
         device = self.device
         session = self.session(org, task)
         child = self.session(org, task, session, 1)
-        if self.workvm is None:
-            self.workvm = self.accepts_workvm(org, task, session)
+        self.work_devices(org, device, task, session, browser)
         prompts: list[Json] = []
         device_events: list[Json] = []
         operations: list[tuple[str, int]] = []
@@ -1243,6 +1279,41 @@ class Seeder:
             "listed": listed or operations[-1][0],
         }
 
+    def work_devices(self, org: Org, device: Actor, task: str, session: str, browser: int) -> None:
+        """Learns once whether the hub takes the events of work VMs and browsers (`workvm`), and stores `browser` entries
+        of the action record of the session's browser where it does."""
+        if self.workvm is None:
+            self.workvm = self.accepts_workvm(org, task, session)
+        if self.workvm:
+            self.store(device, self.browser_record(org, device, task, session, browser))
+
+    @staticmethod
+    def browser_record(org: Org, device: Actor, task: str, session: str, count: int) -> list[Json]:
+        """`count` sealed entries of the action record of one browser of the session (ADR-085), every tenth failed."""
+        tools = (("browser_navigate", "navigate"), ("browser_click", "click"), ("browser_type", "type"))
+        found = []
+        for index in range(count):
+            tool, action = tools[index % len(tools)]
+            failed = index % 10 == 9
+            body = {
+                "browser_id": "br-00000000beef",
+                "seq": index + 1,
+                "tool": tool,
+                "action": action,
+                "target": None if tool == "browser_navigate" else f"e{index}",
+                "text": f"Text {index}" if tool == "browser_type" else None,
+                "url": f"https://example.com/{index}",
+                "title": f"Page {index}",
+                "tab": 0,
+                "ok": not failed,
+                "error": "timeout" if failed else None,
+                "notice": None,
+                "at": format_time(now()),
+                "duration_ms": 120 + index,
+            }
+            found.append(org.seal(device, "browser.action", body, task=task, session=session))
+        return found
+
     @staticmethod
     def listed_issues(org: Org, device: Actor, task: str, session: str, events: list[Json]) -> str:
         """One more operation, that answered with a full page of issues: the list page of its result."""
@@ -1299,6 +1370,7 @@ class Seeder:
                 "chat:workvm.state",
                 "chat:test.run",
                 "chat:browser.state",
+                "list:browser.record",
                 "chat:mac.state",
                 "tab:ci",
                 "route:/o/:org/t/:task/ci",
@@ -1376,6 +1448,67 @@ class Seeder:
                 "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
                 " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 rows,
+            )
+
+    def accounts(self, founder: Actor, org: Org, people: Sequence[str], counts: Mapping[str, int]) -> None:
+        """What the accounts of the organization list: the use of the subscriptions, the billing and the founder's
+        passkeys."""
+        self.value_usage(org, people, counts)
+        self.billing(org, people[: counts["value_people"]], counts["credits"])
+        self.passkeys(founder.id, counts["founder_passkeys"])
+
+    def billing(self, org: Org, people: Sequence[str], credits: int) -> None:
+        """The usage of the last 30 UTC days per day and workgroup and per person, and `credits` credit entries with
+        the account they add up to (rows without content, as the billing stores them). No price list: one in force
+        switches the billing of the whole hub on (`NEVER_SEEDED`)."""
+        assert self.device is not None
+        today = now().date()
+        days = [today - timedelta(days=back) for back in range(30)]
+        per_person = [
+            (org.id, day, person, kind, 1_000 * (1 + (index * 7 + day.day) % 90), 600 * (1 + index))
+            for day in days
+            for index, person in enumerate(people)
+            for kind in ("tokens", "runtime")
+        ]
+        per_day = [
+            (
+                org.id,
+                day,
+                org.wg,
+                self.device.id,
+                kind,
+                sum(row[4] for row in per_person if row[1] == day and row[3] == kind),
+                sum(row[5] for row in per_person if row[1] == day and row[3] == kind),
+            )
+            for day in days
+            for kind in ("tokens", "runtime")
+        ]
+        start, amount = now() - timedelta(days=credits), 10_000_000
+        entries = [
+            (org.id, n, start + timedelta(days=n - 1), "start" if n == 1 else "grant", amount, amount * n,
+             None if n == 1 else f"Credit {n}", "hub" if n == 1 else "operator")
+            for n in range(1, credits + 1)
+        ]  # fmt: skip
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                per_person,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.charge_daily (org_id, day, wg_id, device_id, kind, amount_micro_usd, quantity)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                per_day,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                entries,
+            )
+            cursor.execute(
+                "INSERT INTO hub.credit_account (org_id, balance_micro_usd, booked_micro_usd, updated_at)"
+                " VALUES (%s, %s, %s, %s)",
+                (org.id, amount * credits, amount * credits, now()),
             )
 
     def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> list[str]:
@@ -2848,6 +2981,7 @@ class Seeder:
             )
         self.direct_messages(user_id, int(self.sizes()["direct_messages"]))
         self.approval_keys(user_id, int(self.sizes()["approval_keys"]))
+        self.own_devices(user_id, self.sizes())
         # the page of the approval shows the release text only to a person with a live release grant
         with self.pool.connection() as connection, connection.transaction():
             self.release_grant(connection, org, user_id)
@@ -2861,18 +2995,65 @@ class Seeder:
         start = now() - timedelta(days=1)
         rows = []
         for index in range(count):
-            point = (
-                ec.generate_private_key(ec.SECP256R1())
-                .public_key()
-                .public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-            )
-            rows.append((secrets.token_bytes(16), user_id, point, start + timedelta(minutes=index)))
+            rows.append((secrets.token_bytes(16), user_id, p256_point(), start + timedelta(minutes=index)))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
                 " VALUES (%s, %s, %s, 0, %s)",
                 rows,
             )
+
+    def passkeys(self, user_id: str, count: int) -> None:
+        """`count` sign-in passkeys of a seeded person, as a registration stores them (public keys only: nobody holds
+        their private keys, so they sign nobody in): the single accesses of a member an admin reads."""
+        start = now() - timedelta(days=30)
+        rows = [
+            (secrets.token_bytes(16), user_id, p256_point(), start + timedelta(days=index), now())
+            for index in range(count)
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                rows,
+            )
+
+    def own_devices(self, user_id: str, counts: Mapping[str, int]) -> None:
+        """What the settings of the joined user list: `ended_agents` revoked agents, each label sealed to the user's
+        key as a confirming browser seals it, and `push_devices` push subscriptions (more would only make the landing
+        page longer). Their endpoints name a host that does not exist, so no push leaves the test."""
+        start = now() - timedelta(days=30)
+        reasons = ("revoked", "replaced", "session_ended")
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            row = connection.execute("SELECT kem_pub FROM hub.user_identity WHERE user_id = %s", (user_id,)).fetchone()
+            if row is None:
+                raise RuntimeError("the joined user has no identity")
+            agents = []
+            for index in range(counts["ended_agents"]):
+                agent, keys, at = str(uuid7()), Identity.generate(), start + timedelta(days=index)
+                label = agent_format.seal_label(
+                    bytes(row[0]), agent, user_id, {"host": f"computer-{index:02d}", "name": "Agent"}
+                )
+                agents.append(
+                    (agent, user_id, keys.kem_public(), keys.sig_public(), b64u_decode(label), secrets.token_bytes(32),
+                     at, at + timedelta(minutes=10), at, at, at, at + timedelta(hours=5), reasons[index % len(reasons)])
+                )  # fmt: skip
+            cursor.executemany(
+                "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, label_ct, claim_hash, created_at,"
+                " expires_at, confirmed_at, claimed_at, last_used_at, revoked_at, revoked_reason)"
+                " VALUES (%s, %s, %s, %s, 'revoked', %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                agents,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
+                " updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'en', %s, %s)",
+                [
+                    (str(uuid7()), user_id, f"https://push.invalid/{secrets.token_hex(16)}",
+                     ("google", "apple", "mozilla")[index % 3], p256_point(), secrets.token_bytes(16),
+                     start + timedelta(days=index), start + timedelta(days=index))
+                    for index in range(counts["push_devices"])
+                ],
+            )  # fmt: skip
 
     def direct_messages(self, user_id: str, count: int) -> None:
         """`count` long direct messages of the founder to the joined user over the last 10 days (ADR-1050): one
@@ -2955,6 +3136,16 @@ class Seeder:
             samples.append(("vm", vm, device, None, 0.1 if pool else 0.6, used, sampled, 4, alarms))
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(VM_ROW, vms)
+            # the first VM is one of the volume workgroup on its own device: it waits for the newest version, held
+            hold = {"reason": "capacity", "since": format_time(at - timedelta(hours=3))}
+            upgrade = {
+                "golden_version": "golden-2",
+                "golden_built_at": format_time(at - timedelta(hours=6)),
+                "state": "waiting",
+                "holds": [hold],
+                "sessions": [],
+            }
+            cursor.execute("UPDATE hub.vm SET upgrade = %s WHERE id = %s", (Jsonb(upgrade), vms[0][0] if vms else ""))
             cursor.executemany(WORK_START_ROW, self.work_starts(devices, at))
             self.fleet_steps(cursor, devices, at)
         # the devices that are offline were sampled last ten minutes ago (stale); the online ones are sampled on

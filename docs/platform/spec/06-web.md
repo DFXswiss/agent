@@ -5115,7 +5115,8 @@ user's further GitHub accounts (`GET /v1/me/github-identities`, every own record
 one; login, source, scopes, signing key yes/no – never the token): "make primary", "reconnect" (`github.connect` with
 `identity_id`), "disconnect", "add another account" (device flow or existing token) and the option "also create a
 signing key" (`signing_key:true`, outcome shown).
-It shows the first ten; "Show all {n}" leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
+It asks the hub for the first ten of the user's own (`owner` and `limit=10`) and reads no other record; "Show all {n}", with the hub's total, leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
+The list page reads page by page.
 Workgroups whose release did not follow a change of the primary account are named ten at a time, page by page in the message itself.
 When a later read fails, the accounts read before stay and the failure stands above them with "Try again".
 The screen **GitHub** of an organization (`/o/:org/github`) lists
@@ -5127,7 +5128,8 @@ Admins
 see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
 --private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
 account and set or clear the organization's default.
-The screen shows the first ten; "Show all {n}" leads to the list page `/o/:org/github/all` (list `github.company`) with a search, an order and the same row menu.
+The screen asks the hub for the first ten of the organization's (`owner` and `limit=10`); "Show all {n}", with the hub's total, leads to the list page `/o/:org/github/all` (list `github.company`) with a search, an order and the same row menu.
+The list page reads page by page; the ten are ordered by a column only where they are all.
 One whose newest version a revoked agent wrote (its header's
 author, ADR-082 §9.14) stays listed and says "not verifiable (author_not_writer)": the devices refuse it, so no task,
 workgroup default or organization default offers it (a default it already is can be cleared, and the workgroup
@@ -6110,10 +6112,11 @@ task by its number and, where the caller reads it, its title.
   title - people by their name, tasks by "Task #N" and the responsible person's name, models by their name.
 - **Every person** (`/o/:org/costs/people`): `FullListPage` with the same columns as 4, the period of the
   overview kept in the address, the hub's order.
-- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
-  `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
-  person's first ten tasks, with "Show all {n}" (n = the hub's `totals.tasks`) to `/o/:org/costs/people/:user/tasks`
-  (§12.3c C3), also when the ten are all, because the search and the order stand there (an earlier address with
+- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, the course open in its card, the
+  split by type (in a `Disclosure` closed by default as on the overview, C6; `?types=1`) and the
+  person's first three tasks as on the overview (with ten the page was higher than C2 allows), with "Show all {n}" (n =
+  the hub's `totals.tasks`) to `/o/:org/costs/people/:user/tasks`
+  (§12.3c C3), also when the three are all, because the search and the order stand there (an earlier address with
   `?sort=` or `#q=` leads there), each linking to the task's tab Consumption when `readable` ("Task #N · not
   readable for you" otherwise, without state, title or link) and naming the task's state as the task list does (its
   words `tasks.state.*` as a `StateLabel`, the states of `TASK_STATES` in `web/src/core/tasks/countdown.ts`; a state
@@ -7762,6 +7765,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
     A list with more shows its first ten in the page's main order and one link "Alle {n} anzeigen" / "Show all {n}" with the total to its list page, which keeps the chosen filters.
     While the hub has not delivered the total, the link reads "Show all" without a number; a total the hub bounds is shown as "more than {n}".
+    A list that could not be read says why, with "Try again", and never that it is empty.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a bounded window that moves and loads while scrolling, without a control for more and without numbered pages) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
@@ -8040,7 +8044,7 @@ of them (`14-community.md` §4.2).
 - **Workgroup settings, section "Production logs"** (readers of the workgroup; the switch only for admins of the
   organization): whether the workgroup's sessions may query the production logs through the hub and since when,
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
-  per query its text, start, outcome, number of entries and task, never a log line (`GET /v1/workgroups/{wg}/logs`,
+  per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
   The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
   The

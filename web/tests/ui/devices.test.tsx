@@ -569,7 +569,7 @@ describe('hub paging', () => {
     ]);
   });
 
-  it('names no number the hub did not count to its end', async () => {
+  it('says "more than" where the hub did not count to the end', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
       String(target).includes('retired=only')
@@ -578,7 +578,7 @@ describe('hub paging', () => {
     );
     mount(w, at, `/o/${w.org}/devices`);
     const link = await screen.findByTestId('devices.newest.show-all');
-    expect(link).toHaveTextContent(/^Show all$/);
+    expect(link).toHaveTextContent(/^Show all, more than 10,000$/);
     expect(link).not.toHaveAttribute('data-total');
   });
 

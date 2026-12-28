@@ -12,7 +12,14 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useOrgView } from '../tasks/hooks';
 import { wgSettingsPath } from './paths';
-import { profileAttributes, profileKey, ProfileMenu, type ProfileRights, useProfiles } from './profiles';
+import {
+  profileAttributes,
+  profileKey,
+  ProfileMenu,
+  type ProfileRights,
+  ProfilesFailed,
+  useProfiles,
+} from './profiles';
 
 const SCOPES = ['builtin', 'org', 'wg'] as const;
 
@@ -53,9 +60,10 @@ function ProfileRow({ item }: RowProps<Entry>) {
 
 export function ProfilesScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const { state, userId } = useOrgView(org);
-  const { list, failed, remove } = useProfiles(org, wg);
+  const profiles = useProfiles(org, wg);
+  const { list, failed, unread, remove } = profiles;
   const writer = state !== null && userId !== null && state.canWriteWg(userId, wg);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   const items = useMemo(
@@ -77,13 +85,7 @@ export function ProfilesScreen() {
       listId="wg-settings.profiles"
       title={t('profiles.title')}
       back={{ to: wgSettingsPath(org, wg), label: t('wg-settings.title') }}
-      {...(failed !== null && {
-        intro: (
-          <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">
-            {error(failed).title}
-          </p>
-        ),
-      })}
+      {...((failed !== null || unread !== null) && { intro: <ProfilesFailed profiles={profiles} /> })}
       filters={filters}
       matches={matches}
       items={items}
@@ -94,7 +96,7 @@ export function ProfilesScreen() {
       ready={list !== null}
       empty={
         list === null
-          ? failed === null && <p data-testid="wg-settings.profiles.loading">{t('profiles.loading')}</p>
+          ? unread === null && <p data-testid="wg-settings.profiles.loading">{t('profiles.loading')}</p>
           : null
       }
       testId="wg-settings.profiles.all"

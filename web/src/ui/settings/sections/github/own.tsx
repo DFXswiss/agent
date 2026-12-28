@@ -3,12 +3,15 @@
 // them, `OwnNotices` says what failed, `OwnDialog` asks before one is disconnected.
 import '../../../../core/i18n/lazy/github';
 import '../../../../core/i18n/lazy/identities';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
 import {
   type CompanyIdentity,
   type GithubIdentity,
+  type ListedIdentity,
+  loadIdentities,
   makePrimary,
+  readIdentityPage,
   removeIdentity,
 } from '../../../../core/github/identities';
 import { ReleaseNotMoved } from '../../../../core/github/release';
@@ -18,10 +21,11 @@ import { useI18n } from '../../../i18n';
 import { PageButtons, usePlacePages } from '../../../lists/PlacePages';
 import type { RowProps } from '../../../lists/WindowedList';
 import { Dialog } from '../../../screens/members/Dialog';
+import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { useAppEnv } from '../../../shell/context';
 import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
 import { ConnectPanel } from './ConnectPanel';
-import { useDate, useIdentities, useIdentityText } from './identities';
+import { identityKey, useDate, useIdentityText } from './identities';
 import { useReason } from './reason';
 
 export const BUTTON =
@@ -33,9 +37,10 @@ type Open =
   | { readonly kind: 'remove'; readonly identity: GithubIdentity }
   | null;
 
-/** An identity of a user: verified or not verifiable, never a company account (`loadIdentities`: those are the
- *  organization's). */
+/** An identity of a user: verified or not verifiable, never a company account (those are the organization's). */
 type OwnIdentity = Exclude<GithubIdentity, CompanyIdentity>;
+
+const NONE: readonly ListedIdentity[] = [];
 
 /** One account with what its row shows and does. */
 export interface OwnItem {
@@ -53,7 +58,8 @@ export interface OwnAccounts {
   /** Whether the accounts were read; they stay when a later read fails (`error`). */
   readonly known: boolean;
   readonly error: string | null;
-  readonly reload: () => void;
+  /** The hub's list of them: its total, its further pages, its reading again. */
+  readonly list: Pick<PagedList<ListedIdentity>, 'total' | 'more' | 'paging' | 'reload'>;
   readonly refresh: () => void;
   readonly items: readonly OwnItem[];
   readonly open: Open;
@@ -64,9 +70,15 @@ export interface OwnAccounts {
   readonly remove: (identity: GithubIdentity) => void;
 }
 
-export function useOwnAccounts(): OwnAccounts {
+/** The accounts of the user, `limit` a page; read again after a change of its own and when `version` changes. */
+export function useOwnAccounts(limit: number, version: unknown = null): OwnAccounts {
   const { app } = useAppEnv();
-  const { state, error, reload } = useIdentities();
+  const userId = useStore((current) => current.me.userId, app.store);
+  const read = useCallback(
+    (before: string | null) => readIdentityPage(app.tasks, userId!, before, limit),
+    [app, userId, limit],
+  );
+  const list = usePagedList(read, identityKey, version, userId !== null);
   const text = useIdentityText(null);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
@@ -74,14 +86,13 @@ export function useOwnAccounts(): OwnAccounts {
   // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
   // to again, whether the mark moved or not
   const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
-  const userId = useStore((current) => current.me.userId, app.store);
-  // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
-  const own = state.identities.filter(
-    (item): item is OwnIdentity => item.status !== 'company' && item.ownerId === userId,
-  );
+  // a page of the user holds no company account (only those are owned by an organization)
+  const own = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
   const refresh = () => {
     setOpen(null);
-    reload();
+    list.reload();
+    // the choices and the names of the tasks come from the whole list
+    loadIdentities(app.tasks).catch(() => undefined);
     loadGithub(app.tasks).catch(() => undefined);
   };
   const act = async (action: () => Promise<void>) => {
@@ -101,9 +112,9 @@ export function useOwnAccounts(): OwnAccounts {
     }
   };
   return {
-    known: state.status !== 'unknown',
-    error,
-    reload,
+    known: list.rows !== null,
+    error: list.code,
+    list,
     refresh,
     items: own.map((identity) => ({
       identity,

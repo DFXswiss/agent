@@ -57,6 +57,7 @@
     "billing.task.empty": "empty",
     "billing.task.truncated": "state",
     "calm.copy-id.failed": "error",
+    "calm.list.failed": "error",
     "calm.list.none": "empty",
     "calm.list.none.loaded": "state",
     "calm.lock.free": "label",

@@ -272,10 +272,11 @@ describe('the detail beside the page', () => {
 });
 
 describe('the total of a page', () => {
-  it('is the number of the hub, and none past the bound of its count or in another form', () => {
+  it('is the number of the hub, also the one past the bound of its count, and none in another form', () => {
     const total = (value: unknown) => pageTotal({ total: value });
     expect(total(0)).toEqual({ total: 0 });
     expect(total(10_000)).toEqual({ total: 10_000 });
-    for (const other of [undefined, null, 10_001, -1, 1.5, '12']) expect(total(other)).toEqual({});
+    expect(total(10_001)).toEqual({ total: 10_001 });
+    for (const other of [undefined, null, -1, 1.5, '12']) expect(total(other)).toEqual({});
   });
 });

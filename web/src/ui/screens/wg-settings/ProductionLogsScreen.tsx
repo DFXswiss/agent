@@ -3,6 +3,7 @@
 import { useParams } from 'react-router-dom';
 import type { LogQuery } from '../../../core/wg-settings/productionLogs';
 import { FullListPage } from '../../calm/FullListPage';
+import { ListFailed } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import { sameValue } from '../members/lists';
 import { queryAttributes, queryKey, QueryRow, useProductionLogs } from './logs';
@@ -12,19 +13,15 @@ const NO_ROWS: readonly LogQuery[] = [];
 
 export function ProductionLogsScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
-  const { t, error } = useI18n();
-  const { list, code } = useProductionLogs(wg);
+  const { t } = useI18n();
+  const { list } = useProductionLogs(wg);
   return (
     <FullListPage<LogQuery>
       listId="wg-settings.logs"
       title={t('wg-settings.logs.queries')}
       back={{ to: wgSettingsPath(org, wg), label: t('wg-settings.title') }}
-      {...(code !== null && {
-        intro: (
-          <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
-            {error(code).title}
-          </p>
-        ),
+      {...(list.code !== null && {
+        intro: <ListFailed code={list.code} reload={list.reload} testId="wg-settings.logs.failed" />,
       })}
       items={list.rows ?? NO_ROWS}
       getKey={queryKey}
@@ -34,7 +31,7 @@ export function ProductionLogsScreen() {
       ready={list.rows !== null}
       empty={
         list.rows === null ? (
-          code === null && <p data-testid="wg-settings.logs.loading">{t('wg-settings.logs.loading')}</p>
+          list.code === null && <p data-testid="wg-settings.logs.loading">{t('wg-settings.logs.loading')}</p>
         ) : (
           <p className="text-sm text-gray-700" data-testid="wg-settings.logs.none">
             {t('wg-settings.logs.none')}

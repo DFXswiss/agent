@@ -1,9 +1,9 @@
 // Company GitHub accounts of an organization (ADR-078 sections 1 and 3, ADR-681, key model KM-35, route
 // `/o/:org/github`): the organization's accounts by metadata – a GitHub App as "GitHub App <slug>[bot] of <org> ·
 // connected <date>", any other company record as "Company account of <org> · connected <date>" – since no browser can
-// open them (they are sealed to the organization's devices), and which one is the organization's default: the ten
-// changed last with the link to all of them (`CompanyAccountsAllScreen.tsx`). A company
-// account is a GitHub App of the organization's GitHub organization; a person's token is none (ADR-681). The browser
+// open them (they are sealed to the organization's devices), and which one is the organization's default: the first ten
+// of the hub's list (the default, then the ones changed last) with its total and the link to all of them
+// (`CompanyAccountsAllScreen.tsx`). A company account is a GitHub App of the organization's GitHub organization; a person's token is none (ADR-681). The browser
 // cannot register one: admins see how (the agent-tool command `agent-platform github connect --org <org> --app-id <id>
 // --private-key <file>` and the setup guide), and for each App the command that gives it a new key (`--identity`).
 // Admins remove an account (confirmation, `DELETE /v1/github-identities/{id}`), set or clear the organization's
@@ -16,6 +16,7 @@
 // it until an admin connects it again with the agent tool, and it is not offered as the default (one that is the
 // default can still be cleared).
 import { useParams } from 'react-router-dom';
+import { PREVIEW } from '../../../core/org/pages';
 import { Card, CARD_BODY } from '../../calm/Card';
 import { CopyButton } from '../../calm/CopyButton';
 import { Info } from '../../calm/Info';
@@ -39,21 +40,21 @@ import {
 /** The setup guide of a GitHub App as company account (ADR-681), on GitHub. */
 export const SETUP_GUIDE = 'https://github.com/DFXswiss/agent/blob/develop/docs/github-app-company-identity.md';
 
-/** The first ten company accounts as the design's card table, ordered by a column on request. */
+/** The first ten company accounts as the design's card table, ordered by a column on request where they are all: ten of
+ *  more would be put in an order that is not the list's. */
 function AccountsTable({ view }: { readonly view: CompanyView }) {
   const { t, locale } = useI18n();
-  const { org, columns, rows } = view;
+  const { org, columns, rows, list } = view;
   const sorted = useTableSort(columns, rows, { locale });
   return (
     <div className="[&>section>div]:px-4 [&>section>div]:pb-2">
-      <Overview total={rows.length} allTo={`${companyPath(org)}/all`} testId="company-github.overview">
+      <Overview total={list.total} more={list.more} allTo={`${companyPath(org)}/all`} testId="company-github.overview">
         <ResponsiveTable
           label={t('identities.company.title')}
           columns={columns}
-          rows={sorted.rows}
+          rows={list.more ? rows : sorted.rows}
           getKey={accountKey}
-          sort={sorted.sort}
-          onSort={sorted.onSort}
+          {...(!list.more && { sort: sorted.sort, onSort: sorted.onSort })}
           rowAttributes={accountAttributes}
           testId="company-github.list"
         />
@@ -105,7 +106,7 @@ function Register({ org }: { readonly org: string }) {
 export function CompanyAccountsScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useI18n();
-  const view = useCompanyAccounts(org);
+  const view = useCompanyAccounts(org, PREVIEW);
   const { rows, known, error } = view;
   if (view.closed !== null) return <CompanyClosed closed={view.closed} />;
   return (
@@ -122,11 +123,11 @@ export function CompanyAccountsScreen() {
       }
       testId="company-github.screen"
     >
-      {error !== null && <CompanyLoadFailed code={error} onRetry={view.reload} />}
+      {error !== null && <CompanyLoadFailed code={error} onRetry={view.list.reload} />}
       {!known && error === null && <p data-testid="company-github.loading">{t('identities.loading')}</p>}
       {known && (
         // the prototype's card "Company GitHub accounts" with its number, also around the empty state
-        <Card title={t('identities.company.title')} count={rows.length} testId="company-github.card">
+        <Card title={t('identities.company.title')} count={view.list.total} testId="company-github.card">
           {rows.length === 0 ? (
             <p className="px-4 pb-4 text-sm text-gray-600" data-testid="company-github.empty">
               {t('identities.company.none')}

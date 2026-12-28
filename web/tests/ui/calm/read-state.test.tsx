@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { type ReactNode, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
-import { type HubReadView, ReadState, StaleFailure } from '../../../src/ui/calm/ReadState';
+import { type HubReadView, ListFailed, ReadState, StaleFailure } from '../../../src/ui/calm/ReadState';
 import { I18nProvider } from '../../../src/ui/i18n';
 // the sentences of the probe (the topics' own, WM-18; the approval keys' for a read that says how far it is)
 import '../../../src/core/i18n/lazy/release';
@@ -74,6 +74,25 @@ describe('the calm read state', () => {
     );
     expect(screen.queryByTestId('probe.loading')).toBeNull();
     expect(screen.queryByTestId('probe.failed')).toBeNull();
+  });
+
+  it('offers "Try again" for a list that could not be read, and nothing while none failed', () => {
+    let reads = 0;
+    const reload = () => {
+      reads += 1;
+    };
+    mount(
+      <>
+        <ListFailed code="unavailable" reload={reload} testId="probe.failed" />
+        <ListFailed code={null} reload={reload} testId="probe.fine" />
+      </>,
+    );
+    const failure = screen.getByRole('alert');
+    expect(failure).toHaveTextContent('The list could not be read: ');
+    expect(failure).not.toHaveTextContent('unavailable');
+    fireEvent.click(screen.getByTestId('probe.failed.retry'));
+    expect(reads).toBe(1);
+    expect(screen.queryByTestId('probe.fine')).toBeNull();
   });
 
   it('says how far a read is with the values of its loading text', () => {

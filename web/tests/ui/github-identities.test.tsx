@@ -353,6 +353,11 @@ describe('own accounts in the settings', () => {
       });
     const { router } = settings(t);
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(10));
+    // the hub is asked for ten of the user's own, and says how many there are
+    expect(t.client.of('GET /v1/me/github-identities').map(({ target }) => target)).toContain(
+      `/v1/me/github-identities?owner=${t.me.id}&limit=10`,
+    );
+    expect(screen.getByTestId('github.accounts.overview.show-all')).toHaveTextContent('Show all 12');
     fireEvent.click(screen.getByTestId('github.accounts.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/connections/github'));
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(12));
@@ -478,6 +483,15 @@ describe('company accounts', () => {
       company(hub, id, { app: { app_id: n + 1, slug: `bot-${String(n).padStart(2, '0')}` } });
     const { router } = companyPage(t);
     await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(10));
+    // ten of the organization's own are read, no other list and no other record
+    expect(t.client.of('GET /v1/me/github-identities').map(({ target }) => target)).toEqual([
+      `/v1/me/github-identities?owner=${t.org}&limit=10`,
+    ]);
+    expect(t.client.calls.filter(({ target }) => target.startsWith('/v1/github-identities/'))).toHaveLength(10);
+    expect(screen.getByTestId('company-github.card')).toHaveTextContent('12');
+    // ten of more are not put in another order
+    expect(screen.queryByTestId('company-github.list.sort')).toBeNull();
+    expect(screen.getByTestId('company-github.overview.show-all')).toHaveTextContent('Show all 12');
     fireEvent.click(screen.getByTestId('company-github.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/github/all`));
     await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(12));

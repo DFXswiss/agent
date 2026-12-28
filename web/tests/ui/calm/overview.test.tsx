@@ -99,6 +99,9 @@ describe('Overview', () => {
     expect(all()).toHaveTextContent(/^Show all, more than 10,000$/);
     expect(all()).toHaveAttribute('data-over', '10000');
     expect(all()).not.toHaveAttribute('data-total');
+    // the bound of every list of the hub that names no other one
+    view.update(<Overview total={10_001} allTo="/all" />);
+    expect(all()).toHaveTextContent(/^Show all, more than 10,000$/);
     view.unmount();
     mount(<Overview total={10_001} bound={10_000} allTo="/all" />, 'de');
     expect(all()).toHaveTextContent(/^Alle anzeigen, mehr als 10.000$/);

@@ -285,7 +285,12 @@ describe('audit view', () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
     });
     expect(await screen.findByTestId('audit.error')).toHaveTextContent('(not_found)');
-    expect(screen.getByTestId('audit.empty')).toBeInTheDocument();
+    // nothing was read: the list is not called empty, and it can be read again
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
+    answer = () => ({ rows: rowsOf(w, wg).slice(0, 3), next_before: null });
+    fireEvent.click(screen.getByTestId('audit.error.retry'));
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(3);
+    expect(screen.queryByTestId('audit.error')).toBeNull();
   });
 
   it('goes on from a page without a row that names a next one, and never calls it empty', async () => {
