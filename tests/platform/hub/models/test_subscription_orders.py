@@ -660,14 +660,14 @@ def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
     assert orders.find(hub_context, USER, beyond.id) is None
 
 
-def _dropped_later(context: _Hub) -> tuple[weakref.ref[Any], weakref.ref[Any]]:
-    """An order with its answer whose read is recorded and which is then no longer kept: only its waiting row knows
-    it. The weak references to its answer and to itself."""
+def _dropped_later(context: _Hub) -> list[orders.Order]:
+    """An order with its answer whose read is recorded and which is then no longer kept, in a list: its holder, as a
+    request that still runs, until the list is emptied; else only its waiting row knows it."""
     order = orders.place(context, USER, "dropped", lambda: b"dropped" * 1000, leaving=True)
     order.answer.result(WAIT)
     orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=1, hash="dropped"))
     orders.forget(order)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
-    return weakref.ref(order.answer), weakref.ref(order)
+    return [order]
 
 
 def _freed(references: tuple[weakref.ref[Any], ...], when: str) -> None:
@@ -704,10 +704,14 @@ def test_an_order_dropped_after_a_failed_confirmation_is_freed_at_once(
 
     monkeypatch.setattr(orders, "_confirm", confirm)
     monkeypatch.setattr(orders, "sleep", pause)
-    freed = _dropped_later(hub_context)
+    holder = _dropped_later(hub_context)
+    freed = weakref.ref(holder[0].answer), weakref.ref(holder[0])
     try:
         gate.set()
         assert paused.wait(WAIT)
+        # dropped by the failed transaction while its holder still ran; now the holder ends
+        assert holder[0].dropped
+        holder.clear()
         _freed(freed, "through the pause before the next try")
         pause_ends.set()
         assert confirming.wait(WAIT)
