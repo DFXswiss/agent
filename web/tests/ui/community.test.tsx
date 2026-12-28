@@ -725,6 +725,30 @@ describe('muted users', () => {
     expect(screen.queryByTestId('community.mutes.loading')).toBeNull();
   });
 
+  it('keeps the newest list when the answer of an older read arrives last', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    const both = [BOB, MOD].map((user) => ({ user, mutedAt: 0 }));
+    const waiting: { resolve: (page: MutesPage) => void; reject: (failure: unknown) => void }[] = [];
+    w.spies.mutes.mockResolvedValueOnce(mutesPage(both));
+    w.spies.mutes.mockImplementation(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+    mount(w);
+    fireEvent.click(screen.getByTestId('community.mutes.open'));
+    await screen.findAllByTestId('community.mutes.item');
+    // three changes, each reads the list again before the read before it is answered
+    for (const reads of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getAllByTestId('community.mutes.unmute')[0]).toBeEnabled());
+      fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);
+      await waitFor(() => expect(waiting).toHaveLength(reads));
+    }
+    await act(async () => waiting[2]!.resolve(mutesPage([])));
+    expect(screen.getByTestId('community.mutes.empty')).toBeInTheDocument();
+    await act(async () => waiting[0]!.resolve(mutesPage(both.slice(1))));
+    await act(async () => waiting[1]!.reject(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('community.mutes.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('community.mutes.error')).toBeNull();
+  });
+
   const many = (count: number, from = 0) =>
     Array.from({ length: count }, (_, index) => ({ user: `u${from + index}`, mutedAt: NOON.getTime() }));
 
