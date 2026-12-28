@@ -295,8 +295,9 @@ def _bound(body: dict[str, Any]) -> Binding | None:
 def _caught_up(studio: Studio, start: int, written: list[dict[str, Any]]) -> None:
     """Without a holder the read log's passes append every waiting row: the route's audit rows are in the chain in
     the order of the writes with their details, the chain verifies, nothing waits, and the authorization is the last
-    one written."""
-    readwait.chain_all(studio.hub.pool)
+    one written. The passes run through the hub's own read log, which first lets a sweep that runs at this moment end:
+    beside it a pass would find the lock held and leave the rows waiting."""
+    studio.hub.flush_read_log()
     with studio.hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok
