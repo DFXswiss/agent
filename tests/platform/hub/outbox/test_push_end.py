@@ -231,6 +231,40 @@ def test_one_refused_value_among_many_items_rejects_its_item_alone(outbox: Outbo
     assert outbox.rejected_audit() == [{"origin_seq": bad, "item_kind": "usage", "code": "request_invalid"}]
 
 
+def test_a_push_that_ends_before_the_refused_item_is_continued_by_the_next_one(outbox: Outbox, sent: Sent) -> None:
+    """The refused item is the last but one of forty: the four parts of the first push store 20, 10, 5 and 2 items. The
+    runner pushes the rest from the acknowledged item on; nothing is lost, and nothing counts twice."""
+    good, full = _full(outbox)
+    last, bad = 42, 41
+    items = [outbox.usage(seq, full, requests=6) if seq == bad else outbox.usage(seq, good)
+             for seq in range(3, last + 1)]  # fmt: skip
+    sent.runs.clear()
+    first = outbox.ok(*items)
+    assert first == {
+        "acked_through": 39,
+        "results": [{"origin_seq": seq, "status": "ok"} for seq in range(3, 40)],
+    }
+    assert sent.runs == [WHOLE, (20, ()), WHOLE, (10, ()), WHOLE, (5, ()), WHOLE, (2, ())]
+    assert (outbox.position(), _requests(outbox, good), outbox.rejected_audit()) == (39, 1 + 37, [])
+    rest = items[first["acked_through"] - 2 :]
+    assert outbox.statuses(*rest) == [(40, "ok", None), (bad, "rejected", "request_invalid"), (last, "ok", None)]
+
+    def stored() -> tuple[Any, ...]:
+        return outbox.position(), outbox.receipts(), _requests(outbox, good), _requests(outbox, full)
+
+    receipts = [
+        (seq, "usage", "rejected", "request_invalid") if seq == bad else (seq, "usage", "ok", None)
+        for seq in range(1, last + 1)
+    ]
+    assert stored() == (last, receipts, 1 + 39, FULL)
+    rejected = [{"origin_seq": bad, "item_kind": "usage", "code": "request_invalid"}]
+    assert outbox.rejected_audit() == rejected
+    # a late copy of the whole push changes nothing
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in range(3, last + 1)]
+    assert stored() == (last, receipts, 1 + 39, FULL)
+    assert outbox.rejected_audit() == rejected
+
+
 def _full(outbox: Outbox) -> tuple[str, str]:
     """Two sessions with a counter row, pushed as items 1 and 2; the second one's has room for five more requests."""
     good, full = (outbox.session()[1] for _ in range(2))
