@@ -383,7 +383,9 @@ class UsageMeter:
         a JSON answer behind a byte order mark, or when it does not parse. An answer without any event is refused when
         the request asked for JSON (empty, or a text such as an error page), and passed on empty when it asked for a
         stream, whatever else it holds: nothing of it reaches the client, so it cannot make the agent act, and the
-        client asks again without streaming at once, where it only repeats the streaming request after a refusal."""
+        client asks again without streaming at once, where it only repeats the streaming request after a refusal. A text
+        whose last line has no end, or one or two bytes that begin a byte order mark, are refused for a stream too,
+        because they may be cut off."""
         if self._lost:
             return
         if self._reader.json:
