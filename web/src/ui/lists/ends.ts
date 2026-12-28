@@ -40,26 +40,37 @@ export function nearView(row: Element): boolean {
   return bottom > view.top - margin && top < view.bottom + margin;
 }
 
-/** A row that reaches into the visible part: its position among the rows and its distance from the top edge. */
+/** A row that reaches into the visible part: its position among the rows, its distance from the top edge, and whether a
+ *  loaded row stands above it, in view or not. */
 export interface RowInView {
   readonly key: string;
   readonly index: number;
   readonly offset: number;
+  readonly belowLoaded: boolean;
 }
 
-/** The rows of `rows` that reach into the visible part (`edge` to `bottom`), in their order. */
+/** The rows of `rows` that reach into the visible part (`edge` to `bottom`), in their order. A row marked `data-standing`
+ *  is no loaded one: it is shown whatever page is loaded. */
 export function rowsInView(rows: readonly HTMLElement[], edge: number, bottom: number): RowInView[] {
-  return rows.flatMap((row, index) => {
+  const view: RowInView[] = [];
+  let belowLoaded = false;
+  rows.forEach((row, index) => {
     const box = row.getBoundingClientRect();
-    return box.bottom > edge && box.top < bottom ? [{ key: row.dataset.key!, index, offset: box.top - edge }] : [];
+    if (box.bottom > edge && box.top < bottom)
+      view.push({ key: row.dataset.key!, index, offset: box.top - edge, belowLoaded });
+    // a row that draws nothing has no height
+    if (row.dataset.standing === undefined && box.bottom > box.top) belowLoaded = true;
   });
+  return view;
 }
 
 /**
- * The row of `view` whose place the reader keeps when rows came in between two rows in view: the first one below the
- * last such place, undefined when none came in there. Older lines of a session come in below the rows that stand above
- * the loaded lines whatever page is loaded (the header of each main session, a stop or a failure of a session): held at
- * one of those, the lines being read would be pushed out of the view. `now` gives the position of a row after the change.
+ * The row of `view` whose place the reader keeps when older rows came in between two rows in view: the first one below
+ * the last such place, undefined when none came in there. Older lines of a session come in below the rows that stand
+ * above the loaded lines whatever page is loaded (the header of each main session, a stop or a failure of a session):
+ * held at one of those, the lines being read would be pushed out of the view. What comes in below a loaded row is no
+ * older line (an answer above a waiting prompt, the line of a finished turn) and moves no reader. `now` gives the
+ * position of a row after the change.
  */
 export function rowBelowInserted(
   view: readonly RowInView[],
@@ -68,6 +79,7 @@ export function rowBelowInserted(
   let found: RowInView | undefined;
   let above: { readonly index: number; readonly at: number } | undefined;
   for (const row of view) {
+    if (row.belowLoaded) break;
     const at = now(row.key);
     if (at === undefined) continue;
     if (above !== undefined && at - above.at > row.index - above.index) found = row;

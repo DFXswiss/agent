@@ -20,8 +20,8 @@ import { rowBelowInserted, type RowInView, rowsInView } from '../../lists/ends';
 export const FullScreen = createContext(false);
 
 /** The line that is held while the person is away, and the line `over` the top edge above it, when there is one: that
- *  one is held instead once it changes itself (`changed`). `view` are all lines in view: when lines come in between two
- *  of them, the one below is held (`rowBelowInserted`). */
+ *  one is held instead once it changes itself (`changed`). `view` are all lines in view: when older lines come in between
+ *  two of them, the one below is held (`rowBelowInserted`). */
 interface Anchor {
   readonly held: RowInView;
   readonly over: RowInView | null;

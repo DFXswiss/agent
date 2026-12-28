@@ -84,7 +84,8 @@ export interface RowProps<T> {
   readonly item: T;
 }
 
-/** Extra attributes of a row's `<li>`: classes and `data-*` test hooks. */
+/** Extra attributes of a row's `<li>`: classes and `data-*` test hooks; `data-standing` marks a row that is shown whatever
+ *  page is loaded, so older rows can come in below it (`rowBelowInserted`). */
 export type RowAttributes = Readonly<{ className?: string } & Record<`data-${string}`, string | number | boolean>>;
 
 /** The two ends of the list (they show that a page is read, or why not), "Jump to the newest" and the live region. */
@@ -253,7 +254,7 @@ class ScrollKeeper extends Component<KeeperProps> {
     return first;
   }
 
-  /** The line in view below the rows this update puts between two rows in view (`rowBelowInserted`). `marked` may hold
+  /** The line in view below the older rows this update puts between two rows in view (`rowBelowInserted`). `marked` may hold
    *  more than the rows: a link inside a row can carry a `data-key` of its own (`KeyText`). */
   private belowInserted(
     marked: readonly HTMLElement[],

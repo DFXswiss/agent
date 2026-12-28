@@ -924,9 +924,13 @@ describe('reading position', () => {
     window.scrollBy = scrollBy;
     const height = window.innerHeight;
     const between = [make(0, 1)[0]!, ...make(10, 2), ...make(1, 3)];
+    /** The rows that stand above the loaded ones. */
+    const standing = (...names: readonly string[]) => ({
+      rowAttributes: (item: Item) => (names.includes(item.text) ? { 'data-standing': true } : {}),
+    });
     try {
-      const view = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
-      view.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      const view = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      view.update({ items: between, newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
       expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3']);
       // t1 moved from 5 to 25
       expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
@@ -939,17 +943,24 @@ describe('reading position', () => {
       above.unmount();
       scrollBy.mockClear();
       // rows come in below the first and below the third row, which stand above the loaded lines: t3 below them stays
-      const several = mount({ items: make(0, 5), newest: 'end', size: 9, maxRows: 9 });
+      const above3 = standing('t0', 't1', 't2');
+      const several = mount({ items: make(0, 5), newest: 'end', size: 9, maxRows: 9, ...above3 });
       const inserted = [make(0, 1)[0]!, ...make(10, 1), ...make(1, 2), ...make(11, 2), ...make(3, 2)];
-      several.update({ items: inserted, newest: 'end', size: 9, maxRows: 9 });
+      several.update({ items: inserted, newest: 'end', size: 9, maxRows: 9, ...above3 });
       expect(texts()).toEqual(['t0', 't10', 't1', 't2', 't11', 't12', 't3', 't4']);
       expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 30);
       several.unmount();
       scrollBy.mockClear();
+      // rows that come in below a loaded row are no older ones: the first row in view stays, and with it the lines read
+      const newer = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      newer.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3']);
+      expect(scrollBy).not.toHaveBeenCalled();
+      newer.unmount();
       // no line begins in view below the first row: nothing the reader sees is pushed away
       window.innerHeight = 5;
-      const alone = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
-      alone.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      const alone = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
+      alone.update({ items: between, newest: 'end', size: 8, maxRows: 8, ...standing('t0') });
       expect(texts()).toHaveLength(6);
       expect(scrollBy).not.toHaveBeenCalled();
     } finally {
