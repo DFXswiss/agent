@@ -25,6 +25,12 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 3. Without a run it is `pending` with the true reason and links the page of the pull request on agent.dfx.swiss; with a run it is `pending` with "runs" and links exactly that run.
    Ended, it is `success` only when the newest run of every light workflow succeeded, `failure` when one failed or ran out of time, and `error` when one was cancelled or ended without a result.
    A run that skipped every job ran nothing, so it decides only for a workflow without any other run on the head.
+   Amended on 2026-12-28 (#3639): a start that brought no run and that no other start follows is `error` with the same true words, no longer `pending` for good (`cistatus._over`).
+   - Where the retries are a person's that is at once after a refusal, and 10 minutes after a start whose run may still come; elsewhere 15 minutes, since one recovery follows after 10.
+   - After a start that is planned again (never sent, or refused by GitHub's rate limit) it is 35 minutes without the next one.
+   - A person's hold keeps it `pending`, and a later start or run takes its place.
+   - The entry of a pull request closed or merged without a run becomes `error` 10 minutes after its end ("ended without a run of the light checks").
+     One on a head pushed over stays as it is, since the page shows only the newest head's entries.
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;

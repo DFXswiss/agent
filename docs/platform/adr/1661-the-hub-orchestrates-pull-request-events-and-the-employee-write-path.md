@@ -408,7 +408,7 @@ The second review of this ADR's first pull request found seven defects, and the 
     A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
     With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
     One planned in an earlier open cycle is `stale` before its claim, also when marked `records`, since the reopened pull request gets a dispatch of its own (`live.CYCLE_KINDS`).
-- A start marked `records` of which a request was sent keeps its key and its own recovery (`prflow.dispatch`), as before.
+- A start marked `records` of which a request was sent keeps its key and its own recovery (`prflow.dispatch`), as before; the one exception is GitHub's rate limit ("A lost start of the light checks").
 - **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
 - **A re-run and an approval are judged again right before the write** (`live.RECHECK`), on the hub's newest facts of the head, by what the planner asked of them.
   - A re-run needs failed light checks that may be re-run, a clean Review 1 and no hold; an approval needs `fork_approval_allowed`, no hold and the open cycle it was planned in.
@@ -441,6 +441,15 @@ The start of the light checks was refused before any request, counted as carried
   The claim is recorded at that time, so the planner's wait for a run begins with it.
 - This is no retry of CI: no run of the head was ever asked for.
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
+  Amended on 2026-12-28 (#3639) for exactly one answer, GitHub's own rate limit:
+  - Reason: with that answer GitHub says that it carried out nothing, so no run began and the next start is the first one.
+    Of 52 refused starts looked up on 2026-12-27, 41 never brought checks at that head.
+  - It counts only where the provider recognizes the limit (`403` or `429` with `retry-after`, `x-ratelimit-remaining: 0`, the status `429` or the text of the secondary limit) and no workflow of the start was accepted, refused otherwise or left without an answer.
+  - The outcome is `refused:limited_<code>` (`store.LIMITED`), in every repository, also where the retries of a run are a person's (`light.manual_retry`).
+  - The provider holds the next start until the reset GitHub names; without a known reset the waits of `plan.unsent_wait` hold it.
+  - Limit: at most 6 further starts per head, open cycle and reason, a dispatch and its recovery counted together (`plan.LIMITED_TRIES`); the one after them is used up as before.
+    Their waits sum up to 61 minutes, longer than the hourly quota lasts.
+  - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
 ## Addendum: the parity comparison (section 6 step 3, pull requests #3287, #3354, #3400 and #3542)
