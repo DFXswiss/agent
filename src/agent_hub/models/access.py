@@ -255,6 +255,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
@@ -2477,7 +2478,7 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
         holder = connection.execute(HOLDER, (order.key, served)).fetchone()
         if holder is not None:
             return UUID(str(holder[0]))
-        kinds = (FAMILY_KINDS[program.family],)
+        kinds = (BY_FAMILY[program.family].kind,)
     for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=kinds):
         if str(release.id) != order.key:
             continue
