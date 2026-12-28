@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.agents import programs, relay
+from agent_hub.agents import combinations, programs, relay
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, choice, limits, quotas
@@ -181,7 +181,8 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
     assert "openrouter" in families.values()  # the test catalog has a model of DFX access only
     windows = {item.model_id: item.context_window for items in programs.FAMILY_MODELS.values() for item in items}
     for family, items in programs.FAMILY_MODELS.items():
-        for model in (item.model_id for item in items):
+        for listed in items:
+            model = listed.model_id
             [entry] = [item for item in found["models"] if item["model_id"] == model]
             assert (entry["label"], entry["context_window"]) == (model, windows[model])
             assert (entry["retires"], entry["max_output"]) == (None, None)
@@ -190,10 +191,14 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
             assert (priced is not None) is (family == "openai")
             assert entry["price_per_mtok"] == (None if priced is None else priced["price_per_mtok"])
             assert priced is None or priced["context_window"] == windows[model]
+            # an access whose provider does not run the model is not offered (`programs.FamilyModel.kinds`): a model of
+            # the API key only has no subscription, neither the caller's own nor the operator's
+            runs = family == "openai" and combinations.SUBSCRIPTION in listed.kinds
+            subscription = "no_access" if runs else "not_offered"
             assert _access(found, model) == {
-                "subscription": (False, "no_access" if family == "openai" else "not_offered", None),
-                "operator": (False, "no_access" if family == "openai" else "not_offered", None),
-                "api_key": (False, "no_access", None),
+                "subscription": (False, subscription, None),
+                "operator": (False, subscription, None),
+                "api_key": (False, "no_access" if combinations.API_KEY in listed.kinds else "not_offered", None),
                 "platform": (False, "not_offered", None),
             }
             assert _summary(found, model) == ("no_access", None, False)
@@ -212,12 +217,20 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
     assert asked == [(writer, "google")]
     for family, items in programs.FAMILY_MODELS.items():
         for item in items:
-            assert _summary(found, item.model_id) == ("available", None, True)
             access = _access(found, item.model_id)
             if family == "google":
+                assert _summary(found, item.model_id) == ("available", None, True)
                 assert (access["api_key"], access["subscription"]) == ((True, None, None), (False, "not_offered", None))
-            else:
+            elif combinations.SUBSCRIPTION in item.kinds:
+                assert _summary(found, item.model_id) == ("available", None, True)
                 assert (access["api_key"], access["subscription"]) == ((False, "no_access", None), (True, None, None))
+            else:
+                # a model of the API key only: the caller's subscription does not offer it
+                assert _summary(found, item.model_id) == ("no_access", None, False)
+                assert (access["api_key"], access["subscription"]) == (
+                    (False, "no_access", None),
+                    (False, "not_offered", None),
+                )
 
 
 def test_a_member_without_an_own_record_may_choose_the_organizations_subscription_of_the_second_program(
