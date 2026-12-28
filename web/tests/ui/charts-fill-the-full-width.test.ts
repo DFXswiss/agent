@@ -23,7 +23,8 @@
 //   or an expression - one that renders JSX or a plain one such as `{note}` -, but a comment, white space, `null`,
 //   `undefined` or a boolean) or holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that
 //   takes the whole line (`basis-full`, `w-full`) is no part of the row, as long as the row wraps at every width (a
-//   `flex-nowrap` of any variant, or a `flex-row` of a variant, voids that);
+//   `flex-nowrap` of any variant voids that) and the child keeps the whole line at every width (a width, basis or flex
+//   size of any variant that is not the full width, such as `md:w-auto`, `md:basis-0` or `md:flex-1`, voids it);
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
@@ -420,6 +421,11 @@ const UNSTRETCHED = (base: string): boolean =>
  *  left to the review. */
 const INDENT = /^(?:(ml|mr|ms|me)-(?!0$)|(m|mx)-(?!0$|auto$)|space-x-(?!0$|reverse$))/;
 
+/** A width, basis or flex size of a row's child that is not the full width (`w-auto`, `w-1/2`, `basis-0`, `flex-1`,
+ *  `grow`): with it the child may share a line of a wrapping row. `w-full`, `basis-full`, `grow-0`, `flex-none` and
+ *  the classes of the child's own layout (`flex-col`, `flex-wrap`) leave it on its line. */
+const NOT_FULL_LINE = /^(?:w-(?!full$)\S+|basis-(?!full$)\S+|flex-(?:1|auto|initial|\[.+\])|grow(?:-(?!0$)\S+)?)$/;
+
 /** The style properties of a horizontal margin (point 6.8), of several columns (points 6.1 and 6.2) and of a maximum
  *  width (point 6.6). */
 const STYLE_MARGIN = [
@@ -452,20 +458,21 @@ function placeOffences(
       element === null || child === null
         ? []
         : flatChildren(element.children).filter((other) => other !== child && content(other));
-    // a child that takes the whole line of a wrapping row is no part of the row; the row must wrap at every width, so
-    // a `flex-nowrap` of any variant, or a `flex-row` of a variant, voids it from that variant on
+    // a child that takes the whole line of a wrapping row is no part of the row, as long as the row wraps at every
+    // width (a `flex-nowrap` of any variant ends the wrapping from that variant on) and the child keeps the whole line
+    // at every width: a width, basis or flex size of any variant that is not the full width (`md:w-auto`,
+    // `md:basis-0`, `md:flex-1`, `md:grow`) lets it share a line from that variant on
     const wraps =
       classes.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
-      !classes.some(
-        (token) => token.base === 'flex-nowrap' || (token.variant !== '' && /^flex-row(?:-reverse)?$/.test(token.base)),
-      );
+      !classes.some((token) => token.base === 'flex-nowrap');
+    const own =
+      child !== null && (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child))
+        ? tokens(ts.isJsxElement(child) ? child.openingElement : child, consts)
+        : [];
     const ownLine =
-      child !== null &&
-      (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) &&
       wraps &&
-      tokens(ts.isJsxElement(child) ? child.openingElement : child, consts).some(
-        (token) => token.variant === '' && (token.base === 'basis-full' || token.base === 'w-full'),
-      );
+      own.some((token) => token.variant === '' && (token.base === 'basis-full' || token.base === 'w-full')) &&
+      !own.some((token) => NOT_FULL_LINE.test(token.base));
     if (!ownLine && (siblings.length > 0 || repeated))
       found.push({ kind: 'row', what: `a row beside other content (${row})` });
   }
@@ -786,6 +793,15 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="flex flex-wrap md:flex-nowrap gap-4"><div className="w-full min-w-0"><Chart id="a" {...props} /></div><div className="w-full min-w-0"><Chart id="b" {...props} /></div></div>',
         'a row beside other content (flex)',
       ],
+      // a child of a wrapping row that leaves the whole line from a breakpoint
+      [
+        '<div className="flex flex-wrap gap-4"><div className="w-full md:w-auto md:flex-1"><Chart id="a" {...props} /></div><p>text</p></div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<div className="flex flex-wrap gap-4"><div className="basis-full md:basis-0"><Chart id="a" {...props} /></div><p>text</p></div>',
+        'a row beside other content (flex)',
+      ],
       // a repetition of a list of several tracks, in a class and in a style
       [
         '<div className="grid grid-cols-[repeat(1,1fr_1fr)]"><Chart id="a" {...props} /></div>',
@@ -832,6 +848,9 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="grid grid-cols-[minmax(0,1fr)]"><Chart id="a" {...props} /><p>text</p></div>',
       '<div className="grid grid-cols-[repeat(1,minmax(0,1fr))]"><Chart id="a" {...props} /></div>',
       "<div style={{ display: 'grid', gridTemplateColumns: 'repeat(1, minmax(0, 1fr))' }}><Chart id=\"a\" {...props} /></div>",
+      // a child of a wrapping row that keeps the whole line at every width
+      '<div className="flex flex-wrap gap-4"><div className="w-full md:w-full"><Chart id="a" {...props} /></div><p>text</p></div>',
+      '<div className="flex flex-wrap gap-4"><div className="basis-full lg:basis-full"><Chart id="a" {...props} /></div><p>text</p></div>',
       // a row that wraps at every width, each chart's wrapper taking a whole line
       '<div className="flex flex-wrap gap-4"><div className="w-full min-w-0"><Chart id="a" {...props} /></div><div className="w-full min-w-0"><Chart id="b" {...props} /></div></div>',
       '<div className="flex flex-col gap-4"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
