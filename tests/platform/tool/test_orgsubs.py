@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import orgsubs, subaddresses, subscriptions
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
@@ -362,9 +362,9 @@ class Account:
         if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
             self.ok[self.hub.org_epoch] = self.rotated
 
-    def own(self, email: str | None, kind: str = "claude_subscription", **words: Any) -> str:
+    def own(self, email: str | None, kind: str = "claude_subscription", *, login: bool = True, **words: Any) -> str:
         """An own further subscription of `kind` with `email` (None: its record names no address; of the first program
-        with its own mailbox), sealed under the user's `CK`."""
+        with its own mailbox), sealed under the user's `CK`; without `login` as a logout leaves it."""
         rid = uuid7()
         address = email or "none@example.com"
         body: Json = {"email": email, "kind": "oauth_login", "name": address.split("@", maxsplit=1)[0], "token": "t"}
@@ -375,6 +375,11 @@ class Account:
             body["account_id"] = "acc"
             if email is None:
                 del body["email"]  # the second program's contract knows no null here
+        if not login:
+            for name in ("token",) if kind == KIND else ("token", "kind", "account_id"):
+                del body[name]
+            if kind == PROGRAM:
+                body["relogin"] = "logged_out"
         body.update(words)
         fields = new_header(id=rid, owner=self.user_id, kind=kind, version=1, epoch=1, author=self.actor, ts=TS)
         record = seal_credential(self.ck[1], fields, body_json(body), self.signer.sig)
@@ -1296,6 +1301,8 @@ def test_a_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
     assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "renewal_due")
+    step = NEXT_FOR_REASON["invalid_argument", "renewal_due"]  # both ways that refuse it
+    assert all(way in step for way in ("--program", "--id <subscription_id>"))
     assert account.hub.jobs == {}
     assert _held(account) is not None
 
@@ -1508,6 +1515,42 @@ def test_a_transfer_by_domain_names_what_it_could_not_compare(account: Account, 
     job = next(made for made, found in account.hub.jobs.items() if found["items"][0]["state"] == "pending")
     resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in resumed["moved"]] == [(rid, "done")]
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_move_compares_no_record_without_a_login(account: Account, kind: str) -> None:
+    """ADR-1882 point 8 for a logged-out record on either side, for both providers: it keeps its address but uses no
+    quota, so it is no duplicate, is not named as not compared, moves itself and never displaces the live login."""
+    if account.hub.older and kind == PROGRAM:
+        return
+    _with_key(account)
+
+    def planned(rid: str) -> Json:
+        args = _one_args(account, rid, dry_run=True)
+        [entry] = orgsubs.transfer(account, args, None)["subscriptions"]  # type: ignore[arg-type]
+        return dict(entry)
+
+    def move(rid: str) -> object:
+        return orgsubs.transfer(account, _one_args(account, rid), None)["moved"][0]["state"]  # type: ignore[arg-type]
+
+    # the organization's records hold no login: one with the address, one without any
+    for email in ("seat@example.com", None):
+        assert move(account.own(email, kind, login=False)) == "done"
+    # an own one without a login lies before the live one of the same account, whose second login still stays
+    out = account.own("seat@example.com", kind, login=False)
+    live, twin = account.own("Seat@example.com", kind), account.own("SEAT@example.com", kind)
+    assert not {"same_account_as", "not_compared"} & set(planned(live))
+    by_domain = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
+    same = {item["id"]: item.get("same_account_as") for item in by_domain["subscriptions"]}
+    assert (same, "not_compared" in by_domain) == ({out: None, live: None, twin: live}, False)
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert {item["id"]: item["state"] for item in moved["moved"]} == {out: "done", live: "done"}
+    assert {item["id"]: item["same_account_as"] for item in moved["left_out"]} == {twin: live}
+    # nor is an own one without a login kept back by the live one the organization holds now
+    for email in ("seat@example.com", None):
+        late = account.own(email, kind, login=False)
+        assert not {"same_account_as", "not_compared"} & set(planned(late))
+        assert move(late) == "done"
 
 
 def test_a_transfer_by_domain_leaves_out_a_login_whose_renewal_is_due(account: Account) -> None:
