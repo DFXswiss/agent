@@ -1,0 +1,81 @@
+# ADR-3486: Every pull request of a task is driven in parallel and by its own facts
+
+Status: Accepted (2026-12-27).
+Amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (sections 3 and 5 and the addenda "Every open pull request", "The hand-back", "An early stop no job continues", "The hub leads every pull request" and "Work for another pull request holds no job").
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: In the working mode `coordinator` a finished head gets its Review 1 job at once, and the jobs of a task's open pull requests are given side by side, in one prompt.
+  Work of the task for another pull request holds neither.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- While the hub leads, the first job of a head was `quick_checks` (lint, format and types in a test VM), and Review 1 came only after it.
+  Both waited until the task's own work ended, at most `FIX_WAIT` (2 hours), and every new head started that wait again.
+- Work the hub could tie to no pull request held each one: a finished head stood `work_running` behind a test run for another pull request of its task.
+- A task had one job at a time, so a second finished head waited until the session's turn on the first had begun and ended.
+- A job was listed only to a session whose turn had ended, so a long turn on one pull request held the jobs of all.
+- In the mode a session starts no review by itself, so each of these waits was a wait of the review.
+
+## Decision
+
+All of it holds while the hub leads (`Facts.leads`); without that every decision is as before, except the bound of point 4 and the one prompt of point 5.
+
+1. **Review 1 is the first job.**
+   A finished head gets `review_1` in the same pass.
+   The job `quick_checks` is gone: it was the one step that put a test VM before a review, and the light checks start from the clean Review 1 record anyway.
+   One that was ordered before and reached no session is dropped, one that did counts as done.
+2. **A head is finished when its author stopped writing it.**
+   The author is the task's main session while its turn is on this pull request, or a subagent that wrote it.
+   It has finished the head when its turn ended, when it only waits for a `test.run` or a `github.get_checks` that it started after the push (`store.CHECK_WAITS`), or when it pushed nothing for one hour (`machine.AUTHOR_WAIT`, the time [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) leaves between two orders of a head).
+   The bound exists because a turn can go on for hours after the last push; a review of a head that then moves costs one review run.
+3. **Work belongs to one pull request or to none.**
+   An operation or a subagent belongs to the pull request its session wrote or got a job of last (`store.Touches`).
+   Two jobs given within `DELIVERY_BOUND` of each other name none of the two, because what the session starts then may be for either.
+   A job handed into a turn on other work does not turn the session to its pull request (`Order.mid`).
+   What belongs to none never holds the first job of a head.
+   It only keeps a job a session already has from being judged ended or left, so nothing is started twice; the bounds of those jobs (`REVIEW_WAIT`, `CHECKS_WAIT`) end that.
+4. **One job per pull request at a time, not per task.**
+   `store._one_job` keeps the rule that a delivered job whose turn may still run is not replaced.
+   One job still waits for the other pull requests of the task: `hand_back`, whose session then runs a whole process inside its turn.
+   It comes once none of them holds an undelivered job or one whose turn has not begun; its wait is the reason `other_job`.
+5. **All jobs that are due reach the session in one prompt, also while it works.**
+   A second prompt would end the turn of the first, so the jobs of one session are one prompt (`texts.prompt`), named by its oldest job.
+   A session in a turn gets them as every other instruction: the guest tells it that one waits.
+   A job that writes the head waits while the session's own turn is on that pull request (`Order.parked`), since two would write one branch; a review does not.
+   It also waits while that turn began with several jobs, one of them of this pull request, since the hub cannot tell which one the turn is on (`Facts.mixed`).
+6. **The main session hands over, subagents work.**
+   With several open pull requests the main session requests the review subagents itself, does the merge of a job `conflict` itself, because that starts at once ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md), amendment of 2026-12-27), and gives every other job to a subagent of its pull request.
+   One that already works on that pull request gets it, so two never write one branch.
+   So its turn is short, and no pull request waits for another one's fix.
+   The rule stands in the prompt (`texts.PARALLEL`) and in the topic `mode-coordinator`.
+7. **One test run of the task at a time stays**, over all its subagents, as the rules for test VMs ask.
+   No review waits for one.
+
+8. **A job nobody works on comes again beside the others.**
+   The repeat of [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) waits for no job of another pull request any more, only for work that may be for it.
+   The turn of the main session counts as such work, while it runs and 15 minutes after it, for each of the newest jobs given within `DELIVERY_BOUND` of each other.
+
+## Consequences
+
+- A lint, format or type error is found by the light checks after Review 1 and costs a new head with a new Review 1.
+  That is the price of a review that waits for no VM; the harness still asks for the checks before the push.
+- A review may start on a head its author pushes over an hour later; the machine then starts the head's steps again as for every new head.
+- The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
+- No runner and no guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
+  A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
+
+- A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
+- Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.
+  A single job that leaves no room for what the prompt adds goes without it.
+- A job handed into a turn makes the session end that turn and begin another one.
+  A pass between the two sees the session at rest, so a head it was still writing can get its Review 1 early; that costs one review run.
+
+## Rejected
+
+- A main session per pull request: a task has one main session, and its rights, chat and budget hang on it.
+- One prompt per job: the second ends the turn of the first early, which is why the jobs were given one after another.
+  Only a job that becomes due after a prompt went out is a further prompt, and it says that the work before it goes on.
+- A shorter bound instead of the author's facts: it would review half-written heads and still make finished ones wait.

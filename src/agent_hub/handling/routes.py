@@ -4,8 +4,8 @@ the hub's environment the app is built without them and their paths answer `404 
 - `PUT /v1/tasks/{task}/handling` (`task:write`): `{handling}` → `{task}` (`agent_hub.handling.task.change`).
 - `GET /v1/orgs/{org}/task-handling` (`org:member`, read resource `org.task_handling`): the organization's setting
   (`agent_hub.handling.settings.answer`).
-- `PUT /v1/orgs/{org}/task-handling` (`org:admin`): the four values → the answer of `GET`
-  (`agent_hub.handling.settings.put`).
+- `PUT /v1/orgs/{org}/task-handling` (`org:admin`): the four values and, optionally, `default_modes` → the answer of
+  `GET` (`agent_hub.handling.settings.put`).
 
 Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a known task without the right: `403`).
 """
@@ -16,7 +16,9 @@ import asyncio
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from agent_hub.auth.fields import ModelId, Strict
+from pydantic import Field, field_validator
+
+from agent_hub.auth.fields import ModelId, Strict, not_null
 from agent_hub.db.pool import transaction
 from agent_hub.features import TASK_HANDLING
 from agent_hub.handling import settings, task
@@ -39,12 +41,19 @@ class HandlingBody(Strict):
 
 
 class SettingsBody(Strict):
-    """Body of `PUT /v1/orgs/{org}/task-handling`: all four values."""
+    """Body of `PUT /v1/orgs/{org}/task-handling`: the role models and the preselected handling, and `default_modes`,
+    which a client of before leaves out (the stored one stays); an explicit null is refused (`not_null`)."""
 
     orchestrator_model: ModelId
     executor_model: ModelId
     session_model: ModelId
     default_handling: Handling
+    default_modes: list[Literal["coordinator"]] | None = Field(default=None, max_length=1)
+
+    @field_validator("default_modes", mode="before")
+    @classmethod
+    def _modes_not_null(cls, value: object) -> object:
+        return not_null(value)
 
 
 def put_task_handling(context: HubContext, user: UUID, task_id: UUID, handling: str) -> tuple[dict[str, Any], Effects]:
@@ -97,7 +106,13 @@ def put_settings(context: HubContext, user: UUID, org: UUID, body: SettingsBody)
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
         return settings.put(
-            connection, org, user, body.model_dump(), now=context.clock(), catalog=context.config.model_catalog
+            connection,
+            org,
+            user,
+            body.model_dump(exclude={"default_modes"}),
+            body.default_modes,
+            now=context.clock(),
+            catalog=context.config.model_catalog,
         )
 
 

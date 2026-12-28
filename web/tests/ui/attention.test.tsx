@@ -2313,7 +2313,8 @@ const deployItem = (wg: string) => ({
 describe('the open deploy requests at the head of "Needs a decision" (ADR-849 section 7)', () => {
   it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
     const t = await world();
-    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    const answer = { items: [deployItem(t.wg)], next_before: null, total: 1 };
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => answer);
     mount(t, `/o/${t.org}/situation?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
     const row = await within(group).findByTestId('home.situation.deploys.list.item');

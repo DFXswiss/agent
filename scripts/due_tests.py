@@ -21,7 +21,7 @@ holds nothing back: it is counted in the first line and named with its state and
 unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
 or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
 entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
-comes, but one for an overrun only for the run it was given for.
+comes, but one for an overrun only for the run it was given for and while the row still names an overrun.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit): it fails while a touched run is
 not renewed or did not pass. It starts nothing and does not see whether the branch changed its files again after the
@@ -150,50 +150,39 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
     return bare(table_at(root, commit))
 
 
-def reason_of(texts: Mapping[str, str], name: str, row: Any) -> str:
-    """Why the entries `texts` ignore the row `name` until its time; empty when none says it. An overrun counts for the
-    run it was given for alone."""
-    form, last, found = results.entries.TESTS, "", ""
-    for file, text in sorted(texts.items()):
-        why = results.entries.repairs(form, {file: text}).get((name, row.ignored_until), "")
-        last = results.entries.later(file, row.ignored_until, last, why)
-        if not why or last != why:
-            continue
-        ran = results.entries.read(form, file, text)[name][form.time] if results.entries.overrun(why) else row.last_run
-        if ran == row.last_run:
-            found = why
-    return found
+def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]:
+    """Why the entries `texts` ignore each of `rows` until its time, empty where none says it."""
+    form = results.entries.TESTS
+    named = results.entries.lines(form, texts)
+    return {name: results.entries.reason_of(form, named.get(name, ()), row) for name, row in rows.items()}
 
 
-def covers(texts: Mapping[str, str], name: str, old: Any, new: Any) -> bool:
-    """Whether a commit with the row `old` and the entries `texts` already has the time of the row `new`. A time for an
-    overrun holds no newer run."""
+def covers(old: Any, before: str, new: Any, why: str) -> bool:
+    """Whether a commit with the row `old`, ignored for the reason `before`, already has the time of the row `new`,
+    which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with
+    another reason in its place it would hold every later failure as well."""
     if new.ignored_until > old.ignored_until:
         return False
-    return bool(new.last_run == old.last_run or not results.entries.overrun(reason_of(texts, name, old)))
+    over = results.entries.overrun
+    return bool(not over(before) or (new.last_run == old.last_run and over(why)))
 
 
 def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: datetime) -> dict[str, str]:
     """The rows of the list `held` that are ignored longer than at `start`, where the branch left `base`, and at `base`
     now, although nobody may ignore them so (`refused` of `scripts/last_test_results.py`), and why. A time `base` has is
-    none of the branch, and neither is a shorter one."""
+    none of the branch, and neither is a shorter one (`covers`)."""
     file = results.RESULTS.relative_to(results.ROOT)
-    longer = {name: row.ignored_until for name, row in held.items() if results.times.ignored(row.ignored_until, now)[0]}
+    longer = {name: row for name, row in held.items() if results.times.ignored(row.ignored_until, now)[0]}
+    why = reasons(results.entries.held(root / file), longer) if longer else {}
     for commit in (start, base):
         if not longer:
             return {}
         texts = results.times.entries_at(functools.partial(git, root), root, file, commit, results.with_entries)
-        before = results.with_entries(table_at(root, commit), texts)
-        longer = {
-            name: until
-            for name, until in longer.items()
-            if not covers(texts, name, before.get(name, results.EMPTY), held[name])
-        }
-    texts = results.entries.held(root / file) if longer else {}
-    found = {
-        name: results.refused(until, reason_of(texts, name, held[name]), held[name].result, now)
-        for name, until in longer.items()
-    }
+        rows = results.with_entries(table_at(root, commit), texts)
+        before = {name: rows.get(name, results.EMPTY) for name in longer}
+        said = reasons(texts, before)
+        longer = {name: row for name, row in longer.items() if not covers(before[name], said[name], row, why[name])}
+    found = {name: results.refused(row.ignored_until, why[name], row.result, now) for name, row in longer.items()}
     return {name: why for name, why in found.items() if why}
 
 

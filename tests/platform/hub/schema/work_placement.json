@@ -16,26 +16,30 @@
     ["accepted_at", "timestamp with time zone"],
     ["started_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"],
-    ["missing_since", "timestamp with time zone"]
+    ["missing_since", "timestamp with time zone"],
+    ["kept_until", "timestamp with time zone"],
+    ["resumed_at", "timestamp with time zone"]
   ],
   "indexes": [
-    "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
+    "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text, 'stopped'::text]))",
     "(work_start, created_at)",
-    "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text]))",
+    "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text, 'stopped'::text]))",
     "(session_id, target)"
   ],
   "closed": [
-    ["state", ["placed", "accepted", "running", "ended", "refused", "lost", "cancelled"]]
+    ["state", ["placed", "accepted", "running", "stopped", "ended", "refused", "lost", "cancelled"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the placements of a work VM start on a device, the caller's own one of the candidates (ML-18, migration",
-      "20261222222426_work_placement); since when its source no longer names it (20261227132217_work_placement_missing)"
+      "20261222222426_work_placement); since when its source no longer names it (20261227132217_work_placement_missing),",
+      "until when the target keeps the disk of a stopped VM and when it was resumed (20261227192456_work_placement_stopped)"
     ],
     "indexes": [
       "ML-18, migration 20261222222426_work_placement: one live placement per ticket, a ticket's placements and the",
-      "live placements of a target (`work_placements` of the desired state), each one probe; migration",
+      "live placements of a target (`work_placements` of the desired state), each one probe, a stopped one with them",
+      "(20261227192456_work_placement_stopped); migration",
       "20261226000100_work_placement_session: a session's placements on a device, for the samples its target pushes"
     ],
     "writer": [

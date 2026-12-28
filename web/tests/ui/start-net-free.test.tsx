@@ -18,7 +18,7 @@ import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { HOUR_MS } from '../../src/core/subscriptions/hours';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
@@ -721,6 +721,13 @@ describe('the card "My tasks" of the start page', () => {
       'href',
       `/o/${t.org}/tasks?mine=1&overview=waiting`,
     );
+    // the page asks for the ten rows it shows, of the tasks as of the open deploy requests (ADR-796)
+    const limits = (path: string) =>
+      t.client.calls
+        .filter((call) => call.target.startsWith(`${path}?`))
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+    expect(new Set(limits(`/v1/workgroups/${t.wg}/tasks`))).toEqual(new Set(['10']));
+    expect(new Set(limits(`/v1/orgs/${t.org}/deploy-attention`))).toEqual(new Set(['10']));
     // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
     const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;
     expect(frame).toHaveClass('md:max-h-[480px]', 'md:overflow-y-auto');
@@ -1179,6 +1186,7 @@ describe('the switch of the start page', () => {
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
         next_before: null,
+        total: 1,
       }));
       start(t);
       expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();

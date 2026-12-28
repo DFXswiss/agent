@@ -46,13 +46,16 @@ MAX_TEXT_BYTES = 5 * 1024 * 1024
 STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
 
 
-class TooLarge(Exception):
-    """A text the comparison needs is over `MAX_TEXT_BYTES`."""
+class Unproven(Exception):
+    """A text the comparison needs proves nothing: `too_large` (over `MAX_TEXT_BYTES`) or `unreadable` (no UTF-8)."""
+
+
+def output(*arguments: str) -> bytes:
+    return subprocess.run(["git", *arguments], capture_output=True, check=True).stdout
 
 
 def git(*arguments: str) -> str:
-    done = subprocess.run(["git", *arguments], capture_output=True, check=True)
-    return done.stdout.decode("utf-8", "surrogateescape")
+    return output(*arguments).decode("utf-8", "surrogateescape")
 
 
 def holds(*arguments: str) -> bool:
@@ -79,8 +82,11 @@ def content(revision: str, path: str) -> str | None:
     if not holds("cat-file", "-e", f"{revision}:{path}"):
         return None
     if int(git("cat-file", "-s", f"{revision}:{path}")) > MAX_TEXT_BYTES:
-        raise TooLarge
-    return git("show", f"{revision}:{path}")
+        raise Unproven("too_large")
+    try:
+        return output("show", f"{revision}:{path}").decode()
+    except UnicodeDecodeError:
+        raise Unproven("unreadable") from None
 
 
 def entry(revision: str, path: str) -> tuple[str, str] | None:
@@ -144,10 +150,10 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     found = own_change.difference(before, after, shared)
     changed = list(found.changed)
     try:
-        proofs = proven(found, places)
-    except TooLarge:
+        proofs = proven(found, places, shared)
+    except Unproven as error:
         if not changed:
-            return {**answer, "reason": "too_large"}
+            return {**answer, "reason": str(error)}
         proofs = {}
     changed += [name for name, proof in proofs.items() if proof is None]
     if changed:
@@ -156,14 +162,14 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     return {**answer, "valid": True, "proof": "lists" if own or kept else "patch", "kept": sorted(kept)}
 
 
-def proven(found: Any, places: tuple[str, str, str, str]) -> dict[str, str | None]:
-    """What proves each file whose text decides (`settled`), None where nothing does."""
+def proven(found: Any, places: tuple[str, str, str, str], shared: dict[str, Any]) -> dict[str, str | None]:
+    """What proves each file whose text decides (`settled`), None where nothing does; `shared` has the entries of the
+    files."""
     unsure = [*found.markdown, *found.merged]
-    unsure += [
-        file
-        for file in found.moved
-        if not own_change.placed(file, *(content(place, file.base_name) or "" for place in (places[0], places[2])))
-    ]
+    for file in found.moved:
+        old_base, new_base = (content(place, file.base_name) or "" for place in (places[0], places[2]))
+        if not own_change.certain(file, old_base, new_base, shared[file.name]):
+            unsure.append(file)
     return {file.name: settled(file, places) for file in unsure}
 
 

@@ -461,7 +461,7 @@ def test_a_new_task_of_the_private_organization_beside_a_private_only_device_is_
 ) -> None:
     """#2397: `POST /v1/tasks` in the private organization's workgroup while the scene's other device - which acts in
     the private organization only, in none of the admin organizations - is online beside the scene's device. The
-    placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.admin_subscriptions`:
+    placement judges both candidates by the one rule of the decision (`agent_hub.scheduler.reach.subscriptions`:
     the rule per device, the volume bound over each device's set and the releases of the private organization and its
     admin organizations at the volume bound of 180 candidates) and places every new main session on the scene's
     device, where its decision has the source `shared` (`_each_decided_shared`); none is placed on the other device.
@@ -676,7 +676,7 @@ def _followed_beside(
     """`POST /v1/tasks/{task}/prompts` to each of `tasks` (their main session stopped, so each starts a new main
     session) while the scene's other device - which acts in the private organization only - is online beside the scene's
     device: every placement has both as candidates, so `agent_hub.scheduler.load._reached` reads `PRIVATE_ORG_OF` and
-    judges them by the one rule (`reach.admin_subscriptions`). The hub's and the client's seconds of each request
+    judges them by the one rule (`reach.subscriptions`). The hub's and the client's seconds of each request
     (`_hub_each`) and the main sessions of `tasks` by device."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     # the signed prompt events and both devices' heartbeats are made before the timed calls
@@ -756,22 +756,21 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
-    (`PROGRAM_ORGS`): its placement judges both candidates by the
-    one rule and reads the records of the organizations served (`shared.admin_records`, bound and fail closed) and the
-    primary records of the private organization and the owner (`reach._PRIMARY`) - `reach._further_admin` once per
-    request. Every new main session lands on the scene's device and orders the record of the first free organization
-    (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
+    (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
+    organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
+    per request. Every new main session lands on the scene's device and orders the record of the first free
+    organization (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
     scene, record, tasks = program_ended_tasks
     judged = _judged(monkeypatch)
     further: list[int] = []
-    original = reach._further_admin
+    original = reach.subscriptions
 
     def counted(*args: Any, **options: Any) -> reach.Subscriptions:
         found = original(*args, **options)
         further.append(len(found.released))
         return found
 
-    monkeypatch.setattr(reach, "_further_admin", counted)
+    monkeypatch.setattr(reach, "subscriptions", counted)
     found, placed = _followed_beside(keys, tasks, caplog, _each_ordered(keys, record))
     figure = max(hub for hub, _client in found)
     print(

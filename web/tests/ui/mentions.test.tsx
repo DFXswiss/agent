@@ -21,7 +21,7 @@ import {
 } from '../../src/ui/task-tabs/chat/Mentions';
 import { MentionText } from '../../src/ui/task-tabs/chat/MentionText';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
-import { names, putSealed, setSwitch } from '../core/work/fixtures';
+import { names, putSealed, sealed, setSwitch } from '../core/work/fixtures';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { held, named, stored, TASK } from './task-page/kit';
@@ -124,6 +124,39 @@ describe('the mention picker', () => {
     expect(screen.getByTestId('chat.mention.more')).toHaveTextContent('Showing 8 of 12');
     fireEvent.change(search, { target: { value: 'Ada' } });
     expect(screen.queryByTestId('chat.mention.more')).toBeNull();
+  });
+
+  it('puts the person named exactly so first and numbers people of one name', async () => {
+    const { t, row } = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-${String(700 + n).padStart(12, '0')}`;
+    more.people = Array.from({ length: 11 }, (_, n) => id(n));
+    // nine longer names that sort before the exact one, which two people have
+    const longer = Array.from({ length: 9 }, (_, n) => [id(n), `A. Kim ${n}`] as const);
+    const people = [...longer, [id(9), 'Kim'] as const, [id(10), 'Kim'] as const];
+    putSealed(
+      t.store,
+      t.org,
+      people.map(([user, name], n) => {
+        const event = sealed(t.org, 200 + n, 'member.profile', user, { display_name: name });
+        return { ...event, header: { ...event.header!, author: user } };
+      }),
+    );
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.click(screen.getByTestId('chat.mention.open'));
+    const search = await screen.findByTestId('chat.mention.search');
+    fireEvent.change(search, { target: { value: 'kim' } });
+    const found = () => screen.getAllByTestId('chat.mention.person');
+    expect(found()).toHaveLength(8);
+    expect(
+      found()
+        .slice(0, 2)
+        .map((person) => person.textContent),
+    ).toEqual(['Kim – no. 1', 'Kim – no. 2']);
+    fireEvent.change(search, { target: { value: 'kim – no. 2' } });
+    expect(found().map((person) => person.dataset.user)).toEqual([id(10)]);
+    // the number tells the choices apart and is no part of the mention
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(prompt().value).toContain(mentionText('Kim', id(10)));
   });
 
   it('closes by Escape with the focus on its button, says when nobody matches, and chooses by pointer', async () => {
