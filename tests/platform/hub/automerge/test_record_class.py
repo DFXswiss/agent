@@ -459,8 +459,11 @@ def test_a_request_waits_quietly_for_the_build_of_the_switch(records: bool, monk
     row[executor.ORG], row[executor.REPO], row[executor.NUMBER] = UUID(int=2), REPO, 7
     row[executor.BASE], row[executor.HEAD], row[executor.CREATED] = "develop", HEAD, NOW
     row[executor.REASON], row[executor.CANCEL] = policy.FACTS_PENDING, False
-    probes = [cast(Any, Probe(facts)) for facts in (BY_COMMENT, {**BY_COMMENT, **MARKED})]
-    assert [executor._still_pending(probe, tuple(row), NOW) for probe in probes] == [records, False]
+    decided = {**BY_COMMENT, **MARKED}
+    # GitHub had not computed the merge state: the request waits with either switch (ADR-3487)
+    kept = (BY_COMMENT, decided, {**decided, hubfacts.MERGEABLE_UNREAD: True})
+    probes = [cast(Any, Probe(facts)) for facts in kept]
+    assert [executor._still_pending(probe, tuple(row), NOW) for probe in probes] == [records, False, True]
 
 
 class Links:

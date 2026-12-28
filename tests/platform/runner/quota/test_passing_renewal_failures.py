@@ -56,6 +56,10 @@ class Provider:
     forbidden: set[str] = field(default_factory=set)
     during: Callable[[], object] | None = None
     """What happens at the hub while the next renewal is under way."""
+    reading: Callable[[], object] | None = None
+    """What happens at the hub while the next reading is under way."""
+    empty: bool = False
+    """The usage document names no window."""
     renewals: list[Answer] = field(default_factory=list)
     broken: Answer | None = None
     """The answer to every renewal while it is set."""
@@ -88,10 +92,15 @@ class Provider:
             raise httpx.ConnectError("down", request=request)
         token = request.headers["authorization"].removeprefix("Bearer ")
         self.reads.append(token)
+        if self.reading is not None:
+            happens, self.reading = self.reading, None
+            happens()
         if token in self.refused:
             return httpx.Response(401, json={"error": {"type": "authentication_error"}})
         if token in self.forbidden:
             return httpx.Response(403, json={"error": {"type": "permission_error"}})
+        if self.empty:
+            return httpx.Response(200, json={})
         return httpx.Response(200, json=USAGE if request.url.host == "chatgpt.com" else FIRST_WINDOWS)
 
     def client(self) -> httpx.AsyncClient:

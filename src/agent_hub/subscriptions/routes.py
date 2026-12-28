@@ -74,7 +74,8 @@ malformed or missing `owner_id`); only the list clears the device's change notic
 for (`claude_subscription` without one) up to the time it read (it shows every record of the owner of that kind).
 
 A write of a record that serves a person's own sessions lets the person's tasks that failed for want of model access
-continue (`agent_hub.sessions.model_retry`, ADR-079), as a write by the form without an ID does.
+continue (`agent_hub.sessions.model_retry`, ADR-079), as a write by the form without an ID does; a renewal or a re-seal
+of a device is no login and continues none.
 
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed
@@ -1162,7 +1163,8 @@ async def put_device_subscription(
             )
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
-        _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
+        if body.request_id is not None:  # a renewal or a re-seal is no login and starts nothing
+            _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change, effects
 

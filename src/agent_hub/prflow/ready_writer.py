@@ -78,12 +78,14 @@ def refusal(error: DfxAppError, *, unsent: bool = False) -> live.WriteRefused:
     """The provider's failure as a refusal of the write: GitHub's rate limit as its status, as every other answer of
     GitHub, any other failure as its code. `limited`: a rate limit holds the next writes as well. `unsent`: nothing of
     the request left the hub (`DfxAppError.unsent`; the argument for a failure before the client existed) and the
-    failure passes by itself, so the write may be planned again (`live._carried_out`)."""
+    failure passes by itself, so the write may be planned again (`live._carried_out`). `declined`: GitHub's rate limit
+    answered the request itself, so it carried out nothing (the provider tells it from a missing permission, whose `403`
+    is an ordinary answer, by the headers and the text, `pulls.github_app`)."""
     nothing = (unsent or error.unsent) and error.code in TRANSIENT
     limited = error.code in ("throttled", RATE_LIMITED)
     answered = error.code == RATE_LIMITED and error.status is not None and not unsent
     code = f"github_{error.status}" if answered else _code(error.code)
-    return live.WriteRefused(code, unsent=nothing, limited=limited)
+    return live.WriteRefused(code, unsent=nothing, limited=limited, declined=answered and not error.unsent)
 
 
 class ReadyWriter:

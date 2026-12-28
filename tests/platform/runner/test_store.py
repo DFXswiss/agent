@@ -720,7 +720,17 @@ TABLES = {
     # 20261224130100_test_run_files: the named result files of a test run kept for later runs of its task
     "test_run_files": ["run_id", "task_id", "bytes", "kept_at", "kept_until"],
     # 20261227214605_login_refusal: what a 401 of the usage endpoint already led to, per version of a login
-    "login_refusal": ["id", "renewed_version", "refused_version", "refused_at"],
+    "login_refusal": [
+        "id",
+        "renewed_version",
+        "refused_version",
+        "refused_at",
+        # 20261228005000_login_refusal_times: the time of the renewal, and the failed own login with its next try
+        "renewed_at",
+        "failed_version",
+        "failed_blocker",
+        "retry_at",
+    ],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [
         "operation_id",

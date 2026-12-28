@@ -90,7 +90,8 @@ def kind_of(annotations: object, head: str) -> str:
     return kind
 
 
-async def _annotations(read: Any, repo: str, ident: int) -> object:
+async def annotations_of(read: Any, repo: str, ident: int) -> object:
+    """The annotations of a check run that ended, None when they do not read; `automerge.heavyrows` asks the same."""
     try:
         return await read.get(f"/repos/{repo}/check-runs/{ident}/annotations", {"per_page": 50})
     except GitHubAppError as error:
@@ -109,7 +110,7 @@ async def kinds(
         ident = run.get("id")
         if not failed(run) or run.get("name") in verdicts or not isinstance(ident, int):
             continue
-        found[ident] = UNREAD if len(found) >= READS else kind_of(await _annotations(read, repo, ident), head)
+        found[ident] = UNREAD if len(found) >= READS else kind_of(await annotations_of(read, repo, ident), head)
     return found
 
 
@@ -131,9 +132,9 @@ async def time_limited(
     ]
     found: list[int] = []
     for ident in ended[:READS]:
-        annotations = await _annotations(read, repo, ident)
-        messages = [item.get("message") for item in annotations if isinstance(item, dict)] if isinstance(
-            annotations, list
+        notes = await annotations_of(read, repo, ident)
+        messages = [item.get("message") for item in notes if isinstance(item, dict)] if isinstance(
+            notes, list
         ) else []  # fmt: skip
         if any(isinstance(message, str) and TIME_LIMIT.search(message) for message in messages):
             found.append(ident)

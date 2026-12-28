@@ -221,7 +221,7 @@ def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         async with store_session(rig.env.context.pool) as conn:
-            await refusals.note_renewed(conn, record, 2)
+            await refusals.note_renewed(conn, record, 2, DUE)
         rig.hub.answer = {"handed": True, "confirmed": True, "outcome": outcome}
         await rig.poller().tick(central(rig.env, OTHER), DUE + renewal.RETRY_S)
         assert await rig.rows() == []

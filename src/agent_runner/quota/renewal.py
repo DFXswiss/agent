@@ -25,7 +25,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
    /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
-   → the current record decides: does it still hold the refresh token the renewal replaced (an owner changed its
+   → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
+   the row goes; does it still hold the refresh token the renewal replaced (an owner changed its
    name, note or use), or was it refused meanwhile (`relogin`, a renewal of another device that lost the race), the
    new tokens are merged into it (its other fields win) and the row is kept for the next try; otherwise a newer login
    won and the row goes. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
@@ -44,11 +45,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    only once the endpoint took a token of it, or `REFUSED_AGAIN_S` later: repeated refusals never use up one refresh
    token after the other. One whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All
    of this belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its
-   place gets its own renewal. A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`,
-   any other answer, a hub that is not reached, a newer login that won) says nothing about the login: no need is
-   reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and the reading is
-   tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed is told as after
-   any other failure (`outcome`).
+   place gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before
+   its time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
+   timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
+   login: no need is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
+   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed
+   is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -119,7 +121,9 @@ DEFAULT_EXPIRES_IN = 3600
 """The lifetime assumed for an answer whose `expires_in` is out of form (renewed again after half of it)."""
 SCOPE_RE = re.compile(r"^[a-z_:]{1,64}$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
-TOKEN_FIELDS = ("token", "refresh_token", "expires_at", "scopes")
+LOGIN_FIELDS = ("token", "refresh_token")
+"""What a record must hold to be the renewed login (`_rebase`)."""
+TOKEN_FIELDS = (*LOGIN_FIELDS, "expires_at", "scopes")
 RELOGIN = "renewal_refused"
 REPLACED = "request_invalid"
 """The hub's refusal of a write without an ID whose record is not the stored one (`agent_hub.credentials.records`)."""
@@ -192,9 +196,9 @@ async def pending_unnamed(context: Any, owner: str) -> Pending | None:
     return None if row is None else Pending(str(row[0]), owner, int(row[2]), row[3], row[4], unnamed=True)
 
 
-async def _keep(context: Any, item: Pending, *, forced: bool = False, instead_of: int | None = None) -> None:
-    """Store the row. `forced`: the renewal followed a `401`, so the version it writes is the renewed one (`refusals`);
-    `instead_of`: the version it was to write before it was merged into a newer one."""
+async def _keep(context: Any, item: Pending, *, forced: float | None = None, instead_of: int | None = None) -> None:
+    """Store the row. `forced`: the time of a renewal that followed a `401`, so the version it writes is the renewed one
+    (`refusals`); `instead_of`: the version it was to write before it was merged into a newer one."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         await conn.execute(
@@ -203,8 +207,8 @@ async def _keep(context: Any, item: Pending, *, forced: bool = False, instead_of
             " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
             (item.id, item.owner, subscriptions.KIND, *values),
         )
-        if forced:
-            await refusals.note_renewed(conn, item.id, item.base_version + 1)
+        if forced is not None:
+            await refusals.note_renewed(conn, item.id, item.base_version + 1, forced)
         elif instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.base_version + 1)
 
@@ -324,7 +328,8 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
 
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped): a newer login won,
-    or the record already holds the renewed login - an earlier write arrived, only its answer was lost."""
+    or the record already holds the renewed login - an earlier write arrived, only its answer was lost. Only both tokens
+    prove that: a provider may rotate the refresh token alone, and the row is the only copy of the new one."""
     current = await _current(context, item.id, item.owner, unnamed=item.unnamed)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
@@ -335,7 +340,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         return None
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
-        if now.get("token") == body.get("token"):
+        if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         replaced = base.get("refresh_token")
@@ -405,8 +410,8 @@ class Renewer:
         return known.settles(item.version, now) and await self.pending_of(item) is None
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
-        """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
-        a new version was written or the record was marked."""
+        """Renew the record when its fresh version is still due (`force`: after a `401` for the version `item`, not for
+        a newer one) (module docstring); True when a new version was written or the record was marked."""
         item = self._form(item)
         if self._held(item, now):
             return False
@@ -424,9 +429,10 @@ class Renewer:
             return False
         try:
             expiry = expires(body)
-            if expiry is None or not (force or now >= expiry - RENEW_BEFORE_S):
+            forced = force and current.version == item.version  # the `401` says nothing about a login that replaced it
+            if expiry is None or not (forced or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(self._form(current), body, now, forced=force)
+            return await self._exchange(self._form(current), body, now, forced=forced)
         finally:
             body.clear()
 
@@ -480,7 +486,7 @@ class Renewer:
             finally:
                 new_body.clear()
             item = Pending(current.id, current.owner, current.version, current.record, sealed, unnamed=current.unnamed)
-            await _keep(self.context, item, forced=forced)
+            await _keep(self.context, item, forced=now if forced else None)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             await self._hand_over(current, token, expires_at)
             written = await self._flush(item, now)
@@ -511,24 +517,25 @@ class Renewer:
         """Mark the record "log in again" while it still holds the refused refresh token (module docstring, step 5)."""
         _line(self.context, f"renew_refused id={current.id}")
         for _attempt in range(PUT_ATTEMPTS):
-            body = await _body(self.context, current)
+            body: dict[str, Any] = {}
             try:
+                body = await _body(self.context, current)
                 if body.get("refresh_token") != refused:
                     return False
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
                 stored = await _write(self.context, current, marked)
                 marked.clear()
-            except (CredentialUnavailable, HubTransportError, HubRefusal) as exc:
+                if stored is not None:
+                    _line(self.context, f"relogin id={current.id} version={stored}")
+                    return True
+                found = await _current(self.context, current.id, current.owner, unnamed=current.unnamed)
+            except (CredentialUnavailable, RecordRefused, HubTransportError, HubRefusal) as exc:
                 _line(self.context, f"relogin_failed id={current.id} error={type(exc).__name__}")
                 self._hold(current.id, now)
                 return False
             finally:
                 body.clear()
-            if stored is not None:
-                _line(self.context, f"relogin id={current.id} version={stored}")
-                return True
-            found = await _current(self.context, current.id, current.owner, unnamed=current.unnamed)
             if found is None:
                 return False
             current = self._form(found)

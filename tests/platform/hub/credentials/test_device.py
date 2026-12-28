@@ -20,6 +20,7 @@ import pytest
 from agent_hub.credentials import jobs, notices, records
 from agent_hub.credentials.given import Given
 from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
+from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
@@ -274,7 +275,9 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
-def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Desk, kind: str) -> None:
+def test_a_subscription_is_renewed_without_a_request_for_both_programs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
     """`renewal: true` instead of a `request_id` (`subscriptions.api` 7, `subscriptions.primary_renewal`;
     `agent_hub.credentials.renewal.may_renew`), by the one rule of every subscription: the device the hub names for the
     owner in `quota_poll_owners`, by the real election among the owner's online eligible devices, renews the stored
@@ -312,7 +315,10 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Des
     online(desk, other)
     assert (polls(desk, device), polls(desk, other)) == ([], [writer.id])
     by_other = desk.record(writer, kind, author=other, version=3, record_id=record_id, body=renewed)
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     assert _renew(desk.client(other), writer, by_other, 2).json() == {"version": 3}
+    assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     after = desk.record(writer, kind, author=device, version=4, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, after, 3).json() == {"error": "forbidden"}
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
@@ -341,6 +347,11 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(desk: Des
     assert writer.id not in polls(desk, outsider)
     late = desk.record(writer, kind, author=outsider, version=4, record_id=record_id)
     assert _renew(desk.client(outsider), writer, late, 3).json() == {"error": "forbidden"}
+    # the renewal by the record's ID follows the same rule
+    by_id = desk.record(writer, kind, author=other, version=4, record_id=record_id, body=renewed)
+    body = {"owner_id": writer.id, "record": by_id, "expected_version": 3}
+    assert desk.client(other).put(f"/v1/device/subscriptions/{record_id}", json=body).json() == {"version": 4}
+    assert continued == []
 
 
 @pytest.mark.parametrize(

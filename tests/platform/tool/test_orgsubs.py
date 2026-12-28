@@ -122,6 +122,8 @@ class Hub:
         if one and self.older:
             raise onelist.refusal()
         self.calls.append((method, plain))
+        if (method, plain) == ("GET", "/v1/me/credentials"):
+            return self._stored()
         answer = self._answer(method, plain, body)
         if not one:
             return answer
@@ -176,6 +178,11 @@ class Hub:
             lost, self.lose_start = self.lose_start, None
             raise lost
         return self.jobs[body["id"]]
+
+    def _stored(self) -> Json:
+        """The user's records with the time the hub stored each."""
+        named = {"kind": PROGRAM, "version": 1, "epoch": 1, "updated_at": TS}
+        return {"credentials": [] if self.own_program is None else [named]}
 
     def _answer(self, method: str, path: str, body: Any) -> Json:  # noqa: PLR0911, PLR0912 - one answer per route
         base = f"/v1/orgs/{self.org}"
