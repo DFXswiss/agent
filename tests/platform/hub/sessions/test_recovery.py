@@ -476,16 +476,16 @@ def test_a_model_sign_in_the_platform_could_not_use(desk: Desk, case: Case) -> N
     must connect one first (ADR-079), and the other program's credential serves the task no better."""
     other_kind = (SECOND if case is FIRST else FIRST).kind
     owner = str(desk.scene.writer.id)
-    stored(desk, owner, other_kind, desk.hub.clock() - timedelta(hours=1))
-    # one device: the sessions of both tasks report from it (ADR-1452), whatever program the hub chose at first
-    desk.offline(desk.scene.other_device)
+    desk.offline(desk.scene.other_device)  # one device: the sessions of both tasks report from it (ADR-1452)
+    # both start before the owner holds a login: the hub's choice of the program (ADR-1027) would wait for one
     task, first = started(desk, case)
+    other, second = started(desk, case)
+    stored(desk, owner, other_kind, desk.hub.clock() - timedelta(hours=1))
     lacking(desk, case, first)
     desk.transition(first, "failed", case.reason)
     assert len(mains(desk, task)) == 1
     assert task_state(desk, task) == ("failed", case.reason)
     stored(desk, owner, case.kind, desk.hub.clock() - timedelta(hours=1))
-    other, second = started(desk, case)
     lacking(desk, case, second)
     desk.transition(second, "failed", case.reason)
     assert mains(desk, other)[-1]["recovery_cause"] == case.reason
