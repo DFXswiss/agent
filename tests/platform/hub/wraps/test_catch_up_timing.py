@@ -17,12 +17,17 @@ first after a start of the hub included: the start verifies the log of the organ
 process keeps it (`logs.OrgLogs`). For a log the start left out it holds as well: until the hub verified it, a request
 is refused for now (`logs.LaterLogs`). The volume is an assumption above the organizations known today, not a count of
 production.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) asks the same callers for the same missing
+wraps over the shorter history `SHORT` and judges no time.
 """
 
 from __future__ import annotations
 
 import gc
+import sys
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -47,6 +52,18 @@ WARM = 3
 ADMINS, MEMBERS, ACCESS, DEVICES = 5, 25, 3, 13
 SCOPES, EPOCHS, CRED_EPOCHS = 20, 50, 20
 OTHERS = 200_000
+SHORT = {
+    "CALLS": 2,
+    "WARM": 0,
+    "ADMINS": 2,
+    "MEMBERS": 4,
+    "DEVICES": 2,
+    "SCOPES": 10,
+    "EPOCHS": 6,
+    "CRED_EPOCHS": 4,
+    "OTHERS": 2_000,
+}
+"""The history and the calls of the test of every run."""
 Row = tuple[str, str, int, str]
 COPY = "COPY hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at) FROM STDIN"
 OTHER_WRAPS = """
@@ -168,7 +185,9 @@ def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> Non
     """Every call and every statement of the route within the bound; prints the figures."""
     for name, durations in took.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    statements = [item for item in seen.snapshot().statements if "/catch-up" in item.owner]
+    # the route before and after its answer, `(late)`; a text that began with `/` would count as an address of this test
+    # in scripts/measure_response_time.py, which then took another one for the route
+    statements = [item for item in seen.snapshot().statements if "}/catch-up" in item.owner]
     assert statements, [item.owner for item in seen.snapshot().statements]
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:90])
@@ -178,10 +197,14 @@ def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> Non
     assert slow == []
 
 
-@pytest.mark.timing
-def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
-    world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _caught_up(
+    world: World,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[Actor, str], None] = lambda _founder, _org: None,
+) -> tuple[dict[str, list[float]], timing.Timings]:
+    """The missing wraps of each caller, judged; the seconds of its calls and the hub's figures of their statements.
+    `before` runs once the history is stored and before the hub's start has verified it."""
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     draft = world.public_org()
@@ -200,10 +223,10 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     monkeypatch.setattr(world.hub.app, "middleware_stack", timer)
 
     def call(caller: Actor) -> list[Row]:
-        before = len(timer.seen)
+        answered = len(timer.seen)
         response = caller.browser.get(f"/v1/orgs/{draft.id}/catch-up")
         assert response.status_code == 200, response.text
-        assert len(timer.seen) == before + 1
+        assert len(timer.seen) == answered + 1
         missing: list[dict[str, Any]] = response.json()["missing"]
         return [(item["scope"], item["scope_id"], item["epoch"], item["recipient_id"]) for item in missing]
 
@@ -219,7 +242,7 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     inherited = [wg for wg in wgs if (promoted.id, wg) not in log.state.access]
     history = {("wg", wg, epoch, promoted.id) for wg in inherited for epoch in range(1, EPOCHS + 1)}
     shared = {(CRED, draft.id, epoch, promoted.id) for epoch in range(1, CRED_EPOCHS + 1)}
-    assert _left_out(world, founder, draft.id) > 0
+    before(founder, draft.id)
     print("\nms of the calls for a log the start left out:", [round(value * 1000, 1) for value in timer.seen])
     _started(world, len(draft.entries))
     assert set(call(founder)) == history | shared
@@ -235,5 +258,32 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     assert call(founder) == []
     took["nothing missing"] = measured(founder)
     took["every call, the first ones included"] = timer.seen
-    _within_the_bound(took, seen)
     assert UUID(draft.id) in logs.ORG_LOGS._items  # the measured calls read the kept log
+    return took, seen
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_the_catch_up_tells_each_caller_every_missing_wrap_of_a_history_of_epochs(
+    world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, short in SHORT.items():
+        monkeypatch.setattr(sys.modules[__name__], name, short)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    _caught_up(world, migrated_db, monkeypatch)
+
+
+@pytest.mark.timing
+def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
+    world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def left_out(founder: Actor, org: str) -> None:
+        assert _left_out(world, founder, org) > 0
+
+    _within_the_bound(*_caught_up(world, migrated_db, monkeypatch, left_out))
