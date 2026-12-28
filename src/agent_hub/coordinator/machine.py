@@ -243,7 +243,7 @@ every decision is the one above):
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -1623,9 +1623,28 @@ def _rests(facts: Facts, state: State) -> bool:
     `_rested` ends the wait. Not for a job of an earlier step, which the state still holds while auto-fix works on a
     conflict (`_repaired`)."""
     order = state.order
-    if not facts.leads or order is None or order.kind not in REST_KINDS:
-        return False
-    return order.delivered_at is not None and state.step == STEP_OF[order.kind]
+    return facts.leads and order is not None and rests_on(state.step, order.kind, order.delivered_at)
+
+
+def rests_on(step: str, kind: str, delivered_at: datetime | None) -> bool:
+    """Whether the job `kind` is the step's own delivered fix, conflict or ask job (`_rests`)."""
+    return kind in REST_KINDS and delivered_at is not None and step == STEP_OF[kind]
+
+
+def again_at(began: datetime, rested: int, ends: Iterable[datetime | None], held: datetime | None = None) -> datetime:
+    """Until when a delivered job nobody works on is left alone, before it is ordered again (`_rested`): the growing
+    bound of `_idle` after the newest of its delivery `began` and of `ends`, not before `held`, at the latest
+    `CHECKS_WAIT` after the delivery."""
+    bound: timedelta = min(REVIEW_IDLE * 2 ** min(rested, REST_DOUBLINGS), FIX_WAIT)
+    idle = max(at for at in (began, *ends) if at is not None) + bound
+    return min(idle if held is None else max(idle, held), began + CHECKS_WAIT)
+
+
+def review_again_at(began: datetime, quiet: datetime | None) -> datetime:
+    """Until when a delivered review job nobody works on is left alone, before it is ordered again (`_run_ended`):
+    `REVIEW_IDLE` after the later of its delivery `began` and the newest end `quiet` of the task's work, at the latest
+    `REVIEW_WAIT` after the delivery."""
+    return min(max(began, quiet or began) + REVIEW_IDLE, began + REVIEW_WAIT)
 
 
 def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
@@ -1638,9 +1657,8 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     working = facts.operating or facts.helping or facts.checking or facts.helper_busy_since is not None
     if working or facts.may_work or not facts.turn_ended or not facts.helpers_read:
         return False
-    ends = (_began(state), facts.helper_quiet_since, facts.operated_at, facts.checked_at)
-    bound: timedelta = min(REVIEW_IDLE * 2 ** min(order.rested, REST_DOUBLINGS), FIX_WAIT)
-    return now - max(at for at in ends if at is not None) > bound
+    ends = (facts.helper_quiet_since, facts.operated_at, facts.checked_at)
+    return now > again_at(_began(state), order.rested, ends)
 
 
 def asks_on(stored: dict[str, Any]) -> bool:
@@ -2094,8 +2112,7 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
     if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
         return False
-    quiet = began if facts.helper_quiet_since is None else max(began, facts.helper_quiet_since)
-    return now - quiet > REVIEW_IDLE
+    return now > review_again_at(began, facts.helper_quiet_since)
 
 
 def _review_running(facts: Facts, state: State, now: datetime) -> bool:

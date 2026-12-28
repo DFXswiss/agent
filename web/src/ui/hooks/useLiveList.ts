@@ -40,12 +40,10 @@ export function useLiveList<T, V>(
   const live = useStore((state) => state.operations.round, app.store);
   const [round, setRound] = useState(0);
   const again = useCallback(() => setRound((value) => value + 1), []);
-  const [total, setTotal] = useState<number | null>(null);
   const page = useCallback(
     async (before: string | null): Promise<ListPage<T>> => {
-      const found = await read(before);
-      setTotal(found.total);
-      return { rows: [...found.rows], nextBefore: found.next, truncated: false };
+      const { rows, next, total } = await read(before);
+      return { rows: [...rows], nextBefore: next, truncated: false, total };
     },
     [read],
   );
@@ -64,5 +62,5 @@ export function useLiveList<T, V>(
     const timer = setTimeout(again, LIVE_LIST_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [known, newest, again]);
-  return { list, shown, total, again };
+  return { list, shown, total: list.total, again };
 }

@@ -581,6 +581,21 @@ describe('subscriptions that need their owner (2026-12-01)', () => {
     });
     expect(notificationMessage(row(null), NAMES, FALLBACK).key).toBe('notifications.text.subscription.login');
   });
+
+  it('says why a subscription without a known address is in no list, and leads to its login by its ID', () => {
+    // ADR-1892 section 6e: the hub names the record, whose login runs from the link (`UnlistedLogin.tsx`)
+    const row = notification('n1', {
+      kind: 'subscription.attention',
+      org_id: null,
+      detail: { blocker: 'manual', subscription: SUB, cause: 'address_unknown' },
+      target: { kind: 'subscriptions', subscription: SUB },
+    });
+    expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.subscription.address',
+      params: {},
+    });
+    expect(notificationTarget(row)).toBe(`/subscriptions/all?login=${SUB}`);
+  });
 });
 
 describe('direct messages (ADR-1050 C5)', () => {

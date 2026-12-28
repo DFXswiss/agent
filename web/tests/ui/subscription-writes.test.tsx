@@ -534,7 +534,7 @@ describe('how a write ends', () => {
   ])('given up while checked: a late one closes no form ($form, $id)', async ({ form, id }) => {
     const w = await page((world) =>
       id === SECOND
-        ? world.put(id, programBody({ name: 'Further' }), { own: true, program: true })
+        ? world.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true })
         : world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
     );
     await card(id);
@@ -820,6 +820,7 @@ describe('a record whose read started before a write ended says nothing of that 
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
       ...labels,
@@ -882,6 +883,42 @@ describe('a record whose read started before a write ended says nothing of that 
     await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
     expect(await w.opened(id)).toMatchObject({ name, note });
     expect(hub.puts).toBe(2);
+  });
+
+  it.each(LABELLED)('the refresh of the page by itself is such a later read ($provider)', async (seat) => {
+    const { id, note } = seat;
+    const w = await page();
+    await card(id);
+    const hub = connection(w, id, ['lost']);
+    hub.lists = 'hangs';
+    const found = await change(id, 'name', 'Written');
+    await found.findByTestId('subcard.failed');
+    await byAnother(w, seat, { name: 'Written', note });
+    hub.lists = 'arrives';
+    // the page becomes visible again (`useFreshReload`)
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(found.getByTestId('subcard.detail')).toHaveTextContent(/^Written$/));
+    await waitFor(() => expect(found.queryByTestId('subcard.failed')).toBeNull());
+  });
+
+  it.each(LABELLED)('a save refused as nobody can name its address is not sent ($provider)', async ({ id, own }) => {
+    // the hub holds an address that does not open here
+    const w = await page((world) =>
+      world.put(
+        id,
+        own ? body({ name: 'Old', email: null }) : programBody({ name: 'Old' }),
+        own ? { own } : { program: true },
+      ),
+    );
+    await card(id);
+    const hub = connection(w, id, []);
+    const found = await change(id, 'name', 'Written');
+    const failed = await found.findByTestId('subcard.failed');
+    expect(failed.getAttribute('data-code')).toMatch(/^address_/);
+    expect(failed).toHaveTextContent('Not saved (name “Written”): ');
+    await settle();
+    expect(hub).toMatchObject({ puts: 0, asked: 0 });
+    expect(found.getByTestId('subcard.name')).toHaveValue('Written');
   });
 
   // an organization's subscription and a person's primary one have no use to choose
@@ -1001,6 +1038,7 @@ describe('after the browser is unlocked with other keys', () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -1086,7 +1124,7 @@ describe('the focus after a save that failed', () => {
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SECOND },
   ])('is back on $button ($id)', async ({ form, button, failed, id }) => {
     const w = await page();
-    if (id === SECOND) await w.put(id, programBody({ name: 'Further' }), { own: true, program: true });
+    if (id === SECOND) await w.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true });
     else await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');

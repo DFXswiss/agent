@@ -335,12 +335,9 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
-def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_counts_in_the_rollup(
-    owner: psycopg.Connection[Any],
-) -> None:
-    """Review 1 of #1674 (migration 20261218204032_core_pull_changed_ci): the hand-off keeps the status `agent/hub` in
-    the pull request's CI rollup, as GitHub's rollup shows it, and that change of `ci` alone moves no `changed_at`, so
-    the facts stay fresh, also where a rollup change turns the class; a real check status still moves it."""
+def test_the_hub_s_own_statuses_through_the_webhook_hand_off_change_nothing(owner: psycopg.Connection[Any]) -> None:
+    """The hand-off stores both statuses and leaves them out of the CI rollup (`derive.HUB_STATUSES`; Review 2 of #3240
+    for `agent/hub`), so neither moves the class nor `changed_at` and the facts stay fresh; a real check status does."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     # the seed's repository lists no counting base, so the hand-off derives `counted` false; an update that leaves
     # `read_at` keeps `changed_at` where it is
@@ -368,21 +365,13 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
         return str(found[0]), str(found[1]), found[2]
 
     before = row()
-    # the entry of the light checks (ADR-2915) is stored but is no part of the rollup, whatever it says
-    for seq, state in ((11, "pending"), (12, "failure"), (13, "success")):
-        deliver("agent/light-checks", state, seq)
-        assert row() == before
-    stored = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = 'agent/light-checks'").fetchall()
-    assert stored == [("success",)]
-    # the first appearance of the hub's status (always `success`) changes the rollup once: counted as GitHub counts
-    # it, and nothing moved
-    deliver("agent/hub", "success", 1)
-    assert row() == ("success", before[1], before[2])
-    assert facts.FactsAssessor().assess(owner, pull) is not None
-    # even an explanation of a later state, were it posted as a failure, would move nothing: the class follows the
-    # rollup and is no change of its own
-    deliver("agent/hub", "failure", 3)
-    assert row() == ("failure", "red", before[2])
+    assert before[0] == "none"
+    for number, context in enumerate(("agent/light-checks", "agent/hub"), start=1):
+        for seq, state in enumerate(("pending", "failure", "success"), start=10 * number):
+            deliver(context, state, seq)
+            assert row() == before
+        kept = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = %s", (context,)).fetchall()
+        assert kept == [("success",)]
     assert facts.FactsAssessor().assess(owner, pull) is not None
     deliver("ci/lint", "failure", 2)
     assert row()[2] > before[2]
@@ -824,7 +813,7 @@ def _hub_ready(owner: psycopg.Connection[Any], pull: store.Pull, seconds: int, o
 def test_the_hub_s_own_ready_is_undone_only_for_a_hold_its_request_had_not_judged(
     owner: psycopg.Connection[Any], events: Any, readies: Any, *, expected: bool | None
 ) -> None:
-    """The one hold the hub writes over its own Ready, decided from its own records (`facts._judged`), and what the
+    """The one hold the hub plans over its own Ready, decided from its own records (`facts._judged`), and what the
     planner makes of it: a `draft_hold` for exactly that case."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     _facts_set(owner, [pull.repo_id], {"draft_hold": "held", hubfacts.READY_HOLD: draft_hold.ready_hold(events)})
@@ -878,7 +867,7 @@ def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_
 ) -> None:
     """The to-do of #2801: GitHub's timeline names neither the draft set after the older Ready of a bot or the hub nor
     the person's Ready after that. The reader recorded both, so who took the pull request out of draft is unknown: no
-    `draft_hold` is planned, and one recorded before waits without a claim."""
+    `draft_hold` is planned."""
     pull = _held_again(owner, by)
     now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
     known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
@@ -893,15 +882,13 @@ def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_
         assert rows is not None
         return int(rows[0])
 
-    row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "draft_hold", "recorded-before", {}, now)
-    owner.execute("UPDATE hub.core_pull SET node_id = 'PR_node' WHERE repo_id = %s", (pull.repo_id,))
-    found = live._revalidated(owner, row, facts.FactsAssessor(), now)
-    assert isinstance(found, live.Write)  # without the reader's changes the older Ready is the newest: held back
+    before = facts.FactsAssessor().assess(owner, pull)
+    assert before is not None
+    assert before.send_back is True  # without the reader's changes the older Ready is the newest
     _changes(owner, pull, (2, "false"), (600, "true"), (900, "false"))
     assessed = facts.FactsAssessor().assess(owner, pull)
     assert assessed is not None
     assert (assessed.holds, assessed.send_back) == (("draft_hold:held",), None)
-    assert live._revalidated(owner, row, facts.FactsAssessor(), now) == live.DEFERRED
     assert holds() == 0
 
 

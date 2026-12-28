@@ -616,13 +616,17 @@ def _differs(
     read: only a row of a comment lacks them (a record's row has both), and such a row counts for nothing then, while
     a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
     is compared only for a Review 2 record of the current head (`_review2_of_model`). In both states review columns
-    that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read."""
+    that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read.
+    The hub's own statuses alone never do: GitHub's rollup counts them and the stored CI does not, so the stored one is
+    compared together with them (`derive.with_own`); a CI an older hub counted from them alone is read once
+    (`Stored.miscounted`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
     healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
-    # review columns of the source the switch does not count (the activation, the way back): read and count again
-    if stored is None or stored.state != "open" or healing or stored.stale_source:
+    # `stale_source`: review columns of the source the switch does not count (the activation, the way back), read and
+    # count again; `miscounted`: a CI that counts the hub's own statuses alone, as an older hub wrote it
+    if stored is None or stored.state != "open" or healing or stored.stale_source or stored.miscounted:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
     remodelled = _review2_of_model(stored, records) and stored.review2_model != model_of(stored.base)
@@ -631,8 +635,8 @@ def _differs(
     derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
-    # GitHub's rollup counts the hub's own entry of the light checks, the stored CI does not (`derive.with_light`)
-    ci = derive.with_light(stored.ci, stored.light)
+    # GitHub's rollup counts the hub's own statuses, the stored CI does not (`derive.with_own`)
+    ci = derive.with_own(stored.ci, stored.own)
     if (stored.updated_at, stored.head_sha, ci, stored.comments) != (
         listed.updated_at,
         listed.head_sha,

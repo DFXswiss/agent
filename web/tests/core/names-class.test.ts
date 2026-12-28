@@ -26,26 +26,6 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
     'a linked Telegram account is known by its numeric Telegram user ID only: the record keeps no Telegram name ' +
     '(ADR-706 §2), and the user compares it with the ID the agent tool lists',
   ...Object.fromEntries(
-    [
-      'admins',
-      'owner',
-      'admins_login',
-      'owner_login',
-      'outside',
-      'absent',
-      'unopened',
-      'none',
-      'unverifiable',
-      'unloaded',
-      'gone',
-    ].map((reason) => [
-      `subscriptions.address.missing.${reason}`,
-      'a subscription whose address is not known has no name: its title is the sentence why, and the ID beside ' +
-        'the sentence tells several such rows apart (a known address is the title instead; the justified deviation ' +
-        'from C4 and C9 of ADR-1892 section 6c as amended on 2026-12-23)',
-    ]),
-  ),
-  ...Object.fromEntries(
     ['installation.app', 'installation.unknown', 'app.unknown', 'account.unknown', 'key'].map((name) => [
       `subscriptions.github.name.${name}`,
       'a line of the GitHub quota whose name the hub does not know, or a token, which has none: its kind and the ' +

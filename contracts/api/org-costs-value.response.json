@@ -324,6 +324,10 @@
             "type": "boolean",
             "description": "the operator's pool reaches the organization through the record under the one rule of the shared subscriptions (use.pool of the shared list; ADR-788 section 1)"
           },
+          "address": {
+            "$ref": "objects.json#/$defs/subscription_address",
+            "description": "ADR-1892 section 6c: the record's address sealed for the members of the organization; absent from an older hub"
+          },
           "offered_tiers": {
             "type": "array",
             "minItems": 1,

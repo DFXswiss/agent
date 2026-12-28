@@ -23,8 +23,7 @@ export type Answer =
   | {
       readonly body: unknown;
       readonly final?: boolean;
-      readonly store?:
-        { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string | null };
+      readonly store?: { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string };
     }
   /** The picture of a check for humans into the hub's relay, as the runner sends it before `verify {frame}` (ADR-100
    * amendment of 2026-12-12: the hub stores no pictures). */

@@ -7,12 +7,13 @@ answers at once. The CI area relays the controller's two calls to the hub over t
 
 - `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the workgroups the device is assigned to whose head
   is still the head of the open pull request, the members' before the hub's own, each oldest first, at most
-  `STARTS_MAX` together (one line of the socket). While the
+  `STARTS_MAX` together (one line of the socket); when more of the hub's own wait than fit, they take turns. While the
   hub answers `404 not_found` (the switch is off) the read rests for `OFF_S` and answers none, so a hub without the
   switch is asked once per `OFF_S`, not on every poll; a read with `fresh` asks it also while the read rests, which the
   controller does only for a new comment command (`Controller.comments_fresh`). The starts the hub ordered itself
   (ADR-3419) come in a list of their own (`automatic`) without check names: they order the light checks of the base's
-  definition, so a controller that does not know the list starts nothing for them.
+  definition. The hub lists them among the others as well, by the same ID and with names, for a controller that does not
+  know the list `automatic`.
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -115,10 +116,10 @@ class HubStarts:
     a hub from before that list, whose own starts stand among the members' (`Controller._intend`)."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
-        """The members' open starts, and in `automatic` the hub's own (module docstring); none while the hub has the
-        switch off. `fresh` asks the hub also while the read rests: the controller asks so once before it accepts a
-        comment command (`Controller._orders`), so a command right after the activation never starts checks beside the
-        action."""
+        """The open starts, the members' and the hub's own, and in `automatic` the hub's own alone (module docstring);
+        none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
+        once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
+        starts checks beside the action."""
         self.automatic = []
         if not fresh and self.clock() < self.off_until:
             return []

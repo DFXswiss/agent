@@ -245,6 +245,9 @@ def operator_of(desk: Desk) -> Any:
     return make
 
 
+ADDRESS = "pool@example.com"
+
+
 def args(**over: Any) -> argparse.Namespace:
     values: dict[str, Any] = {"kind": "platform-key", "file": None, "remove": False, "name": None, "owner": None}
     values.update({name: None for names in cli.KIND_OPTIONS.values() for name in names})
@@ -290,11 +293,16 @@ def test_the_operator_imports_a_pool_token_and_removes_it(
     operator = operator_of([certificate(desk, executor)], [], log)
     out = io.StringIO()
     cli.central_command(
-        operator, args(platform_command="secret", kind="pool", name="a", owner=owner, file=str(token)), out
+        operator,
+        args(platform_command="secret", kind="pool", name="a", owner=owner, email=ADDRESS, file=str(token)),
+        out,
     )
     [item] = operator.posted[0]["items"]
     assert (item["kind"], item["name"], item["device"]) == ("operator_subscription", "a", executor.id)
     assert f"secret operator_subscription a version 1: {executor.id}:stored" in out.getvalue()
+    assert ADDRESS not in out.getvalue()
+    given = args(kind="pool", name="a", owner=owner, email=ADDRESS, file=str(token))
+    assert cli.secret_body("operator_subscription", given) == {"secret": "POOLTOKEN", "owner": owner, "email": ADDRESS}
     removing = operator_of([certificate(desk, executor)], [], log)
     cli.put_secret(removing, args(kind="pool", name="a", owner=owner, remove=True), io.StringIO())
     assert removing.posted[0]["items"][0]["kind"] == "operator_subscription"
@@ -302,7 +310,18 @@ def test_the_operator_imports_a_pool_token_and_removes_it(
         cli.put_secret(operator_of([], [], log), args(kind="management-key", file=str(token)), io.StringIO())
 
 
+@pytest.mark.parametrize("text", ["", "team", "team@", "two words@example.com", "a" * 250 + "@example.com"])
+def test_the_operator_names_the_address_of_a_pool_token(text: str) -> None:
+    """The record a pool token becomes is not stored without it (ADR-1892 section 6e)."""
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli.account_address(text)
+    assert cli.account_address(ADDRESS) == ADDRESS
+
+
 def test_the_operator_command_refuses(operator_of: Any, tmp_path: Path) -> None:
+    owner = "01a269d0-0000-7000-8000-000000000006"
+    with pytest.raises(cli.UsageError, match="--email"):  # a pool token without the address of its account
+        cli.put_secret(operator_of([], [], None), args(kind="pool", name="a", owner=owner, file="x"), io.StringIO())
     with pytest.raises(cli.UsageError):
         cli.put_secret(operator_of([], [], None), args(kind="pool", file="x"), io.StringIO())
     with pytest.raises(cli.UsageError):
