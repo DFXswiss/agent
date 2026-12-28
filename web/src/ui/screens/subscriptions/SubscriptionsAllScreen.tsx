@@ -18,13 +18,20 @@
 //   subscription's, of either provider, opens on "Model access".
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
-// figures come first, the records are opened behind them (within 100 ms).
+// figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
+// there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
-import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
+import {
+  inOrder,
+  LIST_ORDERS,
+  type ListOrder,
+  unfigured,
+  WAITING_ORDERS,
+} from '../../../core/subscriptions/overview-view';
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
@@ -46,6 +53,7 @@ import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/Ad
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
 import type { OnLogin } from '../../subscriptions/ProviderList';
+import { UnfiguredList } from '../../subscriptions/UnfiguredList';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import {
   itemAttributes,
@@ -173,7 +181,8 @@ function Intro({ state }: { readonly state: ListState }) {
   const { app } = useAppEnv();
   // an outside link to the waiting ones (`/subscriptions?waiting=1`) lands here also for those of an organization
   const admin = useStore((found) => adminOrgIds(found).length > 0, app.store);
-  const { page, rows, listed, fable } = state;
+  const { page, rows, fable } = state;
+  const listed = state.listed || unfigured(rows, page !== null) !== null;
   const shared = page !== null && [...page.entries.values()].some((entry) => entry.row.source === 'shared');
   return (
     <>
@@ -245,10 +254,14 @@ function ListBody({
           fable,
           onLogin,
         }));
+  const bare = unfigured(state.rows, page !== null);
   const narrowed = query !== '' || category !== '' || provider !== '';
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
+      {bare !== null && (
+        <UnfiguredList {...{ rows: bare, now, onLogin, only, query, provider, category }} />
+      )}
       {page !== null && (
         // one live region for all it can say, so a screen reader hears every change of it
         <div role="status">
@@ -301,12 +314,19 @@ function ListBody({
 export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   const state = useListPage();
-  const { fable, listed, page } = state;
+  const { fable, page } = state;
+  // without figures the rows stand by name, the one order that needs none
+  const bare = unfigured(state.rows, page !== null) !== null;
+  const listed = state.listed || bare;
   const [waitingValue] = useQueryParam(WAITING_KEY);
   const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
-    () => (only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({ id, label: t(`subscriptions.sort.${id}`) })),
-    [t, only],
+    () =>
+      (bare ? (['name'] as const) : only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({
+        id,
+        label: t(`subscriptions.sort.${id}`),
+      })),
+    [t, only, bare],
   );
   const [category] = useQueryParam(CATEGORY_KEY);
   const [provider] = useQueryParam(PROVIDER_KEY);

@@ -1209,6 +1209,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
      What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
      A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
+     `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
      Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.

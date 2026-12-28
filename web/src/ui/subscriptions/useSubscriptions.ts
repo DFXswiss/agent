@@ -14,6 +14,7 @@ import { selectSubscriptionSignal } from '../../core/store/slices/notifications'
 import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   listedRows,
+  figuresLate,
   listSubscriptions,
   keptNeeds,
   opening,
@@ -54,13 +55,14 @@ interface LoadedList {
   readonly rows: readonly SubscriptionRow[];
 }
 
-/** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
- *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
+/** `holds`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. The
+ *  list of an older hub, whose figures may take up to a minute (`figuresLate`), is never held.
  *  `wanted` false: nothing is read at all (the overview `/subscriptions`, whose figures need no row), and neither the
  *  rows nor the failure of a read from before is there any more. A late answer never replaces a newer one (`useRead`).
  *  Read again at once when the reader gains or loses the role whose figures wait for the rows (`useNamedSummary`): a
  *  failure of before would hold them until the next round. */
-export function useSubscriptions(hold = false, wanted = true): SubscriptionsState {
+export function useSubscriptions(holds = false, wanted = true): SubscriptionsState {
   const { app } = useAppEnv();
   // the newest list read (a new object with every read) and the rows shown
   const { read: held, at, begin } = useRead<LoadedList>(wanted);
@@ -93,6 +95,7 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
   // the records of the newest list are opened while `hold` is off, as a part of the read that brought it
   const list = held.value?.list ?? null;
   const { valued } = held;
+  const hold = holds && (list === null || !figuresLate(list));
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
