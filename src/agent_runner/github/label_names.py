@@ -289,12 +289,13 @@ def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
 
 
 def _person_label(item: object) -> bool:
-    """A label a request sends names a person to wait for: a name, a label object by its `name`, or a list of them."""
+    """A label a request sends names a person to wait for: a name, a label object by its `name`, or a list of them. A
+    name is read as a whole, since a label's name may hold a comma."""
     if isinstance(item, Mapping):
         item = item.get("name")
     if isinstance(item, list | tuple):
         return any(_person_label(entry) for entry in item)
-    return isinstance(item, str) and any(part.strip().casefold().startswith(PERSON_PREFIX) for part in item.split(","))
+    return isinstance(item, str) and item.strip().casefold().startswith(PERSON_PREFIX)
 
 
 def _person_nested(value: object) -> bool:
@@ -308,9 +309,11 @@ def _person_nested(value: object) -> bool:
 
 
 def _person_pairs(text: str) -> bool:
-    """A query string or a form sends such a label: a key that names `label`, or `name` or `new_name`."""
+    """A query string or a form sends such a label: a key that names `label`, whose value may list names split by
+    commas, or `name` or `new_name`."""
     return any(
-        (_LABEL_KEY.search(key) or key.strip().casefold() in NAME_KEYS) and _person_label(value)
+        (key.strip().casefold() in NAME_KEYS and _person_label(value))
+        or (_LABEL_KEY.search(key) and _person_label(value.split(",")))
         for reading in readings(text)[0]
         for key, value in params(reading)
     )

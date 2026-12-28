@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -151,7 +152,8 @@ def test_a_directory_that_holds_files_is_left_alone(
         (["--trace-ms=0"], "--trace-ms must be over 0"),
         (["--rate=0"], "--rate must be over 0"),
         (["--load=-1"], "--load must not be under 0"),
-        (["--database=/var/tmp", "--seconds=0.9"], "--database needs --seconds of 1 or more"),
+        (["--database=/var/tmp", "--seconds=0.9"], "--database needs whole --seconds of 1 or more"),
+        (["--database=/var/tmp", "--seconds=1.5"], "--database needs whole --seconds of 1 or more"),
     ],
 )
 def test_arguments_that_measure_nothing_are_refused(
@@ -300,6 +302,50 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
     assert "(id bigserial PRIMARY KEY, v text) refused" in capsys.readouterr().err
     assert calls[-1] == "pg_ctl stop"
     assert list(tmp_path.glob("disk-measure-pg*")) == []
+
+
+@pytest.mark.parametrize("during", ["initdb", "stop"])
+def test_a_signal_while_the_cluster_is_made_or_stopped_waits_until_it_is_removed(
+    during: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def run(_: object, program: str, *more: str) -> str:
+        name = more[-1] if program.endswith("pg_ctl") else Path(program).name
+        if name == during:
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+        calls.append(name)
+        return ""
+
+    def ended(*_: object) -> None:
+        sys.exit(2)
+
+    monkeypatch.setattr(vm.Cluster, "run", run)
+    monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
+    before = signal.signal(signal.SIGTERM, ended)
+    try:
+        with pytest.raises(SystemExit) as raised, vm.Cluster(tmp_path):
+            pass
+        assert signal.getsignal(signal.SIGTERM) is ended
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert raised.value.code == 2
+    assert calls == ["initdb", "start", "psql", "stop"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cluster_without_a_directory_of_its_own_removes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(**_: object) -> str:
+        raise OSError("no space left")
+
+    (tmp_path / "keep").write_text("mine", encoding="utf-8")
+    monkeypatch.setattr(vm.tempfile, "mkdtemp", full)
+    with pytest.raises(OSError, match="no space left"), vm.Cluster(tmp_path):
+        pass
+    assert (tmp_path / "keep").read_text(encoding="utf-8") == "mine"
 
 
 def test_a_gap_of_the_sleeping_process_is_a_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

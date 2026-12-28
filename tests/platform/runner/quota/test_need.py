@@ -19,8 +19,9 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.login import unattended
 from agent_runner.quota import need
-from agent_runner.quota.further import EARLY_RETRY_S, RETRY_S, FurtherPoller
+from agent_runner.quota.further import RETRY_S, FurtherPoller
 from agent_runner.quota.need import Facts, Need, Watch
+from agent_runner.quota.renewal import EARLY_RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
 
@@ -631,7 +632,8 @@ SHAPES: dict[str, tuple[dict[str, Any], str]] = {
 def test_every_refused_reading_of_a_further_record_is_told_in_every_round(
     store_dsn: str, shape: str, mailbox: bool, status: int
 ) -> None:
-    """A `401` carries its need; a `403` names one only when the token has ended by its own time."""
+    """A `401` carries its need; a `403` names one, and starts a login of the platform, only when the token has ended
+    by its own time."""
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         fields, cause = SHAPES[shape]
@@ -645,7 +647,7 @@ def test_every_refused_reading_of_a_further_record_is_told_in_every_round(
         proved = status == 401 or shape == "ended"
         wanted = {"cause": cause, "blocker": None if mailbox else "mailbox_missing"} if proved else None
         assert needs(await quota_items(env)) == 3 * [("unavailable", wanted)]
-        assert (usage_reads(double), logins.asked) == (3, [record] if mailbox else [])
+        assert (usage_reads(double), logins.asked) == (3, [record] if mailbox and proved else [])
         assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, NOW)]
         await polls.stop()
 
@@ -698,8 +700,7 @@ def test_a_primary_record_that_goes_while_it_is_read_is_still_reported_with_its_
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("status", [401, 403])
-def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(store_dsn: str, status: int) -> None:
+def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         fields = login_token(NOW + 7 * 86_400, mailbox=MAILBOX)
         record = hub.add(fields, owner=ALICE)
@@ -707,11 +708,11 @@ def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(sto
         polls = poller(env, double, logins)
 
         def named(blocker: str | None) -> Any:
-            """What the hub is told: the need after a `401`, none after a `403`."""
-            return ("unavailable", {"cause": "token_refused", "blocker": blocker} if status == 401 else None)
+            """What the hub is told."""
+            return ("unavailable", {"cause": "token_refused", "blocker": blocker})
 
         async def refused(at: float) -> Any:
-            double.queue(USAGE_PATH, status, {})
+            double.queue(USAGE_PATH, 401, {})
             await polls.tick(DESIRED, at)
             await settled(polls)
             return needs(await quota_items(env))[-1]
@@ -950,7 +951,7 @@ def test_a_version_the_address_round_has_not_judged_is_read_after_it(store_dsn: 
 
 
 @pytest.mark.parametrize(
-    ("fields", "told"), [(EMPTY, INCOMPLETE), ({"kind": "oauth_login", "relogin": "renewal_refused"}, UNKNOWN)]
+    ("fields", "told"), [(EMPTY, INCOMPLETE), ({"kind": "oauth_login", "relogin": "logged_out"}, UNKNOWN)]
 )
 def test_a_primary_record_without_a_completed_or_living_login_is_reported(
     store_dsn: str, fields: dict[str, Any], told: dict[str, Any]
@@ -973,6 +974,27 @@ def test_a_primary_record_without_a_completed_or_living_login_is_reported(
         assert needs(items) == [("unavailable", told)]
         # the hub removes a record by its ID alone, so the report names it; no other one of a primary record does
         assert [item.get("subscription_id") for item in items] == [record if told == INCOMPLETE else None]
+
+    run(store_dsn, body)
+
+
+def test_a_primary_record_the_provider_refused_to_renew_is_told_with_its_need_in_every_round(store_dsn: str) -> None:
+    """The need of its login goes before the address nobody names; the failure `no_login` follows it."""
+
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        store_record(env, "claude_subscription", REFUSED)
+        await cache.fetch(env.context, ALICE, "claude_subscription")
+        record = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
+        need.unnamed(env.context)[ALICE] = {record: 1}
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        state = {**DESIRED, "subscriptions": {"api": need.API, "addresses": True, "outcomes": True}}
+        for at in (NOW, NOW + 30, NOW + POLL_S):
+            await primary.tick(state, at)
+        items = await quota_items(env)
+        wanted = {"cause": "renewal_failed", "blocker": "manual"}
+        assert [(item.get("need"), item.get("failure")) for item in items] == 2 * [(wanted, None), (None, "no_login")]
+        assert double.requests == []
+        assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, NOW)]
 
     run(store_dsn, body)
 

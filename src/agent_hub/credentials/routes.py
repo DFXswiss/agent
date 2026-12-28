@@ -30,11 +30,13 @@ devices get the hint `credentials {owner_id}` and, after a rotation, the recipie
 frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
-exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
+exactly like the first program's; since 2026-12-27 a person's own first-program login, which may be a full login with
+a refresh token, is renewed the same way). A device writes the owner's stored record of a kind of `RENEWABLE` with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
 `/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
 first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
-measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7. The record is
+measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7 for the second
+program's kind and with `subscriptions.primary_renewal` for the first program's. The record is
 checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
 epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
 device without a stored record `404 not_found`.
@@ -206,9 +208,9 @@ class DevicePutBody(RecordBody):
     addresses: Addresses | None = None
 
 
-RENEWABLE = frozenset({"openai_subscription"})
-"""The kinds a device renews without a request (`renewal: true`): the second agent program's subscription login, renewed
-only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
+RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
+"""The kinds a device renews without a request (`renewal: true`): the primary subscription login of both programs,
+renewed only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
 `agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
 program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
 epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""

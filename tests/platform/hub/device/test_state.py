@@ -96,6 +96,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "addresses": True,
         "admin_private": True,
         "usage_unknown": True,
+        "primary_renewal": True,  # the renewal of a person's own first-program login
     },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)

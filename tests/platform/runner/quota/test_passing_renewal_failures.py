@@ -5,8 +5,9 @@ timeout, `429`, `5xx` - reports nothing, so the record stays in service, and wha
 monitoring counts the time, the login is read and renewed again soon, and the first reading after that withdraws a
 need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
-Every test runs the pollers of the task `quota` for the further subscriptions of the first program and for the records
-of the second one, of a person and of an organization, against one transport that plays both provider endpoints."""
+Every test runs the pollers of the task `quota` for the subscriptions of the first program, a person's primary one
+(`PRIMARY`) and the further ones, and for the records of the second one, of a person and of an organization, against one
+transport that plays both provider endpoints."""
 
 from __future__ import annotations
 
@@ -17,10 +18,11 @@ from dataclasses import dataclass, field
 import httpx
 import pytest
 
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.quota import need, program_quota, program_renewal
-from agent_runner.quota.further import EARLY_RETRY_S, FurtherPoller
-from agent_runner.quota.renewal import REFUSED_AGAIN_S, RETRY_S
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -30,6 +32,8 @@ from .test_program_quota import USAGE, quota_items
 
 NOW = 1_000_000.0
 DAY = 86_400.0
+PRIMARY = "first-primary"
+"""The `kind` of a scene for a person's primary record of the first program."""
 USAGE_URL = "https://usage.example.test/api/oauth/usage"
 FIRST_WINDOWS = {
     "five_hour": {"utilization": 12.0, "resets_at": "2027-01-01T00:00:00+00:00"},
@@ -50,6 +54,8 @@ class Provider:
     renewals: list[Answer] = field(default_factory=list)
     broken: Answer | None = None
     """The answer to every renewal while it is set."""
+    down: bool = False
+    """The usage endpoint is not reached."""
     reads: list[str] = field(default_factory=list)
     asked: int = 0
     given: int = 0
@@ -73,6 +79,8 @@ class Provider:
     def usage(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/profile"):
             return httpx.Response(404)
+        if self.down:
+            raise httpx.ConnectError("down", request=request)
         token = request.headers["authorization"].removeprefix("Bearer ")
         self.reads.append(token)
         if token in self.refused:
@@ -95,12 +103,59 @@ class Scene:
     kind: str
     owner: str
     id: str
-    further: FurtherPoller
-    renewing: program_renewal.ProgramRenewer
-    program: program_quota.ProgramQuotaPoller
+    api: int = program_quota.RECORDS_API
+    takes: bool = True
+    """The hub takes the renewal of a first-program primary login."""
+    central: bool = True
+    """This device is a central executor."""
+    first: SubscriptionPoller = field(init=False)
+    further: FurtherPoller = field(init=False)
+    renewing: program_renewal.ProgramRenewer = field(init=False)
+    program: program_quota.ProgramQuotaPoller = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.start()
+
+    def start(self) -> None:
+        """A start of the daemon: only the store stays."""
+        context, client = self.env.context, self.provider.client
+        need.watch_for(context, "further").since.clear()
+        need.watch_for(context, "primary").since.clear()
+        need.watch_for(context, "program").since.clear()
+        self.first = SubscriptionPoller(context=context, url=USAGE_URL, client=client)
+        self.further = FurtherPoller(context=context, url=USAGE_URL, client=client)
+        self.renewing = program_renewal.ProgramRenewer(context=context, client=client)
+        self.program = program_quota.ProgramQuotaPoller(context=context, client=client)
+        self.first.central = self.renewing.central = self.program.central = lambda *_args: self.central
+        self.program.settle = self.renewing.usage_settled
+
+    @property
+    def record_kind(self) -> str:
+        return PROGRAM_KIND if self.kind == PROGRAM_KIND else KIND
+
+    @property
+    def primary(self) -> bool:
+        return is_primary(self.kind, self.owner)
+
+    def store_login(self, body: dict[str, object], version: int) -> None:
+        """The hub stores another login under the ID of the record."""
+        self.hub.add(
+            body, owner=self.owner, kind=self.record_kind, primary=self.primary, version=version, record_id=self.id
+        )
+
+    async def notice(self) -> None:
+        """The device reads the record again, as after the hub's notice of a change."""
+        if self.primary:
+            await cache.fetch(self.env.context, self.owner, self.record_kind)
+        else:
+            await subscriptions.fetch(self.env.context, self.id, self.record_kind)
 
     async def tick(self, at: float) -> None:
-        desired = {"quota_poll_owners": [self.owner], "subscriptions": {"api": program_quota.RECORDS_API}}
+        section = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
+        desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
+        if self.kind == PRIMARY:
+            await self.first.tick(desired, at)
+            return
         if self.kind == KIND:
             await self.further.tick(desired, at)
             return
@@ -110,7 +165,8 @@ class Scene:
     async def items(self) -> list[tuple[bool, str | None]]:
         """`(it carries windows, the cause of its need)` of every item sent, all of this record."""
         found = await quota_items(self.env)
-        assert {item["subscription_id"] for item in found} <= {self.id}
+        # an item without an ID is one of the owner's primary record
+        assert {item.get("subscription_id", self.id) for item in found} <= {self.id}
         return [("windows" in item, item["need"]["cause"] if "need" in item else None) for item in found]
 
     async def causes(self) -> list[str]:
@@ -120,8 +176,8 @@ class Scene:
 Body = Callable[[Scene, Provider], Awaitable[None]]
 EVERY_LOGIN = pytest.mark.parametrize(
     ("kind", "owner"),
-    [(KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-person", "first-organization", "second-person", "second-organization"],
+    [(PRIMARY, ALICE), (KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
+    ids=["first-primary", "first-person", "first-organization", "second-person", "second-organization"],
 )
 PASSING = pytest.mark.parametrize(
     "failure",
@@ -137,6 +193,11 @@ PASSING = pytest.mark.parametrize(
 )
 
 
+def is_primary(kind: str, owner: str) -> bool:
+    """A person holds one record of the second program, the primary one."""
+    return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
+
+
 def login_of(kind: str, label: str) -> dict[str, object]:
     """A full login of the program `kind` that is not due."""
     return {
@@ -144,11 +205,11 @@ def login_of(kind: str, label: str) -> dict[str, object]:
         "refresh_token": f"refresh-{label}",
         "expires_at": time_text(NOW + 30 * DAY),
         "kind": "oauth_login",
-        **({"email": None, "scopes": ["user:profile"]} if kind == KIND else {"account_id": "acct-1"}),
+        **({"email": None, "scopes": ["user:profile"]} if kind != PROGRAM_KIND else {"account_id": "acct-1"}),
     }
 
 
-def run(dsn: str, kind: str, owner: str, body: Body) -> None:
+def run(dsn: str, kind: str, owner: str, body: Body, *, login: dict[str, object] | None = None) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
             await env.add_ck(owner=owner)
@@ -156,16 +217,13 @@ def run(dsn: str, kind: str, owner: str, body: Body) -> None:
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
             hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
-            # a person holds one record of the second program, the primary one
-            primary = kind == PROGRAM_KIND and owner == ALICE
-            record = hub.add(login_of(kind, "0"), owner=owner, kind=kind, primary=primary)
+            stored = PROGRAM_KIND if kind == PROGRAM_KIND else KIND
+            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
             provider = Provider(refused={"access-0"})
-            further = FurtherPoller(context=env.context, url=USAGE_URL, client=provider.client)
-            renewing = program_renewal.ProgramRenewer(context=env.context, client=provider.client)
-            program = program_quota.ProgramQuotaPoller(context=env.context, client=provider.client)
-            renewing.central = program.central = lambda *_args: True
-            program.settle = renewing.usage_settled
-            await body(Scene(env, hub, provider, kind, owner, record, further, renewing, program), provider)
+            scene = Scene(env, hub, provider, kind, owner, record)
+            if kind == PRIMARY:
+                await scene.notice()
+            await body(scene, provider)
 
     asyncio.run(main())
 
@@ -198,16 +256,21 @@ def test_a_renewal_that_fails_for_a_passing_reason_reports_nothing_and_is_tried_
 def test_an_outage_of_the_token_endpoint_never_takes_the_login_out_of_service(
     store_dsn: str, kind: str, owner: str
 ) -> None:
-    """The outage outlasts the early tries: the login is read with every round then, not once a day, and works again
-    with the first round after its end. The monitoring counts from its first moment (alert after 30 minutes)."""
+    """The outage outlasts the early tries: the login is read with every round then, not once a day and without another
+    early sequence, and works again with the first round after its end. The monitoring counts from its first moment
+    (alert after 30 minutes)."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.broken = httpx.Response(503)
         end = int(NOW + 3 * 3600)
+        read: list[int] = []
         for at in range(int(NOW), end, 30):
+            before = len(provider.reads)
             await scene.tick(float(at))
+            read.extend([at - int(NOW)] * (len(provider.reads) - before))
+        assert read == [0, 30, 90, 210, 450, *range(450 + int(POLL_S), 3 * 3600, int(POLL_S))]
         assert await scene.items() == []
-        assert provider.asked < 60  # a few per round, never one per tick
+        assert provider.asked <= len(read)
         assert need.unmeasurable(scene.env.context) == [(scene.id, NOW, need.WAITING)]
         provider.broken = None
         for at in range(end, int(end + POLL_S + 60), 30):
@@ -246,7 +309,8 @@ def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
         for at in range(int(NOW), int(NOW + 3600), 30):
             await scene.tick(float(at))
         assert (provider.asked, provider.reads) == (0, 4 * ["access-0"])
-        assert await scene.items() == 4 * [(False, None)]
+        items = await scene.items()  # the renewal of the second program reports the need once with an item of its own
+        assert (set(items), len(items)) == ({(False, None)}, 5 if kind == PROGRAM_KIND else 4)
         [(record, since, wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
         provider.forbidden.clear()
@@ -280,10 +344,7 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
-        primary = kind == PROGRAM_KIND and owner == ALICE
-        provider.during = lambda: scene.hub.add(
-            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id
-        )
+        provider.during = lambda: scene.store_login(login_of(kind, "new"), 2)
         for at in range(int(NOW), int(NOW + POLL_S + 60), 30):
             await scene.tick(float(at))
         assert await scene.causes() == []

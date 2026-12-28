@@ -14,9 +14,8 @@ import pytest
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
-from agent_runner.quota.further import EARLY_RETRY_S
 from agent_runner.quota.parsers import program_windows
-from agent_runner.quota.renewal import Outcome
+from agent_runner.quota.renewal import EARLY_RETRY_S, Outcome
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 

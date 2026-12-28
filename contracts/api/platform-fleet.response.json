@@ -736,6 +736,10 @@
           "$ref": "#/$defs/state_counts",
           "description": "contracts/changes/FLEET-STATE.md: the devices per state of their status, each device in exactly one, so the four add up to devices; absent from an older hub"
         },
+        "capacity_low": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the devices whose capacity_low is true, whatever their state (no count of restricted, which also counts the other restrictions); absent from an older hub"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -751,6 +755,10 @@
         "test_vms": {
           "$ref": "#/$defs/test_counts",
           "description": "ADR-1836: the test VMs of the inventory per kind (part of vms, each VM once); absent from an older hub"
+        },
+        "test_vms_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the test VMs of the inventory of both kinds together, test_vms.ci plus test_vms.test_run; absent from an older hub"
         },
         "active_test_vms": {
           "$ref": "#/$defs/test_counts",
@@ -1184,7 +1192,7 @@
           "items": {
             "$ref": "#/$defs/status_reason"
           },
-          "maxItems": 7,
+          "maxItems": 6,
           "description": "empty exactly while the state is online"
         }
       },
@@ -1196,7 +1204,7 @@
     },
     "status_reason": {
       "type": "object",
-      "description": "FLEET-STATE: one reason of a device's state: offline (not online; since its last contact), paused (closed for new sessions; since the pause), capacity_low (the capacity warning, capacity_reasons), below_minimum_version (its runner is below the minimum version and gets no work, runner_version), start_failures (its start failures take it out of the placement, start_failures.failing), not_active (its device state is not active), not_reachable (its newest sample says it is not reachable; since that sample)",
+      "description": "FLEET-STATE: one reason of a device's state: offline (not online; since its last contact), paused (closed for new sessions; since the pause), capacity_low (the capacity warning, capacity_reasons), below_minimum_version (its runner is below the minimum version and gets no work, runner_version), not_active (its device state is not active), not_reachable (its newest sample says it is not reachable; since that sample). Failed starts are no reason (FLEET-STATE-STARTS): the device's start_failures is a detail of the scheduling and changes neither status nor summary.states. A hub before FLEET-STATE-STARTS also sent start_failures here; a client reads any code it does not know as another reason",
       "properties": {
         "code": {
           "type": "string",
@@ -1205,7 +1213,6 @@
             "paused",
             "capacity_low",
             "below_minimum_version",
-            "start_failures",
             "not_active",
             "not_reachable"
           ]

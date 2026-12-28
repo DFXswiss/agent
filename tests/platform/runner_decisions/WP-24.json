@@ -5,7 +5,6 @@
       "PUT_ATTEMPTS": "CR-06"
     },
     "agent_runner.quota.further": {
-      "EARLY_RETRY_S": "MQ-47",
       "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.need": {
@@ -24,6 +23,7 @@
       "retry_after": "MQ-47"
     },
     "agent_runner.quota.renewal": {
+      "EARLY_RETRY_S": "MQ-47",
       "RENEW_BEFORE_S": "MQ-51",
       "RETRY_S": "MQ-51"
     },

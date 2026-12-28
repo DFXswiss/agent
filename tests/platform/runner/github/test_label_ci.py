@@ -1079,6 +1079,11 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
         ({"url": f"{GRAPHQL_REPO}/issues", "method": "POST", "body": '{"labels":["waits-for:dev-one"]}'}, True),
         ({"url": f"{GRAPHQL_REPO}/labels/old", "method": "PATCH", "body": '{"new_name":"waits-for:dev-one"}'}, True),
         ({"url": f"{API}/repos/octo-org/x/../y/%69ssues//5/labels", "method": "PUT", "body": '["waits-for:a"]'}, True),
+        # a comma belongs to the name of a label; only a query string or a form lists names by it
+        ({"url": f"{GRAPHQL_REPO}/labels", "method": "POST", "body": '{"name":"docs, waits-for:a"}'}, False),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": '["docs, waits-for:a"]'}, False),
+        ({"url": f"{API}/repos/octo-org/x/labels", "method": "POST", "body": "name=docs, waits-for:a"}, False),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels=docs, waits-for:a"}, True),
         ({"url": f"{API}/repositories/7/issues/5/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
     ],
 )

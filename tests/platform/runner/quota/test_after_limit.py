@@ -319,7 +319,7 @@ def test_a_poller_hastens_only_what_it_measures_and_never_into_a_wait() -> None:
     state.limited_until = 400.0
     assert not state.hasten(399.0)
     assert state.hasten(400.0)
-    state.unavailable_version = 3  # a refused token holds no read back
+    state.refused_version = 3  # a refused token holds no read back
     assert state.hasten(500.0)
     context = bare()
     own = SubscriptionPoller(context=context, url="")

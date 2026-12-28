@@ -16,8 +16,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   version is withdrawn at once and not after `POLL_S`; the wait after a `429` holds for a new version as well (the next
   measurement after it ends); when that early reading of a new version fails for a passing reason (a transport error or
   timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried again
-  after `EARLY_RETRY_S` (30, 60, 120, 240 s), not after `POLL_S`, until it settles (a reading, `401`/`403`, `429`) or
-  the tries are used up;
+  after `renewal.EARLY_RETRY_S` (30, 60, 120, 240 s), not after `POLL_S`, until it settles (a reading, `401`/`403`,
+  `429`) or the tries are used up; then the version is read with every round, without new early tries, until a reading
+  settles;
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -31,12 +32,12 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   instead, and a central executor first takes the ones handed to it (`central.renewals`, ADR-538 step P2);
   then a full login (`kind: "oauth_login"` with both tokens) of a measured owner is renewed `RENEW_BEFORE_S` before
   its `expires_at`, and a `401` of the usage endpoint for such a record renews it once instead of marking it not
-  readable (a record that was renewed is measured at the next tick, with the new token). A refusal uses up one refresh
-  token at most until the endpoint takes a token of the record again, or a day passed (`forced`): when it refuses the
-  renewed token as well, the record is reported with its need and read on every `POLL_S`. When that renewal failed for
-  a passing reason (`renewal.Renewer.waits`), no refusal is reported, only the cause of the missing reading
-  (`quota.outcome`), and what was reported stays; the record is read and renewed again after `EARLY_RETRY_S`, then with
-  its round. The expiry of each record version is read once (`expiry`).
+  readable (a record that was renewed is measured at the next tick, with the new token; a `401` for that version
+  settles, also after a restart: `quota.refusals`). A refused login uses up one refresh token at most until the
+  endpoint takes a token of it again, or `renewal.REFUSED_AGAIN_S` passed: it is reported with its need and read on
+  every `POLL_S`. When that renewal failed for a passing reason (`renewal.Renewer.waits`), no refusal is reported, only
+  the cause of the missing reading (`quota.outcome`), and what was reported stays; the record is read and renewed again
+  after `renewal.EARLY_RETRY_S`, then with its round. The expiry of each record version is read once (`expiry`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` the windows item carries
   `account_ref`, read from the profile endpoint once per record version after a `200` (`quota.account`), so the hub
   can tell which own subscriptions duplicate this one.
@@ -45,7 +46,7 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   so the record stays in service; a record without token that must log in again (`relogin`) is reported `unavailable`
   with its need whenever the need changes. When the platform can sign in (the record's own mailbox or the owner's
   single one), the device logs the record in again by itself (`login.unattended`, in the background, one login per
-  record at a time): at once for a record that is not measurable,
+  record at a time): at once for a record that is not measurable and has a need (a `403` alone starts none),
   `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
   record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
@@ -73,7 +74,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, renewal
+from agent_runner.quota import account, need, outcome, refusals, renewal
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import (
@@ -89,9 +90,6 @@ from agent_runner.sync.runtime import runtime
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
-EARLY_RETRY_S = (30.0, 60.0, 120.0, 240.0)
-"""Seconds until the next try after each passing failure of the early reading of a new record version (together less
-than `POLL_S`); after the last one the record waits for its round."""
 
 
 def api(desired: Mapping[str, Any] | None) -> bool:
@@ -146,8 +144,11 @@ class FurtherPoller:
     """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     early: dict[str, tuple[int, int]] = field(default_factory=dict)
     """Record ID -> (a new version whose early reading has not settled yet, its passing failures so far)."""
-    forced: dict[str, float] = field(default_factory=dict)
-    """Record ID -> until when a `401` renews it no more, unless the endpoint takes a token of it before."""
+    spent: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version whose early tries are used up and of which no reading has settled since."""
+    handed: set[str] = field(default_factory=set)
+    """Record ID of every renewal a central executor writes (`central.renewals.hand`), as of this tick: this device
+    neither writes it nor renews the record again."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -184,21 +185,25 @@ class FurtherPoller:
             self.expiry[item.id] = known
         if known[1] is None or not (force or now >= known[1] - renewal.RENEW_BEFORE_S):
             return False
+        if item.id in self.handed:
+            return False
         return await self.renewals().renew(item, now, force=force)
 
     def renewal_waits(self, item: subscriptions.Subscription, now: float) -> bool:
         """The renewal of this full login failed and the provider did not refuse it (`renewal.Renewer.waits`)."""
         known = self.expiry.get(item.id)
-        return known is not None and known[1] is not None and self.renewals().waits(item.id, now)
+        return known is not None and known[1] is not None and self.renewals().waits(item, now)
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
         named = owners(desired) if api(desired) else []
+        self.handed.clear()
         if api(desired):
             await handed.take(self.context, desired)  # a central executor: the renewals runner devices handed to it
             central = handed.hands(self.context, desired)
             for waiting in await renewal.pending(self.context):
                 if central and await handed.hand(self.context, desired, waiting):
+                    self.handed.add(waiting.id)
                     continue  # the central executor writes it (ADR-538 step P2)
                 await self.renewals().write(waiting, now)
         for owner in [name for name in self.listed if name not in named]:
@@ -246,7 +251,7 @@ class FurtherPoller:
             self.limited,
             self.unopened,
             self.early,
-            self.forced,
+            self.spent,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -287,16 +292,17 @@ class FurtherPoller:
             return
         del self.logins[item.id]
         version, task = running
+        state = self.records.setdefault(item.id, OwnerState())
         outcome = unattended.LOGIN_FAILED if task.cancelled() or task.exception() is not None else task.result()
         if outcome == unattended.RENEWED:
             self.failed.pop(item.id, None)
             self.relogged[item.id] = version
+            state.refused_version = None  # the version it was refused for is replaced
         else:
             self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
             self.line(f"own_login_failed id={item.id} blocker={outcome}")
-        state = self.records.setdefault(item.id, OwnerState())
         # measured again at once, but never within the wait after a `429`
-        state.unavailable_version, state.next_at = None, max(now, self.limited.get(item.id, float("-inf")))
+        state.next_at = max(now, self.limited.get(item.id, float("-inf")))
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:
         """The blocker of the platform's last own login of this record version, None without one."""
@@ -324,7 +330,7 @@ class FurtherPoller:
         log in again (module docstring)."""
         self.harvest(item, now)
         state = self.records.setdefault(item.id, OwnerState())
-        refused = state.unavailable_version == item.version
+        refused = state.refused_version == item.version  # a `401`; a `403` starts no own login
         found = await self.facts_of(item)
         if found is None:
             return
@@ -378,31 +384,35 @@ class FurtherPoller:
             return None
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
-            self.early.pop(item.id, None)  # settled: a record without token is not read
-            self.forced.pop(item.id, None)
+            self.over(item)  # settled: a record without token is not read
             self.line(f"subscription_logged_out id={item.id}")
             await self.gave_none(item, outcome.NO_LOGIN, now)
             return None
         return token
 
+    def over(self, item: subscriptions.Subscription) -> None:
+        """The early reading of the record is over: a reading settled."""
+        self.early.pop(item.id, None)
+        self.spent.pop(item.id, None)
+
     def again(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
-        """After a passing failure: the early reading of a new version is tried again after `EARLY_RETRY_S`, bounded
-        (module docstring); any other reading waits for its round (`POLL_S`)."""
+        """After a passing failure: the early reading of a new version is tried again, bounded
+        (`renewal.EARLY_RETRY_S`, module docstring); any other reading waits for its round (`POLL_S`)."""
         known = self.early.get(item.id)
         if known is None:
             return
         failures = known[1]
-        if failures >= len(EARLY_RETRY_S):
+        if failures >= len(renewal.EARLY_RETRY_S):
             del self.early[item.id]
+            self.spent[item.id] = item.version
             self.line(f"early_read_failed id={item.id} tries={failures + 1}")
             return
         self.early[item.id] = (item.version, failures + 1)
-        state.next_at = now + EARLY_RETRY_S[failures]
-        self.line(f"early_read_again id={item.id} after={EARLY_RETRY_S[failures]:.0f}")
+        state.next_at = now + renewal.EARLY_RETRY_S[failures]
+        self.line(f"early_read_again id={item.id} after={renewal.EARLY_RETRY_S[failures]:.0f}")
 
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
-        state.unavailable_version = None
         if self.polled.get(item.id) != item.version:
             self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
         token = await self._token(item, now)
@@ -426,15 +436,14 @@ class FurtherPoller:
         await self.answer(item, state, response, now)
 
     def taken(self, item: subscriptions.Subscription) -> None:
-        """The endpoint took the record's token: the next refusal is a new one, which may renew the login again."""
-        self.forced.pop(item.id, None)
+        """The endpoint took the record's token: the own login it may come from has not failed."""
         self.relogged.pop(item.id, None)
 
     def refuse(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
         the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
-        self.early.pop(item.id, None)  # settled: the token is refused
-        state.unavailable_version, state.settled_at = item.version, now
+        self.over(item)  # settled: the token is refused
+        state.settled_at = now
         if self.relogged.pop(item.id, None) is not None:
             self.failed[item.id] = (item.version, unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED])
             self.line(f"own_login_refused id={item.id}")
@@ -459,7 +468,7 @@ class FurtherPoller:
             await self.refused(item, state, status, now)
             return
         if status == 429:
-            self.early.pop(item.id, None)  # settled: the wait after a `429` decides the next reading
+            self.over(item)  # settled: the wait after a `429` decides the next reading
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
             self.limited[item.id] = state.limited_until = state.next_at
             self.line(f"rate_limited id={item.id}")
@@ -483,7 +492,8 @@ class FurtherPoller:
             await self.gave_none(item, outcome.NO_WINDOWS, now)
             self.again(item, state, now)
             return
-        self.early.pop(item.id, None)  # settled: a reading
+        self.over(item)  # settled: a reading
+        await refusals.settled(self.context, item.id, item.version, now, refused=False)
         state.settled_at, state.refused_version = now, None
         reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)
@@ -500,9 +510,9 @@ class FurtherPoller:
 
     async def refused(self, item: subscriptions.Subscription, state: OwnerState, status: int, now: float) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "renewal" and "need")."""
-        if status == 401 and now >= self.forced.get(item.id, float("-inf")):
+        known = await refusals.known(self.context, item.id)
+        if status == 401 and not await self.renewals().refused(item, now):
             if await self.renew_due(item, now, force=True):
-                self.forced[item.id] = now + renewal.REFUSED_AGAIN_S
                 state.next_at = now  # measured again at the next tick, with the new token
                 return
             if self.renewal_waits(item, now):
@@ -510,15 +520,16 @@ class FurtherPoller:
                 await self.gave_none(item, outcome.PROVIDER_ERROR, now)
                 if need.api(self.desired):
                     need.watch_for(self.context, "further").waits(item.id, now)
-                self.early.setdefault(item.id, (item.version, 0))
+                if self.spent.get(item.id) != item.version:
+                    self.early.setdefault(item.id, (item.version, 0))
                 self.again(item, state, now)
                 return
-        if status == 401:
-            state.refused_version = item.version
+        refused = status == 401 or known.refused == item.version  # a `403` keeps the need of a `401` for this version
+        state.refused_version = item.version if refused else None
+        await refusals.settled(self.context, item.id, item.version, now, refused=refused)
         self.refuse(item, state, now)
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-        refused = state.refused_version == item.version
         await self.enqueue(await self.with_need(item, reading, now, refused=refused, read=False))
 
     async def with_need(

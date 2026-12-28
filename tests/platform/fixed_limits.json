@@ -127,6 +127,9 @@
   "src/agent_hub/coordinator/store.py": {
    "LINKS_MAX": "answer"
   },
+  "src/agent_hub/coordinator/texts.py": {
+   "TEXT_MAX": "size"
+  },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
    "MAX_FURTHER_CHOICES": "answer",
