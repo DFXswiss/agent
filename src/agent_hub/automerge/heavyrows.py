@@ -9,12 +9,17 @@ facts are built for. So the result counts only from a job of the light workflow 
 
 A re-run of only the failed jobs lists a job that passed before as a copy: a new check run with a higher ID, in the
 check suite of the same workflow run, with the start time of the original and, by public reports, without its
-annotations. So where the newest job passed and names no verdict, the hub reads it from that very job in the earlier
+annotations. So where the last job passed and names no verdict, the hub reads it from that very job in the earlier
 attempts of the same run (`_original`), never from another run, another head or a job that ran anew.
+
+The last job is the one that started last, not the one with the highest ID: with two workflow runs at one head a copy
+of the first has the highest ID, while the second judged the rows later (`_attempts`). Should a copy ever get a start of
+its own, its green verdict does not stand against a red one another run gave since its original (`_disputed`).
 
 `state` answers in one of these words:
 
-- `success`: the newest such job ended, and every annotation of the title - its own or its original's - is a notice;
+- `success`: every such job ended, and every annotation of the title of the last one, or of its original, is a
+  notice;
 - `failure`: one of them is a warning (a row is missing, red or old) or an error (the script could not judge);
 - `pending` (`UNJUDGED`): nobody has judged the rows of this head yet, or the hub could not read the result. A missing
   result is no proof that nothing is missing, so it holds Ready and Review 2 like a check that runs;
@@ -29,8 +34,8 @@ background and never in a request.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any, Final, NamedTuple
 
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.read import is_holding
@@ -81,40 +86,98 @@ def _said(found: object) -> str | None:
     return "success" if all(level == "notice" for level in levels) else "failure"
 
 
-async def _original(read: Any, repo: str, head: str, job: str, newest: Mapping[str, Any]) -> str | None:
-    """What the job that `newest` copies says of the rows (module docstring): of the same name and check suite, so of
-    the same workflow run, with an earlier ID, the same start and a success. None without one, or where GitHub does not
-    tell. The query names the status, so GitHub answers it and never the mirror of a draft, which holds no start
-    times."""
+class Attempt(NamedTuple):
+    """The job in one attempt of a run of the light workflow at the head."""
+
+    started: str
+    ident: int
+    suite: int
+    passed: bool
+
+
+async def _attempts(read: Any, repo: str, head: str, job: str, suites: Collection[int]) -> list[Attempt]:
+    """The ended attempts of the job in the workflow runs of `suites`, the last started first and the ID as tie-break;
+    none where GitHub does not tell them all with their start. The query names the status, so GitHub answers it and
+    never the mirror of a draft, which holds no start times."""
     query = {"check_name": job, "filter": "all", "status": "completed"}
     try:
         listed = await read.items(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", params=query)
     except GitHubAppError as error:
         if is_holding(error):
             raise
-        return None
-    found = {
-        run["id"]: run
-        for run in listed
-        if isinstance(run, dict) and isinstance(run.get("id"), int) and run.get("name") == job
-    }
-    started = found.get(newest["id"], {}).get("started_at")
-    if not isinstance(started, str):
-        return None
+        return []
+    found = []
+    for run in listed:
+        suite: Any = (run.get("check_suite") or {}).get("id")
+        if run.get("name") != job or suite not in suites:
+            continue
+        started, ident = run.get("started_at"), run.get("id")
+        if not isinstance(started, str) or not isinstance(ident, int):
+            return []
+        found.append(Attempt(started, ident, suite, run.get("conclusion") == "success"))
+    return sorted(found, reverse=True)
+
+
+async def _original(read: Any, repo: str, attempts: Sequence[Attempt], copy: Attempt) -> str | None:
+    """What the job that `copy` was made of says of the rows (module docstring): of the same workflow run, with an
+    earlier ID, the same start and a success. None without one, or where its annotations do not read."""
     earlier = [
-        ident
-        for ident, run in found.items()
-        if ident < newest["id"]
-        and run.get("started_at") == started
-        and run.get("conclusion") == "success"
-        and (run.get("check_suite") or {}).get("id") == newest["suite"]
+        one
+        for one in attempts
+        if one.suite == copy.suite and one.ident < copy.ident and one.started == copy.started and one.passed
     ]
-    for ident in sorted(earlier, reverse=True)[: coordinator_checks.READS]:
-        notes = await coordinator_checks.annotations_of(read, repo, ident)
+    for one in earlier[: coordinator_checks.READS]:
+        notes = await coordinator_checks.annotations_of(read, repo, one.ident)
         said = _said(notes)
         if said is not None or not isinstance(notes, list):
             return said
     return None
+
+
+async def _disputed(read: Any, repo: str, attempts: Sequence[Attempt], last: Attempt) -> bool:
+    """Whether the green `last` may be a copy that got a start of its own, while another workflow run judged the rows
+    since its original and did not find them complete. GitHub does not document that a copy keeps the start; where it
+    did not, an old verdict would look like the last one. A run started anew has no earlier attempt and is never one."""
+    before = [
+        one.started
+        for one in attempts
+        if one.suite == last.suite and one.ident < last.ident and one.started != last.started and one.passed
+    ]
+    since = [one for one in attempts if before and one.suite != last.suite and one.started >= min(before)]
+    if len(since) > coordinator_checks.READS:
+        return True
+    for one in since:
+        notes = await coordinator_checks.annotations_of(read, repo, one.ident)
+        if not isinstance(notes, list) or _said(notes) == "failure":
+            return True
+    return False
+
+
+async def _judged(
+    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], suites: Collection[int]
+) -> str | None:
+    """The verdict of the last of the ended `jobs`, one of each workflow run of the head (module docstring)."""
+    path, job = WORKFLOWS[repo.lower()]
+    attempts: list[Attempt] = []
+    ident, passed = int(jobs[0]["id"]), jobs[0]["conclusion"] == "success"
+    if len(jobs) > 1:  # several runs at this head: a copy has the highest ID and did not run last
+        attempts = await _attempts(read, repo, head, job, suites)
+        if not attempts:
+            return UNJUDGED
+        ident, passed = attempts[0].ident, attempts[0].passed
+    found = await coordinator_checks.annotations_of(read, repo, ident)
+    said = _said(found)
+    # a job that failed before the check says nothing about the rows; one that passed always names them, but where the
+    # branch is older than the check or the job is a copy
+    if said is None and isinstance(found, list) and passed:
+        if await _older(read, repo, path, head):
+            return None
+        attempts = attempts or await _attempts(read, repo, head, job, suites)
+        copy = next((one for one in attempts if one.ident == ident), None)
+        said = None if copy is None else await _original(read, repo, attempts, copy)
+    if said == "success" and len(jobs) > 1 and await _disputed(read, repo, attempts, attempts[0]):
+        return UNJUDGED
+    return said or UNJUDGED
 
 
 async def state(
@@ -137,15 +200,6 @@ async def state(
     jobs = [
         run for run in head_runs if run["name"] == job and run.get("suite") in suites and isinstance(run.get("id"), int)
     ]
-    newest = max(jobs, key=lambda run: int(run["id"]), default=None)
-    if newest is None or newest["status"] != "completed":
+    if not jobs or any(run["status"] != "completed" for run in jobs):
         return UNJUDGED
-    found = await coordinator_checks.annotations_of(read, repo, newest["id"])
-    said = _said(found)
-    # a job that failed before the check says nothing about the rows; one that passed always names them, but where the
-    # branch is older than the check or the job is a copy
-    if said is None and isinstance(found, list) and newest["conclusion"] == "success":
-        if await _older(read, repo, path, head):
-            return None
-        said = await _original(read, repo, head, job, newest)
-    return said or UNJUDGED
+    return await _judged(read, repo, head, jobs, suites)

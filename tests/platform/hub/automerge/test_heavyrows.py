@@ -17,6 +17,7 @@ import yaml
 from agent_hub.automerge import heavyrows, heldchecks, hubfacts
 from agent_hub.automerge.conditions import Conditions, ready_wanted
 from agent_hub.automerge.rules import checks, gate
+from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import machine, store
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.pulls.github_app import GitHubAppError
@@ -50,18 +51,38 @@ def note(level: str, title: str = checks.HEAVY_ROWS) -> dict[str, Any]:
     return {"annotation_level": level, "title": title, "message": "x"}
 
 
+START, LATER, LAST = (f"2026-12-15T{hour}:00:00Z" for hour in (10, 11, 12))
+
+
+def attempt(ident: int, started: str | None = START, **more: Any) -> dict[str, Any]:
+    """The job `JOB` in one attempt of its workflow run: a copy keeps the start of the original."""
+    return {**run_(JOB, ident=ident, **more), "started_at": started}
+
+
 @pytest.fixture
 def owing(monkeypatch: pytest.MonkeyPatch) -> None:
     """The repository of the tests has the check, in the workflow its lifecycle requires."""
     monkeypatch.setitem(cast(Any, heavyrows.WORKFLOWS), REPO.lower(), (CHECK, JOB))
+    items = Answers.items
+
+    async def listed(self: Answers, path: str, *, params: Any = None, **more: Any) -> Any:
+        """GitHub's list of check runs: the newest attempt of each job and workflow run, or with `filter=all` all."""
+        found = await items(self, path, params=params, **more)
+        if path != LIGHT:
+            return found
+        if params and params.get("filter") == "all":
+            return [run for run in found if run["name"] == params["check_name"] and run["status"] == params["status"]]
+        newest = {(run["name"], run["check_suite"]["id"]): run for run in sorted(found, key=lambda run: int(run["id"]))}
+        return list(newest.values())
+
+    monkeypatch.setattr(Answers, "items", listed)
 
 
 def judged(notes: Any, *, conclusion: str = "success", status: str = "completed") -> Answers:
     """The head with its light workflow, whose job `JOB` (ID 22) has the annotations `notes`."""
     read = world()
-    read.answers[LIGHT] = {
-        "check_runs": [run_("check"), run_(JOB, conclusion, status=status, ident=22), run_(JOB, "failure", ident=21)]
-    }
+    old, last = attempt(21, conclusion="failure"), attempt(22, LATER, conclusion=conclusion, status=status)
+    read.answers[LIGHT] = {"check_runs": [run_("check"), last, old]}
     read.answers[NOTES] = notes
     read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = [note("warning")]
     return read
@@ -141,14 +162,6 @@ def test_a_branch_older_than_the_check_owes_no_verdict() -> None:
     assert rows(red) == "pending"
 
 
-START, LATER = "2026-12-15T10:00:00Z", "2026-12-15T11:00:00Z"
-
-
-def attempt(ident: int, started: str | None = START, **more: Any) -> dict[str, Any]:
-    """The job `JOB` in one attempt of its workflow run: a copy keeps the start of the original."""
-    return {**run_(JOB, ident=ident, **more), "started_at": started}
-
-
 def rerun(*earlier: dict[str, Any], notes: Any, newest: dict[str, Any] | None = None) -> Answers:
     """The head after a re-run of its failed jobs: `newest`, by default a copy without annotations, and the jobs
     `earlier`, whose annotations are `notes`, but those of the job 20: none."""
@@ -180,7 +193,7 @@ def test_a_copied_job_says_what_its_original_said(notes: Any, found: str) -> Non
     "other",
     [
         attempt(21, suite=77),  # another workflow run
-        attempt(21, LATER),  # a job that ran by itself
+        attempt(21, "2026-12-15T09:00:00Z"),  # a job that ran by itself
         attempt(21, None),
         attempt(21, conclusion="failure"),
         attempt(23),  # no earlier one
@@ -222,6 +235,74 @@ def test_a_copy_proves_nothing_without_the_attempts_of_its_run(monkeypatch: pyte
     answering("rate_limited")
     with pytest.raises(GitHubAppError):
         rows(rerun(attempt(21), notes=[note("notice")]))
+
+
+GREEN, RED = [note("notice")], [note("warning")]
+
+
+def two_runs(*listed: tuple[dict[str, Any], Any]) -> Answers:
+    """The head with two runs of its light workflow, of the check suites 1 and 2: every attempt of the job with its
+    annotations. The list of the latest runs names the highest ID of each suite, as GitHub's does."""
+    read = judged([])
+    read.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
+    [run] = [one for one in read.answers[RUNS]["workflow_runs"] if one["path"] == CHECK]
+    read.answers[RUNS] = {"workflow_runs": [run, {**run, "id": 2, "check_suite_id": 2}]}
+    read.answers[LIGHT] = {"check_runs": [one for one, _notes in listed]}
+    for one, notes in listed:
+        read.answers[f"/repos/{REPO}/check-runs/{one['id']}/annotations"] = notes
+    return read
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("first", "second", "copied", "found"),
+    [
+        (GREEN, RED, [], "failure"),
+        (GREEN, RED, GREEN, "failure"),  # a copy that kept its annotations
+        (RED, GREEN, [], "success"),
+        (RED, GREEN, RED, "success"),
+        (GREEN, [], [], "pending"),  # the last job has no verdict, and no other run speaks for it
+    ],
+)
+def test_the_job_that_ran_last_decides_and_never_a_later_copy(first: Any, second: Any, copied: Any, found: str) -> None:
+    """Review 1 of #3595 at 3ad6455a: run A judged the rows, then run B, then the failed jobs of run A ran again, so the
+    copy of its job has the highest ID."""
+    jobs = (attempt(21), first), (attempt(31, LATER, suite=2), second), (attempt(41), copied)
+    assert rows(two_runs(*jobs)) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("copied", [[], GREEN])
+def test_a_copy_with_a_start_of_its_own_never_turns_the_rows_green(copied: Any) -> None:
+    """GitHub does not document that a copy keeps the start of its original."""
+    copy = attempt(41, LAST), copied
+    red = attempt(31, LATER, suite=2), RED
+    assert rows(two_runs((attempt(21), GREEN), red, copy)) == "pending"
+    unread = attempt(31, LATER, suite=2), GitHubAppError("unavailable", 502)
+    assert rows(two_runs((attempt(21), GREEN), unread, copy)) == "pending"
+    many = [(attempt(ident, LATER, suite=2), GREEN) for ident in range(100, 101 + coordinator_checks.READS)]
+    assert rows(two_runs((attempt(21), GREEN), *many, copy)) == "pending"
+    alone = judged(copied)  # one workflow run: without annotations nobody can tell what the copy was made of
+    alone.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
+    alone.answers[LIGHT] = {"check_runs": [attempt(21), attempt(22, LAST)]}
+    alone.answers[f"/repos/{REPO}/check-runs/21/annotations"] = GREEN
+    assert rows(alone) == ("success" if copied else "pending")
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_run_started_anew_ends_a_red_verdict() -> None:
+    """A new run has no earlier attempt, so it is no copy; and a run that judged the rows green disputes nothing."""
+    red = attempt(21), RED
+    assert rows(two_runs(red, (attempt(31, LATER, suite=2), GREEN))) == "success"
+    again = attempt(41, LAST), GREEN
+    assert rows(two_runs((attempt(21), GREEN), (attempt(31, LATER, suite=2), GREEN), again)) == "success"
+
+
+@pytest.mark.usefixtures("owing")
+def test_two_runs_say_nothing_while_one_goes_or_without_their_starts() -> None:
+    going: Any = attempt(31, LATER, suite=2, status="in_progress"), []
+    assert rows(two_runs((attempt(21), GREEN), going, (attempt(41), GREEN))) == "pending"
+    assert rows(two_runs((attempt(21), GREEN), (attempt(31, None, suite=2), GREEN))) == "pending"
 
 
 @pytest.mark.usefixtures("owing")

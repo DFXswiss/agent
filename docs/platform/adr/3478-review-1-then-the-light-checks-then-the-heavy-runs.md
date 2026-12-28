@@ -55,9 +55,11 @@ The same day the check of the rows is read from the run that judged them and hol
      A red one leaves that part green; one that could not be judged, that the script did not write or that could not be posted fails it, so green light checks always come with a result.
    - The hub reads the result from that annotation and never from the commit status, which only shows it (`agent_hub.automerge.heavyrows`).
      A status names no run and no creator, so whoever may post one could turn it green; a check run and its annotations belong to one workflow run at exactly one commit.
-     The hub takes them only from the newest job `platform tests` of a run of `platform-pr-check.yml` at the head it judges.
+     The hub takes them only from the job `platform tests` that started last among the runs of `platform-pr-check.yml` at the head it judges, once all of them ended.
      A re-run of only the failed jobs lists a job that passed as a copy that can lack its annotations.
      The hub then reads them from the original: the same job, with the same start, in an earlier attempt of the same workflow run.
+     Such a copy has the highest ID but did not run last, so it never overrules what another run said later.
+     GitHub does not document that a copy keeps the start: a green job with an earlier attempt that started at another time does not count while another run since that attempt was red.
      The other way, to compute the result again in the hub, needs the history of the branch, which the hub does not keep, and would be a second copy of the rule.
    - No result is no proof that nothing is missing.
      While the job has not ended or its result cannot be read, the head is not judged: the hub sets no Ready, refuses one a session asks for, orders no Review 2, gives no job for the rows and merges nothing.
