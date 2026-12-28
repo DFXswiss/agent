@@ -29,11 +29,14 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    2. only the owner's merge is missing;
    3. an operation, a review, another subagent or the main session works on it;
    4. a job is ordered and on its way;
-   5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md));
-   6. otherwise `idle`: nothing works on it.
+   5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));
+   6. a finished head only a person makes Ready or merges ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)) is the owner's as well;
+   7. otherwise `idle`: nothing works on it.
 4. An ordered job or a wait whose time passed is `idle`, too.
    A delivered job nobody works on is `idle` until the machine orders it again, and `until` names that time.
-5. A wait for a person the hub keeps (`agent_hub.personwaits`) and a draft without a change are `idle`: the order knows no open step for a person.
+5. A finished head that waits for a person the hub keeps (`agent_hub.personwaits`) and a draft without a change are `idle`: the order knows no open step for a person.
+   Before its finish that wait holds no job ([ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md)), so the row shows the job.
+   A finished head that waits for the hub's own Ready or merge names the time after which the coordinator gives its session the job (`machine.HUB_WAIT`).
    A label says nothing about it.
 6. A time the hub does not know is null.
    A step or reason the module does not know is shown as `unknown` with the machine's word, and the read never fails for it.

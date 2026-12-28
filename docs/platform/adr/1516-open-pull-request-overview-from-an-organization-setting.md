@@ -158,6 +158,7 @@ The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Re
 - `GET /v1/orgs/{org}/pulls/open-history` answers one point per slot of the window (24 hours, 7 or 30 days): `complete` with its count, `partial` or `missing` without one.
 - Without a person the count is the total; with one, the sum of that person's rows in the workgroups the reader reads, so a reader never sees a figure of a workgroup they do not read.
 - The chart draws a partial or missing slot as a gap, never as a zero and never as a line across it, and says when there is no snapshot yet, only one, or none complete in the window, how fresh the newest snapshot is and since when the hub takes them.
+- Below 861 px the chart is drawn across the content width of its card, 128 px high, with its value range and its time range and a count between two gaps as a dot at its time, never as a small drawing beside its label ([ADR-3670](3670-every-chart-spans-its-card.md)).
 - The read is two or three bounded range reads by index, at most 1,440 rows each; the request reads nothing from GitHub and computes no history.
 - The person filter follows the responsible-person filter of the unified page (`?person=<id>`); the attribution by the responsible task is the hub's own, because the person a member sets on a sealed link of ADR-608 is not readable by the hub.
 

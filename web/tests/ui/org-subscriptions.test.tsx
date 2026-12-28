@@ -16,11 +16,11 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { AddressOutcomes, issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
-import { D, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
+import { D, GONE, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { putVerified } from '../core/records/fixtures';
@@ -95,7 +95,36 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
-  it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
+  it.each([
+    ['"Close"', 'sublogin.close', false],
+    ['"Log in now"', 'orgsubs.row.login', false],
+    ['"Own mailbox"', 'orgsubs.row.mailbox', true],
+  ])('reads the list once when a finished login whose screen was taken over is left by %s', async (_, way, mailbox) => {
+    const { t } = await orgWorld();
+    const d = device(t);
+    orgDevices(t, t.device.id, ['subscription_screen']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    fireEvent.click(await screen.findByTestId('browser.takeover.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    const reads = t.client.of(list(t)).length;
+    await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
+    expect(await screen.findByTestId('claude.done')).toBeVisible();
+    expect(t.client.of(list(t))).toHaveLength(reads);
+    fireEvent.click(within(row(A)).getByTestId(way));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+    await waitFor(() => expect(t.client.of(list(t))).toHaveLength(reads + 1));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(t.client.of(list(t))).toHaveLength(reads + 1);
+    // the action that took the place of the login stays open, and no further login started
+    expect(screen.queryByTestId('submailbox') !== null).toBe(mailbox);
+    expect(d.sent).toHaveLength(2);
+  });
+
+  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -107,6 +136,9 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
     expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
+    // each names its provider, also the one that does not open here
+    const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
+    expect(shown).toEqual(['Claude', 'ChatGPT', 'ChatGPT', 'ChatGPT']);
     for (const [index, id] of [plain, named].entries()) {
       fireEvent.click(within(row(id)).getByTestId('orgsubs.row.login'));
       await waitFor(() => expect(d.sent).toHaveLength(index + 1));
@@ -172,6 +204,27 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect([hub.puts[0]!.id, header.owner, header.author]).toEqual([B, t.org, t.me.id]);
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
     expect(screen.queryByTestId('submailbox')).toBeNull();
+  });
+
+  it('says on the row that a mailbox write failed after its form was closed, until the next write', async () => {
+    const { t, hub } = await orgWorld();
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    let release: () => void = () => undefined;
+    hub.heldGet.set(A, new Promise<void>((resolve) => (release = resolve)));
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    release();
+    const failed = await within(row(A)).findByTestId('orgsubs.row.mailbox.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent(/^The mailbox was not removed: /);
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    expect(screen.queryByTestId('orgsubs.row.mailbox.failed')).toBeNull();
+    expect(hub.puts.filter((put) => put.id === A)).toHaveLength(2);
   });
 
   it('says when the list cannot be read, and that nothing waits only then', async () => {
@@ -382,6 +435,38 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'unverifiable');
     expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
     expect(within(row(B)).getByTestId('orgsubs.row.login')).toBeVisible();
+  });
+
+  it('names the provider of a row listed only for its address by the kind the hub names, and guesses none', async () => {
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const other = '0190f000-0000-7000-8000-0000000000c6';
+    const entry = (id: string, kind: string) => ({ id, kind, version: 1, sealed: [], due: [t.org] });
+    t.client.on(list(t), () => ({
+      ...answer,
+      owner_requests: { count: 1, subscriptions: [B] },
+      // none of the three opens here: `C` is sealed under another key, the answer carries no record of the others
+      addresses: [entry(C, KIND), entry(GONE, 'openai_subscription'), entry(other, 'further_subscription')],
+    }));
+    open(t);
+    await waitFor(() => expect(keys()).toEqual([B, C, GONE, other]));
+    const provider = (key: string) => within(row(key)).getByTestId('orgsubs.row.provider');
+    expect(provider(B)).toHaveTextContent('Claude');
+    expect(provider(C)).toHaveTextContent('Claude');
+    expect(provider(GONE)).toHaveTextContent('ChatGPT');
+    expect(provider(other)).toHaveTextContent('Provider not reported');
+  });
+
+  it('names no provider for a waiting one whose provider this version does not know, unless its record opens', async () => {
+    const { t, answer } = await orgWorld();
+    const further = (item: { id: string }) => ({ ...item, provider: 'further' });
+    t.client.on(list(t), () => ({ ...answer, subscriptions: answer.subscriptions.map(further) }));
+    open(t);
+    await waitFor(() => expect(keys()).toEqual([B, A, C]));
+    // `C` does not open here; the signed kind of the others names their provider
+    const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
+    expect(shown).toEqual(['Claude', 'Claude', 'Provider not reported']);
+    expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
   });
 
   it('keeps the summary at ten lines at most, the further reasons of the hub counted on the last', () => {

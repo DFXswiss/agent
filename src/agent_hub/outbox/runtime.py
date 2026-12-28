@@ -54,8 +54,7 @@ def prepare_sent(push: PushContext, bodies: Mapping[int, RuntimeBody]) -> Callab
         sessions()
         if market is not None:
             push.market = market()
-        if push.together:
-            push.quiet.update(seq for seq, body in bodies.items() if _quiet(push, body))
+        push.quiet.update(seq for seq, body in bodies.items() if _quiet(push, body))
 
     return read
 

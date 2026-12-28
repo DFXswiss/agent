@@ -126,7 +126,11 @@ def test_a_release_into_staging_waits_for_an_agent() -> None:
         (job("quick_checks", ago(hours=1)), "quick_checks", ago(hours=1) + machine.FIX_WAIT),
         (job("fix_checks", ago(hours=1)), "fix_checks", ago(hours=1) + machine.CHECKS_WAIT),
         (job("closing", ago(hours=1)), "closing", None),
-        (state("observe", ago(hours=1), wait_reason="work_running"), "work_running", ago(hours=1) + machine.FIX_WAIT),
+        (
+            state("observe", ago(hours=1), wait_reason="work_running"),
+            "work_running",
+            ago(hours=1) + machine.AUTHOR_WAIT,
+        ),
         (
             state("review_1", ago(hours=1), wait_reason="review_running"),
             "review_running",
@@ -159,6 +163,17 @@ def test_a_job_is_ordered_until_its_session_takes_it() -> None:
     assert shown(found) == ("ordered", "review_1", "session", *times(at, ago(minutes=4) + bound))
     before = derive(Pull(HEAD), delivered, None, NOW, given=session(began=ago(minutes=9)))
     assert before.kind == "ordered"
+
+
+def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
+    """ADR-3486: a job that writes the head is handed over only after the session's running turn (`Order.parked`), which
+    may last longer than `DELIVERY_BOUND`. Red on the old state: it was shown as `idle` and overdue."""
+    at = ago(hours=1)
+    kept = state("conflict", at, order=order("conflict", at, parked=True))
+    waits = derive(Pull(HEAD), kept, None, NOW, main=session(state="working"))
+    assert shown(waits) == ("waiting", "other_job", "session", *times(at, None))
+    for main in (None, session()):
+        assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
 
 
 def test_an_order_nobody_took_in_time_is_idle() -> None:
@@ -202,7 +217,15 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
         ("observe", {"wait_reason": "change_unread"}, "hub", ago(minutes=5), machine.CARRY_WAIT),
         ("observe", {"wait_reason": "carry_pending"}, "hub", ago(minutes=5), machine.CARRY_WAIT),
         ("review_1", {"wait_reason": "carry_pending"}, "hub", ago(minutes=5), None),
-        ("review_1", {"wait_reason": "review2_unread"}, "hub", ago(minutes=5), None),
+        ("review_1", {"wait_reason": "review2_unread"}, "hub", ago(minutes=5), machine.FIX_WAIT),
+        (
+            "checks",
+            {"wait_reason": "review2_unread", "unread_since": format_time(ago(minutes=3))},
+            "hub",
+            ago(minutes=3),
+            machine.FIX_WAIT,
+        ),
+        ("done", {"wait_reason": "earlier_open"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "ready_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "merge_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "other_job"}, "hub", ago(minutes=5), None),
@@ -269,6 +292,7 @@ def test_a_session_busy_with_another_pull_request_is_what_it_waits_for() -> None
             ago(minutes=5) + machine.CHECKS_WAIT,
         ),
         (state("review_1", ago(minutes=5), wait_reason="checks_held"), "checks_held", ago(minutes=5), None),
+        (state("checks", ago(minutes=5), wait_reason="fork_head"), "fork_head", ago(minutes=5), None),
         (
             job("ask", ago(minutes=10), wait_reason="person_asked"),
             "ask",
@@ -285,10 +309,60 @@ def test_what_nobody_works_on_is_idle(
     assert shown(derive(Pull(HEAD), kept, None, NOW)) == ("idle", step, None, *times(since, until))
 
 
-def test_a_finished_head_the_hubs_rules_refuse_is_idle() -> None:
-    pull = Pull(HEAD, verdict="blocked", codes=frozenset({"pr_text"}))
-    kept = state("done", ago(minutes=5), wait_reason="merge_pending")
-    assert shown(derive(pull, kept, None, NOW))[:2] == ("idle", "merge_blocked")
+@pytest.mark.parametrize("reason", ["ready_pending", "merge_pending"])
+def test_a_finished_head_names_the_time_the_hub_has_for_its_own_step(reason: str) -> None:
+    """ADR-3371: `HUB_WAIT` from the finish and from the end of the newest check run, `CHECKS_WAIT` while one runs."""
+    since = ago(minutes=50)
+    kept = state("done", ago(hours=2), wait_reason=reason, hub_since=format_time(since))
+
+    def until(**around: Any) -> datetime | None:
+        found = derive(Pull(HEAD, verdict="blocked"), kept, None, NOW, around=Around(**around))
+        assert (found.kind, found.step, found.by, found.since) == ("waiting", reason, "hub", since)
+        return found.until
+
+    assert until() == since + machine.HUB_WAIT
+    assert until(ends=(ago(hours=3),)) == since + machine.HUB_WAIT
+    assert until(ends=(ago(minutes=5),)) == ago(minutes=5) + machine.HUB_WAIT
+    assert until(checking=True, ends=(None,)) == since + machine.CHECKS_WAIT
+
+
+def test_the_time_of_the_hubs_own_step_is_the_one_the_machine_acts_at() -> None:
+    """The machine itself: no job at the time the field names, the job `ask` after it."""
+    since = ago(hours=2)
+    finished = State(step=machine.DONE, repo=REPO, number=7, head=HEAD, since=since, hub_since=since)
+    until = derive(Pull(HEAD), {**finished.json(NOW), "wait_reason": "merge_pending"}, None, NOW).until
+    assert until is not None
+    found = cases.facts(leads=True, hold_read=True)
+
+    def at(now: datetime) -> State:
+        return machine._finished(found, finished, now, cases.make_id)
+
+    assert at(until).step == machine.DONE
+    later = at(until + timedelta(seconds=1)).order
+    assert later is not None
+    assert (later.kind, later.reason) == ("ask", machine.NOT_MERGED)
+
+
+def test_a_finished_head_only_a_person_merges_lies_with_the_owner() -> None:
+    kept = state("done", ago(minutes=5), wait_reason="person_merge")
+    expected = ("owner", "person_merge", "owner", *times(ago(minutes=5), None))
+    assert shown(derive(Pull(HEAD, verdict="blocked"), kept, None, NOW)) == expected
+    assert derive(Pull(HEAD), state("done", ago(minutes=5)), None, NOW).step == "not_seen"
+    silent = state("done", ago(minutes=5), wait_reason="silent", silent_since=format_time(ago(minutes=1)))
+    assert shown(derive(Pull(HEAD), silent, None, NOW)) == ("idle", "silent", None, *times(ago(minutes=1), None))
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind", "by"),
+    [("checks_pending", "waiting", "checks"), ("light_missing", "waiting", "hub"), ("checks_held", "idle", None)],
+)
+def test_a_job_whose_checks_run_again_waits_for_them(reason: str, kind: str, by: str | None) -> None:
+    """`machine._checking` keeps a delivered job `fix_checks` while the checks of the head run again."""
+    delivered = ago(hours=1)
+    kept = job("fix_checks", delivered, wait_reason=reason)
+    since = kept["since"] if kind == "idle" else format_time(delivered)
+    found = shown(derive(Pull(HEAD), kept, None, NOW))
+    assert found == (kind, reason, by, since, format_time(delivered + machine.CHECKS_WAIT))
 
 
 def test_a_pull_request_the_hub_does_not_lead() -> None:
@@ -321,8 +395,8 @@ def test_a_handed_back_pull_request_is_idle_once_its_job_was_taken() -> None:
 
 
 def test_a_word_the_module_does_not_know_is_named_and_never_fails() -> None:
-    reason = derive(Pull(HEAD), state("observe", ago(minutes=5), wait_reason="fork_head"), None, NOW).json(NOW)
-    assert (reason["kind"], reason["step"], reason["unknown"]) == ("idle", "unknown", "fork_head")
+    reason = derive(Pull(HEAD), state("observe", ago(minutes=5), wait_reason="new_wait"), None, NOW).json(NOW)
+    assert (reason["kind"], reason["step"], reason["unknown"]) == ("idle", "unknown", "new_wait")
     step = derive(Pull(HEAD), state("polishing", ago(minutes=5)), None, NOW).json(NOW)
     assert (step["kind"], step["step"], step["unknown"]) == ("idle", "unknown", "polishing")
     works = derive(Pull(HEAD), state("polishing", ago(minutes=5)), LIVE, NOW).json(NOW)
@@ -340,15 +414,17 @@ def test_a_time_that_is_none_is_not_known() -> None:
 
 def test_a_pull_request_that_waits_for_a_person_says_so_by_the_hubs_row() -> None:
     since = ago(minutes=5)
-    for kept, at in (
-        (None, None),
-        (state("start"), None),
-        (state("checks", since, wait_reason="checks_pending"), None),
-        (state("observe", since, wait_reason="person_wait"), since),
-        ({**state("done", since, wait_reason="person_wait"), "head": OTHER_HEAD}, None),
+    for reason in ("person_wait", "ready_pending", "person_merge", None):
+        found = derive(Pull(HEAD, held=True), state("done", since, wait_reason=reason), None, NOW)
+        assert shown(found) == ("idle", "person_wait", None, *times(since, None))
+    # it holds only Ready and the merge (ADR-3398): before its finish the pull request shows what it waits for
+    for kept, step in (
+        (None, "not_seen"),
+        (state("start"), "not_seen"),
+        (state("checks", since, wait_reason="checks_pending"), "checks_pending"),
+        ({**state("done", since, wait_reason="person_wait"), "head": OTHER_HEAD}, "head_unread"),
     ):
-        found = derive(Pull(HEAD, held=True), kept, None, NOW)
-        assert shown(found) == ("idle", "person_wait", None, *times(at, None))
+        assert derive(Pull(HEAD, held=True), kept, None, NOW).step == step
     for leads in (False, True):
         assert derive(Pull(HEAD, held=True, task=leads, leads=False), None, None, NOW).step == "person_wait"
     # what runs or is on its way goes on, and the hub's merge and the owner's stay what they are
@@ -383,14 +459,16 @@ def test_the_time_shown_is_the_one_the_machine_orders_the_job_again_at() -> None
     """The machine itself, asked with the state it keeps: nothing at the time the field names, the job after it."""
     found = cases.facts(mergeable="conflict", leads=True, helpers_read=True, helper_quiet_since=cases.NOW)
     given = cases.delivered(cases.step(found, State()))
-    assert given.order is not None and given.order.kind == "conflict"
+    assert given.order is not None
+    assert given.order.kind == "conflict"
     kept = given.json(cases.NOW)
     around = Around(ends=(cases.NOW,))
     until = derive(Pull(found.head), kept, None, cases.NOW, around=around).until
     assert until is not None
     waited = until - cases.NOW
     same = cases.step(found, given, waited)
-    assert same.order is not None and same.order.id == given.order.id
+    assert same.order is not None
+    assert same.order.id == given.order.id
     again = cases.step(found, given, waited + timedelta(seconds=1))
     assert again.order is not None
     assert (again.order.id != given.order.id, again.order.rested) == (True, 1)
@@ -479,6 +557,7 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
     assert around(fixer).live == Live(nextstep.SESSION, SUB, ago(minutes=30))
     assert around(fixer, rests=False) == Around()
+    assert around(rests=False, checks=(True, NOW)) == Around(None, True, (NOW,))
     ended = around(session(SUB, main=False, created_at=ago(minutes=55), moved=ago(minutes=6)), checks=(True, NOW))
     assert ended == Around(None, True, (ago(minutes=40), NOW), ago(minutes=6) + DELIVERY_BOUND)
     # created before the job, so it is no review of it

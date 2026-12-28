@@ -7,6 +7,7 @@ PostgreSQL."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -14,11 +15,13 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import store, turns
+from agent_hub.coordinator import machine, store, turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.modes import device_state
+from tests.platform import feature_switches
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session
 from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS, LINKS, _timed
 from tests.platform.hub.operations.support import Ops
@@ -144,6 +147,69 @@ def test_the_hand_back_decision_stays_below_100_ms(
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert len(value[store.OTHERS]) == 1  # one job of the task at a time: the other places wait
     _timed(((f"step ({PLACES} places, a later pass)", later, kept),))
+
+
+@pytest.mark.timing
+def test_the_hand_back_ordered_again_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """While the hub leads (ADR-3398): the pull requests whose hand-back ends (`store._DRIVABLE`), and the decision that
+    orders a hand-back again for a place whose link the hub keeps, written in every one of `CALLS` calls."""
+    task, session = _on(ops)
+    _session(ops, session, "idle")
+    _seed(ops, owner, task)
+    # the links of the places no row names: the hub learns their end, so their hand-backs come again
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT i.wg_id, i.epoch, i.tag,"
+        " i.task_id, i.session_id, i.at FROM hub.pr_involvement i WHERE i.task_id = %s"
+        " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.id = i.id)",
+        (task,),
+    )
+    tables = ("pr_involvement", "core_pull_task", "core_repo", "core_pull", "task_mode", "pr_link", "operation")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    # past the wait of a job nobody works on, but below `machine.CHECKS_WAIT`, so the reads of the task's work run too
+    lead(ops.desk)  # the hub leads the pull requests of the workgroup: the hand-backs it orders again
+    pool, task_id, before = ops.hub.pool, UUID(task), _now(ops)
+    now, on = before + timedelta(hours=3), feature_switches.without()
+    with transaction(pool) as connection:
+        open_places = [place for place in store.involved(connection, task_id) if place.watched and not place.core]
+    assert len(open_places) == PLACES // 2
+    others: dict[str, Any] = {}
+    for place in open_places:
+        order = machine.Order(
+            id=UUID(uuid7()),
+            kind=machine.HAND_BACK,
+            head="",
+            at=before,
+            reason=store.NOT_NAMED,
+            involved=place.rows,
+            leads=True,
+            delivered_at=before,
+        )
+        state = machine.State(step=machine.HANDED_BACK, since=before, order=order, start_reason=store.NOT_NAMED)
+        others[place.key] = state.json(before)
+
+    def drivable() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(store._DRIVABLE, (task_id,)).fetchall() == []
+
+    def again() -> None:
+        with transaction(pool) as connection:
+            assert store.step(connection, task_id, now, on) is not None
+
+    def restored() -> None:
+        ops.desk.execute(
+            "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb({store.OTHERS: others}), task
+        )
+
+    def kept() -> None:
+        return None
+
+    named = f"step ({len(others)} hand-backs due again)"
+    _timed((("_DRIVABLE", drivable, kept), (named, again, restored)))
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    given = [machine.State.of(item) for item in value[store.OTHERS].values()]
+    assert sum(state.waiting for state in given) == 1  # one job of the task at a time
 
 
 TASKS = 100

@@ -5,6 +5,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
 Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
 2026-12-13).
+Section 7 (b) amended by pull request #3390: an orchestrator session runs on the first and the second agent program.
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what each of the three choices does (section 5) and where each value of the setting applies (sections 4 and 5) stand behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
@@ -266,6 +267,12 @@ orchestrator session delegates to a subagent.
   hub and runner of this change do not reach; so no VM of an older golden may run when the value is released.
 - **Rollout amendment of 2026-12-23** ([decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, #2346): the release that brings the amendment above ships with DFX's former `executor_model` and `session_model` `claude-opus-5-5`; a later change sets `claude-opus-5-6`, once every runner device is updated.
 - **Rollout carried out on 2026-12-24** (#2367): DFX's `executor_model` and `session_model` are `claude-opus-5-6`, as the amendment above says.
+- **Amendment of 2026-12-27: the preselected working modes** ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The default is a setting").
+  A fifth value, `default_modes`, lists the working modes the clients preselect for a new task: empty (DFX's default) or `coordinator`.
+  `GET` answers it in `settings` and `defaults`.
+  In `PUT` it is optional, and a request without it keeps the stored one, so a client of before changes the four values above without touching it; an unknown mode is `400 request_invalid`.
+  The audit names it flat, as `coordinator` or `none`.
+  The hub switches no mode on by it: the web dialog ticks the mode and `task create` names it, and the person may decline it.
 
 ### 5. Clients
 
@@ -284,6 +291,7 @@ orchestrator session delegates to a subagent.
   edits, a member reads) shows the four values with the defaults and where each applies (section 4); the models come
   from `GET /v1/orgs/{org}/models` (ADR-641 §4).
   Amended 2026-12-26: where each value applies is not visible; it stands behind the i symbol beside its field (criterion C15).
+  Amended 2026-12-27: the page shows the preselected working modes as a fifth value, and "New task" ticks them (section 4).
   Every page keeps the calm-page and colour rules (06-web.md §12.3a,
   §12.3c).
 - **Agent tool.**
@@ -294,6 +302,7 @@ orchestrator session delegates to a subagent.
   Without `--handling` the tool sends no handling: the hub applies the
   organization's preselection and role model.
   The tool asks the hub's switch first, like work management (ADR-906 §11).
+  Amended 2026-12-27: `org task-handling` shows and sets `default_modes` (`none` or `coordinator`), and `task create` reads it unless `--no-coordinator` is given (section 4).
 
 ### 6. Behind the feature switch `task_handling`
 
@@ -326,18 +335,11 @@ run, so the owner decided how they meet:
   The organization's role model of section
   4 applies only when the task gets no model from the person or from that default (`agent_hub.tasks.service
   ._role_model` runs after `_pin_for_new_task`).
-- **(b) An orchestrator session runs only the first agent program, Claude Code** - exactly like ADR-1027's rule for a
-  captured task, an analysis and the hosted orchestrator (its section 13, `first_only`).
-  Reason: the computed profile
-  `task_orchestrator` is a rights profile and the orchestrator works through subagents, and a further program runs
-  neither yet (ADR-1027 §13, details `profile` and `subagents`), so such a task could do nothing.
-  `POST /v1/tasks`
-  with `orchestrator` (named or the organization's preselection) and another `agent_program` is `400 request_invalid`
-  at `/agent_program`, and a workgroup default of another program gives it the first program; `PUT
-  /v1/tasks/{task}/handling` makes no task pinned to another program an orchestrator task (`409
-  combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session).
-  `session` and `todo`
-  work with any program.
+- **(b) An orchestrator session runs the first and the second agent program** - exactly like a captured task, an analysis, a window and the hosted orchestrator (ADR-1027 section 13; amended by pull request #3390).
+  The computed profile `task_orchestrator` narrows the platform tools and the program's own tools of either program, and its subagents are sessions of the task's program.
+  `POST /v1/tasks` with `orchestrator` (named or the organization's preselection) and the third `agent_program` is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives it the creator's current access chosen among the first and the second program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5).
+  `PUT /v1/tasks/{task}/handling` makes no task pinned to the third program an orchestrator task (`409 combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session).
+  `session` and `todo` work with any program.
 - **(c) A model the hub chooses fits the task's combination.**
   A role model, and the executor model of an
   orchestrator task's subagent, is stored only where the task's combination allows it (`combinations.model_allowed`,

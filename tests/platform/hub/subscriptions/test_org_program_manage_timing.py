@@ -223,7 +223,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     _addresses(studio)
     tables = (
         "credential", "access_limit", "subscription_quota", "subscription_need", "subscription_address",
-        "subscription_address_head",
+        "subscription_address_head", "subscription_use",
     )  # fmt: skip
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
@@ -238,10 +238,11 @@ def _restart(studio: Studio) -> None:
 
 
 def _lists(studio: Studio, routes: Routes) -> None:
-    """The organization's list, plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per
-    program" point 7), every call on its own: without any kept signature check, as after a changed signing key or
-    beyond the kept number - and once more while the background thread makes the checks -, and right after a restart.
-    The request makes none of the checks in any of them; the thread makes each one, outside every request."""
+    """The organization's list in the form of before and as the one list of both providers (`list=one`, PR-3381), each
+    plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per program" point 7), every call
+    on its own: without any kept signature check, as after a changed signing key or beyond the kept number - and once
+    more while the background thread makes the checks -, and right after a restart. The request makes none of the checks
+    in any of them; the thread makes each one, outside every request."""
     admin, held = studio.scene.admin, 2 * FURTHER + 1
     base = f"/v1/orgs/{studio.org}/subscriptions"
     context = studio.desk.hub.app.state.hub
@@ -254,7 +255,7 @@ def _lists(studio: Studio, routes: Routes) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(verdict, "verify_stored", named)
-        for query in ("", "?records=sealed"):
+        for query in ("", "?records=sealed", "?list=one", "?records=sealed&list=one"):
             name = f"GET /v1/orgs/{{org}}/subscriptions{query}"
 
             def call(q: str = query) -> None:
@@ -300,6 +301,10 @@ def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
     assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
     assert (len(found["subscriptions"]), len(found["addresses"])) == (FURTHER, 2 * FURTHER + 1)
     assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
+    one = _list(studio, query="?records=sealed&list=one")
+    assert [len(one[name]) for name in ("subscriptions", "records", "addresses")] == [2 * FURTHER + 1] * 3
+    assert all(row["need"] is not None and row["reading"] is not None for row in one["subscriptions"])
+    assert one["kas"]["kind"] == kas.KAS
     for name, record_id in ids.items():
         path = f"/v1/subscriptions/{record_id}"
         routes.tries(f"GET /v1/subscriptions/{{id}} ({name})", lambda p=path: status(admin.browser.get(p), 200))
@@ -358,8 +363,11 @@ def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
 
 def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]) -> None:
     """A removal and a creation in turn at the limit of each program, by an admin and by a login, and a creation and a
-    login beyond it."""
+    login beyond it. The primary record of the second program takes one of its places (owner order of 2026-12-27), so
+    the scene, which holds what an organization filled before that order, gives one further record up for these
+    calls."""
     admin, device = studio.scene.admin, studio.scene.device
+    studio.execute("DELETE FROM hub.credential WHERE id = %s", second[-1])
     for step, removed in enumerate(second[1 : 1 + TRIES]):
         routes.once(
             "DELETE /v1/subscriptions/{id} (second program)",
@@ -388,6 +396,7 @@ def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]
             "POST /v1/device-requests (beyond the limit)",
             lambda: _full(_ask(studio, admin, str(uuid7()))[1], "second"),
         )
+    _further(studio, KIND, 1)  # the rotations carry the most records an organization can hold
     for removed in first[1 : 1 + TRIES]:
         routes.once(
             "DELETE /v1/subscriptions/{id} (first program)",

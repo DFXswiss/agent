@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/agents/programs.py",
+  "why": "The table of programs gives models, defaults and tools to one family only.",
+  "found": {
+    "provider": 3
+  }
+}

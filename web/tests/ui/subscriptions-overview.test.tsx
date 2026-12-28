@@ -3,7 +3,7 @@
 // with the hub's number of subscriptions, then the charts open (ADR-796 section 8; `?charts=1` of older links
 // harmless) –, how many wait for the reader with the way to exactly them, and the switch "Fable" in the address. It
 // holds no list and reads none (ADR-796 section 13): an address that named something of it leads to `/subscriptions/all`,
-// whose rows (every state in a word, the login a subscription asks for, the second agent program's login) are the
+// whose rows (every state in a word, the login a subscription asks for, one of the second provider) are the
 // second part of this file; its search, orders and filters are the subject of `subscriptions.test.tsx`.
 // Every figure comes from the fake `GET /v1/me/subscriptions/summary` and `GET /v1/me/attention/summary`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -11,9 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { HubError } from '../../src/core/net/signedFetch';
+import { notificationTarget } from '../../src/core/notifications/text';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
@@ -374,8 +375,8 @@ describe('My subscriptions: the overview', () => {
   it('names how many wait for the reader and leads straight to exactly them', async () => {
     const t = await manyWorld();
     asking(t, 4);
-    // the number of the tile counts by a rule of its own (a token file the page folds into its record): it changes
-    // neither the number of the hint nor whether an organization's subscription waits
+    // the number of the tile is another read of the hub, so it may differ for a moment: it changes neither the number
+    // of the hint nor whether an organization's subscription waits
     across(t, 5);
     const { router } = mount(t, PAGES, '/subscriptions');
     const link = await screen.findByTestId('subscriptions.waiting.link');
@@ -541,68 +542,23 @@ describe('My subscriptions: the overview', () => {
     expect(charts).toHaveAttribute('data-open', 'false');
   });
 
-  it("keeps an operator's ways while the list or the figures after it fail, until the next good figures", async () => {
-    byMinutes();
+  it('reads the figures alone for a holder of the role `operator` too: no list, no record, no name', async () => {
     const t = await manyWorld();
     asking(t, 4);
     await operatorOf(t);
-    const list = t.client.routes.get(LIST)!;
-    const figures = t.client.routes.get(SUMMARY)!;
-    const unavailable = () => {
+    // the figures wait for no list: one that cannot be read changes nothing
+    t.client.on(LIST, () => {
       throw new HubError('unavailable', 503);
-    };
-    const pending = () => new Promise(() => undefined);
-    /** The next minute, with the figures asked for `reads` times more (the records of the list are opened first). */
-    const next = async (reads: number) => {
-      const before = t.client.of(SUMMARY).length;
-      await minute();
-      while (t.client.of(SUMMARY).length < before + reads) await settled();
-      await settled();
-    };
-    const plain = () => {
-      const link = screen.getByTestId('subscriptions.all.link');
-      expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
-      expect(link).not.toHaveAttribute('data-total');
-      expect(screen.getByTestId('subscriptions.add')).toBeVisible();
-      expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
-    };
-    const known = () => {
-      expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
-      expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
-      expect(screen.queryByTestId('subscriptions.add')).toBeNull();
-      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    };
-    // the list fails first: the figures are never asked for
-    t.client.on(LIST, unavailable);
+    });
     mount(t, PAGES, '/subscriptions');
-    await withoutFigures();
-    expect(t.client.of(SUMMARY)).toHaveLength(0);
-    // the list is there again, the figures are not answered yet, then fail, then are there
-    t.client.on(LIST, list);
-    t.client.on(SUMMARY, pending);
-    await next(1);
-    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    plain();
-    t.client.on(SUMMARY, unavailable);
-    await next(1);
-    await withoutFigures();
-    t.client.on(SUMMARY, figures);
-    await next(1);
-    known();
-    // a later list fails: the figures stay with their time; no number of them comes back before new figures
-    t.client.on(LIST, unavailable);
-    await next(0);
-    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
     expect(figureOf('free')).toHaveTextContent('48.8%');
-    plain();
-    t.client.on(LIST, list);
-    t.client.on(SUMMARY, pending);
-    await next(1);
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    plain();
-    t.client.on(SUMMARY, figures);
-    await next(1);
-    known();
+    expect(listReads(t)).toEqual([]);
+    const reads = t.client.of(SUMMARY);
+    expect(reads.length).toBeGreaterThan(0);
+    for (const { target } of reads) expect(new URLSearchParams(target.split('?')[1]).has('names')).toBe(false);
   });
 
   it('gives a reader without a subscription the ways as well once a refresh failed, and no claim about now', async () => {
@@ -666,54 +622,6 @@ describe('My subscriptions: the overview', () => {
     expect(screen.queryByTestId('subscriptions.waiting.orgs')).toBeNull();
     expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
     expect(t.client.of(ACROSS)).toHaveLength(1);
-  });
-
-  it("shows no failure of the operator's list once that role ended: the figures are read without it", async () => {
-    const t = await manyWorld();
-    const before = t.store.getState().orgs.platform;
-    await operatorOf(t);
-    t.client.on(LIST, () => {
-      throw new HubError('unavailable', 503);
-    });
-    mount(t, PAGES, '/subscriptions');
-    await withoutFigures();
-    act(() => t.store.update('orgs', (orgs) => ({ ...orgs, platform: before })));
-    expect(await screen.findByTestId('subscriptions.availability')).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
-  });
-
-  it.each([
-    ['figures', false],
-    ['failure', true],
-  ])("brings no %s of the operator's back with that role while the new read is still out", async (_, fails) => {
-    const t = await manyWorld();
-    const plain = t.store.getState().orgs.platform;
-    await operatorOf(t);
-    const operator = t.store.getState().orgs.platform;
-    if (fails)
-      t.client.on(LIST, () => {
-        throw new HubError('unavailable', 503);
-      });
-    mount(t, PAGES, '/subscriptions');
-    if (fails) await withoutFigures();
-    else expect(await screen.findByTestId('subscriptions.availability', {}, { timeout: 5000 })).toBeVisible();
-    // from here on nothing is answered any more
-    const pending = () => new Promise(() => undefined);
-    t.client.on(LIST, pending);
-    t.client.on(SUMMARY, pending);
-    const loading = async (platform: typeof plain) => {
-      act(() => t.store.update('orgs', (orgs) => ({ ...orgs, platform })));
-      await settled();
-      expect(screen.getByTestId('subscriptions.loading')).toBeVisible();
-      expect(screen.queryByTestId('subscriptions.availability')).toBeNull();
-      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    };
-    await loading(plain);
-    const reads = t.client.of(SUMMARY).length;
-    await loading(operator);
-    // the figures wait for the names of the new list, not for the rows of before
-    expect(t.client.of(SUMMARY)).toHaveLength(reads);
   });
 
   it('keeps a failure while the first part of new figures leaves the complete ones shown', async () => {
@@ -832,8 +740,8 @@ describe('My subscriptions: the overview', () => {
     ['only an own one', 1, ['own'], 0, '1', false],
     ['an own one and one of the organization', 2, ['own'], 1, '1', true],
     ['only one of the organization', 1, [], 1, null, true],
-    // the tile counts a token file apart that the page folds into the record of its name: no organization's waits
-    ['an own one the tile counts twice', 2, ['own'], 0, '1', false],
+    // the tile is another read of the hub, which may count one more for a moment: no organization's waits
+    ['an own one while the tile counts two', 2, ['own'], 0, '1', false],
     ['an own one, from a hub that does not count those of the organizations', 5, ['own'], undefined, '1', false],
     ['one of the organization, from a hub whose summary names no keys', 1, null, 1, null, true],
   ])('leads an admin to everything that waits: %s', async (_, total, own, orgsCount, shown, orgs) => {
@@ -1120,6 +1028,29 @@ describe('All subscriptions: the rows of the list', () => {
     }
   });
 
+  it('keeps the waiting rows after a failed refresh and says in the same live region that their number is unknown', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 4);
+    const figures = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    await listed();
+    const region = screen.getByTestId('subscriptions.all.count').parentElement!;
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveTextContent(/^4 entries$/);
+    t.client.on(SUMMARY, unavailable);
+    await minute();
+    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(keys()).toHaveLength(4);
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent(UNKNOWN);
+    expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
+    t.client.on(SUMMARY, figures);
+    await minute();
+    await waitFor(() => expect(region).toHaveTextContent(/^4 entries$/));
+    expect(region).toBeInTheDocument();
+  });
+
   it.each([
     ['an older hub names none at all', undefined],
     ['the hub names one the list does not hold', named([id(77)])],
@@ -1366,29 +1297,36 @@ describe('All subscriptions: the rows of the list', () => {
   });
 });
 
-// The user's own subscription login of the second agent program: the hub names it in the summary only while its
-// switch `multi_agent` is on (source `program`, `agent_hub.subscriptions.summary.program_rows`), so the page shows
-// its row only then - with the components of every other row, its name by its provider.
-describe("My subscriptions: the second agent program's own subscription", () => {
+// The user's own subscription of the second provider (PR-3381): a record of the one list like every other one, with the
+// address its record names, its provider, its figure of the summary and, when it needs a login, the way to it.
+describe('My subscriptions: a subscription of the second provider', () => {
   const PROGRAM = id(60);
+  const GPT = 'my-gpt@example.com';
   const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 13 * H) };
   const program = (overrides: Record<string, unknown> = {}) =>
     sub(PROGRAM, {
-      source: 'program',
       provider: 'openai',
       measured_at: iso(FRESH),
       state: 'usable',
       figure: figure(48, true, NOW + 2 * H),
       factors: [factor('five_hour', 40, NOW + 2 * H, 60), factor('seven_day', 20, NOW + 72 * H, 80)],
-      program: { need: null },
       ...overrides,
     });
 
-  /** One own subscription of the first program and, with `second`, the second program's login. */
-  async function programWorld(second: Record<string, unknown> | null, asking: readonly string[] = []) {
+  /** One own subscription of the first provider and, with `second`, one of the second: its row of the list (`listed`)
+   *  and of the summary. */
+  async function programWorld(
+    second: Record<string, unknown> | null,
+    listedAs: Record<string, unknown> = {},
+    asking: readonly string[] = [],
+  ) {
     const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: read() })] }));
+    const own = item(60, { provider: 'openai', primary: true, reading: read(), ...listedAs });
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: read() }), ...(second === null ? [] : [own])] }));
     await serve(t, 1, 'Seat');
+    const body = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+    const record = await storedRecord(t, 'openai_subscription', body, { id: PROGRAM });
+    t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record }));
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
     const subs = second === null ? [first] : [first, program(second)];
     t.client.on(SUMMARY, () => asked(NOW, asking, variant(NOW, subs)));
@@ -1396,32 +1334,29 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     return t;
   }
 
-  it('shows it as a row of its own with its figure, beside the first one', async () => {
+  it('shows it as a row of its own with its address and figure, beside the first one', async () => {
     const t = await programWorld({});
     mount(t, PAGES, '/subscriptions/all');
     await listed();
     expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
     const own = row(PROGRAM);
-    expect(own).toHaveTextContent('Your ChatGPT subscription');
+    expect(within(own).getByTestId('subscriptions.account.title')).toHaveTextContent(GPT);
+    expect(own).toHaveTextContent('own sessions');
+    expect(within(own).getByTestId('subscriptions.account.provider')).toHaveTextContent(/^· ChatGPT$/);
     expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
     expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
-    // nothing to do: no login
-    expect(within(own).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
   });
 
   it('asks for its login like the own subscription and leads to "Model access"', async () => {
-    const t = await programWorld({ state: 'exhausted', figure: figure(0, false), program: { need: refused } }, [
-      PROGRAM,
-    ]);
+    const t = await programWorld({ state: 'exhausted', figure: figure(0, false) }, { need: refused }, [PROGRAM]);
     const { router } = mount(t, PAGES, '/subscriptions/all');
     await listed();
-    expect(keys()).toContain(PROGRAM);
     const own = row(PROGRAM);
-    expect(own).toHaveTextContent('Your ChatGPT subscription');
+    expect(own).toHaveTextContent(GPT);
     expect(within(own).getByTestId('subscriptions.need.status')).toHaveTextContent(/^Login needed$/);
     expect(within(own).getByTestId('subscriptions.need.why')).toHaveTextContent(
       /^the provider refused the subscription · /,
@@ -1429,49 +1364,92 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     openMenu(PROGRAM);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    expect(address(router)).toBe('/subscriptions/access');
+    // the mark that opens this login there at once (`credentials.test.tsx`)
+    expect(address(router)).toBe('/subscriptions/access?renew=openai');
   });
+
+  it.each([
+    { provider: 'claude', key: id(1), renew: '1' },
+    { provider: 'openai', key: PROGRAM, renew: 'openai' },
+  ])(
+    'opens the login of the own subscription of $provider on "Model access" from its notification',
+    async ({ key, renew }) => {
+      const t = await world();
+      t.client.on(LIST, () => ({
+        subscriptions: [
+          item(1, { primary: true, need: refused }),
+          item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
+        ],
+      }));
+      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+      const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
+      t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
+      const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+      t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+      const figures = program({ state: 'exhausted', figure: figure(0, false) });
+      t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
+      await assertServedPair(t.client);
+      const { router } = mount(
+        t,
+        PAGES,
+        notificationTarget({
+          kind: 'subscription.attention',
+          org_id: null,
+          target: { kind: 'subscriptions', subscription: key },
+        } as never),
+      );
+      expect(await screen.findByTestId('settings')).toBeInTheDocument();
+      // the mark that opens this login there at once (`credentials.test.tsx`)
+      expect(address(router)).toBe(`/subscriptions/access?renew=${renew}`);
+      expect(router.state.location.hash).toBe('#settings-credentials');
+    },
+  );
+
+  it.each([
+    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
+    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
+  ])(
+    'logs a further subscription of $provider in on the list, from its row and from its notification',
+    async ({ provider, kind, flow }) => {
+      const t = await world();
+      t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
+      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+      const record = await storedRecord(t, kind, login, { id: id(2) });
+      t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+      const figures = sub(id(2), {
+        provider,
+        measured_at: iso(FRESH),
+        state: 'exhausted',
+        figure: figure(0, false),
+      });
+      t.client.on(SUMMARY, () => asked(NOW, [id(2)], variant(NOW, [figures])));
+      await assertServedPair(t.client);
+      const { router } = mount(t, PAGES, '/subscriptions/all');
+      await listed();
+      fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
+      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
+      expect(await running()).toBeVisible();
+      // never "Model access", whose login fills the primary record
+      expect(address(router)).toBe('/subscriptions/all');
+      cleanup();
+      const target = { kind: 'subscriptions', subscription: id(2) };
+      mount(t, PAGES, notificationTarget({ kind: 'subscription.attention', org_id: null, target } as never));
+      expect(await running()).toBeVisible();
+    },
+  );
 
   it('names it in German', async () => {
     const t = await programWorld({});
     mount(t, PAGES, '/subscriptions/all', 'de');
     await listed();
-    expect(row(PROGRAM)).toHaveTextContent('Dein ChatGPT-Abo');
+    expect(row(PROGRAM)).toHaveTextContent('eigene Sessions');
     expect(within(row(PROGRAM)).getByTestId('subscriptions.account.free')).toHaveTextContent('netto 48 % frei');
   });
 
-  it('shows a login the hub does not verify as "not verifiable" on the full list, without a code or an error', async () => {
-    // the hub's verdict (the rule of the first program's records) gives no code: no empty bracket, no catalog reason
-    const t = await programWorld({
-      verdict: 'unverifiable',
-      state: null,
-      figure: null,
-      measured_at: null,
-      factors: [],
-    });
-    mount(t, PAGES, '/subscriptions/all');
-    await listed();
-    const shown = row(PROGRAM);
-    const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
-    expect(shown).toHaveTextContent(unreadable);
-    expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
-    expect(within(shown).getByTestId('subscriptions.unverifiable')).not.toHaveAttribute('data-code');
-    expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      /^Not verifiable – not counted as usable, no session uses it$/,
-    );
-    expect(shown).not.toHaveTextContent('()');
-    expect(shown).not.toHaveTextContent(/error code/i);
-    // the (i) of the category on the overview counts it among the ones left out, with the same word
-    cleanup();
-    mount(t, PAGES, '/subscriptions');
-    fireEvent.click(await screen.findByTestId('subscriptions.section.why'));
-    expect(screen.getByTestId('subscriptions.section.why.sheet')).toHaveTextContent('not verifiable, never usable: 1');
-  });
-
   // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub
-  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`, provider `openai`),
-  // so the page shows it as it shows the organization's first-program subscriptions - never as the person's own
-  /** The first program's own subscription and the organization's login of the second program, which the hub lists
+  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`), so the
+  // page shows it as it shows the organization's subscriptions of the first provider - never as the person's own
+  /** An own subscription of the first provider and the organization's one of the second, which the hub lists
    *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */
   async function orgWorld() {
     const t = await world();
@@ -1493,9 +1471,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     }));
     await serve(t, 1, 'Seat');
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
-    const org = program({ source: 'shared' });
-    delete (org as Record<string, unknown>).program;
-    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first, org])));
+    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first, program({ source: 'shared' })])));
     await assertServedPair(t.client);
     return t;
   }
@@ -1507,9 +1483,8 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
     const shared = row(PROGRAM);
     expect(within(shared).getByTestId('subscriptions.account.title')).toHaveTextContent(TEAM_GPT);
-    expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
+    expect(shared).not.toHaveTextContent('own sessions');
     expect(within(shared).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
-    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
   });
 
   it('names the provider of every entry of the list, own and shared', async () => {
@@ -1526,7 +1501,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     mount(t, PAGES, '/subscriptions/all', 'de');
     await listed();
     expect(within(row(PROGRAM)).getByTestId('subscriptions.account.title')).toHaveTextContent(TEAM_GPT);
-    expect(row(PROGRAM)).not.toHaveTextContent('Dein ChatGPT-Abo');
+    expect(row(PROGRAM)).not.toHaveTextContent('eigene Sessions');
   });
 
   it('shows no such row while the hub names none (the switch off)', async () => {
@@ -1534,7 +1509,6 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     mount(t, PAGES, '/subscriptions/all');
     await listed();
     expect(keys()).toEqual([id(1)]);
-    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
   });
 });
 

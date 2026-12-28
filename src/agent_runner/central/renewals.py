@@ -14,7 +14,9 @@ with `POST /v1/device/renewal-handovers`. The hub answers what happens to it:
   as before (`hand` answers False);
 - `handed: true` - a central executor writes it; this device keeps its row and asks again with the next tick;
 - `confirmed: true` - an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is
-  `refused` (that `outcome`): this device deletes its row. While one copy is refused and another - of another executor
+  `refused` (that `outcome`): this device deletes its row, and unless it was `written` what it noted of the version
+  the renewal was to write (`quota.refusals`), which is another login's then.
+  While one copy is refused and another - of another executor
   or of the same executor's newer certification - is still open, the hub answers `confirmed: false` and the row stays
   (`agent_hub.central.renewals`).
 
@@ -155,7 +157,9 @@ async def hand(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pe
     said = memory_for(context).said
     if answer.get("confirmed") is True:
         said.discard((item.id, item.base_version))
-        await renewal._drop(context, item.id, f"handed_over_{answer.get('outcome')}")
+        outcome = answer.get("outcome")
+        stands = item.base_version + 1 if outcome == renewal.WRITTEN else None
+        await renewal._end(context, item, f"handed_over_{outcome}", stands=stands)
     elif (item.id, item.base_version) not in said:
         said.add((item.id, item.base_version))
         _line(context, f"handed_over id={item.id} base={item.base_version} executors={len(items)}")

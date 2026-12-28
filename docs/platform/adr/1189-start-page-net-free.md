@@ -115,6 +115,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
+  - Amended 2026-12-27: above the list stands one link with their number, "In other organizations ({n})"; the organizations stand on its page `/o/:org/situation/organizations?show=<situation>` (06-web.md §12.3c C3: beside a whole list no second one).
 - Part: the split line below the heading of the shown list ("{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
   - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
   - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); one code path (`tileScope`)
@@ -123,10 +124,12 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - While that number is not known and the tile counts a subscription: "Go to the list of subscriptions" to `/subscriptions/all`, without a number
   - For an active admin beside it: the link to the organizations' ones, `/subscriptions/orgs` (`home.situation.subscriptions.orgs`), while the hub's `org_subscription_requests` names one, and without a word that one waits while that number is not known and the tile counts a subscription
   - The number "Needs a decision" of the start page is its tasks and all these subscriptions (the hub's `subscription_requests`)
+  - Amended 2026-12-27: they no longer stand at the head of the list, which holds tasks only; the link leads to all of them.
 - Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
   - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
 - Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
   - Place: the sub-page `/o/:org/people`, above its list (`overview.elsewhere`), each organization a link to its sub-page `/o/<other>/people`
+  - Amended 2026-12-27: above the list stands one link with their number; the organizations stand on its page `/o/:org/situation/organizations?by=person`.
 - Part: the view "By person" (`?by=person`)
   - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
 - Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions
@@ -224,8 +227,8 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   Both plots begin and end at the same x: the value axis of each is as wide as the wider one of the two (`web/src/ui/charts/gutter.ts`).
   Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
 - **The full width below 861 px too.**
-  On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
-  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
+  On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x.
+  Since [ADR-3670](3670-every-chart-spans-its-card.md) this is the one form of every chart of the app below 861 px, with its value range and its time range, and the switch `fullSpark` that set it for these charts alone is gone.
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**
@@ -235,6 +238,10 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   It is also the exception from C2, as [ADR-796](796-calm-pages.md) section 8 point 6 is for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
   `C2_ACCEPTED` of `web/e2e/volume/calm.ts` therefore names `route:/o/:org` next to `route:/o/:org (start_net_free)`; every other criterion applies.
   Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
+- **A third chart, "GitHub quota"** (the owner's order of 2026-12-27).
+  Below the two charts a platform admin also sees the share of the hourly GitHub quota left (`GitHubQuotaChart.tsx`), open, in the full width, on the same range switch and time axis and drawn across its card below 861 px like them; nobody else sees it or asks for it.
+  Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included.
+  It stands on the start page alone, so it needs no exception from E-61.
 
 ## Consequences
 

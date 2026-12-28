@@ -10,8 +10,9 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   kind (the recorded `model_access` of the local session):
   * `platform`: OpenRouter's `usage.cost` (`cost_basis: provider`); a response without cost (refused or failed
     request) costs 0;
-  * `api_key`: catalog list price of the record's model times its tokens (`list_price`);
-  * `subscription`: the same list price as an equivalent (`subscription_equivalent`);
+  * `api_key`: catalog list price of the record's model times its tokens (`list_price`), priced per request, so a
+    model's higher price of long requests holds for exactly those;
+  * `subscription`: the same list price as an equivalent (`subscription_equivalent`), alike for every agent program;
   Claude Code's own cost figures are never used (they price unknown models as Opus, Spike C).
 - `context_used_tokens` = `input + cache_read + cache_write` of the latest request and `context_window_tokens` =
   the catalog window the gateway used. A request that carried no context (a refusal before the upstream, a failed
@@ -240,7 +241,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10);
         # the gateway's own `429` of the daily budget is no limit of the provider, so no read is brought forward for it
         if body.get(orders.GATEWAY_REFUSAL) is not True:
-            after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
+            key = after_limit.key_of(stamp, limits.access_key(journal.env, session, bound))
+            after_limit.observe(journal.env, body.get("status"), key)
         seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]

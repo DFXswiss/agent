@@ -4,6 +4,7 @@ the scripts enter the rows."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
@@ -363,6 +364,252 @@ def test_a_line_has_the_mark_first_and_the_name_last() -> None:
     line = text(TIMES, a=("7.0", "2026-12-24T08:05:00.000Z", ""))
     assert line == f"{MARK},2026-12-24T08:05:00.000Z,7.0,,a\n"
     assert entries.read(TIMES, file(5), line) == {"a": ("7.0", "2026-12-24T08:05:00.000Z", "")}
+
+
+TASK, OTHER = "01a2b852-4481-792b-b74a-ad21e12f5c24", "01a2b852-49cb-7009-b4e6-05c2d19e5bfe"
+
+
+def test_a_line_with_a_time_names_the_task_that_repairs_its_row() -> None:
+    """In the field every reader of the rows passes over, so one from before ADR-3374 takes the line as well."""
+    rows = {"a": ran(5, "fail", UNTIL), "b": ran(5, "fail"), "c": ran(5, "fail", entries.TAKEN_BACK)}
+    lines = entries.text_of(TESTS, MARK, rows, dict.fromkeys("abcd", TASK))
+    assert [line.split(",")[0] for line in lines.splitlines()] == [f"{MARK} {TASK}", MARK, MARK]
+    assert entries.read(TESTS, file(5), lines) == rows
+    assert entries.repairs(TESTS, {file(5): lines}) == {("a", UNTIL): TASK}
+
+
+def test_the_latest_entry_with_a_time_names_its_task() -> None:
+    line = {"a": ran(5, "fail", UNTIL)}
+    first, plain, other, wrong = (
+        entries.text_of(TESTS, MARK, line, {"a": task}) for task in (TASK, "", OTHER, "somebody")
+    )
+    assert entries.repairs(TESTS, {file(1): plain}) == entries.repairs(TESTS, {file(1): wrong}) == {("a", UNTIL): ""}
+    assert entries.repairs(TESTS, {file(1): first, file(2): plain}) == {("a", UNTIL): TASK}
+    assert entries.repairs(TESTS, {file(2): other, file(1): first}) == {("a", UNTIL): OTHER}
+
+
+def test_a_failure_that_repeats_the_time_names_the_task_again_until_it_has_come(tmp_path: Path) -> None:
+    made = Tests(tmp_path)
+    until = f"{at(60):%Y-%m-%dT%H:%M:%SZ}"
+    results.ignore(made.file, LONGEST, until, at(1), TASK)
+    (first,) = entries.held(made.file)
+    made.renew(LONGEST, 10, bad=True)
+    files = entries.held(made.file)
+    assert first in files  # git could take its long line for the new one's, so it stays while its time lies ahead
+    assert entries.repairs(TESTS, {name: files[name] for name in files if name != first}) == {(LONGEST, until): TASK}
+    made.renew(LONGEST, 70, bad=True)
+    files = entries.held(made.file)
+    assert first not in files
+    assert len(files) == 1  # both entries with the task went once its time had come
+    assert entries.repairs(TESTS, files) == {(LONGEST, until): ""}
+    assert made.held()[LONGEST] == ran(70, "fail", until)
+
+
+def test_the_reason_of_a_row_is_the_one_of_its_own_run() -> None:
+    """Two runs with the same time: an overrun counts for its own alone, whichever file is the later one."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    over = entries.text_of(TESTS, MARK, {"a": older}, {"a": OVER})
+    task = entries.text_of(TESTS, MARK, {"a": newer, "b": newer}, {"a": TASK})
+    for files in ({file(11): task, file(12): over}, {file(11): over, file(12): task}):
+        named = entries.lines(TESTS, files)
+        assert entries.reason_of(TESTS, named["a"], newer) == TASK
+        assert entries.reason_of(TESTS, named["b"], newer) == ""
+        assert entries.reason_of(TESTS, named["a"], ran(10, "fail", f"{at(90):%Y-%m-%dT%H:%M:%SZ}")) == ""
+    assert entries.reason_of(TESTS, entries.lines(TESTS, {file(11): over})["a"], older) == OVER
+    assert entries.reason_of(TESTS, entries.lines(TESTS, {file(11): over})["a"], newer) == ""
+
+
+def test_a_task_of_another_run_counts_only_where_the_own_run_names_no_reason() -> None:
+    """Red on the old state: the later file decided, whichever run it was for."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    other = {file(12): entries.text_of(TESTS, MARK, {"a": older}, {"a": OTHER})}
+    for why, found in ((TASK, TASK), (OVER, OVER), ("", OTHER)):
+        own = {file(11): entries.text_of(TESTS, MARK, {"a": newer}, {"a": why})}
+        assert entries.reason_of(TESTS, entries.lines(TESTS, own | other)["a"], newer) == found
+
+
+@pytest.mark.parametrize("why", ["TASK", "OVER"])
+def test_the_script_keeps_the_reason_of_the_run_that_counts(tmp_path: Path, why: str) -> None:
+    """A later file names another task for an older run with the same time. Red on the old state: a new failure took
+    that task, also in place of an overrun, and naming it for the run that counts wrote nothing."""
+    made = Tests(tmp_path)
+    until = f"{at(24 * 60):%Y-%m-%dT%H:%M:%SZ}"
+    own = {"TASK": TASK, "OVER": OVER}[why]
+    texts = {
+        file(11): entries.text_of(TESTS, MARK, {"a": ran(10, "fail", until)}, {"a": own}),
+        file(12): entries.text_of(TESTS, MARK, {"a": ran(5, "fail", until)}, {"a": OTHER}),
+    }
+    folder = entries.folder(made.file)
+
+    def reason() -> str:
+        found: dict[str, str] = entries.reasons(TESTS, entries.held(made.file), made.held())
+        return found["a"]
+
+    def start() -> None:
+        for path in folder.glob("*.csv"):
+            path.unlink()
+        for name, content in texts.items():
+            (folder / name).write_text(content, encoding="utf-8")
+
+    start()
+    assert reason() == own
+    results.ignore(made.file, "a", until, at(13), OTHER)
+    assert reason() == OTHER
+    start()
+    made.renew("a", 20, bad=True)
+    kept = why == "TASK"  # an overrun counts for its own run alone
+    assert made.held()["a"] == ran(20, "fail", until if kept else "")
+    if kept:
+        assert reason() == TASK
+
+
+@pytest.mark.parametrize("why", ["TASK", "OVER"])
+def test_an_overrun_ends_with_its_run_when_the_clock_was_ahead(tmp_path: Path, why: str) -> None:
+    """The clock was ahead when the run was entered and ignored, and is right again when the row fails anew. Red on the
+    old state: the new failure stayed ignored for the overrun of the run before."""
+    made = Tests(tmp_path)
+    until = f"{at(24 * 60):%Y-%m-%dT%H:%M:%SZ}"
+    reason = {"TASK": TASK, "OVER": OVER}[why]
+    made.renew("a", 600, bad=True)
+    results.ignore(made.file, "a", until, at(601), reason)
+    assert made.held()["a"] == ran(600, "fail", until)
+    made.renew("a", 20, bad=True)
+    kept = why == "TASK"
+    assert made.held()["a"] == ran(20, "fail", until if kept else "")
+    found = entries.reasons(TESTS, entries.held(made.file), made.held())
+    assert found["a"] == (TASK if kept else "")
+
+
+def other_form(time: str) -> str:
+    return time.replace("Z", "+00:00")
+
+
+@pytest.mark.parametrize("form", [str, other_form])
+def test_the_reason_of_a_row_is_found_however_its_times_are_written(form: Callable[[str], str]) -> None:
+    """Red on the old state: a run or a time in another form was taken for another one, so the task of an older run
+    stood in place of the own one, and an earlier task in place of the latest."""
+    older, newer = ran(5, "fail", UNTIL), ran(10, "fail", UNTIL)
+    spelled = (form(newer[0]), *newer[1:-1], form(UNTIL))
+    files = {
+        file(11): entries.text_of(TESTS, MARK, {"a": spelled}, {"a": TASK}),
+        file(12): entries.text_of(TESTS, MARK, {"a": older}, {"a": OTHER}),
+    }
+    assert entries.reasons(TESTS, files, {"a": newer}) == {"a": TASK}
+    found = entries.repairs(TESTS, files)
+    assert found == {("a", UNTIL): OTHER, ("a", form(UNTIL)): OTHER}
+
+
+@pytest.mark.parametrize("form", [str, other_form])
+def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: Callable[[str], str]) -> None:
+    """The CSV file has the failure the entry ignores. Red on the old state: the row counted again."""
+    base = {"a": ran(10, "fail")}
+    own = (form(base["a"][0]), *base["a"][1:-1], UNTIL)
+    files = {file(11): entries.text_of(TESTS, MARK, {"a": own}, {"a": OVER})}
+    assert entries.merged(TESTS, base, files).rows["a"] == ran(10, "fail", UNTIL)
+    assert entries.merged(TESTS, {"a": ran(20, "fail")}, files).rows["a"] == ran(20, "fail")
+
+
+def test_a_time_of_the_list_file_in_another_form_is_written_anew(made: List) -> None:
+    """The checks read the form with `Z` alone, so the entry that writes it stays, also after another call."""
+    content = made.file.read_text(encoding="utf-8")
+    lines = [line + other_form(UNTIL) if line.startswith("a,") else line for line in content.splitlines()]
+    made.file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert made.held()["a"][-1] == other_form(UNTIL)
+    made.ignore("a", UNTIL, 10)
+    assert made.held()["a"][-1] == UNTIL
+    made.renew("b", 20)
+    assert made.held()["a"][-1] == UNTIL
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_an_overrun_the_list_file_repeats_keeps_its_entry_and_holds_no_newer_failure(
+    tmp_path: Path, *, newer: bool
+) -> None:
+    """The measuring run writes the row with its time into the file, which says no reason. Red on the old state: the
+    next call removed the entry with the overrun, and the newer failure stayed ignored."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    if newer:
+        other = {file(21): entries.text_of(TESTS, MARK, {"a": ran(20, "fail")})}
+        for name, content in other.items():
+            (entries.folder(made.file) / name).write_text(content, encoding="utf-8")
+    results.store(made.file, results.file_rows(made.file) | {"a": results.Run(*ran(10, "fail", UNTIL))})
+    made.renew("b", 25)
+    assert OVER in "".join(entries.held(made.file).values())
+    if not newer:
+        assert made.held()["a"] == ran(10, "fail", UNTIL)
+        made.renew("a", 30, bad=True)
+    assert made.held()["a"] == ran(30 if not newer else 20, "fail")
+
+
+OVER = "106.2 ms: SELECT 1"
+LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+
+
+@ORDERS
+def test_a_failure_of_another_branch_never_hides_behind_an_overrun(tmp_path: Path, order: tuple[str, str]) -> None:
+    """One branch ignores its run for an overrun, another one saw the row fail later and knows nothing of that."""
+    made = Tests(tmp_path)
+    made.branch(
+        "one", lambda: made.renew("a", 10, bad=True), lambda: results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    )
+    assert made.held()["a"] == ran(10, "fail", UNTIL)
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert made.merged(*order)["a"] == ran(20, "fail")
+    results.ignore(made.file, "a", UNTIL, at(30), OVER)  # the same time again, for the newer run
+    assert made.held()["a"] == ran(20, "fail", UNTIL)
+
+
+def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_path: Path) -> None:
+    """Only the CSV file of the measuring run reaches develop, where the entry with the overrun still lies."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    for folded, found in (
+        (ran(20, "fail"), ran(20, "fail")),
+        (ran(5, "fail"), ran(10, "fail", UNTIL)),  # an older run changes nothing
+    ):
+        assert entries.merged(TESTS, base | {"a": folded}, texts).rows["a"] == found
+    task = {name: content.replace(OVER, TASK) for name, content in texts.items()}
+    assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
+
+
+@pytest.mark.parametrize(("days", "kept"), [(2, True), (4, False)])
+def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_run(
+    tmp_path: Path, days: int, kept: bool
+) -> None:
+    """The long line of the overrun stays beside the one with the task, whose reason is the later one. A task takes over
+    no time further ahead than one it may set itself: that would ignore any later failure for up to 30 days."""
+    assert timedelta(days=results.IGNORE_DAYS) == entries.TASK_AHEAD
+    until = f"{at(12) + timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", until, at(11), LONG_OVER)
+    results.ignore(made.file, "a", until, at(12), TASK)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    assert len(texts) > 1
+    newer = entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"]
+    assert newer == ran(20, "fail", until if kept else "")
+    made.renew("a", 20, bad=True)  # as the script enters it
+    assert made.held()["a"] == newer
+
+
+@ORDERS
+def test_two_branches_that_name_a_long_overrun_again_merge(tmp_path: Path, order: tuple[str, str]) -> None:
+    """The time of the old line has come, and git would take the new line with the same statement for the old one."""
+    made = Tests(tmp_path)
+    git(made.root, "checkout", "-q", "develop")
+    made.renew("a", 1, bad=True)
+    results.ignore(made.file, "a", f"{at(5):%Y-%m-%dT%H:%M:%SZ}", at(2), LONG_OVER)
+    made.commit()
+    (old,) = {name for name, content in entries.held(made.file).items() if LONG_OVER in content}
+    for name, minutes in (("one", 10), ("two", 20)):
+        again = functools.partial(results.ignore, made.file, "a", UNTIL, at(minutes + 1), LONG_OVER)
+        made.branch(name, functools.partial(made.renew, "a", minutes, bad=True), again)
+        assert old in entries.held(made.file)
+    assert made.merged(*order)["a"] == ran(20, "fail", UNTIL)
 
 
 @pytest.mark.parametrize(

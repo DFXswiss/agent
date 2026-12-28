@@ -154,6 +154,7 @@ def _closings(ops: Ops) -> list[tuple[Any, ...]]:
     [(RECORDS_OFF, False), (CLOSING_OFF, False), (RECORDS_STORED, True)],
     ids=["records-off", "closing-off", "records-stored"],
 )
+@pytest.mark.usefixtures("leads")  # as before the workgroup setting replaced the hub-wide switch
 def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
     ops: Ops, writer: Writer, recorded: bool
 ) -> None:

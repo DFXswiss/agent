@@ -15,23 +15,34 @@
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's opens on "Model access".
+//   subscription's, of either provider, opens on "Model access".
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
-// figures come first, the records are opened behind them (within 100 ms).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+// figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
+// there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`), also one
+// that is new since the figures shown: it stands in the one list, in every order as a row without a figure.
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
-import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
+import {
+  inOrder,
+  LIST_ORDERS,
+  type Listing,
+  type ListOrder,
+  unfigured,
+  WAITING_ORDERS,
+} from '../../../core/subscriptions/overview-view';
 import { CATEGORIES } from '../../../core/subscriptions/summary';
 import {
   LOGIN_PARAM,
+  onAccessPage,
   opening,
   ownerAsks,
   providerName,
   startLoginPath,
+  type SubscriptionRow,
 } from '../../../core/subscriptions/subscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -39,12 +50,22 @@ import { FullListPage, type ListView, type SortChoice } from '../../calm/FullLis
 import { Info } from '../../calm/Info';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
-import { WindowedList } from '../../lists/WindowedList';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { OrgProgramLogin } from '../../subscriptions/OrgProgramLogin';
 import type { OnLogin } from '../../subscriptions/ProviderList';
+import {
+  noMatch,
+  sameUnfigured,
+  unfiguredAttributes,
+  type UnfiguredItem,
+  UnfiguredList,
+  UnfiguredRow,
+  useUnfiguredState,
+} from '../../subscriptions/UnfiguredList';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import {
   itemAttributes,
@@ -63,11 +84,26 @@ const PROVIDER_KEY = 'provider';
 const PAGE_ROWS = 25;
 const MAX_ROWS = 200;
 
+/** A row of the list: with the hub's figures, or one that is new since them (`unfigured`). */
+type Line = ListItem | UnfiguredItem;
+const lineKey = (line: Line): string => ('entry' in line ? itemKey(line) : line.row.key);
+const lineAttributes = (line: Line) => ('entry' in line ? itemAttributes(line) : unfiguredAttributes(line));
+const sameLine = (a: Line, b: Line): boolean =>
+  'entry' in a ? 'entry' in b && sameItem(a, b) : !('entry' in b) && sameUnfigured(a, b);
+const LineRow = ({ item }: RowProps<Line>) =>
+  'entry' in item ? <ListRow item={item} /> : <UnfiguredRow item={item} />;
+
+const NO_ROWS: readonly SubscriptionRow[] = [];
+
 /** The subscriptions with the hub's figures and the login that runs on the page. */
 function useListPage() {
   const [fable, setFable] = useFable();
   // the list shows no chart: its figures are read without a course
-  const { locked, rows, listed, now, page, current, load, reload, addresses } = useSubscriptionsRead(null, fable);
+  const read = useSubscriptionsRead(null, fable);
+  const { locked, rows, late, now, page, current, load, reload, addresses } = read;
+  const bare = useMemo(() => unfigured(rows, late, page?.entries ?? null), [rows, late, page]);
+  // an older hub's list that names nobody's subscription says so before the figures
+  const none = page === null && bare?.length === 0;
   const notes = useMemo(() => notesById(addresses), [addresses]);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
@@ -77,9 +113,8 @@ function useListPage() {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // the own subscription and the second agent program's login log in on "Model access" (`startLoginPath`: the own
-      // subscription's login opens there at once)
-      if (row.primary || row.source === 'program') {
+      // the one of the own sessions logs in on "Model access" (`startLoginPath`: its login opens there at once)
+      if (onAccessPage(row)) {
         void navigate(startLoginPath(row));
       } else {
         setLoginKey(row.key);
@@ -105,23 +140,26 @@ function useListPage() {
   }, [wanted, search, setSearch]);
   // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
   const login =
-    rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
-  // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
-  // ID) goes there and opens its login at once ("Log in again")
-  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !onAccessPage(row) && !opening(row)) ?? null;
+  // one that logs in on "Model access": a link to it (the hub's notification names its ID) goes there and, for the own
+  // subscription of either provider, opens its login at once ("Log in again")
+  const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && onAccessPage(row)) ?? null;
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);
   return {
     locked,
     rows,
-    listed,
+    /** The rows without figures: all of them before the first ones, later the new ones (`unfigured`). */
+    bare: bare ?? NO_ROWS,
+    none,
+    listed: read.listed || (bare !== null && bare.length > 0),
     now,
     fable,
     setFable,
     page,
     current,
-    load,
+    load: none ? { ...load, rows } : load,
     onLogin,
     login,
     round,
@@ -135,11 +173,45 @@ function useListPage() {
 
 type ListState = ReturnType<typeof useListPage>;
 
+interface LoginProps {
+  readonly login: NonNullable<ListState['login']>;
+  readonly onDone: () => void;
+  readonly onClose: () => void;
+}
+
+/** The login of a subscription of each provider this version knows. */
+const LOGINS: Readonly<Record<string, ((props: LoginProps) => ReactNode) | undefined>> = {
+  claude: ({ login, onDone, onClose }) => (
+    <SubscriptionLogin
+      // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+      input={{
+        subscriptionId: login.key,
+        mode: login.mailbox ? 'automatic' : 'manual',
+        ...(login.mailbox && { ownMailbox: true }),
+      }}
+      onDone={onDone}
+      onClose={onClose}
+    />
+  ),
+  // by its ID: the plain login fills the user's primary record
+  openai: ({ login, onDone, onClose }) => (
+    <OrgProgramLogin target={{ subscriptionId: login.key }} onDone={onDone} onClose={onClose} />
+  ),
+};
+
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
   const { login } = state;
-  if (login === null) return null;
+  // no login of a provider this version does not know or the hub does not name
+  const Login = LOGINS[login?.provider ?? ''];
+  if (login === null || Login === undefined) return null;
+  // every click is a new login
+  const key = `${login.key}:${state.round}`;
+  const done = () => {
+    state.closeLogin();
+    state.reload();
+  };
   return (
     <section
       className="flex flex-col gap-1"
@@ -148,20 +220,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
       data-mode={login.mailbox ? 'automatic' : 'manual'}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
-      <SubscriptionLogin
-        key={`${login.key}:${state.round}`}
-        // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
-        input={{
-          subscriptionId: login.key,
-          mode: login.mailbox ? 'automatic' : 'manual',
-          ...(login.mailbox && { ownMailbox: true }),
-        }}
-        onDone={() => {
-          state.closeLogin();
-          state.reload();
-        }}
-        onClose={state.closeLogin}
-      />
+      <Login key={key} login={login} onDone={done} onClose={state.closeLogin} />
     </section>
   );
 }
@@ -173,8 +232,10 @@ function Intro({ state }: { readonly state: ListState }) {
   const { app } = useAppEnv();
   // an outside link to the waiting ones (`/subscriptions?waiting=1`) lands here also for those of an organization
   const admin = useStore((found) => adminOrgIds(found).length > 0, app.store);
-  const { page, rows, listed, fable } = state;
-  const shared = page !== null && [...page.entries.values()].some((entry) => entry.row.source === 'shared');
+  const { page, rows, bare, fable, listed } = state;
+  const shared = [...(page?.entries.values() ?? []), ...bare.map((row) => ({ row }))].some(
+    ({ row }) => row.source === 'shared',
+  );
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.all.tools">
@@ -215,7 +276,8 @@ function ListBody({
 }) {
   const { t, locale, fullName } = useTexts();
   const stateText = useStateText();
-  const { page, now, fable, onLogin } = state;
+  const bareState = useUnfiguredState();
+  const { page, bare, now, fable, onLogin } = state;
   const orders = only ? WAITING_ORDERS : LIST_ORDERS;
   const order = orders.find((found) => found === view.sort) ?? orders[0]!;
   const { query, values } = view;
@@ -224,45 +286,57 @@ function ListBody({
   // the hub's set of the waiting ones is the whole list of that view; the search and the other filters narrow it
   const asking = page?.asking ?? null;
   const asks = ownerAsks(asking);
-  const all = [...(page?.entries.values() ?? [])].filter((entry) => !only || asks(entry.row));
+  // one that is new since the figures: the hub has not said yet whether it asks, so its own status does
+  const asksBare = ownerAsks(null);
+  const all: Listing[] = [
+    ...[...(page?.entries.values() ?? [])].filter((entry) => !only || asks(entry.row)),
+    ...bare.filter((row) => !only || asksBare(row)).map((row) => ({ row, account: null })),
+  ];
   const noneShown = only && all.length === 0;
-  // that none waits is the hub's word alone: its newest answer names none. After a failed read, from an older hub that
-  // names none at all, and while it names one the list does not hold (yet), it is not known
-  const unknown = noneShown && !(state.current && asking?.length === 0);
+  // how many wait is the hub's word alone, by its newest answer. After a failed read (rows of an earlier one stay, but
+  // are not counted), from an older hub that names none at all, while it names one the list does not hold (yet), and
+  // while the list holds one that is new since that answer, it is not known
+  const unknown = only && !(state.current && bare.length === 0 && (all.length > 0 || asking?.length === 0));
   const found = all.filter(
     ({ row, account }) =>
-      (category === '' || account.category === category) &&
-      (provider === '' || account.provider === provider) &&
+      (category === '' || account?.category === category) &&
+      (provider === '' || (account ?? row).provider === provider) &&
       (query === '' || searchMatches(fullName(row), query, locale)),
   );
   const items =
     page === null
       ? []
-      : inOrder(found, order, page.variant.orders, stateText, locale).map((entry): ListItem => ({
-          entry,
-          now,
-          fable,
-          onLogin,
-        }));
+      : inOrder(
+          found,
+          order,
+          page.variant.orders,
+          (entry) => (entry.account === null ? bareState(entry.row) : stateText(entry)),
+          locale,
+        ).map((entry): Line =>
+          entry.account === null ? { row: entry.row, now, onLogin } : { entry, now, fable, onLogin },
+        );
+  const held = (page?.entries.size ?? 0) + bare.length;
   const narrowed = query !== '' || category !== '' || provider !== '';
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
-      {page !== null && page.entries.size === 0 && (
-        // whether one waits comes first: a list that holds none does not say it while the hub may know one
-        <p className="text-gray-700" data-testid={unknown ? 'subscriptions.all.none' : 'subscriptions.empty'}>
-          {t(unknown ? 'subscriptions.waiting.unknown' : 'subscriptions.empty')}
-        </p>
+      {page === null && bare.length > 0 && (
+        <UnfiguredList {...{ rows: bare, now, onLogin, only, query, provider, category }} />
       )}
-      {page !== null && page.entries.size > 0 && (
-        <>
-          {!unknown && (
-            <p
-              className="text-sm text-gray-600"
-              role="status"
-              data-testid="subscriptions.all.count"
-              data-count={items.length}
-            >
+      {(page !== null || state.none) && (
+        // one live region for all it can say, so a screen reader hears every change of it
+        <div role="status">
+          {unknown && !state.none ? (
+            // whether one waits comes first: a list that holds none does not say it while the hub may know one
+            <p className="text-gray-700" data-testid="subscriptions.all.none">
+              {t('subscriptions.waiting.unknown')}
+            </p>
+          ) : held === 0 ? (
+            <p className="text-gray-700" data-testid="subscriptions.empty">
+              {t('subscriptions.empty')}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={items.length}>
               {narrowed
                 ? t('calm.list.count.filtered', { shown: count(items.length), total: count(all.length) })
                 : all.length === 1
@@ -270,33 +344,29 @@ function ListBody({
                   : t('calm.list.count', { count: count(all.length) })}
             </p>
           )}
-          <WindowedList
-            listId="subscriptions.all"
-            items={items}
-            getKey={itemKey}
-            Row={ListRow}
-            same={sameItem}
-            rowAttributes={itemAttributes}
-            newest="start"
-            page={PAGE_ROWS}
-            maxRows={MAX_ROWS}
-            testId="subscriptions.all.rows"
-            className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-            // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
-            rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
-            empty={
-              <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
-                {t(
-                  unknown
-                    ? 'subscriptions.waiting.unknown'
-                    : noneShown
-                      ? 'subscriptions.waiting.none'
-                      : 'calm.list.none',
-                )}
-              </p>
-            }
-          />
-        </>
+        </div>
+      )}
+      {page !== null && held > 0 && !(unknown && noneShown) && (
+        <WindowedList
+          listId="subscriptions.all"
+          items={items}
+          getKey={lineKey}
+          Row={LineRow}
+          same={sameLine}
+          rowAttributes={lineAttributes}
+          newest="start"
+          page={PAGE_ROWS}
+          maxRows={MAX_ROWS}
+          testId="subscriptions.all.rows"
+          className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+          // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
+          rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+          empty={
+            <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
+              {t(noneShown ? 'subscriptions.waiting.none' : noMatch(bare, category, provider))}
+            </p>
+          }
+        />
       )}
     </>
   );
@@ -305,12 +375,18 @@ function ListBody({
 export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   const state = useListPage();
-  const { fable, listed, page } = state;
+  const { fable, page, listed } = state;
+  // without figures the rows stand by name, the one order that needs none
+  const bare = page === null && state.bare.length > 0;
   const [waitingValue] = useQueryParam(WAITING_KEY);
   const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
-    () => (only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({ id, label: t(`subscriptions.sort.${id}`) })),
-    [t, only],
+    () =>
+      (bare ? (['name'] as const) : only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({
+        id,
+        label: t(`subscriptions.sort.${id}`),
+      })),
+    [t, only, bare],
   );
   const [category] = useQueryParam(CATEGORY_KEY);
   const [provider] = useQueryParam(PROVIDER_KEY);

@@ -65,6 +65,23 @@
           "$ref": "../common.json#/$defs/vm_cpus",
           "description": "subagent.request (ADR-1085), only with child_session_id and only to a device that announced the feature vm.cpus: the size of a new VM of the child, the session_vm_cpus of its workgroup that every entry of the device state names as vm_cpus - the child starts before the next device state lists it; the runner reads RAM and disk from the row of its device's class and starts no VM of a size the hub did not name"
         },
+        "child_program": {
+          "type": "object",
+          "description": "subagent.request (ADR-1027, ADR-1882), only with child_session_id, without child_elsewhere and only to a device that announced the feature child.program: the agent program the child runs and the hub's decision for it, as the child's entry of the device state names them (agent_program, program) - the child starts before the next device state lists it. Absent: the child runs the first program. The hub leaves a child of another program on its parent's device only when that device announced the feature",
+          "properties": {
+            "agent_program": {
+              "$ref": "objects.json#/$defs/agent_program"
+            },
+            "program": {
+              "$ref": "objects.json#/$defs/session_program"
+            }
+          },
+          "required": [
+            "agent_program",
+            "program"
+          ],
+          "additionalProperties": false
+        },
         "child_access": {
           "anyOf": [
             {
@@ -638,7 +655,7 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (the hub keeps that it waits for a person, ADR-1517 section 8), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), summary_missing (the text lacks the English or the German summary block its repository requires; no merge asks it, ADR-702, amendment of 2026-12-26), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (the hub keeps that it waits for a person, ADR-1517 section 8), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), summary_missing (the text lacks the English or the German summary block its repository requires; no merge asks it, ADR-702, amendment of 2026-12-26), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, checks_not_green (the check of the rows of the heavy test runs is on the head and not green; ADR-3478), review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
           "properties": {
             "refused": {
               "type": "string",

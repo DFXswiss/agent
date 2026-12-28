@@ -334,6 +334,27 @@ describe('SubscriptionCard', () => {
     noToken();
   });
 
+  it('edits what the record holds after a failed read was tried again, so a new name keeps the note', async () => {
+    const { hub } = await page({
+      seed: async (seeded) => {
+        await seeded.add(A, body({ name: 'Team', note: 'the review seat' }));
+        seeded.failGet.set(A, new HubError('unavailable', 503));
+      },
+    });
+    const card = await screen.findByTestId(`subcard.${A}`);
+    expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
+    hub.failGet.clear();
+    fireEvent.click(await screen.findByTestId('submanage.retry'));
+    await within(card).findByTestId('subcard.actions.more');
+    choose(card, 'edit');
+    expect(within(card).getByTestId('subcard.name')).toHaveValue('Team');
+    expect(within(card).getByTestId('subcard.note')).toHaveValue('the review seat');
+    fireEvent.change(within(card).getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(within(card).getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(await hub.opened(A)).toMatchObject({ name: 'New', note: 'the review seat' });
+  });
+
   it('removes after a confirmation and reports a failure', async () => {
     const { t, hub } = await withCard({}, body({ name: 'Team', use: { pool: false, orgs: [ORG] } }));
     t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
@@ -369,9 +390,14 @@ describe('SubscriptionCard', () => {
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
     expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
+    // it is changed on "Model access", where the card leads
+    expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
+      'href',
+      '/subscriptions/access#settings-credentials',
+    );
     expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
-    const broken = screen.getByTestId(`subcard.${other}`);
+    const broken = await screen.findByTestId(`subcard.${other}`);
     expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(
       `Address cannot be read: the subscription does not verify (subscription ${other}) – log it in again.`,
     );
@@ -413,7 +439,7 @@ describe('SubscriptionCard', () => {
     );
     expect(card).not.toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent(/e-mail unknown/i);
-    const spare = screen.getByTestId(`subcard.${other}`);
+    const spare = await screen.findByTestId(`subcard.${other}`);
     expect(within(spare).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(spare).getByTestId('subcard.detail')).toHaveTextContent(/^Spare$/);
   });
@@ -438,7 +464,8 @@ describe('SubscriptionCard', () => {
     expect(within(card).getByTestId('subcard.title')).toHaveTextContent('team@example.com');
     // the login stays offered
     expect(within(card).getByTestId('subcard.login')).toBeVisible();
-    const refused = screen.getByTestId(`subcard.${expired}`);
+    // every record is a card as soon as it is read, so the second one can come after the first
+    const refused = await screen.findByTestId(`subcard.${expired}`);
     expect(within(refused).getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in');
     expect(within(refused).getByTestId('subcard.title')).toHaveTextContent('night@example.com');
   });

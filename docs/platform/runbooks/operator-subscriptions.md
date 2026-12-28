@@ -1,144 +1,90 @@
 # Operator subscriptions: setting them up
 
-Sessions of approved organizations use the operator's Claude subscriptions on a **platform device** without any user
-connecting an account ([ADR-052](../adr/052-operator-subscriptions.md), [05 §10.1](../spec/05-runner.md#101-selection)).
-Only the runner changes; the hub and the web client show the access as `claude_subscription`.
+Sessions of approved organizations use the operator's subscriptions without any user connecting an account ([ADR-538](../adr/538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62)).
+Such a subscription is a further subscription of the operator's account with the use `pool`, logged in at the platform ([ADR-090](../adr/090-every-subscription-logged-in-centrally.md) §1–§3).
+The central executor logs it in, renews and measures it; the hub decides which session runs on it ([ADR-818](../adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
-**Central procedure (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).**
-The
-operator's subscriptions do not belong on a runner device.
-Their place is the platform: the operator logs each one in
-as a further subscription of the operator's account (web client, subscriptions; [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)
-§1–§3) and sets its use to `pool`.
-The central executor logs it in, renews and measures it; the organizations that may
-use the pool stay the root-signed `org_operator_subscriptions` of the platform log ([ADR-079](../adr/079-no-approval-as-precondition.md)).
-No token file, no directory, no setting and no renewal tool exists on any device.
-Move the subscriptions only once the
-central executor is live (ADR-538 P2) and the pool serves from records (P3); before that, a further subscription
-would still be logged in and renewed on a runner device, against rule E-62.
-Until then the token files below stay as
-they are.
+**A token file on a device is no subscription** (ADR-538, amended 2026-12-27).
+An entry that counts as a subscription always has a mail address, and a token file can have none.
+No device reads, measures or reports one, the hub lists, counts and orders none, and no session gets model access from one.
+No directory, no setting and no renewal tool belongs on any device.
+**Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78)): a directory of token files that was set up on a device earlier has no effect any more.
 
-> **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): the steps only keep the devices
-> already in service running until the central path replaces them.
+Responsibility: the subscriptions are personal.
+Approve only organizations of the operator itself; whether a subscription may be used for them under its terms of use is the operator's decision.
 
-Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538 (a device installed
-from the release of step P6 on refuses it); remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)
-(stop the renewal tool on the operator's computer first).
+## 1. Log a subscription in and put it into the pool
 
-Responsibility: Claude subscriptions are personal.
-Approve only organizations of the operator itself; whether a
-subscription may be used for them under its terms of use is the operator's decision.
+1. Log the account in as a further subscription of an account that holds the platform role `operator`: in the web client on "Manage subscriptions" of "My subscriptions", or with `agent-platform subscriptions add --name <name>`.
+   The login is the central login every subscription uses; the record keeps the account's mail address.
+2. Set its use to `pool`: in the web client on the same page, or with `agent-platform subscriptions use --id <subscription ID> --pool`.
+   A new subscription is measured only until its use says otherwise.
 
-## 1. Directory and token files (runner account)
+An account that has a token file on a device is logged in the same way: nothing is taken over from the file.
 
-Run as the **runner account** (the account in `UserName` of the LaunchDaemon plist):
+## 2. Approve organizations
 
-```sh
-umask 077
-install -d -m 0700 "$HOME/operator-subscriptions"
+The organizations that may use the pool are the root-signed entries `org_operator_subscriptions` of the platform log ([ADR-079](../adr/079-no-approval-as-precondition.md)); nothing else grants it, neither a setting nor a list on a device.
+The operator grants it, or takes it back, with the root key on the operator's own machine:
+
 ```
-
-Each subscription is one file `<name>.token` (name: letters, digits, `.`, `_`, `-`, at most 64 characters, starting
-with a letter or digit) holding **one line**: the current OAuth access token of the subscription (`sk-ant-oat…`).
-Refresh tokens are refused.
-The file must belong to the runner account and have mode `0600`; the directory `0700`.
-Anything else – a symbolic link, another owner, wider rights, a FIFO – is ignored and reported in the runner log
-(`runner.model operator_file_ignored file=<name> reason=<reason>`), never read.
-
-The tool that renews the access tokens writes each new token **atomically** next to the file and renames it over the
-old one (`rename` in the same directory):
-
-```sh
-# as the runner account; TOKEN comes from the renewal tool, never from a command line others can see
-tmp=$(mktemp "$HOME/operator-subscriptions/.team-a.XXXXXX")   # mktemp creates 0600
-printf '%s\n' "$TOKEN" > "$tmp"
-mv -f "$tmp" "$HOME/operator-subscriptions/team-a.token"
+agent-hub platform grant-operator-subscriptions --org <org id>            # grant
+agent-hub platform grant-operator-subscriptions --org <org id> --revoke   # take back
 ```
-
-Files with other names (`.team-a.XXXXXX`, `README`) are not part of the pool.
-Running sessions follow a replaced file
-within about 2 s; they never end because the token was renewed.
-Never copy refresh tokens to the device; only the
-current access token belongs in the file.
-
-## 2. Approve organizations and restart
-
-Two settings, both required together ([05 §1.3](../spec/05-runner.md#13-configuration-agent_runner_-fail-closed); one
-without the other stops the daemon with `config_invalid`; org devices refuse them):
-
-| Setting | Value |
-|---|---|
-| `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` | absolute path of the directory of step 1 |
-| `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` | comma-separated organization IDs (UUIDs) whose sessions may use the pool |
 
 The organization ID is `org_id` of `agent-platform org list`.
 The part after `/o/` in the address of the organization in the web client is that ID only while the organization has no unique name (ADR-2813), so take the ID from the command.
-Install the service again with the two settings added to the existing ones (administrator account,
-[runner-installation.md](runner-installation.md) §3 step 3); the command rewrites the plist and restarts the daemon.
-Check before that no subscription login runs (a restart ends it with `device_shutdown`).
+A change needs no restart: it holds once the devices and the central executor have read the new entry of the log (seconds).
+After `--revoke` a running session loses its access on the pool at the next renewal, and the hub orders another access by its order of the kinds (ADR-818 §2).
 
-```sh
-sudo env -i PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-  AGENT_RUNNER_HUB_URL=… AGENT_RUNNER_PLATFORM_ROOT_KEY=… <the other AGENT_RUNNER_* settings of the device> \
-  AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR=<runner home>/operator-subscriptions \
-  AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS=<org id>[,<org id>…] \
-  <venv>/bin/agent-runner service install --profile platform --user <runner account>
-```
+## 3. Check that it serves
 
-Removing an organization from the list (install again) withdraws the access of its running sessions on the pool at
-the next renewal (`model_access_unavailable`, unless the hub's order names another access); for new sessions of it
-the hub orders another access by its order of the kinds (ADR-818 §2), and the runner's check refuses an order for a
-file all the same.
+1. `agent-platform subscriptions list` shows the subscription as logged in, with its address, its use `pool` and a reading.
+2. `agent-platform quotas --org <org_id>` and the section "Model access and quotas" of the web client say whether the organization may use the operator's pool (the grant of section 2); they list no subscription.
+   This permission does not prove that the pool serves, since the pool can be empty; steps 3 and 4 prove it.
+3. A new session of an approved organization starts with the access `claude_subscription`; the task page names the subscription the hub chose and why.
+4. The runner log of the session's device shows `runner.model operator_subscription session_id=… file=sub-<record ID>`: the entry the session's access was provisioned from.
 
-## 3. Check
+Without a usable subscription in the pool the hub orders the next kind of access, or the session waits for model access.
 
-As the runner account with the runner's settings (as another account every file shows `owner`): `<venv>/bin/agent-runner doctor`.
-The line
-`operator_subscriptions` shows:
+## 4. Move a device away from its token files
 
-- Result: ok `off`
-  - Meaning: not configured
-  - Remedy: –
-- Result: ok `usable` *n*
-  - Meaning: *n* token files usable, none ignored
-  - Remedy: –
-- Result: warn `files_ignored` *n*
-  - Meaning: *n* usable, at least one file ignored
-  - Remedy: see the runner log (`operator_file_ignored … reason=`): `mode` → `chmod 600`, `owner` → write it as the runner account, `symlink`/`not_regular` → replace by a regular file, `format` → one access token per file, `unreadable` → rights of the file
-- Result: warn `none_usable` *n*
-  - Meaning: no usable file (*n* ignored)
-  - Remedy: as above; the hub orders no file this device cannot read, so sessions of approved organizations get what the hub orders without the files
-- Result: warn `dir_unusable` *reason*
-  - Meaning: `missing`, `mode` (not 0700), `owner`, `symlink`, `not_directory`, `unreadable`
-  - Remedy: fix the directory of step 1
+The files of a device that still holds some serve nobody any more.
+Per account:
 
-The doctor never shows a token, a file name or an organization.
+1. Log the account in and put it into the pool (section 1), and check that it serves (section 3).
+2. Stop the tool outside the platform that renews the tokens and copies them to the device.
+   Two holders that renew one login end each other's.
 
-Afterwards a session of an approved organization (without own subscription or API key of the owner) starts with
-access `claude_subscription`; the runner log shows `runner.model operator_subscription session_id=… file=<name>`.
+Then per device:
 
-## 4. Operation
+3. Remove the two settings `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` and `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` from the service configuration: install the service again with every other setting of the device ([runner-installation.md](runner-installation.md) §3 step 3).
+   The command rewrites the plist and restarts the daemon.
+   Check before that no subscription login runs (a restart ends it with `device_shutdown`).
+4. Delete the directory with the files.
+   The runner deletes no file of yours: the tokens stay on the disk until a person removes them.
 
-- **Who chooses the file** (KONZEPT E-73, ADR-818): the hub.
-  It decides which subscription a session runs on - among
-  the organization's subscriptions the one with the most free quota - and sends it as the session's access order; the
-  runner provisions the ordered file after its own check and chooses none.
-  Why a session runs on its subscription is
-  in the hub's log line `access.chosen` and its table `hub.access_decision`, not in the runner log.
-  The runner keeps no block, no deferral and no exhaustion of a file: the hub does (`hub.access_limit`), from what
-  the runner's gateway observed (`401`, `403`, `429`) and from the quota readings.
-- **Log** (`$AGENT_RUNNER_HOME/log/runner.err.log`, never a token): `operator_subscription session_id=… file=…` (the
-  ordered file a session's gateway was provisioned from), `order_refused session_id=… seq=… reason=…` (the runner's
-  check refused the ordered access: nothing is provisioned, the hub is told and decides again), `operator_dir_unusable`,
-  `operator_file_ignored`, `operator_access_revoked` (the organization may no longer use the files: the access of a
-  running session is withdrawn).
-  The lines `operator_file_blocked`, `operator_file_switched`,
-  `operator_file_deferred`, `operator_refusal_ignored`, `operator_pool_exhausted` and `operator_pool_empty` of
-  earlier releases are no longer written: they named decisions the runner made itself.
-  `doctor
-  operator_subscriptions` counts readable token files only.
-- **Metrics** (textfile, 08 §3): `agent_runner_operator_subscription_files{state}` (`usable`, `ignored`),
-  `agent_runner_operator_subscription_sessions{file}`, `agent_runner_operator_subscription_newest_change_age_seconds`.
-  A growing age means the renewal tool stopped: tokens will expire and sessions get `401`.
-- **Turning it off**: install the service again without the two settings; then the directory can be deleted.
+An organization that only the setting `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` named has no access to the pool any more: grant it in the platform log (section 2).
+
+What the runner says while a setting is still there:
+
+| Where | Line | Meaning |
+|---|---|---|
+| log at the start | `config_ignored name=<setting> reason=replaced_by_further_subscription_use_pool` | the setting has no effect; the daemon starts |
+| `agent-runner doctor` | warn `operator_subscriptions`: `token_files_ignored` | at least one of the two settings is still set |
+| `agent-runner doctor` | ok `operator_subscriptions`: `off` | neither setting is set |
+
+The value of the warning is `replaced_by_further_subscription_use_pool`; neither line shows a path, a file name, an organization or a token.
+
+## 5. Operation
+
+- **Who chooses the subscription** (KONZEPT E-73, ADR-818): the hub.
+  It sends the choice as the session's access order; the runner provisions the ordered subscription after its own check and chooses none.
+  Why a session runs on its subscription is in the hub's log line `access.chosen` and its table `hub.access_decision`, not in the runner log.
+  The hub keeps every block and every exhaustion (`hub.access_limit`), from what the gateway observed (`401`, `403`, `429`) and from the quota readings.
+- **Log** (`$AGENT_RUNNER_HOME/log/runner.err.log`, never a token): `operator_subscription session_id=… file=sub-<record ID>` (the entry a session's gateway was provisioned from).
+  `order_refused session_id=… seq=… reason=…`: the runner's check refused the ordered access; nothing is provisioned, the hub is told and decides again.
+  `shared_release_ended session_id=… file=sub-<record ID>`: the subscription is no longer released for the session's organization, and the access of a running session is withdrawn.
+- **An older hub that still orders a token file** gets `access_refused` with the reason `missing` and decides again; no session starts on the file.
+- **Renewal and measurement**: the central executor does both; a subscription that asks for a new login says so on "My subscriptions" ([subscription-relogin.md](subscription-relogin.md)).
+- **Turning it off**: set the use of the subscription to "measure only", or take the grant of the organization back (section 2).

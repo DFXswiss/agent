@@ -1,13 +1,13 @@
 // The rollout of the pull request's ordered release as the target reports it (ADR-1821 section 11,
 // `core/release/rollout.ts`), below the approval on the page of the release pull request. Nothing is shown before a
 // request is ordered. Then one sentence says how the flow stands - also that no target is bound, what the target says
-// without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old -,
-// with the target's own reason, the time of its last report, that this report is older than the newest approval, and
-// each step with its state, device, times and cause. A release the target only waits with is no fault.
-// While the page is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`;
-// the steps shown stay while it reads. The newest ten steps are shown; the earlier ones are folded, ten to a fold, so
-// no list of this landing page holds more than ten rows (ADR-796).
-import { useEffect, useRef, useState } from 'react';
+// without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old
+// -, with the target's own reason, the time of its last report, that this report is older than the newest approval, and
+// each step with its state, device, times and cause. A release the target only waits with is no fault. While the page
+// is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`; the steps shown
+// stay while it reads. The newest ten steps are shown, in the order of the rollout; with more, one link leads to the
+// list page of all of them (`RolloutStepsAll.tsx`).
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type FlowState,
   isIncomplete,
@@ -19,14 +19,15 @@ import {
   type Step,
   type StepState,
 } from '../../core/release/rollout';
-import { Disclosure } from '../calm/Disclosure';
-import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
+import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
+import { OVERVIEW_LIMIT, Overview, OverviewList } from '../calm/Overview';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useFreshReload } from '../hooks/useFreshReload';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
+import { pullListPath } from '../merges/place';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/release';
 
@@ -41,6 +42,59 @@ const RING: Readonly<Record<StepState, RingKind>> = {
   skipped: 'cancel',
 };
 
+/** What the page knows of the rollout. */
+export interface RolloutState {
+  /** The last read rollout, null while no request is ordered. */
+  readonly rollout: Rollout | null;
+  /** Whether it was read at least once. */
+  readonly read: boolean;
+  /** Whether the last read failed. */
+  readonly failed: boolean;
+  /** Reads it again now. */
+  readonly reload: () => void;
+}
+
+/** The rollout of the ordered release of pull request `number`, read again while it goes on; a change of `refresh`
+ *  reads at once. Nothing is read while `on` is false. */
+export function useRollout(org: string, wg: string, number: number, refresh: string, on = true): RolloutState {
+  const { app } = useAppEnv();
+  const [rollout, setRollout] = useState<Rollout | null>(null);
+  const [read, setRead] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [round, setRound] = useState(0);
+  // the last read, continued by the next one
+  const last = useRef<Rollout | null>(null);
+  useEffect(() => {
+    if (!on) return undefined;
+    let live = true;
+    readRollout(app.tasks, org, wg, number, last.current).then(
+      (next) => {
+        if (!live) return;
+        last.current = next;
+        setRollout(next);
+        setRead(true);
+        setFailed(false);
+      },
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, number, refresh, round, on]);
+  useFreshReload(
+    app.store,
+    () => {
+      if (last.current === null || !isOver(last.current)) setRound((value) => value + 1);
+    },
+    FRESH_MS,
+  );
+  const reload = useCallback(() => {
+    setFailed(false);
+    setRound((value) => value + 1);
+  }, []);
+  return { rollout, read, failed, reload };
+}
+
 export function RolloutSteps({
   org,
   wg,
@@ -53,35 +107,8 @@ export function RolloutSteps({
   /** A change reads at once (the page's "Read again", a new approval). */
   readonly refresh: string;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
-  const [rollout, setRollout] = useState<Rollout | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [round, setRound] = useState(0);
-  // the last read, continued by the next one
-  const last = useRef<Rollout | null>(null);
-  useEffect(() => {
-    let live = true;
-    readRollout(app.tasks, org, wg, number, last.current).then(
-      (next) => {
-        if (!live) return;
-        last.current = next;
-        setRollout(next);
-        setFailed(false);
-      },
-      () => live && setFailed(true),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org, wg, number, refresh, round]);
-  useFreshReload(
-    app.store,
-    () => {
-      if (last.current === null || !isOver(last.current)) setRound((value) => value + 1);
-    },
-    FRESH_MS,
-  );
+  const { rollout, failed } = useRollout(org, wg, number, refresh);
   if (rollout === null && !failed) return null;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.rollout" data-flow={rollout?.flow.kind ?? ''}>
@@ -91,25 +118,19 @@ export function RolloutSteps({
           {t('release.rollout.failed')}
         </p>
       )}
-      {rollout !== null && <Reported rollout={rollout} />}
+      {rollout !== null && (
+        <Reported
+          rollout={rollout}
+          allTo={pullListPath({ pull: { repo: RELEASE_REPOSITORY, number }, org, wg }, 'release-steps')}
+        />
+      )}
     </div>
   );
 }
 
-const rowKey = (row: Row): string => String(row.n);
+export const stepKey = (row: Row): string => String(row.n);
 
-/** The rows before the newest ten, ten to a fold. */
-function foldsOf(rows: readonly Row[]): (readonly Row[])[] {
-  const earlier = rows.slice(0, -OVERVIEW_LIMIT);
-  return Array.from({ length: Math.ceil(earlier.length / OVERVIEW_LIMIT) }, (_, index) =>
-    earlier.slice(index * OVERVIEW_LIMIT, (index + 1) * OVERVIEW_LIMIT),
-  );
-}
-
-const rangeOf = (fold: readonly Row[]): string =>
-  fold.length === 1 ? String(fold[0]!.n) : `${fold[0]!.n}–${fold.at(-1)!.n}`;
-
-function Reported({ rollout }: { readonly rollout: Rollout }) {
+function Reported({ rollout, allTo }: { readonly rollout: Rollout; readonly allTo: string }) {
   const { t } = useI18n();
   const { status, records, flow, cut, beforeApproval } = rollout;
   // the target's own mark for steps it cannot tell of is no record this page fails to read: the flow says it
@@ -143,29 +164,22 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
           {t('release.rollout.lost', { count: lost })}
         </p>
       )}
-      {foldsOf(records.rows).map((fold) => (
-        <Disclosure
-          key={fold[0]!.n}
-          summary={t('release.rollout.earlier', { range: rangeOf(fold) })}
-          testId="release.rollout.earlier"
+      {records.rows.length > 0 && (
+        // while newer reports may be missing (`cut`) the steps read are not all of them: the link names no number
+        <Overview
+          total={cut ? null : records.rows.length}
+          more={records.rows.length > OVERVIEW_LIMIT}
+          allTo={allTo}
+          testId="release.rollout.newest"
         >
           <OverviewList
-            items={fold}
-            getKey={rowKey}
+            items={records.rows.slice(-OVERVIEW_LIMIT)}
+            getKey={stepKey}
             Row={StepRow}
             label={t('release.rollout.steps')}
-            testId="release.rollout.earlier.steps"
+            testId="release.rollout.steps"
           />
-        </Disclosure>
-      ))}
-      {records.rows.length > 0 && (
-        <OverviewList
-          items={records.rows.slice(-OVERVIEW_LIMIT)}
-          getKey={rowKey}
-          Row={StepRow}
-          label={t('release.rollout.steps')}
-          testId="release.rollout.steps"
-        />
+        </Overview>
       )}
     </>
   );
@@ -204,7 +218,7 @@ function FlowLine({ flow }: { readonly flow: FlowState }) {
   );
 }
 
-function StepRow({ item }: RowProps<Row>) {
+export function StepRow({ item }: RowProps<Row>) {
   const { t } = useI18n();
   const { n, record } = item;
   return (

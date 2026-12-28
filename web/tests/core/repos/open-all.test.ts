@@ -102,6 +102,9 @@ describe('the answer of the hub', () => {
     expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
     expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
+    // a preview asks for its rows only
+    await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
+    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
   });
 
   it('refuses every answer of another form', async () => {
@@ -165,14 +168,22 @@ describe('the pages a list asked for', () => {
         next: page < 3 ? id : null,
       };
     });
-    const two = await readOpenAll(t.context, t.org, { kind: 'release' }, 2);
+    const two = await readOpenAll(t.context, t.org, { kind: 'release' }, 2, null);
     expect(two.pulls.map((pull) => pull.number)).toEqual([1, 2]);
     expect(two.next).toBe('01900000-0000-7000-8000-000000000002');
     expect(two.pages).toBe(2);
     expect(afters).toEqual([null, '01900000-0000-7000-8000-000000000001']);
-    const all = await readOpenAll(t.context, t.org, { kind: 'release' }, 40);
+    const all = await readOpenAll(t.context, t.org, { kind: 'release' }, 40, null);
     expect(all.pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
     expect(all.next).toBeNull();
     expect(all.total).toBe(3);
+    // with the pages before only what follows them is read, and nothing after the last page
+    afters.length = 0;
+    const more = await readOpenAll(t.context, t.org, { kind: 'release' }, 3, two);
+    expect(more.pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
+    expect([more.pages, more.next]).toEqual([3, null]);
+    expect(afters).toEqual(['01900000-0000-7000-8000-000000000002']);
+    expect((await readOpenAll(t.context, t.org, { kind: 'release' }, 4, more)).pulls).toHaveLength(3);
+    expect(afters).toHaveLength(1);
   });
 });

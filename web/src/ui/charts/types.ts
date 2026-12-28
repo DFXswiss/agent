@@ -28,17 +28,14 @@ export interface ChartProps {
    *  name it after the series under `label`. The chart sums nothing itself; absent, no total. */
   readonly totals?: ChartTotals | undefined;
   /** Theme tokens of the series in their order, for a chart with more series than the chart tokens
-   *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); absent, the chart tokens in turn. */
+   *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); lines past its end are dashed
+   *  (`seriesDash`). Absent, the chart tokens in turn. */
   readonly palette?: readonly SeriesToken[] | undefined;
   /** A point between two gaps (null values) is drawn as a dot, so a value the hub answered alone stays visible (the
    *  history of the open pull requests, ADR-1516 section 8); absent, a line chart shows no points. */
   readonly isolated?: boolean | undefined;
-  /** Below the breakpoint of the wide screens the drawing spans the content width of the card, with the names and
-   *  values below it, so two charts one below the other begin and end at the same x there too (the two charts of the
-   *  subscriptions; ADR-1189 §11); absent, the small sparkline beside its label. */
-  readonly fullSpark?: boolean | undefined;
   /** The height of the plot on the wide screens in CSS pixels (a compact chart beside others, the platform overview);
-   *  absent, `HEIGHT` of the uPlot chart. The sparkline of a phone keeps its own size. */
+   *  absent, `HEIGHT` of the uPlot chart. Below the wide breakpoint the drawing has its own height (`Sparkline`). */
   readonly height?: number | undefined;
   /** false: the wide chart draws no legend below its plot (a chart of one line whose name repeats its title, the
    *  platform overview; the tooltip and the data table still name the line); absent, the legend. */

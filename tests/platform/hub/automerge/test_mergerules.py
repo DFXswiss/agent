@@ -44,6 +44,7 @@ from tests.platform.hub.pulls.routes.support import Seed
 MIGRATIONS = Path(agent_hub.__file__).parent / "db" / "migrations"
 MIGRATION = MIGRATIONS / "20261227090552_core_merge_rule.sql"
 RELEASE_GATE = MIGRATIONS / "20261227185500_core_merge_rule_release_gate.sql"
+GATES_OF_THE_CONSTANT = MIGRATIONS / "20261227235950_release_gates_of_the_constant.sql"
 
 
 def seeding_of(migration: Path) -> str:
@@ -130,7 +131,8 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     }
     for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
         assert error(actor.browser.get(path_of(checkpoints))) == (200, answer)
-    values = {"repository": AGENT, "base": "develop"}
+    values: dict[str, object] = {"repository": AGENT, "base": "develop"}
+    values |= {"before_repair_ignores": False, "repair_ignores": False}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]
     assert frames(published) == before + 1
@@ -152,6 +154,35 @@ def test_the_default_for_a_repository_without_a_rule_writes_nothing(checkpoints:
     seed_of(checkpoints).repo(AGENT)
     assert put(checkpoints, merge_after="both") == (200, {"rules": [], "total": 0, "repos": [AGENT]})
     assert (stored(checkpoints), audited(checkpoints)) == ([], [])
+
+
+def test_an_admin_says_where_an_ignored_test_run_names_its_repair(checkpoints: Checkpoints) -> None:
+    """ADR-3374: a field of the rule - false without a row, kept by a save that does not name it (an older page or
+    tool), audited with the value before and after, and enough for a row of its own beside the default."""
+    seed_of(checkpoints).repo(AGENT)
+    desk, org = checkpoints.outbox.desk, UUID(str(checkpoints.scene.org))
+
+    def asked(repo: str = AGENT, base: str = "develop") -> bool:
+        with desk.hub.pool.connection() as connection:
+            return base in mergerules.repairing(connection, org, repo)
+
+    def values() -> tuple[bool, bool]:
+        detail = audited(checkpoints)[-1][1]
+        return detail["before_repair_ignores"], detail["repair_ignores"]
+
+    assert not asked()
+    status, answer = put(checkpoints, merge_after="both", repair_ignores=True)
+    assert (status, [rule["repair_ignores"] for rule in answer["rules"]]) == (200, [True])
+    assert (asked(), asked("DFXswiss/Agent"), asked(base="next"), asked(OTHER)) == (True, True, False, False)
+    assert values() == (False, True)
+    assert put(checkpoints)[1]["rules"][0]["repair_ignores"] is True  # not named: as stored
+    assert values() == (True, True)
+    assert put(checkpoints, repair_ignores=True)[0] == 200
+    assert len(audited(checkpoints)) == 2  # unchanged
+    assert put(checkpoints, repair_ignores=False)[1]["rules"][0]["repair_ignores"] is False
+    assert (asked(), values()) == (False, (True, False))
+    status, body = put(checkpoints, refused=True, repair_ignores=None)
+    assert (status, body["error"]) == (400, "request_invalid")
 
 
 def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(checkpoints: Checkpoints) -> None:
@@ -182,6 +213,8 @@ def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(
         ({"merge_after": "release_gate"}, "/base"),
         ({"merge_after": "both", "pulls": "admins"}, "/pulls"),
         ({"base": "main", "merge_after": "release_gate", "pulls": "admins"}, "/pulls"),
+        ({"base": "main", "merge_after": "both", "repair_ignores": True}, "/repair_ignores"),
+        ({"base": "main", "merge_after": "release_gate", "repair_ignores": True}, "/repair_ignores"),
         ({"repo": "example-org/unknown"}, "/repo"),
         ({"repo": "example-org/overview-only"}, "/repo"),
         ({"repo": "example-org/gone"}, "/repo"),
@@ -189,7 +222,7 @@ def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(
     ],
 )
 def test_a_rule_that_cannot_hold_is_refused_at_its_field(
-    checkpoints: Checkpoints, changes: dict[str, str], pointer: str
+    checkpoints: Checkpoints, changes: dict[str, Any], pointer: str
 ) -> None:
     seed = seed_of(checkpoints)
     seed.repo(AGENT)
@@ -307,7 +340,8 @@ def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_it
         assert stored(checkpoints) == [(AGENT, "develop", "review1", "all", admin)]
         assert (audited(checkpoints), desk.rows(waiting, mergerules.AUDIT)) == ([], [(1,)])
     readwait.chain_all(desk.hub.pool)
-    detail = {"before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
+    detail: dict[str, object] = {"before_merge_after": "both", "before_pulls": "all", "before_repair_ignores": False}
+    detail |= {"merge_after": "review1", "pulls": "all", "repair_ignores": False}
     assert audited(checkpoints) == [(admin, {"repository": AGENT, "base": "develop", **detail})]
     assert desk.rows(waiting, mergerules.AUDIT) == [(0,)]
 
@@ -353,7 +387,8 @@ def test_an_admin_sets_the_release_gate_of_main_and_takes_it_back(checkpoints: C
     assert gated() == ()
     assert put(checkpoints, **gate)[0] == 200
     assert (gated(), gated("DFXswiss/app"), gated(org=seed.id())) == (("main",), (), ())
-    change = {"repository": AGENT, "base": "main", "before_pulls": "all", "pulls": "all"}
+    change: dict[str, object] = {"repository": AGENT, "base": "main", "before_pulls": "all", "pulls": "all"}
+    change |= {"before_repair_ignores": False, "repair_ignores": False}
     set_, back = {"merge_after": "release_gate"}, {"merge_after": "both"}
     assert audited(checkpoints)[-1][1] == {**change, "before_merge_after": "both", **set_}
     assert put(checkpoints, **{**gate, **back})[0] == 200
@@ -494,6 +529,19 @@ def test_the_migration_carries_the_rule_of_the_code_over(checkpoints: Checkpoint
     assert stored(checkpoints)[0][2:] == ("both", "all", str(checkpoints.scene.admin.id))
 
 
+def test_the_migration_asks_for_the_repair_where_the_code_did(checkpoints: Checkpoints) -> None:
+    """ADR-3374: `develop` of the hub's own repository alone; the row before stays in the history."""
+    desk = checkpoints.outbox.desk
+    for repo, base in ((AGENT, "develop"), (AGENT, "next"), ("dfxswiss/app", "develop")):
+        merge_rule(desk, repo, base=base)
+    source = MIGRATION.with_name("20261227201500_merge_rule_ignores.sql").read_text(encoding="utf-8")
+    start = source.index("UPDATE hub.core_merge_rule")
+    desk.execute(source[start : source.index(";", start)])
+    found = desk.rows("SELECT repo, base FROM hub.core_merge_rule WHERE repair_ignores")
+    assert found == [(AGENT, "develop")]
+    assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(1,)]
+
+
 def test_the_migration_names_the_release_gate_of_packages(checkpoints: Checkpoints) -> None:
     """The one row of 20261227185500, for the organization that coordinates the repository; a second run keeps what an
     admin changed since."""
@@ -506,3 +554,27 @@ def test_the_migration_names_the_release_gate_of_packages(checkpoints: Checkpoin
     assert put(checkpoints, repo=packages, base="main", merge_after="both")[0] == 200
     desk.execute(seeding_of(RELEASE_GATE))
     assert [row[2] for row in stored(checkpoints)] == ["both"]
+
+
+def test_the_migration_keeps_the_gates_the_constant_held(checkpoints: Checkpoints) -> None:
+    """20261227235950: the constant held a release of the three repositories whatever the setting and the list said, so
+    each gets its row, a stored `both` becomes `release_gate`, and every other rule stays."""
+    seed, desk, packages = seed_of(checkpoints), checkpoints.outbox.desk, "dfxswiss/packages"
+    app, wallet = "dfxswiss/app", "dfxswiss/wallet-api"
+    for repo in (AGENT, app, packages):
+        seed.repo(repo)
+    seed.repo(wallet, coordinated=False)
+    merge_rule(desk, AGENT, base="develop")
+    for repo in (app, packages):
+        assert put(checkpoints, repo=repo, base="main", merge_after="release_gate")[0] == 200
+        assert put(checkpoints, repo=repo, base="main", merge_after="both")[0] == 200
+    desk.execute(seeding_of(GATES_OF_THE_CONSTANT))
+    found = {(repo, base): merge_after for repo, base, merge_after, _pulls, _by in stored(checkpoints)}
+    assert found == {
+        (AGENT, "develop"): "review1",
+        (AGENT, "main"): "release_gate",
+        (app, "main"): "release_gate",
+        (wallet, "main"): "release_gate",
+        (packages, "main"): "both",
+    }
+    assert all(row[4] is None for row in stored(checkpoints) if row[:2] == (app, "main"))

@@ -9,7 +9,7 @@ invented organization key (`agent_hub.crypto.subaddress`) only to show that the 
 
 The timing test measures, per ADR-1191 section 6, every single call of the list and write routes at the bound of the
 records (200 subscriptions of the organization, each with ten earlier addresses in its history). It measures the other
-changed routes statement by statement only: the three statements of `annotate` for the most entries one answer of a
+changed routes statement by statement only: the two statements of `annotate` for the most entries one answer of a
 session holds (`SERVED_MAX`, `GET /v1/sessions/{id}`) and the clear of a login (`PUT /v1/device/subscriptions/{id}`,
 `PUT /v1/device/credentials/{owner}/{kind}`)."""
 
@@ -87,7 +87,8 @@ def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_sub
 def _released(studio: Studio, record: str, owner: str, *, pool: bool = False, orgs: list[str] | None = None) -> None:
     """The use mirror of a record (`hub.subscription_use`): released to the organization, or into the pool."""
     studio.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, now())",
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
         record,
         owner,
         pool,
@@ -522,15 +523,16 @@ def test_an_owners_upload_of_another_account_clears_and_of_the_same_keeps(desk: 
 
 def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addresses(desk: Any) -> None:
     # Review 1 of #2355, finding 3: the owner's own upload of the second program's primary record
-    # (`PUT /v1/me/credentials/openai_subscription`) names no account (`account_ref`), so every newly stored version
-    # may hold another account and ends the stored addresses with the write; a repeat of the stored bytes keeps them
+    # (`PUT /v1/me/credentials/openai_subscription`) names no account (`account_ref`), so every newly stored login
+    # may hold another account and ends the stored addresses with the write; a repeat of the stored bytes keeps them,
+    # and so does a write that says it changed only the owner's name or note (`same_login`, PR-3381)
     studio = Studio(desk)
     owner = studio.scene.admin
 
-    def upload(version: int, record_id: str | None = None, *, repeat: Any = None) -> Any:
+    def upload(version: int, record_id: str | None = None, *, repeat: Any = None, **said: Any) -> Any:
         body = {"token": f"t-{version}", "refresh_token": "r", "account_id": f"acc-{version}", "kind": "oauth_login"}
         record = repeat or desk.record(owner, "openai_subscription", version=version, body=body, record_id=record_id)
-        payload = {"record": record, "expected_version": record["header"]["version"] - 1}
+        payload = {"record": record, "expected_version": record["header"]["version"] - 1, **said}
         response = owner.browser.put("/v1/me/credentials/openai_subscription", json=payload)
         assert response.status_code == 200, response.text
         return record
@@ -545,6 +547,9 @@ def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addr
     _wrote(_write(owner, primary, _sealed(studio, primary, "other-gpt@example.com"), version=2, sig=second["sig"]))
     upload(2, repeat=second)
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+    upload(3, primary, same_login=True)
+    assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+    assert _own_due(owner, primary) == []
 
 
 def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_delayed_write(desk: Any) -> None:
@@ -1005,7 +1010,8 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     with owner.transaction():
         owner.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " SELECT r, %s, false, %s, now() FROM unnest(%s::uuid[]) r",
+            " SELECT r, %s, false, %s, now() FROM unnest(%s::uuid[]) r"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (studio.org, Jsonb([studio.org]), ids),
         )
         owner.execute(
@@ -1047,7 +1053,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
         for _ in range(TRIES):
             client, hub = _measured(method, route, call)
             at_client[name], at_hub[name] = max(at_client.get(name, 0.0), client), max(at_hub.get(name, 0.0), hub)
-    # the three statements of `annotate` for the most entries of one session (`SERVED_MAX`), as `served` runs them for
+    # the two statements of `annotate` for the most entries of one session (`SERVED_MAX`), as `served` runs them for
     # `GET /v1/sessions/{session}` and the consumption of a task: measured at the statements, the route's other reads
     # are unchanged
     wanted = [addresses.Wanted(ids[index % len(ids)], studio.org, (studio.org,)) for index in range(SERVED_MAX)]

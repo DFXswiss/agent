@@ -68,9 +68,12 @@ def _workgroup_key(connection: psycopg.Connection[Any], identity: Identity, devi
 def session_events(
     pool: Pool, identity_of: Callable[[str], Identity], root_key: bytes, session_id: str, items: Sequence[Json]
 ) -> list[int]:
-    """Seal and store `items` (`{kind, body, ts_offset_ms?}`) as events of the session's device; their `scope_seq`s.
+    """Seal and store `items` (`{kind, body, ts_offset_ms?, ref?}`) as events of the session's device; their
+    `scope_seq`s.
 
     `ts_offset_ms` shifts the header time against now (negative: earlier), so a spec can place items in the past.
+    `ref` is the header's reference, for a kind that names one: the run of a `ci.check` (ADR-691), which the hub binds
+    to this device and task (`agent_hub.events.store.ci_run_binding`).
     """
     with pool.connection() as connection, connection.transaction():
         org, wg, task, device, _depth = _session(connection, session_id)
@@ -96,7 +99,7 @@ def session_events(
                 wg=wg,
                 task=task,
                 session=session_id,
-                ref=contentfree.MARK if kind in contentfree.KINDS else "",
+                ref=str(item["ref"]) if item.get("ref") else contentfree.MARK if kind in contentfree.KINDS else "",
             )
             # what the runner seals: a tool call or a file change reduced to its metadata (`contentfree`)
             body = contentfree.record_body(kind, item["body"]) if isinstance(item["body"], dict) else item["body"]

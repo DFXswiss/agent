@@ -4,19 +4,22 @@
 //
 // Every reader sees who manages merges and whether the reader does (the hub's `can_manage`); the form and the end of
 // a manager are shown to an admin of the organization (the signed organization log), and the hub decides again and
-// refuses everyone else. A right is ended, never deleted (rule E-66), so ended managers stay listed with their end.
+// refuses everyone else. A right is ended, never deleted (rule E-66), so ended managers stay listed with their end on
+// the list page (`MergeManagersAll.tsx`), which the card links; the card shows the newest ten who manage merges now.
+// The form leaves out the managers the card knows: with more than ten it may offer one of the others, and the hub then
+// answers the right that person holds already and changes nothing.
 //
 // The look is the DFX Work design's, as the grants of the same card: a row under a line with its name and the number
 // of managers, the managers as the kit's card table (person, since, the state as ring and word, End in the row's menu
 // behind its confirmation) and the design's form below it.
 import { useCallback, useEffect, useId, useState } from 'react';
-import { endManager, listManagers, type ManagerList, setManager } from '../../core/merges/api';
+import { formatNumber } from '../../core/i18n';
+import { endManager, listManagers, type ManagerList, ROWS_COUNTED, setManager } from '../../core/merges/api';
 import type { MergeManager } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM } from '../calm/Card';
-import { Disclosure } from '../calm/Disclosure';
 import { Info } from '../calm/Info';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -26,7 +29,8 @@ import { PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
+import { useNewestRead } from './pages';
+import { Again, ChangeFailed, PersonName, PersonPicker, useChange } from './parts';
 import '../../core/i18n/lazy/merge';
 
 type Load<T> =
@@ -34,7 +38,8 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-interface ManagerItem {
+/** A merge manager with what its row needs from the section or the list page. */
+export interface ManagerItem {
   readonly org: string;
   readonly manager: MergeManager;
   readonly admin: boolean;
@@ -42,7 +47,7 @@ interface ManagerItem {
   readonly onEnd: (id: string) => void;
 }
 
-const managerKey = (item: ManagerItem): string => item.manager.id;
+export const managerKey = (item: ManagerItem): string => item.manager.id;
 
 /** End in the row's menu, named with the person, behind the confirmation that says what ends. */
 function ManagerMenu({ item }: { readonly item: ManagerItem }) {
@@ -67,8 +72,9 @@ function ManagerMenu({ item }: { readonly item: ManagerItem }) {
   );
 }
 
-/** The columns of the managers table (the kit's card table). */
-function useManagerColumns(): readonly Column<ManagerItem>[] {
+/** The columns of the managers table (the kit's card table); `headless`: no header names them (a row of the list
+ *  page). */
+export function useManagerColumns(headless = false): readonly Column<ManagerItem>[] {
   const { t } = useI18n();
   return [
     {
@@ -89,7 +95,7 @@ function useManagerColumns(): readonly Column<ManagerItem>[] {
         manager.ended_at === null ? (
           <span className="inline-flex items-center gap-1">
             {/* the header names the column from `md`; on a phone the word stands before the time */}
-            <span className="md:sr-only">{t('merge.managers.since')}</span>
+            <span className={headless ? '' : 'md:sr-only'}>{t('merge.managers.since')}</span>
             <TimeLabel at={Date.parse(manager.set_at)} testId="merge.managers.since" />
           </span>
         ) : null,
@@ -117,46 +123,28 @@ function useManagerColumns(): readonly Column<ManagerItem>[] {
   ];
 }
 
-const managerRow = (item: ManagerItem) => ({
+export const managerRow = (item: ManagerItem) => ({
   'data-testid': 'merge.managers.row',
   'data-manager': item.manager.id,
   'data-ended': String(item.manager.ended_at !== null),
 });
 
-/** The first ten managers in the card table, the rest in place on request (calm pages C3). */
+/** The newest live managers in the card table. */
 function ManagerTable({ items }: { readonly items: readonly ManagerItem[] }) {
   const { t } = useI18n();
   const columns = useManagerColumns();
-  const rest = items.slice(OVERVIEW_LIMIT);
   return (
-    <>
-      {/* the table reaches the card's edges, as the grants above it */}
-      <div className="-mx-4 border-y border-gray-200">
-        <ResponsiveTable<ManagerItem>
-          label={t('merge.managers.title')}
-          columns={columns}
-          rows={items}
-          getKey={managerKey}
-          rowAttributes={managerRow}
-          testId="merge.managers.list"
-        />
-      </div>
-      {rest.length > 0 && (
-        <Disclosure summary={t('merge.managers.all', { count: String(items.length) })} testId="merge.managers.all">
-          <div className="-mx-4 border-y border-gray-200">
-            <ResponsiveTable<ManagerItem>
-              label={t('merge.managers.title')}
-              columns={columns}
-              rows={rest}
-              limit={rest.length}
-              getKey={managerKey}
-              rowAttributes={managerRow}
-              testId="merge.managers.rest"
-            />
-          </div>
-        </Disclosure>
-      )}
-    </>
+    // the table reaches the card's edges, as the grants above it
+    <div className="-mx-4 border-y border-gray-200">
+      <ResponsiveTable<ManagerItem>
+        label={t('merge.managers.title')}
+        columns={columns}
+        rows={items}
+        getKey={managerKey}
+        rowAttributes={managerRow}
+        testId="merge.managers.list"
+      />
+    </div>
   );
 }
 
@@ -202,42 +190,34 @@ function ManagerForm({
 
 export function MergeManagersSection({
   org,
+  wg,
   admin,
   candidates,
 }: {
   readonly org: string;
+  /** The workgroup whose settings show the section: the way back of the list page. */
+  readonly wg: string;
   /** Whether the reader is an admin of the organization, who gives and ends the right; the hub decides again. */
   readonly admin: boolean;
   /** The members of the organization a right may name. */
   readonly candidates: readonly string[];
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const headingId = useId();
   const [managers, setManagers] = useState<Load<ManagerList>>({ kind: 'loading' });
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<ChangeFailure | null>(null);
+  const { busy, failed, act } = useChange();
+  const begin = useNewestRead();
   const read = useCallback(() => {
-    listManagers(app.tasks, org).then(
-      (value) => setManagers({ kind: 'ready', value }),
-      (caught: unknown) => setManagers({ kind: 'failed', code: requestErrorCode(caught) }),
+    const isNewest = begin();
+    listManagers(app.tasks, org, { state: 'live', limit: OVERVIEW_LIMIT }).then(
+      (value) => isNewest() && setManagers({ kind: 'ready', value }),
+      (caught: unknown) => isNewest() && setManagers({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-  }, [app, org]);
+  }, [app, org, begin]);
   useEffect(read, [read]);
-  const act = async (work: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await work();
-      read();
-    } catch (caught) {
-      setFailed(changeFailure(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-  // the persons who are no live merge manager yet, known only once the list is read: while it loads or after its
-  // read failed, the form offers nobody
+  // the persons who are no live merge manager as far as the read ones say (module comment), known only once the list is
+  // read: while it loads or after its read failed, the form offers nobody
   const free =
     managers.kind === 'ready'
       ? candidates.filter(
@@ -245,7 +225,8 @@ export function MergeManagersSection({
             !managers.value.managers.some((item) => item.ended_at === null && item.person_id === candidate),
         )
       : [];
-  const count = managers.kind === 'ready' && managers.value.managers.length > 0 ? managers.value.managers.length : null;
+  const total = managers.kind === 'ready' ? managers.value.total : null;
+  const all = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/merge-managers`;
   return (
     <section
       className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4"
@@ -260,9 +241,11 @@ export function MergeManagersSection({
         <Info topic={t('merge.managers.title')} testId="merge.managers.info">
           {t('merge.managers.intro')}
         </Info>
-        {count !== null && (
+        {total !== null && total > 0 && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.managers.count">
-            {count}
+            {total > ROWS_COUNTED
+              ? t('calm.list.over', { count: formatNumber(ROWS_COUNTED, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
         {managers.kind === 'ready' && managers.value.canManage && (
@@ -276,27 +259,34 @@ export function MergeManagersSection({
       )}
       {managers.kind === 'failed' && (
         <p role="alert" className="text-sm text-red-800" data-testid="merge.managers.failed" data-code={managers.code}>
-          {t('merge.managers.failed')}
+          {t('merge.managers.failed')} <Again onClick={read} testId="merge.managers.retry" />
         </p>
       )}
-      {managers.kind === 'ready' &&
-        (managers.value.managers.length === 0 ? (
-          <p className="text-sm text-gray-600" data-testid="merge.managers.none">
-            {t('merge.managers.none')}
-          </p>
-        ) : (
-          <ManagerTable
-            items={managers.value.managers.map((manager) => ({
-              org,
-              manager,
-              admin,
-              busy,
-              onEnd: (id: string) => void act(() => endManager(app.tasks, org, id)),
-            }))}
-          />
-        ))}
-      {managers.kind === 'ready' && managers.value.cut && (
-        <p className="text-xs text-gray-500">{t('merge.managers.cut')}</p>
+      {managers.kind === 'ready' && (
+        <Overview
+          total={managers.value.total}
+          bound={ROWS_COUNTED}
+          more={managers.value.next !== null}
+          allTo={`${all}?state=live`}
+          remainder={{ label: t('merge.managers.former'), to: `${all}?state=ended` }}
+          testId="merge.managers.overview"
+        >
+          {managers.value.managers.length === 0 ? (
+            <p className="text-sm text-gray-600" data-testid="merge.managers.none">
+              {t('merge.managers.none')}
+            </p>
+          ) : (
+            <ManagerTable
+              items={managers.value.managers.map((manager) => ({
+                org,
+                manager,
+                admin,
+                busy,
+                onEnd: (id: string) => void act(() => endManager(app.tasks, org, id), read),
+              }))}
+            />
+          )}
+        </Overview>
       )}
       {failed !== null && <ChangeFailed failure={failed} testId="merge.managers.action_failed" />}
       {admin ? (
@@ -306,7 +296,7 @@ export function MergeManagersSection({
             candidates={free}
             org={org}
             busy={busy}
-            onSet={(person) => void act(() => setManager(app.tasks, org, person))}
+            onSet={(person) => void act(() => setManager(app.tasks, org, person), read)}
           />
         )
       ) : (

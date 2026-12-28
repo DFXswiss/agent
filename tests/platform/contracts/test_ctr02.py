@@ -1274,7 +1274,7 @@ def test_integer_params_reject_booleans(contracts: Contracts) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- audit (02 2.9)
-GENERIC_DETAIL = ("api/org-audit.response.json", "/properties/rows/items/properties/detail")
+GENERIC_DETAIL = ("api/org-audit.response.json", "/$defs/audit_row/properties/detail")
 
 
 def test_every_audit_action_has_a_detail_schema() -> None:
@@ -1396,6 +1396,7 @@ def test_data_files_are_not_schemas() -> None:
         "ops/dedupe-fields.json",
         "ops/rules.json",
         "model-catalog.example.json",
+        "subscriptions/kinds.json",
         "vm/packages.json",
     ):
         document = json.loads(Path(CONTRACTS / name).read_text(encoding="utf-8"))

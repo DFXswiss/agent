@@ -7,7 +7,7 @@
 // blockers first; the tasks with their to-dos and those the pull request left marked; the other records of the head;
 // the earlier heads folded, paged and bounded; and a new record as a line that offers to show it without moving the
 // page.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -63,11 +63,11 @@ function features(t: TaskWorld, on: Record<string, boolean>) {
 const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
   ({ org: t.org, link: { taskId: TASK, wg: t.wg }, writer }) as unknown as DeepLinkHit;
 
-function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
+function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)], locale: 'en' | 'de' = 'en') {
   // both scopes answer as one hub: an ascending page (`next_after`) of one would mark the client's hub as an old one
   // (`net/pages.ts`), and the read of the other's events, a review's summary among them, would fail
   for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
-  mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
+  mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/', locale);
 }
 
 const PULL_ROUTE = (t: TaskWorld) => `GET ${pullPath(t.org, PULL)}`;
@@ -162,6 +162,42 @@ describe('the records of the head', () => {
     expect(lapsed[0]).toHaveTextContent("the pull request's own change is no longer the same");
   });
 
+  it.each([
+    [
+      'en',
+      'since then its own commits changed only CSV files, and a merge of the base branch conflicted at most in Markdown',
+      'too many commits lie between the two heads',
+      'a new commit of its own that changes more than CSV files',
+    ],
+    [
+      'de',
+      'Seither änderten eigene Commits nur CSV-Dateien, und ein Merge des Ziel-Branches stand höchstens in Markdown-',
+      'zwischen den beiden Heads liegen zu viele Commits',
+      'einen neuen eigenen Commit, der mehr als CSV-Dateien ändert',
+    ],
+  ] as const)('says in %s what kept or ended a review (ADR-3588)', async (locale, kept, many, commit) => {
+    for (const [reason, text] of [
+      ['too_many', many],
+      ['own_commit', commit],
+    ] as const) {
+      const t = await taskWorld();
+      const record = reviewRecord(R1, 1, {});
+      const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'lists' } };
+      t.client.on(PULL_ROUTE(t), () =>
+        pullAnswer({
+          head_records: [{ ...record, review }],
+          counts: counts(0, 0),
+          review_carry: [{ reviewed_head: OLD, at: AT, run: 2, record_id: R4, proof: null, reason }],
+        }),
+      );
+      features(t, { pull_records: true });
+      show(t, undefined, locale);
+      expect(await screen.findByTestId('records.review.carried')).toHaveTextContent(kept);
+      expect(screen.getByTestId('records.review.lapsed')).toHaveTextContent(text);
+      cleanup();
+    }
+  });
+
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
     const t = await taskWorld();
     features(t, { pull_records: true });
@@ -197,6 +233,41 @@ describe('the records of the head', () => {
     expect(screen.getByTestId('records.counts')).toHaveTextContent('Open merge blockers: 1 · To-dos left: 0');
     expect(screen.getAllByTestId('records.review').map((item) => item.getAttribute('data-record'))).toEqual([R1]);
     expect(screen.queryByTestId('records.decision')).toBeNull();
+    expect(screen.queryByTestId('records.hold')).toBeNull();
+  });
+
+  it.each([
+    ['not_admin', 'person', 'A person merges it', 'the hub could not confirm that a task of an admin created it'],
+    ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
+    ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
+    ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],
+  ])('names why the hub does not merge outside the core repositories: %s', async (reason, by, who, words) => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => {
+      throw new HubError('not_found', 404);
+    });
+    t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      records: [],
+      next: null,
+      pull: {
+        repo: REPO.toLowerCase(),
+        number: NUMBER,
+        head_sha: HEAD,
+        task_id: TASK,
+        counts: { open_blockers: 0, todos_left: 0 },
+        created_at: AT,
+        updated_at: AT,
+        hold: { reason, merged_by: by, at: AT },
+      },
+      head_records: [reviewRecord(R1, 1, {})],
+    }));
+    features(t, { pull_records: true, pull_records_all_repositories: true });
+    show(t);
+    const hold = await screen.findByTestId('records.hold');
+    expect(hold).toHaveAttribute('data-reason', reason);
+    expect(hold).toHaveAttribute('data-merged-by', by);
+    expect(within(hold).getByTestId('records.hold.merged_by')).toHaveTextContent(who);
+    expect(within(hold).getByTestId('records.hold.reason')).toHaveTextContent(words);
   });
 
   it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {
@@ -699,7 +770,7 @@ describe('the tasks and their to-dos', () => {
     expect(rest).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}/all`);
     // only the tasks shown read their to-dos
     await waitFor(() => expect(screen.getAllByTestId('todos.summary')).toHaveLength(10));
-    expect(t.client.calls.filter((call) => call.target.endsWith('/todos'))).toHaveLength(10);
+    expect(t.client.calls.filter((call) => call.target.endsWith('/todos?limit=10'))).toHaveLength(10);
   });
 
   it('leads nowhere else while every linked task is shown', async () => {
@@ -821,6 +892,57 @@ describe('a calm page', () => {
       fireEvent.click(screen.getByTestId('records.fresh.show'));
       await waitFor(() => expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'merge'));
       expect(screen.queryByTestId('records.decision.blocker')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withdraws an offer once the hub is back at what the page shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      const first = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      let answer = first;
+      t.client.on(PULL_ROUTE(t), () => answer);
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.decision');
+      answer = pullAnswer({ head_records: [], decision: decision('merge', []) });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(await screen.findByTestId('records.fresh')).toBeVisible();
+      answer = first;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'blocked');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops an answer that comes after the one of a later read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      const first = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      const slow = held<unknown>();
+      let reads = 0;
+      t.client.on(PULL_ROUTE(t), () => {
+        reads += 1;
+        return reads === 2 ? slow.promise : first;
+      });
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.decision');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS * 2);
+      });
+      expect(reads).toBe(3);
+      await act(async () => slow.resolve(pullAnswer({ head_records: [], decision: decision('merge', []) })));
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

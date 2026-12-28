@@ -3,8 +3,8 @@
 // every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` -
 // exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
 //
-// - `OrgEntryRow`: one of them in the list - titled with its address, its own name beside it, its organization, what it
-//   needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
+// - `OrgEntryRow`: one of them in the list - titled with its address, its own name and its provider beside it, its
+//   organization, what it needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
 //   automatic with its own mailbox, so the provider's check for humans is shown here and the admin's click goes to the
 //   device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox`
 //   with `org`).
@@ -17,6 +17,7 @@
 // why on its own row (`AddressNote`): a waiting one on its row, any other one on a row without actions, titled by the
 // address its opened record names.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { providerOfKind } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
@@ -27,6 +28,7 @@ import {
   orgWaiting,
   syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -38,9 +40,11 @@ import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById 
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
+import { useRefusal } from './refusal';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { OrgName } from './UseEditor';
+import { type MailboxWrite, useWrites } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
@@ -104,8 +108,8 @@ export interface OrgEntry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
-   *  there for its address has none - the page read nothing of it beyond the address. */
+  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first provider, "Own mailbox". A row
+   *  only there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
 
@@ -115,6 +119,10 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   const { t } = useI18n();
   const { recordTitle } = useTexts();
   const reason = useReason();
+  const refusal = useRefusal();
+  const { writes, failures, changed } = useWrites(row.key, row.org, onChanged);
+  // a mailbox write that failed after its form was closed, until the next one is started
+  const late = failures.find(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
@@ -136,6 +144,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
+        <span className="text-gray-600" data-testid="orgsubs.row.provider">
+          {row.provider === null ? t('subscription-login.org.provider.unknown') : providerName(row.provider)}
+        </span>
         {row.need !== null && row.need.blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={row.need.blocker}>
             {t(`subscriptions.blocker.${row.need.blocker}`)}
@@ -157,7 +168,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
               {t('subscription-login.login-now')}
             </button>
-            {row.program === 'claude' && (
+            {row.provider === 'claude' && (
               <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
                 {t('subscription-login.org.mailbox')}
               </button>
@@ -165,7 +176,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           </div>
         )
       )}
-      {running?.what === 'login' && row.program === 'openai' && (
+      {running?.what === 'login' && row.provider === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
           target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
@@ -173,7 +184,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onClose={toggleLogin}
         />
       )}
-      {running?.what === 'login' && row.program === 'claude' && (
+      {running?.what === 'login' && row.provider === 'claude' && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
@@ -185,6 +196,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           }}
           onDone={done}
           onClose={toggleLogin}
+          onLeft={onChanged}
         />
       )}
       {running?.what === 'mailbox' && (
@@ -192,22 +204,33 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           id={row.key}
           email={row.mailbox}
           org={row.org}
-          onChanged={onChanged}
+          writes={writes}
+          onChanged={changed}
           onClose={toggleMailbox}
         />
+      )}
+      {late !== undefined && (
+        <p role="alert" data-testid="orgsubs.row.mailbox.failed" data-code={late.code}>
+          {t(`subscription-login.${late.what as MailboxWrite}-failed`, { reason: refusal(late.code) })}
+        </p>
       )}
     </div>
   );
 }
 
 /** The row of a record that waits for nothing but whose address the admin's write could not store (`entriesOf`):
- *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here. */
-function addressRow(org: string, key: string, opened: OpenedAddress | undefined): OrgSubscriptionRow {
+ *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here; `kind` is the one
+ *  the hub names for the record, so its provider stands there also when it did not open. */
+function addressRow(
+  org: string,
+  key: string,
+  kind: string | undefined,
+  opened: OpenedAddress | undefined,
+): OrgSubscriptionRow {
   return {
     key,
     org,
-    // a row without actions: nothing of it depends on its program
-    program: 'claude',
+    provider: providerOfKind(kind),
     byId: true,
     name: null,
     email: opened?.email ?? null,
@@ -230,8 +253,11 @@ function entriesOf(
   const waiting = orgWaiting(state.found);
   const notes = notesById(state.addresses);
   const named = new Set(waiting.map((row) => row.key));
-  const others = [...notes.keys()].filter((id) => !named.has(id));
-  return [...waiting, ...others.map((id) => addressRow(org, id, state.opened.get(id)))].map((row) => ({
+  const kinds = new Map(state.found.addresses.entries.map((entry) => [entry.id, entry.kind]));
+  const others = [...notes.keys()]
+    .filter((id) => !named.has(id))
+    .map((id) => addressRow(org, id, kinds.get(id), state.opened.get(id)));
+  return [...waiting, ...others].map((row) => ({
     ...rest,
     row,
     open: rest.open?.key === row.key ? rest.open : null,

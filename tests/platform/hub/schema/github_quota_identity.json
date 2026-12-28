@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["identity", "text"],
+    ["last_hour", "timestamp with time zone"]
+  ],
+  "primary_key": ["resource", "identity"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "each GitHub identity's newest hour with a live word or a held request (ADR-1914, 20261227150750_github_quota_shares)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ],
+    "owner_written": [
+      "[AO] only the owner's trigger function `hub.github_quota_kept` writes it: the writer may read it, nothing else."
+    ]
+  }
+}

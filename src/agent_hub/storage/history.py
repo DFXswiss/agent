@@ -227,6 +227,11 @@ history keeps what a new request or a clearing replaces on the row itself."""
 SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
 """The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
 replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
+SESSION_REASON = ("state_reason",)
+"""Why a session is in its state (20261227221201_session_history_state_reason): why a child waits without a device is
+replaced by the next judgement and cleared by its placement (`sessions/child_retry.py` `keep_reason`, `place`) without a
+transition or an audit row, so only the history keeps it."""
+SESSION_WATCHED = SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM + SESSION_REASON
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -442,13 +447,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
         # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
         # kept, and so is the time since when its source no longer named it, which a later list of the source clears
-        # (`missing_since`, 20261227132217_work_placement_missing); a report that only renews the lease calls no
-        # trigger function; the hub deletes no row
+        # (`missing_since`, 20261227132217_work_placement_missing), and what a stop and a resume overwrite: until when
+        # the disk was kept, the time of the resume and the reason (20261227192456_work_placement_stopped); a
+        # report that only renews the lease calls no trigger function; the hub deletes no row
         "work_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("state", "missing_since"),
+                watched=("state", "missing_since", "kept_until", "resumed_at", "reason"),
                 events="UPDATE",
                 changed=True,
             ),
@@ -508,20 +514,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
-        # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
+        # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
+        # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="UPDATE",
                 changed=True,
             ),
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="DELETE",
                 suffix="history_delete",
             ),
@@ -529,7 +535,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
         "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
-        # the own combination of a review subagent of the second program (ADR-1882, 20261221084416_session_combination):
+        # the own combination of a subagent (ADR-1882; ADR-1027 section 5, 20261221084416_session_combination):
         # never changed (its trigger refuses it), it goes only with its session
         "session_combination": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
@@ -772,6 +778,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # whether the hub leads the pull requests of a workgroup (20261228084800_wg_hub_leads): overwritten by its next
+        # change (coordinator/hubleads.py), switching off keeps the row
+        "wg_hub_leads": (Kept(WG, ("wg_id",)),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
@@ -1327,8 +1336,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (20261224091001_subscription_step, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261224091001_subscription_step)",
         ),
         "subscription_course": (
             "3c",
@@ -1339,8 +1348,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "3c",
@@ -1350,8 +1359,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "3c",
-            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+            "the same per device's sample of a token file, empty since 20261227165119_no_token_files; the samples are"
+            " in operator_sample and row_history (20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",
@@ -1361,8 +1370,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "3c",
-            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
-            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
+            "the same per device, token file and whether the sample read it, empty since"
+            " 20261227165119_no_token_files; the samples are in operator_sample and row_history"
+            " (20261224221700_subscription_newest)",
         ),
         "runner_usage_entity": (
             "3c",
@@ -1490,6 +1500,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the pass of the fleet's steps and its back-fill, seeded by its migration and moved"
             " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
             " seeded row and the hub computes the steps again",
+        ),
+        "fleet_work_mark": (
+            "additive",
+            "one row per 21600-s step whose work a rollup pass changed: an update only counts its marks up or raises"
+            " the count of them done to one it read (rollup.mark_fleet_steps, platform.fleet_steps,"
+            " 20261228004001_fleet_work_mark); never deleted",
         ),
         "subscription_step_fill": (
             "cursor",
@@ -1722,15 +1738,36 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_count": (
             "additive",
             "an update only adds counts and holds and takes the longer hold and the limit and remaining of the word"
-            " with the most used (20261212160512_github_budgets)",
+            " with the most used (20261212160512_github_budgets); the lowest share left only falls"
+            " (20261227150750_github_quota_shares)",
+        ),
+        "github_hub_word": (
+            "cursor",
+            "the hub's own newest word on a GitHub budget, replaced as GitHub's word moves; github_budget_hour keeps"
+            " each hour's (20261227150750_github_quota_shares)",
+        ),
+        "github_held_total": (
+            "additive",
+            "an update only adds held requests, those of all identities per hour and per minute; each identity's stay"
+            " in github_budget_hour and github_budget_count (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_identity": (
+            "cursor",
+            "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
+            " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_scarcest": (
+            "3c",
+            "the identity with the smallest current share of a GitHub quota left, computed anew from the kept words by"
+            " the job github_budgets.quota (20261227150750_github_quota_shares)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (
             "additive",
             "an update only adds counts and holds and takes the longer hold, and the limit and remaining of the one"
             " word with the higher consumption; a limit and remaining only an older word set are replaced by the first"
-            " live one"
-            " (20261221151506_github_capacity)",
+            " live one, and the lowest share left only falls"
+            " (20261221151506_github_capacity, 20261227150750_github_quota_shares)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "core_pull_build_hour": (

@@ -428,6 +428,7 @@ Each pass builds the changes first, then up to 24 of all after its reads, four a
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
+Amendment of 2026-12-28: the open release pull request `staging` -> `main` of DFXswiss/agent is due without a link and has the rank of a live merge request ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
 Amendment of 2026-12-26 (#2864 and its follow-up): the facts of a pull request with two clean reviews of its head are renewed once they are older than seven minutes (`hubfacts.RENEW_S`), in turns with the changes of others: every second build puts such a renewal before them.
 Where Review 2 follows the merge by the setting of the repository and base (`agent_hub.automerge.mergerules`), a clean Review 1 alone is enough for the renewal.
 A pull request that cannot be merged as it is and did not change, for example with a failed check or a conflict, is renewed after eight minutes instead (`hubfacts.REBUILD_UNMERGEABLE_S`).
@@ -741,7 +742,7 @@ A merge order lifts the condition, because only an admin sets one (ADR-1433).
 A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
 
 **A Ready the hub already recorded** (added on 2026-12-27).
-The job that writes it asks again right before the write: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
+The job that writes it asks again before it claims the Ready and once more under the lock of that claim: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
 
 **At once.**
 The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.

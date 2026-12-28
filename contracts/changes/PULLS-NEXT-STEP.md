@@ -12,7 +12,9 @@ Additive contract change (ADR-027 section 3) without a feature switch.
   - `kind`: `running`, `ordered`, `waiting`, `owner`, `idle` or `hidden`.
     `idle` says that none of the allowed states holds, so nothing works on the pull request; `hidden` that its task lies in a workgroup the caller does not read.
     A delivered job is `waiting` with `work_running` while other work of its task may be for it, and with `checks_pending` while a check run of the head runs.
-    `idle` with `person_wait` is a wait for a person the hub keeps, no label.
+    A job no session gets before the running turn of its session ends is `waiting` with `other_job`.
+    `idle` with `person_wait` is a finished pull request that waits for a person the hub keeps, no label.
+    `owner` with `person_merge` is a finished pull request only a person makes Ready or merges; `waiting` with `earlier_open` waits for the merge of an earlier one.
   - `step`: the next step, for `idle` what is missing, null only for `hidden`.
     A word of the hub this contract does not list is `unknown`, and `unknown` then holds that word.
   - `by`: `{kind, id}` with `session`, `review`, `operation`, `test_run`, `hub`, `checks`, `github` or `owner`; `id` names the session or the operation and is null for the others.

@@ -2,7 +2,7 @@
 
 Scope: how a person releases the production hub (`agent.dfx.swiss`, device `agent-core`, gate target `agent-core/agent-hub`) after a merged release pull request `staging` -> `main` of DFXswiss/agent, with nothing but the web client and an approval key, and with no session or agent in the path ([ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
 The manual release by an operator with SSH stays as [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step) says until the device side of section 5 is switched on.
-The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) (one approval before the merge, the hub merges) is a separate path; this runbook does not switch it on.
+The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) (one approval before the merge, the hub merges) is a separate path, described in [one-step-release.md](one-step-release.md); this runbook does not switch it on.
 
 ## 1. The path
 
@@ -50,7 +50,8 @@ The gate counts any key type of its allowlist (an SSH key, also one on a YubiKey
 
 - The deploy target in the workgroup's settings: "No deploy waits for approval" or the link; "could not be read" with the hub's code.
 - The approval page: the device's newest signed status (deployed commit, what its last run said about the request, the keys it counted).
-- The device uploads a status only when it changed, so the mailbox grows by a few entries per release; the page and the agent tool read it from its first entry and stop after 40 pages of 50 (`cut`), and then refuse to decide.
+- The device uploads a status only when it changed, so the mailbox grows by a few entries per release; the agent tool reads it from its first entry and stops after 40 pages of 50 (`cut`), and then refuses to decide.
+  The page reads it from its newest entry back, ten at a time, until it has everything of its request, and refuses to decide when 40 such pages are not enough.
 - `agent-platform release request --wg <wg> --pull <n>` reads the same mailbox for the release texts of ADR-1821; for this path its answer is `none` with the reason `other_text` once the device proposed, and `no_entries` while the device never wrote.
 
 ## 4. Known limits

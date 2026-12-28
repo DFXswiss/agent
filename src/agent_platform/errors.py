@@ -56,11 +56,11 @@ NEXT: dict[str, str] = {
         "nothing was stored; run `agent-platform claude sync` again in a few minutes."
     ),
     "subscription_duplicate_account": (
-        "This computer's Claude Code is signed in with an account that is already a subscription of one of your "
-        "organizations, so it is not stored as an own subscription (it would spend the same quota twice and first). "
-        "Nothing to do: the organization's subscription serves your sessions. An own subscription needs another "
-        "account in Claude Code; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is "
-        "removed with `agent-platform subscriptions remove --id <id>`."
+        "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
+        "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
+        "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
+        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
+        "with `agent-platform subscriptions remove --id <id>`."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -183,7 +183,7 @@ NEXT: dict[str, str] = {
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
     "ssh_missing": (
-        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "This computer has no `ssh`, which the window of a cloud task needs to reach its session: macOS has it at "
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),
@@ -316,7 +316,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
         "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
-        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "transfer --org <org_id>` with the same `--program` or `--id <subscription_id>` again after `retry_after` (the "
+        "dry run with `--dry-run` shows when)."
     ),
     ("invalid_argument", "renewal_due_job"): (
         "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
@@ -342,7 +343,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
+        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
         "nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
@@ -366,8 +367,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
     ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+        "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
+        "`rename`, `note`, `use`, `login`, `logout` and `remove` take it by its ID."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -408,10 +409,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
-        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. An "
         "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
-        "environment."
+        "environment. A person holds several on every hub since 2026-12-27; on an older one first move or remove your "
+        "own (`agent-platform subscriptions list`)."
     ),
     ("hub_refused", "not_moved_by_you"): (
         "The hub moves a subscription of an organization back only to the person whose move brought it there, so "
@@ -803,6 +804,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
         "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
     ),
+    ("hub_refused", "removal_hub_outdated"): (
+        "The hub must be updated first: before that it removes your login of this provider without checking which "
+        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
+        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+    ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
         "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "
@@ -872,7 +878,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "setting_invalid"): (
         "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
-        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
+        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator, "
+        "default_modes takes none or coordinator."
     ),
     ("hub_refused", "device_retirement_off"): (
         "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "
@@ -943,9 +950,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "ai_value_setting_refused"): (
         "The hub refused an entry of the settings (`options` names it, `pointers` the hub's place): a tier of pro, "
-        "max_5x, max_20x, team_standard, team_premium or enterprise, a price of at most USD 1000000, a subscription "
-        "the organization counts (`agent-platform costs value --org <org_id>` lists them for an admin), at most 500 "
-        "`--tier` in one call. Nothing was changed; correct it and run the command again."
+        "max_5x, max_20x, team_standard, team_premium, enterprise, openai_plus, openai_pro_100, openai_pro_200, "
+        "openai_pro_500, openai_business_standard, openai_business_premium, openai_enterprise or openai_edu, a price "
+        "of at most USD 1000000, a subscription the organization counts (`agent-platform costs value --org <org_id>` "
+        "lists them for an admin) with a tier of its provider (`offered_tiers` there), at most 500 `--tier` in one "
+        "call. Nothing was changed; correct it and run the command again."
     ),
     ("hub_refused", "merge_requests_off"): (
         "Merge requests to the hub are switched off on this hub, or the hub does not have them yet; nothing was sent "
@@ -1274,8 +1283,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
-        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
-        "person switches it on in the task page."
+        "the instruction, or work on without the mode and say in your last answer that it "
+        "stayed off."
     ),
     ("hub_refused", "mode_stays_on"): (
         "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "

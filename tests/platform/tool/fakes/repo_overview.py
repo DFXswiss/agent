@@ -19,8 +19,10 @@
 - `GET /v1/orgs/{org}/merge-rules` (members): the rules of when the hub merges (`repos(hub).rules`) and the
   repositories one may name (`repos(hub).listed`; ADR-1153, amendment of 2026-12-26).
 - `PUT /v1/orgs/{org}/merge-rules` (admins, else `403`): one whole rule; `staging`, a value the base does not take
-  (`release_gate` is for `main` alone, `review1` for every other) and a repository that is not listed are
-  `400 params_invalid`.
+  (`release_gate` is for `main` alone, `review1` for every other), `admins` with another value than `review1`, the
+  repair of ignored test runs for `main`, a repository that is not listed and a new rule beyond `RULES_MAX` are
+  `400 params_invalid`, whose pointer `repos(hub).refused` keeps. As in the hub
+  (`agent_hub.automerge.mergerules`), the default without a stored rule and an unchanged rule write nothing.
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ from ..hubfake import HubFake, Json, Request
 
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release", "open_issues")
 PULL_QUERY = {"repo", "state", "class", "mergeable", "merge_ready", "release", "author", "task", "ignored", "after"}
+RULES_MAX = 100
+"""The most merge rules an organization stores (`agent_hub.automerge.mergerules.RULES_MAX`)."""
 
 
 @dataclass
@@ -56,6 +60,8 @@ class Repos:
     """The repositories a merge rule may name, in lower case."""
     rules: list[Json] = field(default_factory=list)
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
+    refused: list[str] = field(default_factory=list)
+    """The pointer of every merge rule refused with `400`, in order: the tool prints the refusal without it."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -133,20 +139,34 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
     def rules(request: Request, body: Any, org: str) -> tuple[int, Any]:
         return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())
 
+    def refuse(pointer: str) -> tuple[int, Any]:
+        repos(hub).refused.append(pointer)
+        return 400, {"error": "params_invalid", "detail": {"pointers": [pointer]}}
+
     def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if role(request, org) != "admin":
             return 403, {"error": "forbidden"}
         rule = {**body, "repo": body["repo"].lower()}
         taken = ("both", "release_gate") if rule["base"] == "main" else ("review1", "both")
-        for name, refused in (
-            ("base", rule["base"] == "staging" or rule["merge_after"] not in taken),
-            ("repo", rule["repo"] not in repos(hub).listed),
+        released = rule["base"] != "main" and rule["base"].lower() in ("staging", "main")
+        for pointer, refused in (
+            ("/base", released or rule["merge_after"] not in taken),
+            ("/pulls", rule["merge_after"] != "review1" and rule["pulls"] != "all"),
+            ("/repair_ignores", rule["base"] == "main" and rule.get("repair_ignores") is True),
+            ("/repo", rule["repo"] not in repos(hub).listed),
         ):
             if refused:
-                return 400, {"error": "params_invalid", "detail": {"pointers": [f"/{name}"]}}
+                return refuse(pointer)
         key = (rule["repo"], rule["base"])
-        others = [item for item in repos(hub).rules if (item["repo"], item["base"]) != key]
-        repos(hub).rules = [*others, {**rule, "set_by": request.user, "set_at": "2026-12-26T12:00:00.000Z"}]
+        stored = next((item for item in repos(hub).rules if (item["repo"], item["base"]) == key), None)
+        before = {"merge_after": "both", "pulls": "all", "repair_ignores": False} if stored is None else stored
+        rule = {"repair_ignores": before["repair_ignores"], **rule}
+        if any(rule[name] != before[name] for name in ("merge_after", "pulls", "repair_ignores")):
+            if stored is None and len(repos(hub).rules) >= RULES_MAX:
+                return refuse("")
+            others = [item for item in repos(hub).rules if item is not stored]
+            saved = {**rule, "set_by": request.user, "set_at": "2026-12-26T12:00:00.000Z"}
+            repos(hub).rules = sorted([*others, saved], key=lambda item: (item["repo"], item["base"]))
         return 200, answer()
 
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-rules", rules)

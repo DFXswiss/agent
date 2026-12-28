@@ -3,8 +3,9 @@
 Every write goes through `switch_on` or `switch_off` in the caller's transaction (the task locked by the caller), and
 the only callers are the three ways of ADR-098 section 3: the person routes and task creation (`modes.routes`,
 `tasks.service`: ways `web`, `tool`, `inherited`), the device route of an executing `task.mode` (way `sentence`), the
-revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only while the
-switch `hub_leads_pulls` is on, the hub's enrolment (`coordinator.enrol`, way `hub`). A test holds this list closed
+revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only for a task
+of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`). A test
+holds this list closed
 (no default, E-19).
 
 - `switch_on`: a mode that is on already is answered unchanged (no audit); otherwise the row becomes `on` with the
@@ -22,7 +23,7 @@ switch `hub_leads_pulls` is on, the hub's enrolment (`coordinator.enrol`, way `h
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -42,7 +43,8 @@ ON, OFF = "on", "off"
 WEB, TOOL, SENTENCE, INHERITED = "web", "tool", "sentence", "inherited"
 HUB_WAY = "hub"
 """The way of the mode `coordinator` the hub itself switches on for the task of an open pull request while it leads
-every one (switch `hub_leads_pulls`, `agent_hub.coordinator.enrol`, ADR-098 addendum of 2026-12-24): no person's
+every one of its workgroup (`agent_hub.coordinator.hubleads`, `agent_hub.coordinator.enrol`, ADR-098 addendum of
+2026-12-24): no person's
 choice, recorded with the task's owner."""
 PERSON, SESSION, CHOOSER_LEFT = "person", "session", "chooser_left"
 _COLUMNS = "mode, version, chosen_by, way, origin_task, changed_at"
@@ -236,27 +238,29 @@ def keep_hub_driver(
     state: dict[str, Any],
     *,
     now: datetime,
-    delivered: tuple[UUID, Mapping[str, str | int]] | None = None,
+    delivered: tuple[UUID, Sequence[Mapping[str, str | int]]] | None = None,
 ) -> None:
     """Keep the driver state of a mode the hub runs itself (ADR-1417 section 2: `coordinator`) on the mode's row, which
-    the caller holds `FOR UPDATE` while the mode is on. `delivered`: a device's report of a job it handed, audited
-    `task.mode_driver {mode, **detail}` by that device (the detail: the step of the job's pull request and, for one
-    besides the task's newest, its `number`). The hub's own rows of a decision (a new step, job or reason) are written
-    by the decision itself, after this write and last in its transaction (`agent_hub.coordinator.store.step`)."""
+    the caller holds `FOR UPDATE` while the mode is on. `delivered`: a device's report of the jobs it handed in one
+    prompt, each audited `task.mode_driver {mode, **detail}` by that device (the detail: the step of the job's pull
+    request and, for one besides the task's newest, its `number`). The hub's own rows of a decision (a new step, job
+    or reason) are written by the decision itself, after this write and last in its transaction
+    (`agent_hub.coordinator.store.step`)."""
     connection.execute(
         "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = %s", (Jsonb(state), task.id, name)
     )
     if delivered is not None:
-        device, detail = delivered
-        audit(
-            connection,
-            Actor("device", device),
-            "task.mode_driver",
-            task,
-            now,
-            detail={"mode": name, **detail},
-            device_id=device,
-        )
+        device, details = delivered
+        for detail in details:
+            audit(
+                connection,
+                Actor("device", device),
+                "task.mode_driver",
+                task,
+                now,
+                detail={"mode": name, **detail},
+                device_id=device,
+            )
 
 
 def devices_of(connection: Connection, task_id: UUID) -> list[UUID]:

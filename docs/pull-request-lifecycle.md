@@ -84,14 +84,16 @@ This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
 Only the light checks start automatically.
+A heavy test run of a pull request starts only when every light check of its current head is green ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule.
 The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
-On `develop` a new push keeps the running light check and replaces only the pending run in each group.
+On `develop` the light run of every head goes on to its end, whatever is merged after it.
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
 The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
+The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -104,7 +106,8 @@ Before a defect-free Review 1 comment names the current head, only a person sets
 The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
-The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
+The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub, and the hub merges it only once its light checks passed.
+In DFXswiss/agent that Ready follows the light checks, since it also needs their green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9); elsewhere the light checks can start with it.
 While the hub merges by itself, an admin's draft needs no class for that, and no other draft leaves draft by the hub's own decision ([The hub merges by itself](#the-hub-merges-by-itself)).
 Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
 A draft-only, no-merge or Ready-only order asks for no merge.
@@ -114,7 +117,7 @@ The bot-opened release pull requests keep their light checks without a Review 1 
 A pull request no task leads is the other exception: nobody orders its review, so the hub starts the light checks of its head without one ([ADR-1921, amendment of 2026-12-27](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 
-The affected tests, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.
+The touched heavy test runs, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.
 Markdown-only and independently confirmed guard-docs waive the local suite and author report; they do not hold Ready through red CI.
 The public-repository waiver does the same: the repository's GitHub checks are the evidence and stay required.
 A bytes change of `.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change set, like any other workflow path, still needs maintainer policy approval on the current head.

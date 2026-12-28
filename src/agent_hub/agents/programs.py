@@ -55,7 +55,9 @@ FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
 """The models of each relayed family (module docstring). `gemini-4-neon-medium` is the third program's own default
 (ADR-1027 section 12 e); the context window of the family is up to 512K (ADR-1027, "Sources"). `gpt-6.3-astra` is the
 preferred Review 2 model of `develop` (ADR-1882), with the context window its provider documents (1,050,000 tokens);
-listing it lets a session of the family name it, it grants no access and changes no default (`FAMILY_DEFAULTS`)."""
+listing it lets a session of the family name it, it grants no access and changes no default (`FAMILY_DEFAULTS`). The
+list prices of the family `openai` stand in the model catalog (`contracts/model-catalog.example.json`), which offers
+none of these models."""
 
 FAMILY_DEFAULTS: dict[str, str | None] = {OPENAI: "gpt-5.2-codex", GOOGLE: None}
 """The model a session of a family runs when its task names none (module docstring): one of `FAMILY_MODELS`, or None
@@ -106,17 +108,20 @@ def state_tools(program: str) -> dict[str, list[str]]:
     return {"permitted_kinds": list(tools.permitted_kinds), "disabled_tools": list(tools.disabled_tools)}
 
 
-def session_model(family: str, model: str | None) -> str | None:
-    """The model a session of `family` runs: the task's `model` when the family's list holds it, else the family's
-    named default (`FAMILY_DEFAULTS`; None only for a family that leaves the choice to its program)."""
-    return model if model is not None and allows(family, model) else FAMILY_DEFAULTS.get(family)
+def session_model(family: str, *models: str | None) -> str | None:
+    """The model a session of `family` runs: the first of the `models` named for it that the family's list holds - a
+    subagent's own request, its owner's setting for subagents, its task (the order of the first program,
+    `agent_hub.models.access.DECIDED_MODEL`) -, else the family's named default (`FAMILY_DEFAULTS`; None only for a
+    family that leaves the choice to its program)."""
+    named = (model for model in models if model is not None and allows(family, model))
+    return next(named, FAMILY_DEFAULTS.get(family))
 
 
-def state_entry(program: str, family: str, model: str | None) -> dict[str, Any]:
-    """`program` of a session of a further agent program (module docstring); `model` is the task's model, which the
-    pin allowed (`combinations.model_allowed`) - anything else runs the family's default (`session_model`)."""
+def state_entry(program: str, family: str, *models: str | None) -> dict[str, Any]:
+    """`program` of a session of a further agent program (module docstring); `models` are the models named for it, the
+    first one first - without one of the family's list it runs the family's default (`session_model`)."""
     return {
-        "model_id": session_model(family, model),
+        "model_id": session_model(family, *models),
         "models_allowed": [
             {"model_id": item.model_id, "context_window": item.context_window} for item in FAMILY_MODELS[family]
         ],

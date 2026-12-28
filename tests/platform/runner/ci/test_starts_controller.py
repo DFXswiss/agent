@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import controller as controller_module
-from agent_runner.ci.controller import ALL_HEAVY, LEDGER, Controller, StartIntent, start_intent_of
+from agent_runner.ci.controller import ALL_HEAVY, ALL_LIGHT, LEDGER, Controller, StartIntent, start_intent_of
 from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
@@ -71,6 +71,10 @@ class StartsLink(FakeLink):
         self.unknown = False
         self.lose = 0
         """How many of the next ends the hub takes but whose answer never comes back (`LinkDown`)."""
+        self.silent = 0
+        """How many of the next answers do not say whose start it is (an older hub or runner)."""
+        self.mixed: tuple[str, ...] | None = None
+        """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         if op not in ("starts", "start_end"):
@@ -82,12 +86,21 @@ class StartsLink(FakeLink):
         if self.unknown:
             raise LinkRefused("unknown_op")
         if op == "starts":
-            return {"starts": self.hub.listed()}
+            listed = self.hub.listed()
+            if self.mixed is not None:
+                return {"starts": [{"checks": list(self.mixed), **item} for item in listed], "automatic": None}
+            return {
+                "starts": [item for item in listed if "checks" in item],
+                "automatic": [item for item in listed if "checks" not in item],
+            }
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
             raise LinkDown("ConnectionResetError")
-        return {"state": state}
+        if self.silent:
+            self.silent -= 1
+            return {"state": state, "automatic": None}
+        return {"state": state, "automatic": "checks" not in self.hub.starts[body["start_id"]]}
 
 
 def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -99,6 +112,15 @@ def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str
         "checks": list(checks),
         "created_at": "2026-12-23T18:00:00.000Z",
     }
+
+
+def own_start(ident: str = START) -> dict[str, Any]:
+    """A start the hub ordered itself (ADR-3419), as the runner relays it: without names."""
+    return {name: value for name, value in start(ident).items() if name != "checks"}
+
+
+MIXED = DEFINITION.replace(b'"lint", "kind": "light"', b'"lint", "kind": "heavy"')
+"""`unit` light and `lint` heavy."""
 
 
 def _setup(
@@ -184,6 +206,162 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     assert (REPO.lower(), 7) not in control.pending
     assert "ci.start_ended number=7 reason=unknown_check" in logs
     assert control.start_intents == {}
+
+
+@pytest.mark.parametrize(
+    ("definition", "started"), [(MIXED, ["unit"]), (DEFINITION, ["unit", "lint"])], ids=["mixed", "light"]
+)
+def test_the_hub_s_own_start_runs_the_light_checks_of_the_base_and_no_heavy_one(
+    tmp_path: Path, definition: bytes, started: list[str]
+) -> None:
+    """ADR-3419: the base's definition alone says which checks an automatic order starts; the draft without the label
+    `ci` shows that nothing else starts them."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=definition)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = own_start()
+    _ticks(control, clock, 3)
+    for number in range(1, len(started) + 1):
+        link.finish(f"ck-{number:012d}")
+        _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert "ci.start number=7 checks=light" in logs
+    assert _started(link) == [(7, SHA, name) for name in started]
+
+
+def test_the_hub_s_own_start_is_refused_where_the_base_has_no_light_check(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
+    link.hub.starts[START] = own_start()
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert _started(link) == []
+
+
+def test_a_check_made_heavy_after_the_start_was_taken_does_not_start(tmp_path: Path) -> None:
+    """The answer of the hub was lost and the controller restarts under a base that made both checks heavy: the ledger
+    keeps "the light checks" and no names, so the confirmed start runs none of them."""
+    hub = Hub()
+    hub.starts[START] = own_start()
+    first, link, github, clock, _logs = _setup(tmp_path, hub, definition=DEFINITION)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.lose = 1
+    _ticks(first, clock, 2)
+    assert hub.ended == {START: ("taken", None, "device-a")}
+    assert _ledger(tmp_path)["starts"][0]["names"] == [ALL_LIGHT]
+    again, relink, github, clock, logs = _setup(tmp_path, hub, definition=HEAVY_DEFINITION)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _ticks(again, clock, 4)
+    assert "ci.start number=7 checks=light" in logs
+    assert (_started(link), _started(relink)) == ([], [])
+
+
+@pytest.mark.parametrize("failed", [0, 3], ids=["read", "first reads failed"])
+def test_an_order_an_older_controller_saved_with_names_starts_the_light_checks_alone(
+    tmp_path: Path, failed: int
+) -> None:
+    """The ledger of a controller from before the list `automatic` holds the hub's own order with check names and no end
+    asked; the base made `lint` heavy meanwhile. Red on the old state: the saved names stayed, so `lint` started - and,
+    until the reads after the restart had to succeed first, still when those failed."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    saved = {"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint", "unit"]}
+    (tmp_path / "spool").mkdir(parents=True, exist_ok=True)
+    ledger = {"heads": [], "cancels": {}, "starts": [saved]}
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[START] = own_start()
+    link.fail["starts"] = [LinkDown("x") for _read in range(failed)]
+    _ticks(control, clock, failed)
+    assert (link.ops("start_end"), _started(link)) == ([], [])
+    _ticks(control, clock, 3)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert "ci.start number=7 checks=light" in logs
+    assert _started(link) == [(7, SHA, "unit")]
+
+
+def _saved_with_names(tmp_path: Path, **more: Any) -> None:
+    """The ledger of an earlier controller: a start with the names `lint` and `unit` whose `taken` was asked."""
+    saved = {"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint", "unit"], "end": "taken"}
+    (tmp_path / "spool").mkdir(parents=True, exist_ok=True)
+    ledger = {"heads": [], "cancels": {}, "starts": [{**saved, **more}]}
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+
+
+@pytest.mark.parametrize("silent", [0, 2], ids=["said", "said later"])
+@pytest.mark.parametrize(
+    ("asked", "started", "named"), [(own_start(), ["unit"], "light"), (start(checks=("lint", "unit")), None, "2")]
+)
+def test_the_answer_to_an_end_says_whose_start_an_older_controller_saved(
+    tmp_path: Path, silent: int, asked: dict[str, Any], started: list[str] | None, named: str
+) -> None:
+    """The controller from before the list `automatic` asked `taken`, the hub recorded it and the answer was lost; the
+    base made `lint` heavy meanwhile. The hub no longer lists the start, so only its answer to the repeat says whether
+    it ordered the start itself: then `lint` stays out, while a member's start runs both. As long as the answer does
+    not say it, nothing starts and the end is asked again. Red on the old state: the hub's own start ran `lint`."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _saved_with_names(tmp_path)
+    link.hub.starts[START] = asked
+    link.hub.ended[START] = ("taken", None, "device-a")
+    link.silent = silent
+    _ticks(control, clock, silent)
+    assert (len(link.ops("start_end")), _started(link)) == (silent, [])
+    for number in range(1, 4):
+        _ticks(control, clock, 2)
+        link.finish(f"ck-{number:012d}")
+    assert link.ops("start_end") == [TAKEN] * (silent + 1)
+    assert f"ci.start number=7 checks={named}" in logs
+    assert sorted(name for _number, _sha, name in _started(link)) == (started or ["lint", "unit"])
+    assert control.start_intents == {}
+
+
+def test_a_start_of_unknown_origin_whose_head_was_pushed_over_is_dropped(tmp_path: Path) -> None:
+    control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, NEW, "develop", draft=True)]
+    _saved_with_names(tmp_path)
+    link.hub.starts[START] = own_start()
+    link.hub.ended[START] = ("taken", None, "device-a")
+    link.silent = 1
+    _ticks(control, clock, 2)
+    assert "ci.start_dropped number=7 reason=not_the_head" in logs
+    assert (control.start_intents, _started(link)) == ({}, [])
+
+
+def test_a_member_s_start_the_hub_listed_needs_no_word_of_the_answer(tmp_path: Path) -> None:
+    """The list said that a member asked for it, and the ledger keeps that, so an older hub's answer holds nothing."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    link.silent = 9
+    _tick(control)
+    assert _ledger(tmp_path)["starts"][0]["member"] is True
+    clock[0] += 10.0
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+@pytest.mark.parametrize(
+    ("asked", "started"), [(own_start(), ["unit"]), (start(checks=("lint", "unit")), ["lint", "unit"])]
+)
+def test_a_list_that_does_not_tell_the_hub_s_own_starts_apart_makes_nobody_a_member(
+    tmp_path: Path, asked: dict[str, Any], started: list[str]
+) -> None:
+    """A hub from before the list `automatic` lists its own order with names among the members', and its answers do not
+    say whose it is. Nothing starts until it does: then the hub's own order runs the light check alone. Red on the old
+    state: the missing list made its order a member's, so the heavy `lint` started."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = asked
+    link.mixed, link.silent = ("lint", "unit"), 2
+    _tick(control)
+    assert "member" not in _ledger(tmp_path)["starts"][0]
+    clock[0] += 10.0
+    _ticks(control, clock, 2)
+    assert (link.ops("start_end"), _started(link)) == ([TAKEN] * 2, [])
+    for number in range(1, 4):
+        _ticks(control, clock, 2)
+        link.finish(f"ck-{number:012d}")
+    assert sorted(name for _number, _sha, name in _started(link)) == started
 
 
 def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:
@@ -367,14 +545,42 @@ def test_an_intent_the_hub_no_longer_lists_is_dropped_before_its_end_is_asked(tm
     assert _started(link) == []
 
 
-def test_a_failed_read_keeps_the_intents_and_settles_them(tmp_path: Path) -> None:
+def test_a_failed_read_keeps_the_intents_until_a_read_succeeds(tmp_path: Path) -> None:
+    """Red on the old state: the end was asked while the read failed, so with what the ledger said of the start."""
     control, link, _github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START] = start()
     _ticks(control, clock, 1)
     link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
     _ticks(control, clock, 2)
+    assert (link.ops("start_end"), set(control.start_intents)) == ([], {START})
+    _ticks(control, clock, 1)
     assert link.ops("start_end") == [TAKEN]
     _both_run(control, link, clock)
+
+
+def test_a_failed_read_does_not_hold_an_end_that_was_asked(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    assert control.start_intents[START].end == "taken"
+    link.fail["starts"] = [LinkDown("x")]
+    _ticks(control, clock, 1)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    _ticks(control, clock, 1)
+    _both_run(control, link, clock)
+
+
+def test_a_start_that_expired_while_the_read_failed_is_dropped(tmp_path: Path) -> None:
+    """The hub's expiry bounds the wait: the first read that succeeds no longer lists the start."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    _ticks(control, clock, 1)
+    link.fail["starts"] = [LinkDown("x")]
+    _ticks(control, clock, 1)
+    link.hub.hidden = {START}
+    _ticks(control, clock, 1)
+    assert (control.start_intents, link.ops("start_end"), _started(link)) == ({}, [], [])
 
 
 def test_a_start_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
@@ -383,6 +589,7 @@ def test_a_start_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
         "bad-id": start("bad-id"),
         START: {**start(), "checks": "lint"},
         OTHER: {**start(OTHER), "checks": [ALL_HEAVY]},
+        START[:-1] + "3": {**start(START[:-1] + "3"), "checks": [ALL_LIGHT]},  # only a start of the hub's own says so
     }
     _ticks(control, clock, 2)
     assert control.start_intents == {}
@@ -432,7 +639,15 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "unknown_check"},
             StartIntent("a/b", 1, SHA, ("x",), "unknown_check"),
         ),
+        (
+            {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "taken", "member": True},
+            StartIntent("a/b", 1, SHA, ("x",), "taken", member=True),
+        ),
         ({"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [], "end": "refused"}, None),
+        (
+            {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [ALL_LIGHT]},
+            StartIntent("a/b", 1, SHA, (ALL_LIGHT,)),
+        ),
         ({"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [ALL_HEAVY]}, None),
         ({"id": 7, "repo": "a/b", "number": 1, "sha": SHA, "names": []}, None),
         ({"id": START, "repo": "a/b", "number": 0, "sha": SHA, "names": []}, None),

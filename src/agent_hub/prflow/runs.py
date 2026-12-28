@@ -11,13 +11,16 @@ write:
   of the event `workflow_dispatch`; every one is left running (`run_starter`), also one the hub started itself, as is
   one whose event the mirror does not know (`run_unread`);
 - `ci_rerun`: the red runs of a light workflow that belong to this pull request, at their first attempt only: a run that
-  a person, a session or the CI already re-ran is never re-run a second time by the hub;
+  a person, a session or the CI already re-ran is never re-run a second time by the hub. It waits while a light run of
+  the pull request still goes (`going`): a job that is red already makes the head red before its run has ended, and the
+  head has one re-run only;
 - `ci_approve`: the runs GitHub holds that are proven to be this pull request's (`_unproven`), but one a newer run of
   its workflow that still goes has replaced; `awaited` says when none is held yet.
 
 A run belongs to the pull request when it names exactly this number, or names none and comes from the pull request's own
 branch while no other open pull request has that branch. A run that names another pull request, or this one among
-others, is left alone.
+others, is left alone. `own` and `cancellable` say so of one run; the parity comparison asks them as well
+(`parity_store`), so it never expects what the hub does not write.
 
 **An approval fails closed.** The pull request must be open at exactly the write's head and branch (`head_moved`) and
 base (`base_moved`), come from a named fork (`no_head_repo`) and be the only open one of that fork's branch
@@ -91,11 +94,21 @@ def _branch(found: PullRuns, run: Run) -> bool:
     )
 
 
-def _own(found: PullRuns, run: Run, number: int) -> bool:
-    """The run belongs to the pull request (module docstring)."""
+def own(found: PullRuns, run: Run, number: int) -> bool:
+    """The run belongs to the pull request (module docstring), so a re-run may name it."""
     if run.linked_numbers:
         return run.linked_numbers == (number,)
     return not found.shared and _branch(found, run)
+
+
+def _from_branch(found: PullRuns, run: Run, number: int) -> bool:
+    """The run comes from the pull request's own branch and names no other pull request."""
+    return run.linked_numbers in ((), (number,)) and _branch(found, run)
+
+
+def cancellable(found: PullRuns, run: Run, number: int) -> bool:
+    """A cancellation may name the run while it goes, as far as its branch and links say (`cancelled`)."""
+    return _from_branch(found, run, number) and not (found.shared or found.beside)
 
 
 def _paths(workflows: Collection[str]) -> frozenset[str]:
@@ -126,10 +139,7 @@ def cancelled(found: PullRuns, number: int, workflows: Collection[str]) -> Selec
     going = [
         run
         for run in found.runs
-        if run.status in ACTIVE
-        and run.workflow_file in files
-        and run.linked_numbers in ((), (number,))
-        and _branch(found, run)
+        if run.status in ACTIVE and run.workflow_file in files and _from_branch(found, run, number)
     ]
     if going and (found.shared or found.beside):
         return Selection((), HEAD_SHARED)
@@ -147,6 +157,16 @@ def _not_ours(run: Run) -> str | None:
     return "run_starter" if run.event == DISPATCHED else None
 
 
+def going(found: PullRuns, number: int, workflows: Collection[str]) -> bool:
+    """A run of the light workflows `workflows` that belongs to the pull request still goes at its first attempt; one at
+    a later attempt was re-run already, so the re-run of the others does not wait for it."""
+    files = _paths(workflows)
+    return any(
+        run.workflow_file in files and run.status in ACTIVE and run.attempt == 1 and own(found, run, number)
+        for run in found.runs
+    )
+
+
 def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
     """The red runs of the light workflows `workflows` (file names below `.github/workflows`)."""
     files = _paths(workflows)
@@ -158,7 +178,7 @@ def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection
             and run.status == "completed"
             and run.conclusion in RED
             and run.attempt == 1
-            and _own(found, run, number)
+            and own(found, run, number)
         )
     )
 

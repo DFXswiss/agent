@@ -1,5 +1,6 @@
 """`scripts/list_checks.py`: the two list checks of the release gate on a pull request and on develop (ADR-2559,
-amendment of 2026-12-27), and the step of platform-pr-check that runs it and posts the two commit statuses."""
+amendment of 2026-12-27), the check `heavy test rows` of a pull request (ADR-3478), and the step of platform-pr-check
+that runs it and posts the commit statuses."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -22,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "platform-pr-check.yml"
 TIMES = "docs/platform/measurements/response-times.csv"
 ROUTES = "docs/platform/hub-call-inventory/routes"
+ENTRIES_OF_RUNS = RESULTS.removesuffix(".csv")
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
 A, B = "GET /a", "GET /b"
 OLD = f"2026-12-20T12:00:00Z,{RUN}"
 RED = f"{FRESH},1.000,4,fail"
@@ -280,6 +284,170 @@ def test_what_cannot_be_judged_is_an_error_of_that_list_alone(repository: Reposi
     assert json.loads(out.read_text(encoding="utf-8"))[1]["state"] == "error"
 
 
+# --- the check `heavy test rows` ------------------------------------------------------------------------------------
+
+
+def with_rows(repository: Repository, code: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The entry of the list of the heavy runs and the one of the check of their rows."""
+    repository.save()
+    out = repository.out / "lists.json"
+    call = ["--hold", "own", "--base", "base", "--rows", "--json", str(out)]
+    assert lists.main(call, repository.root, NOW) == code
+    heavy, _times, rows = json.loads(out.read_text(encoding="utf-8"))
+    assert rows["context"] == dispatch_status.ROWS_CONTEXT
+    return heavy, rows
+
+
+def touch(repository: Repository) -> None:
+    """Change a test file of the run `ONE`, which touches `GROUP` as well, and renew that one."""
+    path = next(path for path in repository.root.glob("tests/**/test_*.py") if touched(repository, path))
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    repository.rows[GROUP] = f"2026-12-24T11:30:00Z,{RUN}"
+
+
+def touched(repository: Repository, path: Path) -> bool:
+    definition = lists.due.heavy.load(repository.root)
+    return ONE in lists.due.heavy.touched(definition, [path.relative_to(repository.root).as_posix()]).runs
+
+
+def test_a_change_that_touches_no_heavy_run_passes(repository: Repository) -> None:
+    develop(repository)
+    heavy, rows = with_rows(repository, 0)
+    assert heavy["state"] == "success"
+    assert (rows["state"], rows["level"], rows["soon"]) == ("success", "notice", "")
+    assert rows["description"].startswith("0 heavy test runs touched since ")
+
+
+def test_a_touched_run_without_its_row_holds_by_its_own_check_and_never_the_light_one(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.save()
+    develop(repository)
+    touch(repository)
+    heavy, rows = with_rows(repository, 0)
+    assert heavy["state"] == "success"
+    assert (rows["state"], rows["level"]) == ("failure", "warning")
+    assert rows["description"] == f"1 heavy runs without a row that passed or is ignored: {ONE}"
+    assert f"start each of these runs and commit its row.\n\n- `{ONE}`\n" in capsys.readouterr().out
+    repository.rows[ONE] = RED
+    heavy, rows = with_rows(repository, 0)
+    assert (heavy["state"], heavy["level"], rows["state"]) == ("success", "warning", "failure")
+    assert heavy["description"] == f"Judged by `heavy test rows`. Heavy test runs: 0 ignored, 1 failed: {ONE}"
+    repository.rows[ONE] = f"{RED},2026-12-26T00:00:00Z"
+    assert with_rows(repository, 0)[1]["state"] == "failure"  # a line of the CSV file names no repair (ADR-3374)
+    repository.rows[ONE] = RED
+    repository.write(f"{ENTRIES_OF_RUNS}/README.md", "What these files are.\n")
+    repository.save()
+    lists.heavy.results.ignore(repository.root / RESULTS, ONE, "2026-12-26T00:00:00Z", NOW, TASK)
+    assert with_rows(repository, 0)[1]["state"] == "success"  # ignored (ADR-2777) while its task repairs it
+    shutil.rmtree(repository.root / ENTRIES_OF_RUNS)
+    repository.rows[ONE] = f"{RED},2099-01-10T00:00:00Z"
+    assert with_rows(repository, 0)[1]["state"] == "failure"
+    repository.rows[ONE] = f"2026-12-24T11:30:00Z,{RUN}"
+    assert with_rows(repository, 0)[1]["state"] == "success"
+
+
+@pytest.mark.parametrize("row", [None, "0,0,,", RED])
+def test_a_new_run_can_have_green_light_checks_before_it_ever_ran(repository: Repository, row: str | None) -> None:
+    run = repository.definition["runs"].pop(1)
+    repository.rows.pop(GROUP)
+    develop(repository)
+    repository.definition["runs"].insert(1, run)
+    if row:
+        repository.rows[GROUP] = row
+    heavy, rows = with_rows(repository, 0)
+    assert (heavy["state"], rows["state"]) == ("success", "failure")
+    assert GROUP in rows["description"]
+
+
+def test_what_an_edit_cures_still_fails_the_light_check(repository: Repository) -> None:
+    develop(repository)
+    repository.write("web/e2e/other.spec.ts", "test('opens', async () => {});\n")
+    heavy, _rows = with_rows(repository, 1)
+    assert "1 tests in no run" in heavy["description"]
+
+
+def test_a_time_that_may_not_stand_in_an_untouched_row_holds_the_rows(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,pass,2099-01-10T00:00:00Z"
+    develop(repository)
+    repository.write("src/change.py", "pass\n")
+    heavy, rows = with_rows(repository, 0)
+    assert heavy["state"] == "success"
+    assert rows["state"] == "failure"
+    title = "1 with an `ignored_until` that may not stand there"
+    assert rows["description"] == f"No run missing, {title}: {ONE}"
+    report = capsys.readouterr().out
+    assert f"## {title}\n\nNo run is asked for these" in report
+    assert "start each of these runs" not in report
+
+
+def test_the_report_names_every_run_in_full_and_apart_from_what_needs_an_edit(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A commit status is cut after `MESSAGE` characters, so the report of the script is what a session reads. A run
+    that lacks its row is asked for once, also when its time may not stand there either."""
+    repository.save()
+    develop(repository)
+    touch(repository)
+    repository.rows[ONE] = f"{RED},2099-01-10T00:00:00Z"
+    repository.rows[GROUP] = f"2026-12-24T11:30:00Z,{RUN},2099-01-10T00:00:00Z"
+    _heavy, rows = with_rows(repository, 0)
+    assert rows["state"] == "failure"
+    assert len(rows["description"]) <= lists.MESSAGE
+    assert rows["description"].startswith("1 heavy runs without a row that passed or is ignored; 1 entries to correct")
+    edits, runs = capsys.readouterr().out.split(f"# {lists.ROWS}\n")[1].split("without a row that passed")
+    assert f"- `{GROUP}`: " in edits
+    assert f"- `{ONE}`: " not in edits
+    assert f"- `{ONE}`\n" in runs
+    assert GROUP not in runs
+
+
+def test_rows_that_cannot_be_judged_fail_the_call(repository: Repository) -> None:
+    develop(repository)
+    out = repository.out / "lists.json"
+    call = ["--hold", "own", "--base", "gone", "--rows", "--json", str(out)]
+    assert lists.main(call, repository.root, NOW) == 2
+    rows = json.loads(out.read_text(encoding="utf-8"))[2]
+    assert (rows["context"], rows["state"]) == (dispatch_status.ROWS_CONTEXT, "error")
+    assert rows["description"].startswith("Not judged: ")
+
+
+@pytest.mark.parametrize("branches", [("base",), ("develop",), ("develop", "base")])
+def test_without_a_named_base_a_clone_of_a_bundle_compares_with_the_base_it_has(
+    repository: Repository, capsys: pytest.CaptureFixture[str], branches: tuple[str, ...]
+) -> None:
+    """The command of the coordinator's job names no base, and a clone of the platform's bundle has `origin/base`
+    alone; where `origin/develop` is there, it is the base."""
+    repository.save()
+    develop(repository)
+    for branch in branches:
+        repository.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    touch(repository)
+    repository.save()
+    if len(branches) == 2:  # what `origin/base` holds would leave nothing touched
+        repository.commit()
+        repository.git("update-ref", "refs/remotes/origin/base", "HEAD")
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 0
+    assert f"start each of these runs and commit its row.\n\n- `{ONE}`\n" in capsys.readouterr().out
+    assert lists.due.main(["check"], repository.root, NOW) == 1
+    assert ONE in capsys.readouterr().out
+
+
+def test_without_any_base_the_rows_are_not_judged(repository: Repository) -> None:
+    develop(repository)
+    assert lists.due.base_of(repository.root, None) == "origin/develop"
+    assert lists.due.base_of(repository.root, "x") == "x"
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 2
+
+
+def test_the_rows_are_judged_on_a_pull_request_alone(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        lists.main(["--hold", "all", "--rows"])
+    assert "--rows needs --hold own" in capsys.readouterr().err
+
+
 # --- the step of platform-pr-check ----------------------------------------------------------------------------------
 
 
@@ -303,14 +471,17 @@ ENTRIES = [
     {"context": "heavy results check", "state": "failure", "description": "1 failed: a", "level": "error", "soon": ""},
     {"context": "response times check", "state": "success", "description": "All", "level": "notice", "soon": "1: b"},
 ]
+ROWS = {
+    "context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "warning", "soon": "",
+}  # fmt: skip
 
 
 def run_step(
-    tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0
+    tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0, more: Mapping[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     folder = tmp_path / "bin"
     folder.mkdir()
-    for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n")):
+    for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n"), *(more or {}).items()):
         (folder / name).write_text(text, encoding="utf-8")
         (folder / name).chmod(0o755)
     calls = tmp_path / "calls"
@@ -349,14 +520,15 @@ def test_the_step_takes_its_values_through_env_and_runs_after_a_failed_consisten
     ("ref", "hold"),
     [
         ("refs/heads/develop", "all"),
-        ("refs/heads/Develop", "own"),
-        ("refs/heads/feature", "own"),
+        ("refs/heads/Develop", "own --rows"),
+        ("refs/heads/feature", "own --rows"),
         ("refs/heads/gh-readonly-queue/develop/pr-1-a", "own"),
     ],
 )
 @pytest.mark.parametrize("code", [0, 1, 2])
 def test_the_step_posts_both_verdicts_and_ends_as_the_script(tmp_path: Path, ref: str, hold: str, code: int) -> None:
-    done, calls = run_step(tmp_path, ref, code)
+    entries = [*ENTRIES, ROWS] if "--rows" in hold else ENTRIES
+    done, calls = run_step(tmp_path, ref, code, entries=entries)
     assert done.returncode == code, done.stderr
     post = f"api -X POST repos/o/r/statuses/{'a' * 40}"
     link = "-f target_url=https://github.com/o/r/actions/runs/7"
@@ -364,6 +536,7 @@ def test_the_step_posts_both_verdicts_and_ends_as_the_script(tmp_path: Path, ref
         f"-I scripts/list_checks.py --hold {hold} --json {tmp_path}/lists.json",
         f"{post} -f state=failure -f context=heavy results check -f description=1 failed: a {link}",
         f"{post} -f state=success -f context=response times check -f description=All {link}",
+        *([f"{post} -f state=failure -f context=heavy test rows -f description=1 {link}"] if "--rows" in hold else []),
     ]
     assert "::error title=heavy results check::1 failed: a\n" in done.stdout
     assert "::notice title=response times check::All\n::warning title=response times check::1: b\n" in done.stdout
@@ -390,3 +563,40 @@ def test_a_status_that_is_not_posted_changes_no_verdict(tmp_path: Path, code: in
     assert done.returncode == code
     assert len(calls) == 1 + 2 * 3
     assert done.stdout.count("was not posted") == 2
+
+
+@needs_jq
+@pytest.mark.parametrize(("code", "ends"), [(0, 1), (1, 1), (2, 2)])
+def test_the_part_fails_when_the_check_of_the_rows_is_not_posted(tmp_path: Path, code: int, ends: int) -> None:
+    """Nothing else says that the rows are missing: green light checks always come with this status."""
+    done, _calls = run_step(tmp_path, "refs/heads/feature", code, entries=[ROWS], gh=1)
+    assert done.returncode == ends
+    assert "::error::the commit status heavy test rows (failure) was not posted" in done.stdout
+
+
+@needs_jq
+def test_a_red_check_of_the_rows_fails_no_light_check(tmp_path: Path) -> None:
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES[1:], ROWS])
+    assert done.returncode == 0
+    assert "state=failure -f context=heavy test rows" in calls[-1]
+
+
+@needs_jq
+@pytest.mark.parametrize(("code", "ends"), [(0, 1), (1, 1), (2, 2)])
+def test_the_part_fails_when_the_script_wrote_no_verdict_on_the_rows(tmp_path: Path, code: int, ends: int) -> None:
+    """A report without that entry is no proof that no row is missing."""
+    done, calls = run_step(tmp_path, "refs/heads/feature", code)
+    assert done.returncode == ends
+    assert len(calls) == 1 + 2
+    assert "::error::the lists have no verdict heavy test rows" in done.stdout
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/develop"])
+def test_the_part_fails_when_its_entries_do_not_read(tmp_path: Path, ref: str) -> None:
+    """A `jq` that fails ends the step also after it wrote some lines."""
+    broken = "#!/bin/sh\nprintf 'heavy test rows\\tsuccess\\tnotice\\tAll\\t\\n'\nexit 5\n"
+    done, calls = run_step(tmp_path, ref, 0, entries=[*ENTRIES, ROWS], more={"jq": broken})
+    assert done.returncode == 1
+    assert len(calls) == 1
+    assert "::error title=lists of the release gate::the entries of the lists do not read" in done.stdout
+    assert "title=heavy test rows" not in done.stdout  # nothing the hub could take for a verdict

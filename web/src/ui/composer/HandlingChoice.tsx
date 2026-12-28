@@ -6,10 +6,17 @@
 // when it cannot be read, no option is chosen and the form sends no `handling`: the hub applies the organization's
 // preselection to a task with its prompt that names none, and the capture form captures a plain to-do. A read that
 // failed is said with "Try again", which reads it again, in the words of the form (`capture`). A choice
-// of the person wins over the preselection and is always sent.
+// of the person wins over the preselection and is always sent. The same read names the working modes the organization
+// preselects (`defaultModes`, ADR-1417 addendum "The default is a setting"), which the composer ticks.
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
-import { type Handling, HANDLINGS, loadOrgHandling, taskHandlingOn } from '../../core/tasks/handling';
+import {
+  type Handling,
+  HANDLINGS,
+  type HandlingSettings,
+  loadOrgHandling,
+  taskHandlingOn,
+} from '../../core/tasks/handling';
 import { Info, InfoRow } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -23,6 +30,9 @@ export interface HandlingState {
   readonly value: Handling | null;
   /** Whether the person chose (their choice is sent; the preselection is the hub's to apply). */
   readonly picked: boolean;
+  /** The working modes the organization preselects for a new task (`default_modes`); none before it is read, when it
+   *  cannot be read and while the feature is off. */
+  readonly defaultModes: readonly string[];
   /** The code of the failed read of the preselection, null while it is read or once it is read. */
   readonly failed: string | null;
   /** Reads the preselection again. */
@@ -31,7 +41,10 @@ export interface HandlingState {
   readonly choose: (value: Handling | null) => void;
 }
 
-type Outcome = { readonly kind: 'read'; readonly value: Handling } | { readonly kind: 'failed'; readonly code: string };
+type Outcome =
+  { readonly kind: 'read'; readonly settings: HandlingSettings } | { readonly kind: 'failed'; readonly code: string };
+
+const NO_MODES: readonly string[] = [];
 
 /** The choice of a form of `org` (module comment). */
 export function useHandling(org: string): HandlingState {
@@ -46,7 +59,7 @@ export function useHandling(org: string): HandlingState {
     if (!on) return;
     let live = true;
     loadOrgHandling(app.tasks, org).then(
-      (answer) => live && setRead({ org, round, outcome: { kind: 'read', value: answer.settings.defaultHandling } }),
+      (answer) => live && setRead({ org, round, outcome: { kind: 'read', settings: answer.settings } }),
       (error: unknown) => live && setRead({ org, round, outcome: { kind: 'failed', code: requestErrorCode(error) } }),
     );
     return () => {
@@ -56,11 +69,12 @@ export function useHandling(org: string): HandlingState {
   const retry = useCallback(() => setRound((n) => n + 1), []);
   // only the answer of this organization's current read counts (a retry shows nothing chosen until it is answered)
   const outcome = read?.org === org && read.round === round ? read.outcome : null;
-  const preselected = outcome?.kind === 'read' ? outcome.value : null;
+  const settings = outcome?.kind === 'read' ? outcome.settings : null;
   return {
     on,
-    value: chosen ?? preselected,
+    value: chosen ?? settings?.defaultHandling ?? null,
     picked: chosen !== null,
+    defaultModes: settings?.defaultModes ?? NO_MODES,
     failed: outcome?.kind === 'failed' ? outcome.code : null,
     retry,
     choose: setChosen,

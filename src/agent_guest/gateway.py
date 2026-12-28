@@ -77,7 +77,6 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
-import math
 import re
 import ssl
 import sys
@@ -88,12 +87,14 @@ import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from email.message import Message
-from typing import Any, NoReturn
+from functools import partial
+from typing import Any, NoReturn, Protocol
 from urllib.parse import urlencode
 
 from agent_guest import capacity, peer
+from agent_guest.answers import AnswerReader, Event
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, CredentialStore, parse_credential
+from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Charge, Credential, CredentialStore, parse_credential
 from agent_guest.routing import Request, Response, json_response, parse_json
 
 CHUNK = 64 * 1024
@@ -107,8 +108,6 @@ CREDENTIAL_WAITERS = 4
 any further one is answered ``503`` at once."""
 MAX_USAGE_JSON = 16 * 1024 * 1024
 MAX_SSE_EVENT = 1024 * 1024
-BOM = b"\xef\xbb\xbf"
-"""U+FEFF in UTF-8: the client's SDK drops it from the start of every line of an event stream."""
 EVENT_TYPE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The ``type`` of an event of a window answer that the gateway re-serializes (``window_stream``)."""
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
@@ -219,14 +218,6 @@ def _count(value: object) -> int | None:
     return value if type(value) is int and 0 <= value <= COUNT_MAX else None
 
 
-def _separator(buffer: bytearray, start: int) -> tuple[int, int]:
-    """Position and length of the first event separator (blank line, LF or CRLF) at or after ``start``."""
-    found = [
-        (at, size) for at, size in ((buffer.find(b"\n\n", start), 2), (buffer.find(b"\r\n\r\n", start), 4)) if at >= 0
-    ]
-    return min(found) if found else (-1, 0)
-
-
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 MODEL_REFUSALS = (
     "usage credits are required",
@@ -274,6 +265,50 @@ def overflow_of(answer: object) -> bool:
     return lowered.startswith(CONTEXT_OVERFLOW_START) or any(part in lowered for part in CONTEXT_OVERFLOWS)
 
 
+class Meter(Protocol):
+    """What reads the usage of an answer on its way: `UsageMeter`, ``responses_usage.ResponsesMeter``."""
+
+    def lose(self) -> None: ...
+
+
+def _say(text: str) -> None:
+    """A line on the API process's error output; one that cannot be written fails nothing."""
+    with contextlib.suppress(Exception):
+        sys.stderr.write(f"agent-guest-api: {text}\n")
+
+
+def attempted(step: Callable[[], None], what: str, say: Callable[[str], None] = _say) -> bool:
+    """One step with an answer's usage, which never interrupts the answer: should it fail, a line without any content
+    of the answer says so (``say``). Alone for the steps after the answer was read, ``charging`` and ``journaling``
+    (``Gateway._finish``, ``relay_gateway._Metered.close``): what was read stays, and a window answer that was checked
+    whole is passed on."""
+    try:
+        step()
+    except Exception as error:
+        say(f"{what} the usage of an answer failed: {type(error).__name__}")
+        return False
+    return True
+
+
+def guarded(meter: Meter, step: Callable[[], None], say: Callable[[str], None] = _say) -> None:
+    """One step of reading an answer's usage (``feed``, ``finish``; `attempted`): should it fail, the meter reads
+    nothing more (``lose``: `unread`), the answer goes on unchanged and its ``usage`` record is still written. A window
+    answer is refused then (`unread`). The central relay reads a run's answer by the same rule
+    (``agent_runner.relay.server``)."""
+    if not attempted(step, "reading", say):
+        meter.lose()
+
+
+def append_record(control: ApiClient, kind: str, body: dict[str, Any], session_id: str) -> int | None:
+    """Journal a record of a session, for the gateways of both programs; its ``seq``, None when it failed: that costs
+    the record and a line, never the answer."""
+    try:
+        return control.append(kind, body, session_id)
+    except Exception as error:
+        _say(f"journal {kind} failed: {error.code if isinstance(error, ApiSockError) else type(error).__name__}")
+        return None
+
+
 def _calls_a_tool(block: object) -> bool:
     """A content block of an answer that calls a tool (``tool_use``, ``server_tool_use``, ``mcp_tool_use``)."""
     kind = block.get("type") if isinstance(block, dict) else None
@@ -282,9 +317,9 @@ def _calls_a_tool(block: object) -> bool:
 
 @dataclass
 class UsageMeter:
-    """Reads the usage of a Messages response: server-sent events (``message_start``/``message_delta``) or JSON."""
+    """Reads the usage of a Messages response: server-sent events (``message_start``/``message_delta``) or JSON,
+    whichever the answer itself is (``answers.AnswerReader``)."""
 
-    streaming: bool
     tokens: dict[str, int] = field(default_factory=dict)
     thinking: int = 0
     cost: float | None = None
@@ -297,132 +332,93 @@ class UsageMeter:
     """The answer holds a content block that calls a tool (`_calls_a_tool`)."""
     unread: bool = False
     """A part of the answer could not be read here (an event above `MAX_SSE_EVENT`, a JSON answer above
-    `MAX_USAGE_JSON`; for a window answer also data that does not parse): what it held is unknown."""
+    `MAX_USAGE_JSON`; for a window answer also data that does not parse), or its reading failed (`lose`): what it held
+    is unknown."""
     window: bool = False
     """The answer of a window request (`Gateway._gate`): every event is read and checked for a tool call."""
+    streamed: bool = False
+    """The request asked for an event stream: the form of an answer that holds nothing to read it from."""
     provider_wait: int | None = None
     """The seconds of the provider's ``Retry-After`` (``provider_wait``), journaled with an error answer."""
-    _buffer: bytearray = field(default_factory=bytearray)
-    _skipping: bool = False
-    _overflow: bool = False
-    _data: list[bytes] = field(default_factory=list)
-    """The data lines of the window event being read (`_feed_window`)."""
-    _data_size: int = 0
     events: list[dict[str, Any]] = field(default_factory=list)
     """The events of a window answer's stream as parsed and checked here, in order: all the client receives of it
     (`window_stream`)."""
     answer: dict[str, Any] | None = None
     """The JSON object of a window answer that is no stream, as parsed and checked here (`window_json`)."""
+    _lost: bool = False
+    _reader: AnswerReader = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._reader = AnswerReader(max_json=MAX_USAGE_JSON, max_event=MAX_SSE_EVENT)
+
+    @property
+    def streaming(self) -> bool:
+        """The answer is an event stream by what it holds (``answers``); one that holds nothing but white space is what
+        the request asked for (`streamed`)."""
+        return self.streamed if self._reader.json is None else not self._reader.json
+
+    def lose(self) -> None:
+        """Reading failed (`guarded`): nothing more of the answer is read. What was read before stays."""
+        self._lost = self.unread = True
+        self._reader.clear()
 
     def feed(self, chunk: bytes) -> None:
-        if self.streaming and self.window:
-            self._feed_window(chunk)
-            return
-        self._buffer += chunk
-        if not self.streaming:
-            if len(self._buffer) > MAX_USAGE_JSON:
-                self._overflow = self.unread = True
-                self._buffer.clear()
-            return
-        start = 0
-        while True:
-            end, size = _separator(self._buffer, start)
-            if end < 0:
-                del self._buffer[:start]
-                if len(self._buffer) > MAX_SSE_EVENT:
-                    self._skipping = self.unread = True
-                    self._buffer.clear()
-                return
-            if self._skipping:
-                self._skipping = False
-            else:
-                self._event(bytes(self._buffer[start:end]).replace(b"\r\n", b"\n"))
-            start = end + size
+        if self._lost or (self.window and self.unread):
+            return  # a window answer is refused already: nothing more needs to be read
+        self._read(self._reader.feed(chunk))
 
-    def _feed_window(self, chunk: bytes) -> None:
-        """The event stream of a window answer, read as the client's SDK reads it (fail closed, ADR-064 section 1a):
-        a line ends at ``\\r\\n``, ``\\r`` or ``\\n``, an empty line ends an event, a ``data`` field's value loses one
-        leading space and the data lines of an event are joined by ``\\n``; other fields and comments are ignored. A
-        ``\\r`` at the end of a chunk waits for the next one (it may start a ``\\r\\n``). A line or an event above
-        `MAX_SSE_EVENT` is not read on: the answer is `unread`."""
-        if self.unread:
-            return  # refused already: nothing more needs to be read
-        self._buffer += chunk
-        start = 0
-        while True:
-            cr, lf = self._buffer.find(b"\r", start), self._buffer.find(b"\n", start)
-            ends = [at for at in (cr, lf) if at >= 0]
-            if not ends:
-                break
-            end = min(ends)
-            if end == cr and end == len(self._buffer) - 1:
-                break  # a `\r` at the end: its line ends here or with a `\n` of the next chunk
-            size = 2 if end == cr and self._buffer[end + 1 : end + 2] == b"\n" else 1
-            self._window_line(bytes(self._buffer[start:end]))
-            start = end + size
-        del self._buffer[:start]
-        if len(self._buffer) > MAX_SSE_EVENT or self._data_size > MAX_SSE_EVENT:
-            self.unread = True
-            self._buffer.clear()
-            self._data.clear()
-
-    def _window_line(self, line: bytes) -> None:
-        if line.startswith(BOM):
-            line = line[len(BOM) :]  # the SDK drops one leading U+FEFF of every line; a line of only that is empty
-        if not line:
-            if self._data:
-                self._window_event(b"\n".join(self._data))
-            self._data.clear()
-            self._data_size = 0
-            return
-        name, colon, value = line.partition(b":")
-        if not name and colon:
-            return  # a comment
-        if name == b"data":
-            value = value[1:] if value.startswith(b" ") else value
-            self._data.append(value)
-            self._data_size += len(value) + 1
-
-    def _finish_window(self) -> None:
-        """The end of a window answer's event stream: a pending `\\r` ends its line; what is left then - an event
-        without its empty line, or any byte that is not white space - is not passed on (`unread`, fail closed)."""
-        if self._buffer.endswith(b"\r"):
-            self._window_line(bytes(self._buffer[:-1]))
-            self._buffer.clear()
-        if self._data or self._buffer.strip():
-            self.unread = True
-        self._buffer.clear()
-        self._data.clear()
+    def _read(self, events: list[Event]) -> None:
+        """The events of an ordinary answer for their usage only; of a window answer every one (fail closed, ADR-064
+        section 1a), read as the client's SDK reads them."""
+        self.unread = self.unread or self._reader.unread
+        for name, data in events:
+            if not self.window:
+                self._event(name, data)
+            elif data is not None:
+                self._window_event(data)
 
     def finish(self) -> None:
-        if self.streaming and self.window:
-            self._finish_window()
+        """The end of the answer. An ordinary stream's last event counts also without its empty line. A window answer
+        is not passed on (`unread`, fail closed) when it ends in such an event or in a line with more than white space
+        that has no end, when it is a JSON answer behind a byte order mark, or when it does not parse. An answer without
+        any event is refused when the request asked for JSON (empty, or a text such as an error page), and passed on
+        empty when it asked for a stream, whatever else it holds: nothing of it reaches the client, so it cannot make
+        the agent act, and the client asks again without streaming at once, where it only repeats the streaming request
+        after a refusal. A text whose last line has no end and holds more than white space, or one or two bytes that
+        begin a byte order mark, are refused for a stream too, because they may be cut off."""
+        if self._lost:
             return
-        if not self.streaming and not self._overflow:
-            try:
-                found = parse_json(bytes(self._buffer))
-            except ValueError:
-                # a window answer that cannot be read is not passed on (fail closed, `Gateway._window_answer`)
-                self.unread = self.unread or self.window
-            else:
-                if self.window:
-                    # forwarded only as re-dumped here (`window_json`): an object, or not at all
-                    self.answer = found if isinstance(found, dict) else None
-                    self.unread = self.unread or self.answer is None
-                self._message(found)
-                self.refusal = refusal_of(found)
-                self.overflow = overflow_of(found)
-                content = found.get("content") if isinstance(found, dict) else None
-                self.tool_use = self.tool_use or (isinstance(content, list) and any(map(_calls_a_tool, content)))
-        self._buffer.clear()
+        if self._reader.json:
+            if not self._reader.unread:
+                self._json(self._reader.text)
+        elif self.window:
+            self.unread = self.unread or self._reader.unfinished or not (self.streamed or self.events)
+        else:
+            self._read(self._reader.finish())
+        self._reader.clear()
 
-    def _event(self, raw: bytes) -> None:
-        """One event of an ordinary answer, for its usage only (a window answer is read by `_feed_window`)."""
-        lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
-        if b"message_start" not in raw and b"message_delta" not in raw:
+    def _json(self, text: bytes) -> None:
+        try:
+            found = parse_json(text)
+        except ValueError:
+            # a window answer that cannot be read is not passed on (fail closed, `Gateway._window_answer`)
+            self.unread = self.unread or self.window
+            return
+        if self.window:
+            self.answer = found  # forwarded only as re-dumped here (`window_json`); it begins with `{`: an object
+            self.unread = self.unread or self._reader.marked
+        self._message(found)
+        self.refusal = refusal_of(found)
+        self.overflow = overflow_of(found)
+        content = found.get("content")
+        self.tool_use = self.tool_use or (isinstance(content, list) and any(map(_calls_a_tool, content)))
+
+    def _event(self, name: bytes, data: bytes | None) -> None:
+        """One event of an ordinary answer, for its usage only (a window answer: `_window_event`)."""
+        if data is None or not any(kind in name or kind in data for kind in (b"message_start", b"message_delta")):
             return
         try:
-            event = parse_json(b"\n".join(lines))
+            event = parse_json(data)
         except ValueError:
             return
         self._usage_event(event)
@@ -476,7 +472,8 @@ class UsageMeter:
         if thinking is not None:
             self.thinking = thinking
         cost = usage.get("cost")
-        if isinstance(cost, int | float) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0:
+        # bounded by comparing: `math.isfinite` and `float` raise for an integer above the largest float
+        if isinstance(cost, int | float) and not isinstance(cost, bool) and 0 <= cost <= sys.float_info.max:
             self.cost = float(cost)
 
 
@@ -642,7 +639,7 @@ class Gateway:
             for name, value in upstream.getheaders():
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
-            meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"), window=call.window)
+            meter = UsageMeter(window=call.window, streamed=call.data.get("stream") is True)
             meter.provider_wait = provider_wait(upstream.getheader("Retry-After"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
@@ -831,7 +828,7 @@ class Gateway:
         response = anthropic_error(status, error_type, message)
         if call.record_usage:
             assert isinstance(response.body, bytes)
-            self._usage(call, status, len(response.body), UsageMeter(streaming=False), outside=False, own=True)
+            self._usage(call, status, len(response.body), UsageMeter(), outside=False, own=True)
         raise _Refusal(response)
 
     def _await_credential(self, session_id: str) -> tuple[Credential, float] | None:
@@ -909,17 +906,27 @@ class Gateway:
 
     def _finish(self, stream: _Stream) -> None:
         """Once per forwarded request, however its response ends: read the rest, close, give back the model-request
-        slot, charge, journal ``usage``."""
+        slot, charge, journal ``usage``. A failure of any of these ends neither the answer nor the steps after it
+        (``guarded``, ``attempted``, ``append_record``: the rule of both programs)."""
         try:
-            if not stream.ended and stream.credential.policy.access == "platform":
-                _drain(stream)
-            stream.connection.close()
+            with contextlib.suppress(Exception):
+                if not stream.ended and stream.credential.policy.access == "platform":
+                    _drain(stream)
+            with contextlib.suppress(Exception):
+                stream.connection.close()
         finally:
             stream.slot.give_back()
-        stream.meter.finish()
-        charge = None
+        guarded(stream.meter, stream.meter.finish)
+        attempted(partial(self._charge, stream), "charging")
+        attempted(partial(self._settle, stream), "journaling")
+
+    def _charge(self, stream: _Stream) -> None:
         if stream.meter.cost is not None:
-            charge = self.store.charge(stream.call.session_id, stream.credential, stream.meter.cost)
+            stream.charge = self.store.charge(stream.call.session_id, stream.credential, stream.meter.cost)
+
+    def _settle(self, stream: _Stream) -> None:
+        """Journal the ``usage`` of a forwarded request, and an overflow its answer named."""
+        charge = stream.charge
         seq = None
         if stream.call.record_usage:
             outside = stream.credential.policy.provider_outside(stream.meter.provider)
@@ -997,11 +1004,7 @@ class Gateway:
         return self._journal_usage(call, status, body)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
-        try:
-            return self.control.append(kind, body, session_id)
-        except ApiSockError as error:
-            sys.stderr.write(f"agent-guest-api: journal {kind} failed: {error.code}\n")
-            return None
+        return append_record(self.control, kind, body, session_id)
 
 
 @dataclass
@@ -1015,6 +1018,8 @@ class _Stream:
     meter: UsageMeter
     slot: _Slot
     """The model-request slot the request took; held until the answer ended, also while its rest is read on."""
+    charge: Charge | None = None
+    """What the request was charged with (``Gateway._charge``)."""
     sent: int = 0
     ended: bool = False
     """Nothing more is read: the upstream answer was read to its end or broke off, or the body was dropped without
@@ -1032,10 +1037,15 @@ def _drain(stream: _Stream) -> None:
     timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's
     slot (``routing.Handler._run``), while the request still holds its model-request slot (``_Stream.slot``), so
     reads on are bounded by the same limit as every open model request. A broken upstream ends it; the cost then stays
-    unknown, as for a relayed answer."""
+    unknown, as for a relayed answer.
+
+    Only a ``platform`` answer is read on, whichever program asked: its cost is charged against the organization's
+    budget. An answer on a person's own subscription or key is closed at once, here and in ``relay_gateway._Metered``:
+    the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped
+    it, for a count alone. Its record keeps what the answer had named by then."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
-            stream.meter.feed(chunk)
+            guarded(stream.meter, partial(stream.meter.feed, chunk))
 
 
 class Relay:
@@ -1074,7 +1084,7 @@ class Relay:
             self._stream.ended = True
             self.close()
             raise StopIteration
-        self._stream.meter.feed(chunk)
+        guarded(self._stream.meter, partial(self._stream.meter.feed, chunk))
         self._stream.sent += len(chunk)
         return chunk
 

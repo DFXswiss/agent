@@ -37,9 +37,11 @@ def _at(hour: int, minute: int = 0) -> datetime:
     return DAY + timedelta(hours=hour, minutes=minute)
 
 
-def _record(meter: Meter, owner: Actor, kind: str = SUBSCRIPTION, *, org: str | None = None) -> str:
-    """A subscription of `owner`, or held by the organization `org`. A person's record of a further program is always
-    the primary one of its kind (`family_records`)."""
+def _record(
+    meter: Meter, owner: Actor, kind: str = SUBSCRIPTION, *, org: str | None = None, primary: bool | None = None
+) -> str:
+    """A subscription of `owner`, or held by the organization `org`. Without `primary` a record of a further program is
+    the primary one of its kind and one of the first program a further one."""
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -52,7 +54,7 @@ def _record(meter: Meter, owner: Actor, kind: str = SUBSCRIPTION, *, org: str | 
         secrets.token_bytes(64),
         meter.hub.clock(),
         meter.hub.clock(),
-        kind != SUBSCRIPTION,
+        kind != SUBSCRIPTION if primary is None else primary,
     )
     return record
 
@@ -286,6 +288,37 @@ def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeyp
     assert _overview(meter.scene.admin, _at(9), _at(12)) == 110
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_persons_further_record_counts_by_its_release(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """ADR-1882, amendment of 2026-12-27: a person's further record of either program is in "DFX Workspace" while its
+    use releases it and "view only" while it does not, in the lines of the hours as in the summary."""
+    writer, desk, provider = meter.scene.writer, meter.desk.org, provider_of(kind)
+    released = _record(meter, writer, kind, primary=False)
+    _release(meter, released, writer, [desk])
+    kept = _record(meter, writer, kind, primary=False)
+    _use(meter, released, owner=writer, person=writer, slot=_at(9, 5), tokens=30)
+    _use(meter, kept, owner=writer, person=writer, slot=_at(10, 5), tokens=50)
+    meter.sum_hours()
+    # both records verify (the hub's verdict, here given), so that only the release tells them apart
+    real = verdict_rule.verdicts
+
+    def verified(
+        connection: Any, owner: UUID, identities: Any, platform: Any, *, check: bool = True
+    ) -> dict[UUID, str]:
+        return dict.fromkeys(real(connection, owner, identities, platform, check=check), verdict_rule.VERIFIED)
+
+    monkeypatch.setattr(verdict_rule, "verdicts", verified)
+    span = {"since": format_time(_at(9)), "until": format_time(_at(11))}
+    assert _lines(writer, **span) == [("workspace", provider, [30, 0]), ("view", provider, [0, 50])]
+    assert _course(writer) == [("workspace", provider), ("view", provider)]
+    # without its release the first one is only to look at as well
+    meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", released)
+    assert _lines(writer, **span) == [("view", provider, [30, 50])]
+    assert _course(writer) == [("view", provider)]
+
+
 def test_each_provider_has_a_line_of_its_own_in_a_category(meter: Meter) -> None:
     """Subscriptions of both kinds side by side: own ones, the organization's (a member's released to it and the one it
     holds) and other people's. No line mixes two providers, the order is that of the course, and the hours still add up
@@ -331,13 +364,14 @@ def test_the_lines_are_ordered_by_category_and_provider() -> None:
     ]
 
 
-def test_the_workspace_organizations_of_a_subscription() -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_workspace_organizations_of_a_subscription(kind: str) -> None:
     """The caller's organizations whose sessions may use a subscription of another owner: named by its use or reached
     through the operator's pool, each once, sorted."""
     record, owner = UUID(new_id()), UUID(new_id())
-    assert Shared(record, owner, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
-    assert Shared(record, owner, False, ("b",)).workspace() == ["b"]
-    assert Shared(record, owner, True, (), ("c",)).workspace() == ["c"]
+    assert Shared(record, owner, kind, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
+    assert Shared(record, owner, kind, False, ("b",)).workspace() == ["b"]
+    assert Shared(record, owner, kind, True, (), ("c",)).workspace() == ["c"]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(
@@ -433,3 +467,8 @@ def test_the_longest_span_stays_within_the_contract() -> None:
     # and one more when the hour changes before the figures are read
     begun = query.begun(now + timedelta(hours=1))
     assert -(-(begun.until - begun.since) // hours.HOUR) == 2210
+    # but never another one, however long the work waited: with whole hours the longest span begins one hour earlier
+    late = now + timedelta(minutes=59, seconds=59)
+    query = hours.checked(format_time(late - timedelta(days=92)), None, "0", late)
+    begun = query.begun(late + timedelta(minutes=61))
+    assert (begun.since, begun.until) == (query.since, query.since + timedelta(hours=2210))

@@ -8,21 +8,22 @@ brought forward - and nothing else happens here: no access is marked, no session
 hub acts on the reading it is sent (`agent_hub.models.outbox.quota_read`).
 
 `observe(env, status, key)` is called by the `usage` journal handler for every record of a session on a subscription
-access (`key` of `model.limits.access_key`: `own:<owner_id>`, `operator:<file>` or `operator:sub-<record ID>`) except
+access (`key` of `model.limits.access_key`: `own:<owner_id>` or `operator:sub-<record ID>`) except
 one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;
+- for every subscription of the second program, a person's own or an organization's, the key is the one of the record
+  the session's login was opened from (`operator:sub-<record ID>`, `key_of`);
 - a `429` starts `measure(context, key)` in a task of its own (never inside the journal's transaction).
 
 `measure` asks the poller that measures the access on this device to read it now (`hasten`) and runs one round of
-the task `quota` at once (`quota.tasks.Round`), so the read, its items (`quota`, `operator_quota` - with the need and
-the account the polls report) and its log lines are those of the regular poll:
+the task `quota` at once (`quota.tasks.Round`), so the read, its items (`quota`, with the need
+and the account the polls report) and its log lines are those of the regular poll:
 
 - the owner's own subscription: `subscription.SubscriptionPoller`, a further subscription the organization shares:
   `further.FurtherPoller`, one of the second program: `program_quota.ProgramQuotaPoller` - each only on the device the
-  hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone); a token file of
-  the operator: `operator.OperatorPoller`. An access no poller of this device measures is not read here: its measuring
-  device polls it;
+  hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone).
+  An access no poller of this device measures is not read here: its measuring device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
   (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
@@ -53,7 +54,7 @@ FURTHER = "sub-"
 
 
 class Poller(Protocol):
-    """What a quota poller offers for one access it measures (`name`: owner, record ID or file name)."""
+    """What a quota poller offers for one access it measures (`name`: owner or record ID)."""
 
     def hasten(self, name: str, now: float) -> bool:
         """Make the access due now; False when the poller does not measure it or a wait of the endpoint holds."""
@@ -84,6 +85,14 @@ def watch_for(context: Any) -> Watch:
 def _line(context: Any, text: str) -> None:
     context.log.write(f"runner.quota {text}\n")
     context.log.flush()
+
+
+def key_of(stamp: Any, key: str | None) -> str | None:
+    """The access key a session's `usage` record is observed under: the one of the record its login was opened from,
+    which `stamp` (`model.access.Stamp`) names for every subscription of the second program - its owner's `own:` key is
+    the first program's subscription -, else `key` (`model.limits.access_key`)."""
+    record = None if stamp is None else stamp.record
+    return key if record is None else limits.operator_key(FURTHER + record)
 
 
 def observe(env: Any, status: object, key: str | None) -> None:
@@ -126,7 +135,7 @@ def poller_of(found: Any, key: str) -> tuple[Poller | None, str]:
         record = name[len(FURTHER) :]
         program = found.program()
         return (program if record in program.records else found.further()), record
-    return found.operator(), name
+    return None, name  # a token file is no subscription (ADR-538): nothing measures it
 
 
 def answered(found: Any, key: str, since: float) -> bool:

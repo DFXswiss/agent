@@ -6,6 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 The SSH stream of the window stays end to end between the person and the VM.
 Until then this decision holds as written.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
+Amended by pull request #3390: a session of the second agent program has the same window (section "Both agent programs").
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -405,6 +406,65 @@ Pull request #643.
 ### What the change touches elsewhere
 [E-56](../KONZEPT.md#e-56) (change note), 03-api.md section 4.10, 05-runner.md section 11.3b, 06-web.md section 5.3,
 11-agent-access.md (`window`), 01-requirements.md (E-56), the agent guide.
+
+## Both agent programs
+A window opens a session of the first and of the second agent program with the same commands, the same button, the same rights and the same states.
+What this decision says of Claude Code holds for the second program too, where this section does not say how it is reached differently.
+
+1. **The program's own terminal client.**
+   The guest drives the second program as an app server over its standard input and output, so that process has no screen.
+   The program ships a terminal client that shows the conversation of a running app server; the pane `s-<session>`, which every session has from its start, runs that client (`agent_guest.terminal_pane`, `agent_guest.tmux`).
+   The app server stays the only process that runs turns, calls the model and holds the thread.
+2. **One conversation, one queue.**
+   `agent_guest.codex_terminal` stands between the app server's pipes and the guest's protocol: the guest's lines pass unchanged, and what the program says goes to the guest and to the client.
+   A text typed in the client starts no turn itself; it enters the guest's own prompt queue and is journaled, bounded and reported like the first program's typed turn (`typed_prompt`).
+   Compacting the conversation and beginning a new one (`/compact`, `/new`) go the same way.
+   A text typed while a turn runs is kept by the client and sent when the turn ends.
+   A prompt of the platform appears in the open client.
+   A typed text may be as long as a prompt of the platform (262144 characters); a longer one is refused with that reason before the session takes it.
+3. **Started when a person attaches.**
+   The client starts when a person attaches, and it starts again only after it ended with an error while somebody is attached.
+   A session nobody attached to therefore holds no client.
+   After each failure in a row the pause before the next start doubles, from 2 up to 32 seconds, and the pane says when it starts again and that the session goes on.
+   When the guest cannot make the client's socket or launch file (a full disk), it tries again after a growing pause while the session goes on.
+   A client the person left ends the session, as leaving the first program in its pane does: `agent_start_failed` within the first 10 seconds, `agent_exited` later, with systemd's account of the unit.
+   An end of the program itself without a reason of its unit is judged by the same 10 seconds on every program.
+   systemd stops the client together with the session's unit and reports that end like a person's leaving, so the guest counts it as one only while the unit and its program still run.
+   When the unit itself ended (out of memory, a kill, its runtime limit), the session ends or rests by that reason, as in the first program's pane.
+   A restart of the guest's control process ends no session of either program.
+   The first program keeps running in its pane; the second one ends with the pipes of the control process, so the restarted process starts it again on the same conversation, in the same state and without a failure.
+   A window attached to the second program loses its pane by that and attaches to the new one by itself.
+   The new unit gets only the rest of the session's runtime limit, so a restart never extends it.
+   A turn that ran is continued: a prompt the program had recorded in its conversation is not run again, one it had not recorded is run again.
+   The program records a prompt before its first step on it, so a restart loses no prompt and runs none twice.
+   The session's first prompt is kept until it is accepted or refused, and a prompt that runs again keeps the line that names its sender.
+   Where the record cannot be read, the prompt runs again, because a lost instruction would go unnoticed.
+4. **Waiting without a prompt.**
+   A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
+   A wake in the same VM continues the conversation the guest recorded last, also when the request names an older one.
+   The guest reports a new conversation at once with the session's current state, so a wake in another VM knows it as well.
+5. **Which devices.**
+   The guest change `SECOND-PROGRAM-TERMINAL` brings the terminal, and the runner feature `program.sessions` says that a runner heeds it.
+   The hub places a window of the second program only on a device with that feature and names the change in the device state (`guest_change`).
+   The runner starts and resumes such a window only in a VM whose guest holds the change; without one the session fails `combination_unavailable`.
+   An attach to a session whose guest lacks the change ends `no_terminal`.
+6. **A conversation of any length.**
+   An answer to the client is at most 16 MiB.
+   When the conversation a client opens is longer, the guest asks the program for it once more without its turns: the terminal opens, says that the earlier conversation is not shown there, and the session still knows it.
+   Every other answer past the limit is refused to the client with that reason.
+   The guest resumes a conversation without reading its turns back, so its own bound of 4 MiB for a line of the program does not limit the length of a conversation.
+7. **A conversation is never replaced without a word.**
+   A session that is woken before its first turn starts a new conversation, because the program keeps no file of one without a turn; the guest records that in the session's meta file (`unused_thread`).
+   A conversation that had a turn is always resumed; when its file is missing, the start fails as the first program's does.
+
+### Security reasoning of both programs
+- The client runs in a unit of its own (`agent-terminal-<session>`) as the session's user in the session's sandbox, with unix sockets as its only address family: it reaches no network, no gateway and no model.
+  It gets no token and no credential.
+- It reaches the app server only over the session's socket in `/run/agent-guest/terminal/<session>`, and the guest takes only a client of the session's own account (`SO_PEERCRED`).
+- Every method of the client is refused unless the guest names it.
+  A forwarded request carries only parameters the guest builds, so a client chooses no other thread, model, permission or directory.
+  The program's requests for an approval reach only the guest, which decides them by the session's policy.
+- Lines, waiting bytes and clients are bounded; a client that does not read is disconnected and never holds the session up.
 
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own

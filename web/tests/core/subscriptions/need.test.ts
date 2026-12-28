@@ -3,16 +3,15 @@
 // readable"; the subscriptions that ask their owner are listed for "Needs your decision", the longest waiting first, and
 // one click leads to their login; the notification `subscription.attention` names what is to be done and leads there.
 import { describe, expect, it } from 'vitest';
+import { KIND } from '../../../src/core/credentials/subscriptions';
 import {
   asksOwner,
-  KIND,
   listedItems,
   loadSubscriptions,
   loginPath,
   need,
   needStatus,
   ownerAsks,
-  ownerRequests,
   RENEW_PARAM,
   startLoginPath,
   type SubscriptionRow,
@@ -140,22 +139,28 @@ describe('the need of a subscription', () => {
       row('f', 'login_needed', 0, { need: null }),
     ];
     // an older hub names none: the statuses that ask
-    expect(ownerRequests(rows, null).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
-    // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
-    expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
+    expect(rows.filter(ownerAsks(null)).map((found) => found.key)).toEqual(['b', 'a', 'e', 'f']);
+    // else exactly the rows the hub names (`owner_requests`), whatever their status
+    expect(rows.filter(ownerAsks(['b', 'c', 'gone'])).map((found) => found.key)).toEqual(['b', 'c']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
     expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',
     );
-    expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions/all');
     // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
     // `loginPath`
-    expect(startLoginPath({ key: 'own', source: 'record', primary: true })).toBe(
-      `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`,
-    );
-    expect(startLoginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
-    expect(startLoginPath({ key: 'p', source: 'program', primary: false })).toBe(
+    // of either provider: the mark names the login to open
+    const own = (provider: string, renew: string) =>
+      expect(startLoginPath({ key: 'own', source: 'record', primary: true, provider })).toBe(
+        `/subscriptions/access?${RENEW_PARAM}=${renew}#settings-credentials`,
+      );
+    own('claude', '1');
+    own('openai', 'openai');
+    const further = (provider: string) => startLoginPath({ key: 'a b', source: 'record', primary: false, provider });
+    // a further one of either provider logs in by its ID on the list: the login of "Model access" fills the primary one
+    for (const provider of ['claude', 'openai']) expect(further(provider)).toBe('/subscriptions/all?login=a%20b');
+    // no login of the first provider is opened for one this version does not know
+    expect(startLoginPath({ key: 'own', source: 'record', primary: true, provider: 'further' })).toBe(
       '/subscriptions/access#settings-credentials',
     );
   });

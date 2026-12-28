@@ -426,7 +426,7 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # the own combination of a subagent (ADR-1882; ADR-1027 section 5): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):
@@ -505,6 +505,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
+    # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
+    TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)
@@ -902,6 +904,11 @@ EXCLUDED: Mapping[str, str] = {
         " the migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at the start and the pass"
         " computes every step again"
     ),
+    "fleet_work_mark": (
+        "the longest steps of the fleet's charts whose work a rollup pass changed (migration"
+        " 20261228004001_fleet_work_mark): no org's data, derived; a restore starts without a mark, and the restored"
+        " hub's pass computes every step again from its seeded cursor"
+    ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
@@ -1007,6 +1014,10 @@ EXCLUDED: Mapping[str, str] = {
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
     ),
+    "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
+    "github_held_total": "the platform's held GitHub requests per hour and minute (ADR-1914): no org's data",
+    "github_quota_identity": "the newest hour of each GitHub identity of the platform (ADR-1914): no org's data",
+    "github_quota_scarcest": "the GitHub identity of the platform with the least quota left (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",

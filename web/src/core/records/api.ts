@@ -17,8 +17,8 @@
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
 //   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
 //   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
-//   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
-//   the page rejects as `not_found`.
+//   `HEAD_RECORDS`, also when they lie beyond the first page), and why the hub does not merge it and who can (`hold`);
+//   it has no state and no stored decision. Without the row the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`); `readRecord` takes only the record of the same answer.
 //
@@ -37,6 +37,7 @@
 // - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
+import { countedTotal } from '../org/pages';
 import type { PullRef } from '../pulls/address';
 import { isRecord } from '../registry';
 import { postEvent } from '../tasks/org-events';
@@ -57,6 +58,7 @@ import {
   MAX_FINDINGS,
   PAGE,
   type PullCounts,
+  type PullHold,
   type PullRecord,
   type ReviewCarry,
   type Todo,
@@ -135,6 +137,8 @@ export interface PullView {
   readonly counts: PullCounts | null;
   /** The stored decision, once a route serves it. */
   readonly decision: Decision | null;
+  /** Why the hub does not merge a pull request outside the core repositories, and who can; null everywhere else. */
+  readonly hold: PullHold | null;
 }
 
 /** The pull request with its records at the head (module comment); `not_found` rejects as the hub answered it. */
@@ -188,6 +192,7 @@ export async function readPull(
       decision !== null && (decision as Decision).on_head && (decision as Decision).head_sha === answer.head_sha
         ? (decision as Decision)
         : null,
+    hold: null,
   };
 }
 
@@ -221,6 +226,7 @@ export async function readOutside(
     carry: [],
     counts: pull.counts,
     decision: null,
+    hold: pull.hold ?? null,
   };
 }
 
@@ -281,6 +287,8 @@ export interface TodoPage {
   readonly rows: readonly TodoRow[];
   /** The position the next page starts after (`next_after`), null at the end. */
   readonly nextAfter: number | null;
+  /** The to-dos of the task over all pages as the hub counts them (`total`); null when it names none. */
+  readonly total: number | null;
   /** The task's count of open to-dos the hub keeps, of every page. */
   readonly openTodos: number;
 }
@@ -300,15 +308,20 @@ const isReviewRuns = (value: unknown): value is Readonly<Record<string, 1 | 2>> 
   Object.entries(value).every(([record, run]) => isUuid(record) && (run === 1 || run === 2));
 
 /** One page of the to-dos of the task `task` of the workgroup `wg`, by position, after the position `after` (null: the
- *  first page; module comment). */
+ *  first page), at most `limit` of them (the hub's page when not given; module comment). */
 export async function readTaskTodos(
   context: Client,
   org: string,
   wg: string,
   task: string,
   after: number | null,
+  limit?: number,
 ): Promise<TodoPage> {
-  const answer = await context.client.request('GET', `${todosPath(task)}${after === null ? '' : `?after=${after}`}`);
+  const params = new URLSearchParams();
+  if (after !== null) params.set('after', String(after));
+  if (limit !== undefined) params.set('limit', String(limit));
+  const query = params.toString();
+  const answer = await context.client.request('GET', `${todosPath(task)}${query === '' ? '' : `?${query}`}`);
   if (!isRecord(answer) || !Array.isArray(answer.todos) || answer.todos.length > PAGE) return invalid();
   if (!answer.todos.every(isTodo) || answer.todos.some((todo) => todo.task_id !== task)) return invalid();
   const next = answer.next_after;
@@ -329,6 +342,7 @@ export async function readTaskTodos(
     rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null, ...runOf(todo) })),
     nextAfter: next as number | null,
     openTodos: answer.open_todos,
+    total: countedTotal(answer.total),
   };
 }
 

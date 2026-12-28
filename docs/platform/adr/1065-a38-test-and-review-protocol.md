@@ -10,6 +10,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) fo
 What a pull request and a release need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, since 2026-12-24 for every core repository: wherever this decision asks for heavy suites on the release head, fresh results of the heavy tests take their place.
 Section 3 stays as it is.
 Changed by the [amendment of 2026-12-26](#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check of the release pull request, and nothing repeats it by itself.
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): in stage 1 the touched heavy runs start after the light checks, no longer before Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -246,6 +247,7 @@ So, changing only how section 7 shows the items:
 
 - The gate creates one commit status on the head, `release gate`.
   No ruleset of `main` requires it ([amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)); the hub's merges wait for it.
+  The one exception is that of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12, which an administrator of the organization approves for `staging` -> `main` of `DFXswiss/agent`.
   Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
   failed.
 - Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
@@ -302,7 +304,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 - The schedule stays four times an hour: a scheduled run is an event of its own, independent of any push, and the
   fallback for a delayed or dropped event.
 - The separate release approvals stay: the release review and the Cloudflare security review records, the record rule,
-  the recorders and the status `release gate`, which the hub's merges wait for and no ruleset of `main` requires.
+  the recorders and the status `release gate`, which the hub's merges wait for (exception: section 10) and no ruleset of `main` requires.
 - Which gate file runs: the release pull request's `pull_request` run uses the file of its merge ref
   (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
   this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
@@ -330,6 +332,7 @@ The owner's words: «Wiederholte Release-Prüfung soll es nicht geben, die soll 
 
 So the release gate of `DFXswiss/agent`, `DFXswiss/app` and `DFXswiss/wallet-api` runs when the release pull request `staging` -> `main` is opened or reopened, when a commit is pushed to it, and through GitHub's own re-run button.
 Nothing else starts it: no schedule, no comment, no run of another workflow, no dispatch and no poller in their place.
+Amended on 2026-12-28 for `DFXswiss/agent` by a newer order of the owner ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15): the release automation starts the gate once, by a dispatch on `staging` with the number of the pull request it just opened.
 
 - What relied on the other starts now needs a person's re-run of the check: the release review and the Cloudflare security review, which are recorded after the push;
   a light check that ends after the gate's run or runs again; a run of the gate that broke or that GitHub dropped; and a result, a measurement or an ignored row whose time ended while the status was green.
@@ -342,6 +345,7 @@ Nothing else starts it: no schedule, no comment, no run of another workflow, no 
   A run that breaks sets the status of that commit to `pending`, which replaces the sentence of section 8 on every open release pull request.
   When GitHub drops the run of a newer commit, that commit has no status, which holds the merge until the pull request is closed and reopened or gets a commit.
 - GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
+  In `DFXswiss/agent` the dispatch of 2026-12-28 judges that head instead; the held run, approved later, judges by the same rules or ends as superseded when it is the older run.
 - The gate of `DFXswiss/agent` runs the file and the scripts of the merge ref of the release pull request, whose tree is that of `staging`.
   Every commit there came through a reviewed pull request, the gate judges no other head branch, and `release source branch` fails every pull request into `main` from another one.
   So no pull request brings a gate of its own that lets it into `main`; what stays is the forged status of section 8.

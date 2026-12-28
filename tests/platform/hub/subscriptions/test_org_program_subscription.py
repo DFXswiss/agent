@@ -29,9 +29,11 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import orgowned as transfers
+from agent_hub.subscriptions import verdict
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -133,7 +135,7 @@ def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key
     """`agent-platform program login --org` asks `GET /v1/me/devices?purpose=program_login&org=` (`devicereq.
     org_serving_device`): an active admin - one admitted without consent and one without own access to the
     organization's workgroups - gets every device that holds the organization's key (`purposes.ORG_KEY_PURPOSES`,
-    `eligibility.org_key_holders`), as for the login of its first-program subscriptions, with the device that runs the
+    `eligibility.HOLDERS`), as for the login of its first-program subscriptions, with the device that runs the
     program's login preferred, and its `program.login` to that device is admitted; the admitted admin's own `CK` names
     no device of the organization."""
     studio = Studio(desk)
@@ -177,7 +179,7 @@ def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(
 
 
 def test_the_elected_device_renews_the_organizations_subscription_without_a_request(desk: Any) -> None:
-    """The one renewing party of the organization's first-program subscriptions (`renewal.measures_owner`): the online
+    """The one renewing party of the organization's first-program subscriptions (`renewal.may_renew`): the online
     device of its key the hub elects renews it; the other holder, offline, does not."""
     studio = Studio(desk)
     scene = studio.scene
@@ -314,7 +316,7 @@ def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
 
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
-    """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
+    """`agent-platform subscriptions transfer --program`: the person's primary record of the kind becomes the
     primary record of an organization that holds none - the same ID, the next version sealed under the organization's
     key, its reading along -, so there is one record and never two live copies of the login; afterwards the person holds
     none, the organization's list carries it, and the way back makes it the person's own record again."""
@@ -352,6 +354,75 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", True, 3)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_every_way_to_write_an_organizations_subscription_leaves_a_record_that_verifies(desk: Any, kind: str) -> None:
+    """Each path that stores an organization's record of either program stores the signature it checked with the whole
+    header and ciphertext: the move from a person, the renewal of the elected device, the rotation of the
+    organization's key and a new login on a device. So the access decision never finds a stored record it cannot verify
+    while its writer is one of the organization - also after a restart of the hub, which keeps no check and no log."""
+    studio = Studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    program = kind == KIND
+    _first_key(studio)
+    program_device(desk, device)
+    _online(studio, device)
+    record_id = uuid7()
+
+    def sealed(version: int, author: Any, epoch: int = 1) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            kind,
+            record_id=record_id,
+            version=version,
+            epoch=epoch,
+            author=author,
+            key=studio.org_key(epoch),
+            body=PROGRAM_LOGIN,
+        )
+
+    def device_write(record: Json, expected: int, request_id: str | None = None) -> Any:
+        if program:
+            extra: Json = {"renewal": True} if request_id is None else {"request_id": request_id}
+            return _store(studio, record, expected, **extra)
+        body = {"owner_id": studio.org, "record": record, "expected_version": expected}
+        if request_id is not None:
+            body["request_id"] = request_id
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+
+    def verifies(version: int) -> None:
+        verdict._SIGNED.clear()
+        verdict._NAMED.clear()
+        logs.ORG_LOGS.clear()
+        assert _owner(studio, record_id) == [(studio.org, "org", program, version)]
+        with studio.hub.pool.connection() as connection:
+            platform = logs.platform_state(connection, studio.hub.config.platform_root_key)
+            found = verdict.of_records(connection, [(UUID(record_id), UUID(studio.org))], platform, kinds=(kind,))
+        assert found == {UUID(record_id): verdict.VERIFIED}
+
+    own = studio.desk.record(admin, kind, record_id=record_id, body=PROGRAM_LOGIN)
+    url = f"/v1/me/credentials/{KIND}" if program else f"/v1/subscriptions/{record_id}"
+    assert admin.browser.put(url, json={"record": own, "expected_version": 0}).status_code == 200
+    moved = _item(studio, admin, _job(studio, admin, "to_org", record_id), sealed(2, admin), 1)
+    assert moved.status_code == 200, moved.text
+    verifies(2)
+    renewed = device_write(sealed(3, device), 2)
+    assert renewed.status_code == 200, renewed.text
+    verifies(3)
+    rotated = _key_epoch(studio, 2, [device, studio.scene.other_device, admin], [sealed(4, admin, 2)])
+    assert rotated.status_code == 200, rotated.text
+    verifies(4)
+    if program:
+        request_id = _login(studio, admin)
+    else:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+        request_id = str(envelope["header"]["id"])
+    logged_in = device_write(sealed(5, device, 2), 4, request_id)
+    assert logged_in.status_code == 200, logged_in.text
+    verifies(5)
 
 
 def _summary(person: Any) -> dict[str, dict[str, Any]]:
@@ -410,8 +481,8 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
-    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
-    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one and
+    answers nothing; a member gets the organization's record of the second program."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
     studio = Studio(desk)
@@ -423,7 +494,7 @@ def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any
     with studio.hub.pool.connection() as connection:
         assert shared.usable_by(connection, UUID(uuid7()), None) == []
         found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
-    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+    assert [(str(item.id), item.kind) for item in found] == [(record_id, "openai_subscription")]
 
 
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:
@@ -985,6 +1056,17 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     # the item names the provider of its record (SUB-PROVIDER), and none once the record is gone
     assert [item["provider"] for item in view["items"]] == ["openai"]
     studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
+    # also while a record of another kind has its ID
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        record_id,
+        admin.id,
+        bytes(40),
+        bytes(64),
+    )
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
     assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 

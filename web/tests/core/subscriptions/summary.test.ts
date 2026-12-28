@@ -1,15 +1,15 @@
 // U-WEB-subscriptions-summary (ADR-091 sections 3b-3d as of 2026-12-04, 03-api.md section 4.8): the figures of "My
-// subscriptions" are the hub's (`GET /v1/me/subscriptions/summary`). The query brings what only the browser knows of the
-// own records (the ones that do not verify, the ones it could not load, the keys of the sealed names – the first 16 hex
-// digits of the SHA-256 of the lower-case name, as `name_key` of the hub) and the window of the chart's range; the
-// parser is strict (an answer without its parts is `unavailable`, a malformed item is left out); the page joins the
-// figures with its rows by key and sorts them by "Sorted by".
+// subscriptions" are the hub's (`GET /v1/me/subscriptions/summary`). The query brings the window of the chart's
+// range alone, never a name or what the browser could open; the parser is strict (an answer without its parts is
+// `unavailable`, a malformed item is left out); the page joins the figures with its rows by key and sorts them by
+// "Sorted by".
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
+import { ownSources } from '../../../src/core/subscriptions/onelist';
+import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
   centred,
   courseIncomplete,
@@ -21,7 +21,6 @@ import {
   lineOf,
   lineParts,
   loadSummary,
-  nameKey,
   parseAccount,
   parseSummary,
   parseTotals,
@@ -29,16 +28,13 @@ import {
   summaryTarget,
   SUMMARY,
   type Variant,
-  withFiles,
   withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/summary';
 import {
   account,
   answer,
-  asked,
   assertHubAnswer,
-  entry,
   factor,
   figure,
   headline,
@@ -81,7 +77,6 @@ const row = (key: string, overrides: Partial<SubscriptionRow> = {}): Subscriptio
   status: 'logged_in',
   code: null,
   use: null,
-  state: null,
   reading: null,
   changedAt: null,
   need: null,
@@ -99,45 +94,14 @@ describe('the query', () => {
     expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
   });
 
-  it('keys a name as the hub does: the first 16 hex digits of the SHA-256 of the lower-case name', async () => {
-    // the values of `name_key` of `agent_hub.subscriptions.summary`
-    expect(await nameKey('Team')).toBe('ca8b22d0db83a22d');
-    expect(await nameKey('team')).toBe('ca8b22d0db83a22d');
-    expect(await nameKey('KUNO')).toBe('a960335d314304e1');
-    expect(await nameKey('Ä Zürich')).toBe('d51c15f7fc80816b');
+  it('asks for nothing but the figures without a course', () => {
+    expect(summaryTarget(null)).toBe(SUMMARY);
+    expect(summaryTarget(null, null, 'fable')).toBe(`${SUMMARY}?variant=fable`);
   });
 
-  it('asks for nothing but the figures without anything to tell', async () => {
-    expect(await summaryTarget([], null, true)).toBe(SUMMARY);
-    // a token file and a record without a name have nothing to tell
-    expect(await summaryTarget([row(id(1)), row('operator:a', { source: 'operator', name: 'a' })], null, true)).toBe(
-      SUMMARY,
-    );
-  });
-
-  it('sends only the keys of the names it opened, never what it could not open or load (owner rule 2026-12-10)', async () => {
-    const rows = [
-      row(id(1), { name: 'Team' }),
-      row(id(2), { status: 'unverifiable', code: 'author_not_writer' }),
-      // not loaded now: no verdict, and its name (none) is not sent
-      row(id(3), { status: 'measured', code: 'forbidden' }),
-      row(id(4), { status: 'unverifiable', code: 'header_invalid' }),
-      row(id(5), { name: 'KUNO', primary: true }),
-      row('operator:kuno', { source: 'operator', name: 'kuno' }),
-    ];
-    const target = await summaryTarget(rows, null, true);
-    const query = new URLSearchParams(target.split('?')[1]);
-    expect(target.startsWith(`${SUMMARY}?`)).toBe(true);
-    expect(Object.fromEntries(query)).toEqual({
-      names: `${id(1)}:ca8b22d0db83a22d,${id(5)}:a960335d314304e1`,
-    });
-    // the keys of the names only where the hub can use them (`operatorOrgs`): never else - and then nothing at all
-    expect(await summaryTarget(rows, null, false)).toBe(SUMMARY);
-  });
-
-  it('asks for the course of the window of the chosen range', async () => {
+  it('asks for the course of the window of the chosen range', () => {
     const window = historyWindow(historyRange('1h'), NOW);
-    const query = new URLSearchParams((await summaryTarget([], window, false)).split('?')[1]);
+    const query = new URLSearchParams(summaryTarget(window).split('?')[1]);
     expect(Object.fromEntries(query)).toEqual({
       since: formatTime(window.from),
       until: formatTime(window.to),
@@ -145,30 +109,31 @@ describe('the query', () => {
     });
   });
 
-  it('reads the summary with and without the course', async () => {
+  it('reads the summary with and without the course and sends no name, also for the platform role `operator`', async () => {
     const client = new FakeClient();
     client.on(`GET ${SUMMARY}`, () => answer(NOW, variant(NOW, [])));
-    // the holder of the platform role `operator` with a granted organization (`operatorOrgs`)
-    const store = (operator: boolean) => ({
+    const store = {
       getState: () => ({
         me: { userId: 'u', profile: { orgs: [{ org_id: 'o', role: 'admin', private: false, default_wg: 'w' }] } },
-        orgs: { platform: { state: { hasRole: () => operator, operatorSubscribed: () => true } } },
+        orgs: { platform: { state: { hasRole: () => true, operatorSubscribed: () => true } } },
       }),
-    });
-    const context = { client, store: store(true) } as never;
-    const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
+    };
+    const context = { client, store } as never;
+    const found = await loadSummary(context, null, NOW);
     expect(found.at).toBe(NOW);
-    expect(client.calls[0]!.target).toBe(`${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}`);
-    // anybody else: no names
-    await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
-    expect(client.calls[1]!.target).toBe(SUMMARY);
-    await loadSummary(context, [], historyRange('24h'), NOW);
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?list=one`);
+    await loadSummary(context, historyRange('24h'), NOW);
     // the range with its lead step (`leadRange`), and the chart's preview as long as the range
     const window = historyWindow(leadRange(historyRange('24h')), NOW);
-    const query = new URLSearchParams(client.calls[2]!.target.split('?')[1]);
-    expect(query.get('since')).toBe(formatTime(window.from));
+    const query = new URLSearchParams(client.calls[1]!.target.split('?')[1]);
+    expect(Object.fromEntries(query)).toEqual({
+      since: formatTime(window.from),
+      until: formatTime(window.to),
+      step: '300',
+      ahead: '86400',
+      list: 'one',
+    });
     expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
-    expect(query.get('ahead')).toBe('86400');
   });
 
   it('asks for one variant of the switch "Fable" and refuses an answer without it (SUB-VARIANT)', async () => {
@@ -177,13 +142,13 @@ describe('the query', () => {
     const one: Record<string, unknown> = { ...both, fable: null };
     client.on(`GET ${SUMMARY}`, () => one);
     const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
-    const found = await loadSummary(context, [], null, NOW, 'general');
-    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general`);
+    const found = await loadSummary(context, null, NOW, 'general');
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general&list=one`);
     expect(found.fable).toBeNull();
     expect(found.general).not.toBeNull();
     // the variant asked for is missing, or both were asked for and one is missing: no figures
-    await expect(loadSummary(context, [], null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
-    await expect(loadSummary(context, [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     expect(parseSummary({ ...one, general: null, fable: one.general }).general).toBeNull();
   });
 });
@@ -203,7 +168,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
   it('asks again with the order of the newest answer and the same query until the figures are there', async () => {
     vi.useFakeTimers();
     const client = serve([order('a'), order('a'), order('b'), answer(NOW, variant(NOW, []))]);
-    const read = loadSummary(context(client), [], historyRange('24h'), NOW);
+    const read = loadSummary(context(client), historyRange('24h'), NOW);
     await vi.advanceTimersByTimeAsync(99);
     expect(client.calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -218,25 +183,44 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     vi.useFakeTimers();
     const client = serve([order('a'), order('a')]);
     let live = true;
-    const read = loadSummary(context(client), [], null, NOW, null, undefined, () => live);
+    const read = loadSummary(context(client), null, NOW, null, undefined, () => live);
     const refused = expect(read).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(100);
-    expect(client.calls.map((call) => call.target)).toEqual([SUMMARY, `${SUMMARY}?order=${'a'.repeat(22)}`]);
+    const first = `${SUMMARY}?list=one`;
+    expect(client.calls.map((call) => call.target)).toEqual([first, `${first}&order=${'a'.repeat(22)}`]);
     live = false;
     await vi.advanceTimersByTimeAsync(5000);
     await refused;
     expect(client.calls).toHaveLength(2); // replaced during its pause: it sends nothing more
   });
 
+  it('asks a hub before the one list on without its parameter and reads its own login as a record', async () => {
+    vi.useFakeTimers();
+    const client = new FakeClient();
+    const login = account(id(40), { source: 'program', provider: 'openai', program: { need: null } });
+    client.on(`GET ${SUMMARY}`, (_body, target) => {
+      if (target.includes('list=one')) throw new HubError('request_invalid', 400);
+      return target.includes('order=') ? answer(NOW, variant(NOW, [login])) : order('a');
+    });
+    const read = loadSummary(context(client), null, NOW);
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await read).general!.accounts.map((found) => [found.key, found.source])).toEqual([[id(40), 'record']]);
+    expect(client.calls.map((call) => call.target)).toEqual([
+      `${SUMMARY}?list=one`,
+      SUMMARY,
+      `${SUMMARY}?order=${'a'.repeat(22)}`,
+    ]);
+  });
+
   it('gives up after about a minute and refuses a malformed order', async () => {
     vi.useFakeTimers();
     const client = serve([order('a')]);
-    const refused = expect(loadSummary(context(client), [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
+    const refused = expect(loadSummary(context(client), null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     await vi.advanceTimersByTimeAsync(61_000);
     await refused;
     expect(client.calls).toHaveLength(121);
     for (const bad of ['x', null, { state: 'waiting' }, { id: 5, state: 'waiting' }]) {
-      const read = loadSummary(context(serve([placed(bad)])), [], null, NOW);
+      const read = loadSummary(context(serve([placed(bad)])), null, NOW);
       await expect(read).rejects.toMatchObject({ code: 'unavailable' });
     }
   });
@@ -259,7 +243,7 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
       return cursor === `${CURSOR}.1` ? paged(`${CURSOR}.2`, 2) : paged(null, 3);
     });
     const partial: number[] = [];
-    const found = await loadSummary(context(client), [], historyRange('24h'), NOW, null, (summary) => {
+    const found = await loadSummary(context(client), historyRange('24h'), NOW, null, (summary) => {
       expect(courseIncomplete(summary)).toBe(true);
       partial.push(summary.coursePage!.counted);
     });
@@ -280,7 +264,6 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
     let live = true;
     const found = await loadSummary(
       context(client),
-      [],
       historyRange('24h'),
       NOW,
       null,
@@ -291,10 +274,10 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
     expect(courseIncomplete(found)).toBe(true);
     const whole = new FakeClient();
     whole.on(`GET ${SUMMARY}`, () => answer(NOW, variant(NOW, [])));
-    const one = await loadSummary(context(whole), [], null, NOW);
+    const one = await loadSummary(context(whole), null, NOW);
     expect(one.coursePage).toBeNull();
     expect(courseIncomplete(one)).toBe(false);
-    expect(await summaryTarget([], null, false, null, null, `${CURSOR}.1`)).toBe(SUMMARY);
+    expect(summaryTarget(null, null, null, `${CURSOR}.1`)).toBe(SUMMARY);
   });
 
   it('refuses a malformed page, so a part of the course is never taken for all of it', () => {
@@ -336,24 +319,22 @@ describe('the answer', () => {
             factors: [factor('seven_day', 50, NOW + DAY, 50), factor('five_hour', 20, NOW - 1, 100, { reset: true })],
             uncounted: [window('weekly:opus', 70)],
           }),
-          account('operator:team-a', {
-            source: 'operator',
+          account(id(2), {
             measured_at: iso(NOW),
             state: 'exhausted',
             release: iso(NOW + 3600_000),
             figure: figure(0, false, NOW + 3600_000),
-            factors: [factor('fullest', 100, NOW + 3600_000, 0)],
-            entry: entry('team-a', { state: 'exhausted', used_percent: 100, fetched_at: iso(NOW) }),
+            factors: [factor('seven_day', 100, NOW + 3600_000, 0)],
           }),
         ],
         {
           // the hub's orders (`orders`): 0 % before 40 %; usable now before usable again in an hour
           orders: {
-            least_free: ranked(['operator:team-a', id(1)]),
-            usable_again: ranked([id(1), 'operator:team-a']),
+            least_free: ranked([id(2), id(1)]),
+            usable_again: ranked([id(1), id(2)]),
           },
           sections: [
-            section('workspace', [part(id(1), 40), part('operator:team-a', 0)], {
+            section('workspace', [part(id(1), 40), part(id(2), 0)], {
               headline: headline(20, 2, NOW - 60_000),
               counted: 2,
               usable: 1,
@@ -423,27 +404,22 @@ describe('the answer', () => {
         { window: 'seven_day', usedPercent: 50, resetsAt: NOW + DAY, free: 50, reset: false, binds: true },
       ],
       uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
-      entry: null,
-      // only the second agent program's own login carries one
-      program: null,
-      byFile: false,
     });
     expect(general.accounts[1]).toMatchObject({
-      key: 'operator:team-a',
-      source: 'operator',
+      key: id(2),
+      source: 'record',
+      state: 'exhausted',
       release: NOW + 3600_000,
-      entry: { label: 'team-a', state: 'exhausted', usedPercent: 100, fetchedAt: NOW },
-      byFile: true,
     });
     // a key that is no text is left out of an order
     expect(general.orders).toEqual({
       leastFree: new Map([
-        ['operator:team-a', 0],
+        [id(2), 0],
         [id(1), 1],
       ]),
       usableAgain: new Map([
         [id(1), 0],
-        ['operator:team-a', 1],
+        [id(2), 1],
       ]),
     });
     expect(general.sections).toEqual([
@@ -461,7 +437,7 @@ describe('the answer', () => {
         leftOut: { unverifiable: 0, unmeasured: 0, unreadable: 0, 'no-figure': 0 },
         parts: [
           { key: id(1), freePercent: 40, left: null },
-          { key: 'operator:team-a', freePercent: 0, left: null },
+          { key: id(2), freePercent: 0, left: null },
         ],
         groups: [expect.objectContaining({ provider: 'claude', counted: 2 })],
       },
@@ -497,8 +473,8 @@ describe('the answer', () => {
     for (const name of readdirSync(join(dir, 'valid'))) {
       const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } | null };
       if (body.general === null) continue; // an answer that only names its order (SUB-SUMMARY-ORDER) holds no figures
-      // nothing of a valid answer is left out
-      expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
+      // nothing of a valid answer is left out; as the page reads it, an older hub's source `program` is an own record
+      expect(parseSummary(ownSources(body)).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }
     expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
@@ -579,19 +555,18 @@ describe('the answer', () => {
   });
 
   it('reads the held subscriptions with and without the keys the hub names (the page lists them by their need)', () => {
-    // the good answer with its token file refused by the provider (state `blocked`), as the hub sends it: not usable
-    // without a release (`other`, 0 %), no next release; it counts at now and leaves the line just after now (the
-    // usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
+    // the good answer with its second record refused by the provider, as the hub sends it: not usable without a
+    // release (`exhausted`, 0 %), no window used up, no next release; it counts at now and leaves the line just after
+    // now (the usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
     const body = copy();
-    const file = body.general.subscriptions.find((found: { key: string }) => found.key === 'operator:team-a');
-    Object.assign(file, {
-      state: 'other',
+    const refused = body.general.subscriptions.find((found: { key: string }) => found.key === id(2));
+    Object.assign(refused, {
       release: null,
       figure: figure(0, false, null),
-      entry: entry('team-a', { state: 'blocked', used_percent: 100, fetched_at: iso(NOW) }),
+      factors: [factor('seven_day', 30, NOW + DAY, 70)],
     });
     for (const totals_ of [body.general.sections[0], body.general.sections[0].groups[0]]) totals_.next_release = null;
-    const held = { reason: 'blocked', count: 1, subscriptions: ['operator:team-a'] };
+    const held = { reason: 'blocked', count: 1, subscriptions: [id(2)] };
     const line = {
       category: 'workspace',
       provider: 'claude',
@@ -619,7 +594,7 @@ describe('the answer', () => {
     const body = copy();
     // an older hub sends no `owner_requests`
     expect(parseSummary(body)).toMatchObject({ asking: null, requests: null });
-    // the record whose need names a blocker (the token file can be read: it asks nobody)
+    // the record whose need names a blocker (the other one needs nothing: it asks nobody)
     body.owner_requests = requests([id(1)]);
     assertHubAnswer(body);
     expect(parseSummary(body)).toMatchObject({ asking: [id(1)], requests: 1 });
@@ -648,7 +623,6 @@ describe('the answer', () => {
       figure: figure(10, true, null),
       factors: [factor('five_hour', 90, null, 10)],
     });
-    const file = account('operator:a', { source: 'operator', entry: entry('a') });
     const malformed: unknown[] = [
       'x',
       { ...good_, key: 5 },
@@ -659,10 +633,9 @@ describe('the answer', () => {
       { ...good_, verdict: 'maybe' },
       { ...good_, verdict: 5 },
       { ...good_, unreadable: 'no' },
-      // `by_file` is required: an answer of an older hub without it is no figure to explain
-      { ...good_, by_file: undefined },
-      { ...good_, by_file: 'yes' },
       { ...good_, state: 'later' },
+      // an older hub's state of a token file that is neither usable nor used up
+      { ...good_, state: 'other' },
       { ...good_, measured_at: 'soon' },
       { ...good_, release: 5 },
       { ...good_, figure: 'x' },
@@ -671,19 +644,43 @@ describe('the answer', () => {
       { ...good_, figure: { free_percent: 10, usable: true, at: 'soon' } },
       { ...good_, factors: 'x' },
       { ...good_, uncounted: null },
-      // a record has no entry; a token file needs one, of its own label
-      { ...good_, entry: entry('a') },
-      { ...file, entry: undefined },
-      { ...file, entry: { label: '' } },
-      { ...file, key: 'operator:b' },
     ];
     expect(malformed.map(parseAccount)).toEqual(malformed.map(() => null));
-    expect(parseAccount(file)).toMatchObject({ key: 'operator:a', entry: { label: 'a' }, figure: null });
-    expect(parseAccount({ ...good_, state: 'other' })?.state).toBe('other');
+    // `by_file` says nothing any more: an older hub's `true` and a hub without it change nothing
+    for (const by_file of [true, undefined]) expect(parseAccount({ ...good_, by_file })).toEqual(parseAccount(good_));
     expect(parseAccount({ ...good_, release: null, measured_at: null })).toMatchObject({
       release: null,
       measuredAt: null,
     });
+  });
+
+  it('leaves a token file of an older hub out and changes no figure by it', () => {
+    const record = account(id(1), {
+      measured_at: iso(NOW),
+      state: 'usable',
+      figure: figure(40, true, NOW + DAY),
+      factors: [factor('seven_day', 60, NOW + DAY, 40)],
+    });
+    const file = account('operator:team-a', {
+      source: 'operator',
+      by_file: true,
+      measured_at: iso(NOW),
+      state: 'usable',
+      figure: figure(90, true, NOW + DAY),
+      factors: [factor('fullest', 10, NOW + DAY, 90)],
+      entry: { label: 'team-a', state: 'usable', readable: true, used_percent: 10 },
+    });
+    expect(parseAccount(file)).toBeNull();
+    // no answer this hub sends (`unchecked`): one from before the token files went
+    const body = unchecked(NOW, variant(NOW, [record, file]));
+    const old = parseSummary({ ...body, owner_requests: requests([]) });
+    for (const found of [old.general!, old.fable!]) {
+      expect(found.accounts).toEqual([parseAccount(record)]);
+      expect([...entries([row(id(1))], found).keys()]).toEqual([id(1)]);
+      // the totals stay the ones the hub sent: the browser computes none (owner rule 2026-12-10)
+      expect(found.total).toBe(2);
+      expect(found.sections[0]).toMatchObject({ total: 2, headline: { freePercent: 65, accounts: 2 } });
+    }
   });
 
   it('leaves a malformed factor or window out', () => {
@@ -702,13 +699,15 @@ describe('the answer', () => {
           { ...factor('five_hour', 10, null, 90), binds: null },
           // more than 100 % used is kept as measured
           factor('weekly:Fable', 130, NOW, 0, { binds: false }),
+          factor('five_hour', 10, null, 90),
+          // the one window of an older hub's token file
           factor('fullest', 10, null, 90),
         ],
-        uncounted: ['x', window('weekly:sonnet', 1), { ...window('x', 1), window: 'daily' }],
+        uncounted: ['x', window('weekly:sonnet', 1), window('fullest', 1), { ...window('x', 1), window: 'daily' }],
       }),
     )!;
     expect(found.factors).toEqual([
-      { window: 'fullest', usedPercent: 10, resetsAt: null, free: 90, reset: false, binds: true },
+      { window: 'five_hour', usedPercent: 10, resetsAt: null, free: 90, reset: false, binds: true },
       { window: 'weekly:Fable', usedPercent: 130, resetsAt: NOW, free: 0, reset: false, binds: false },
     ]);
     expect(found.uncounted).toEqual([{ window: 'weekly:sonnet', usedPercent: 1, resetsAt: null }]);
@@ -787,18 +786,14 @@ describe('what the page shows', () => {
             account(id(1), { figure: figure(70, true) }),
             account(id(2), { figure: figure(10, true) }),
             account(id(3)),
-            account('operator:zed', {
-              source: 'operator',
-              figure: figure(0, false, NOW + 60_000),
-              entry: entry('zed'),
-            }),
+            account(id(4), { figure: figure(0, false, NOW + 60_000) }),
             account(id(9)),
           ],
           {
             orders: {
               // the used-up ones share rank 0 of least free, the usable ones rank 0 of usable again
-              least_free: ranked([['operator:zed', id(2)], id(1), id(3)]),
-              usable_again: ranked([[id(2), id(1)], 'operator:zed', id(3)]),
+              least_free: ranked([[id(4), id(2)], id(1), id(3)]),
+              usable_again: ranked([[id(2), id(1)], id(4), id(3)]),
             },
           },
         ),
@@ -808,37 +803,37 @@ describe('what the page shows', () => {
     row(id(3), { name: 'Beta' }),
     row(id(1), { name: 'alpha' }),
     row(id(2), { primary: true, name: 'Own' }),
+    row(id(4), { name: 'zed' }),
     // a row the summary does not name yet
     row(id(8), { name: 'New' }),
   ];
 
-  it('joins the rows with the figures by key, a token file from its entry, in the order of the hub', () => {
+  it('joins the rows with the figures by key, in the order of the hub', () => {
     const found = entries(rows, general());
     // a key the browser did not list (yet) is left out, as is a row the hub did not count (yet)
-    expect([...found.keys()]).toEqual([id(1), id(2), id(3), 'operator:zed']);
+    expect([...found.keys()]).toEqual([id(1), id(2), id(3), id(4)]);
     expect(found.get(id(1))!.row.name).toBe('alpha');
     expect(found.get(id(1))!.account.figure).toEqual({ freePercent: 70, usable: true, at: null });
-    expect(found.get('operator:zed')!.row).toMatchObject({ key: 'operator:zed', source: 'operator', name: 'zed' });
   });
 
   it('sorts by name, or by the rank of the hub and within one rank by name; it never leaves one out', () => {
     const variant_ = general();
     const found = entries(rows, variant_);
-    const keys = [id(3), 'operator:zed', id(1), id(2), id(7)];
+    const keys = [id(3), id(4), id(1), id(2), id(7)];
     const order = (name: 'name' | 'least-free' | 'usable-again') =>
       sorted(found, keys, name, variant_.orders).map((entry_) => entry_.row.key);
-    // alphabetical: the own subscription first, then by the name in lower case (a token file by its label)
-    expect(order('name')).toEqual([id(2), id(1), id(3), 'operator:zed']);
+    // alphabetical: the own subscription first, then by the name in lower case
+    expect(order('name')).toEqual([id(2), id(1), id(3), id(4)]);
     // rank 0 of least free holds the own one and zed: the own one first
-    expect(order('least-free')).toEqual([id(2), 'operator:zed', id(1), id(3)]);
-    expect(order('usable-again')).toEqual([id(2), id(1), 'operator:zed', id(3)]);
+    expect(order('least-free')).toEqual([id(2), id(4), id(1), id(3)]);
+    expect(order('usable-again')).toEqual([id(2), id(1), id(4), id(3)]);
     // a key without a rank comes last, alphabetical among them
     const partial = { leastFree: new Map([[id(1), 0]]), usableAgain: new Map<string, number>() };
     expect(sorted(found, keys, 'least-free', partial).map((entry_) => entry_.row.key)).toEqual([
       id(1),
       id(2),
       id(3),
-      'operator:zed',
+      id(4),
     ]);
     // the same name in another case: by key
     const twins = entries([row(id(2), { name: 'Same' }), row(id(1), { name: 'same' })], variant_);
@@ -879,132 +874,23 @@ describe('what the page shows', () => {
     ).toEqual([id(1), id(2), id(3), id(9)]);
   });
 
-  it('adds the token files of the summary to the records for "Needs your decision"', () => {
-    const records = [row(id(1))];
-    expect(withFiles(records, null)).toEqual(records);
-    const summary = parseSummary(
-      answer(
-        NOW,
-        variant(NOW, [
-          account(id(1)),
-          account('operator:x', { source: 'operator', entry: entry('x', { readable: false }) }),
-        ]),
-      ),
-    );
-    expect(withFiles(records, summary).map((found) => [found.key, found.status])).toEqual([
-      [id(1), 'logged_in'],
-      ['operator:x', 'login_needed'],
-    ]);
-  });
-
-  // the user's own login of the second agent program, as the hub names it while `multi_agent` is on
-  const PROGRAM = id(40);
-  const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 60_000) };
-  const programAccount = (need: unknown = null, overrides: Record<string, unknown> = {}) =>
-    account(PROGRAM, {
-      source: 'program',
+  it('joins a subscription of the second provider with its row as every record, and leaves an unlisted one out', () => {
+    const second = account(id(40), {
       provider: 'openai',
       measured_at: iso(NOW - 60_000),
       state: 'usable',
       figure: figure(48, true, NOW + 3600_000),
-      program: { need },
-      ...overrides,
     });
-
-  it("joins the second program's login from the summary itself, as a token file from its entry", () => {
-    const found = parseSummary(answer(NOW, variant(NOW, [account(id(1)), programAccount()])));
-    const [, program] = found.general!.accounts;
-    expect(program).toMatchObject({
-      key: PROGRAM,
-      source: 'program',
-      provider: 'openai',
-      entry: null,
-      program: { key: PROGRAM, provider: 'openai', measuredAt: NOW - 60_000, unreadable: false, need: null },
-    });
-    // a record has no `program`
-    expect(found.general!.accounts[0]!.program).toBeNull();
-    const joined = entries([row(id(1))], found.general!);
-    expect([...joined.keys()]).toEqual([id(1), PROGRAM]);
-    // its row is the summary's: its own subscription, by its provider, nothing only a record holds
-    expect(joined.get(PROGRAM)!.row).toEqual({
-      key: PROGRAM,
-      provider: 'openai',
-      source: 'program',
-      primary: false,
-      name: null,
-      note: null,
-      email: null,
-      // the summary alone names no address: it is opened from the owner's record afterwards (`loadSummary`)
-      program: { status: 'missing', reason: 'loading' },
-      status: 'measured',
-      code: null,
-      use: 'own',
-      state: null,
-      reading: { fetchedAt: NOW - 60_000, deviceId: null, unreadable: false, windows: [] },
-      changedAt: null,
-      need: null,
-      mailbox: false,
-    });
-    // once its record is opened the row names its address
-    const login = program!.program!;
-    expect(programRow({ ...login, address: { status: 'found', email: 'own-gpt@example.com' } }).email).toBe(
-      'own-gpt@example.com',
-    );
-    // before its first reading it has none
-    const unread = parseSummary(
-      answer(NOW, variant(NOW, [programAccount(null, { measured_at: null, state: null, figure: null })])),
-    );
-    expect(entries([], unread.general!).get(PROGRAM)!.row.reading).toBeNull();
-  });
-
-  it('shows a login of the second program the hub does not verify as not verifiable and nothing else', () => {
-    // the hub's verdict (the rule of the first program's records): no state, no figure, no need
-    const found = parseSummary(
-      answer(NOW, variant(NOW, [programAccount(null, { verdict: 'unverifiable', state: null, figure: null })])),
-    );
-    const login = found.general!.accounts[0]!.program!;
-    expect(login.verified).toBe(false);
-    const shown = entries([], found.general!).get(PROGRAM)!.row;
-    expect(shown).toMatchObject({ source: 'program', status: 'unverifiable', use: null, need: null });
-    // a need is never shown for it, whatever it is handed
-    expect(programRow({ ...login, need: { cause: 'unreadable', blocker: 'manual', since: NOW } }).need).toBeNull();
-  });
-
-  it('asks for the second program\'s login by the hub\'s need, also on "Needs your decision"', () => {
-    const summary = parseSummary(
-      asked(
-        NOW,
-        [PROGRAM],
-        variant(NOW, [account(id(1)), programAccount(refused, { state: 'exhausted', figure: figure(0, false) })]),
-      ),
-    );
-    const found = withFiles([row(id(1))], summary);
-    expect(found.map((item) => [item.key, item.source, item.status])).toEqual([
-      [id(1), 'record', 'logged_in'],
-      [PROGRAM, 'program', 'login_needed'],
+    const found = parseSummary(answer(NOW, variant(NOW, [account(id(1)), second])));
+    expect(found.general!.accounts[1]).toMatchObject({ key: id(40), source: 'record', provider: 'openai' });
+    const rows = [row(id(1)), row(id(40), { provider: 'openai', status: 'login_needed' })];
+    expect([...entries(rows, found.general!).values()].map((item) => [item.row.key, item.row.status])).toEqual([
+      [id(1), 'logged_in'],
+      [id(40), 'login_needed'],
     ]);
-    expect(found[1]!.need).toEqual({ cause: 'provider_refused', blocker: 'manual', since: NOW - 60_000 });
-  });
-
-  const reported = ['token_expiring', 'token_expired', 'token_refused', 'renewal_failed'];
-  it.each(reported)("shows %s of the second program's login as of a record", (cause) => {
-    const need = { cause, blocker: 'manual', since: iso(NOW - 60_000) };
-    const summary = parseSummary(asked(NOW, [PROGRAM], variant(NOW, [account(id(1)), programAccount(need)])));
-    const [, found] = withFiles([row(id(1))], summary);
-    expect([found!.key, found!.status]).toEqual([PROGRAM, 'login_needed']);
-    expect(found!.need).toEqual({ cause, blocker: 'manual', since: NOW - 60_000 });
-  });
-
-  it('leaves a malformed login of the second program out, and a `program` of any other subscription', () => {
-    const parse = (value: unknown) => parseAccount(value);
-    expect(parse(programAccount())).not.toBeNull();
-    // without its `program`, or with a need the hub never names
-    expect(parse({ ...programAccount(), program: undefined })).toBeNull();
-    expect(parse(programAccount(undefined, { program: 'x' }))).toBeNull();
-    expect(parse(programAccount(undefined, { program: {} }))).toBeNull();
-    expect(parse(programAccount({ cause: 'weather', blocker: 'manual', since: iso(NOW) }))).toBeNull();
-    // a record or a token file never carries one
-    expect(parse(account(id(1), { program: { need: null } }))).toBeNull();
+    expect([...entries(rows.slice(0, 1), found.general!).keys()]).toEqual([id(1)]);
+    // the source the hub names only to clients of before the one list is none of these
+    expect(parseAccount({ ...second, source: 'program' })).toBeNull();
   });
 
   it('continues the course by the preview on the same time axis', () => {

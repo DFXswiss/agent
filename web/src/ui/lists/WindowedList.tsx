@@ -20,6 +20,9 @@
 //   (`tests/scripts/ten-entries/`, kind `form`), and the form goes with the last of them.
 // - The window holds at most `maxRows` rows. A move never drops a row in or near the visible part: on a screen that
 //   shows more than `maxRows` rows the window grows instead, so its two ends never take turns.
+// - `kept` names the rows a person works in (an open form): one that the window leaves, or never held, stays in the
+//   document at the window's edge with its own position, for as long as the caller says so. The window keeps its place
+//   and its bound; the rows shown are the window and the kept ones.
 // - Focus is never moved or lost by a move: a focused row (or a row whose dialog has the focus, such as an (i) sheet)
 //   that the window leaves stays in the document at the window's edge, with its own position. Live inflow that would
 //   drop it anchors the window (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus
@@ -65,7 +68,7 @@ import {
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
-import { type EndName, endMark, nearView, scrollParent, watchEnds, watchReturn } from './ends';
+import { type EndName, endMark, nearView, scrollParent, watchEdges, watchEnds, watchReturn } from './ends';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -131,8 +134,12 @@ export type WindowedListProps<T> = Content<T> & {
   readonly size?: number;
   /** Rows added by a move. */
   readonly page: number;
-  /** The most rows rendered (more only where the screen shows more at once; and a focused row the window left). */
+  /** The most rows rendered (more only where the screen shows more at once; and a focused row the window left, and
+   *  the `kept` ones). */
   readonly maxRows: number;
+  /** Whether a row is rendered wherever the window stands (module comment; a stable function): only the few rows a
+   *  person works in. */
+  readonly kept?: (item: T) => boolean;
   /** Test id of the list; its parts are `<testId>.older` and so on unless `testIds` names them. */
   readonly testId: string;
   readonly testIds?: Partial<Record<ListPart, string>>;
@@ -161,6 +168,9 @@ export type WindowedListProps<T> = Content<T> & {
   readonly total?: number;
   /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
   readonly empty?: ReactNode;
+  /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
+   *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
+  readonly frame?: boolean;
 };
 
 interface Snapshot {
@@ -262,6 +272,12 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     [props.size, page, maxRows, extra, newest],
   );
   const keys = useMemo(() => items.map(getKey), [items, getKey]);
+  /** The positions of the rows a person works in. */
+  const keep = props.kept;
+  const kept = useMemo(
+    () => (keep === undefined ? [] : items.flatMap((item, index) => (keep(item) ? [index] : []))),
+    [items, keep],
+  );
   const MemoRow = useMemo(
     () => Row && memo(Row, same === undefined ? undefined : (a, b) => same(a.item, b.item)),
     [Row, same],
@@ -297,8 +313,10 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
   const holding = focused !== null && keys.includes(focused) ? focused : null;
   // the anchor follows the rows actually shown (state derived during render, no effect); a follow window keeps the
-  // focused row
-  const settled = keepRow(keys, state, settleWindow(keys, state, config), config, holding);
+  // focused row. A kept row needs no window around it, so it never moves one
+  const held = holding === null ? -1 : keys.indexOf(holding);
+  const anchoring = kept.includes(held) ? null : holding;
+  const settled = keepRow(keys, state, settleWindow(keys, state, config), config, anchoring);
   if (!sameWindow(settled, state)) setState(settled);
   const range = windowRange(keys, settled, config);
   const n = keys.length;
@@ -313,12 +331,15 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   }
   const id = (part: ListPart) => props.testIds?.[part] ?? `${testId}.${part}`;
   const count = (value: number) => formatNumber(value, locale);
-  // the rows in the document: the window, and the focused row when the window left it
-  const shown = Array.from({ length: range.to - range.from }, (_, index) => range.from + index);
-  const held = holding === null ? -1 : keys.indexOf(holding);
-  if (held >= 0 && held < range.from) shown.unshift(held);
-  if (held >= range.to) shown.push(held);
+  // the rows in the document: the window, and beside it the kept rows and the focused one the window does not hold
+  const beside = [...new Set(held < 0 ? kept : [...kept, held])].sort((a, b) => a - b);
+  const shown = [
+    ...beside.filter((index) => index < range.from),
+    ...Array.from({ length: range.to - range.from }, (_, index) => range.from + index),
+    ...beside.filter((index) => index >= range.to),
+  ];
   const shownKeys = shown.map((index) => keys[index]!);
+  const windowKeys = keys.slice(range.from, range.to);
 
   const announce = (next: WindowState, by: WindowConfig) => {
     const { from, to } = windowRange(keys, next, by);
@@ -351,6 +372,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       ...keys.slice(range.from, Math.max(range.from, stays.from)),
       ...keys.slice(Math.min(range.to, stays.to), range.to),
     ]);
+    // a kept row stays in the document all the same
+    for (const index of kept) dropped.delete(keys[index]!);
     const rows = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
     if (rows.some((row) => dropped.has(row.dataset.key!) && nearView(row))) {
       used = windowConfig({ ...config, maxRows: config.maxRows + page });
@@ -469,7 +492,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (waits.current === null) return;
     const known = waits.current;
     // from the newest row to the oldest one; what comes in at the newest end meanwhile does not count
-    const order = newest === 'end' ? [...shownKeys].reverse() : shownKeys;
+    const order = newest === 'end' ? [...windowKeys].reverse() : windowKeys;
     const next = order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
     if (next === undefined && olderRef.current !== null) return;
     waits.current = null;
@@ -536,7 +559,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     [],
   );
 
-  // the ends are watched anew after every change of what an end could bring (`ends.ts`)
+  // the ends are watched anew after every change of what an end could bring, and in a capped table also when another row
+  // comes to stand at its edge (`ends.ts`)
   const current = useRef(step);
   useLayoutEffect(() => {
     current.current = step;
@@ -552,11 +576,17 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (older !== null && !head) marks.set('older', older);
     if (newerWaits) marks.set('newer', endMark(list.current, newerRef.current!, newest === 'start'));
     const leaveEnds = watchEnds(marks, (end) => current.current(end));
-    if (older === null || !head) return leaveEnds;
+    // a row marks an end only as long as it stands there
+    const byRow = [older, ...marks.values()].some((mark) => mark !== null && list.current?.contains(mark));
+    const leaveEdges = byRow ? watchEdges(list.current!, () => setRound((value) => value + 1)) : () => undefined;
     const rows = [...(list.current?.querySelectorAll('[data-key]') ?? [])];
-    const leaveHead = watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'));
+    const leaveHead =
+      older !== null && head
+        ? watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'))
+        : () => undefined;
     return () => {
       leaveEnds();
+      leaveEdges();
       leaveHead();
     };
     // `changes` names what the marks depend on
@@ -573,7 +603,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   }, [holding]);
 
   // no row to show and nothing further to read
-  if (n === 0 && !reads) return <>{props.empty ?? null}</>;
+  const stands = n > 0 || props.frame === true;
+  if (!stands && !reads) return <>{props.empty ?? null}</>;
 
   const reading = loading && range.older === 0;
   /** The failed read is all that is left at the older end. */
@@ -632,7 +663,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       aria-label={ended ? undefined : t('lists.loading')}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
-        waits.current ??= new Set(shownKeys);
+        waits.current ??= new Set(windowKeys);
         step('older');
       }}
       onBlur={(event) => {
@@ -675,7 +706,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           {newestButton}
         </>
       )}
-      {n === 0 ? (
+      {!stands ? (
         (props.empty ?? null)
       ) : (
         <ScrollKeeper

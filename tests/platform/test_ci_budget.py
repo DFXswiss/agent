@@ -90,6 +90,12 @@ LISTS_ESTIMATE = {"develop": 10}
 """The step `The two lists of the release gate` of the part `platform` (ADR-2559, amendment of 2026-12-27), which
 judges both lists on develop and on a pull request; on staging and main it ends at once. `scripts/list_checks.py` took
 9.6 s on one core over the whole repository; no run has measured the step yet."""
+KINDS_ESTIMATE = {"develop": 13}
+KINDS_RUN = "tr-2f2edb529e0d"
+"""The check of the subscription kinds in the static checks of the part `platform` (ADR-3383), which staging and main
+get with the next release: the longest of three runs of `scripts/subscription_kinds.py` on one core in the platform's
+test run `KINDS_RUN`, rounded up, without the fetch of develop's history. It counts in full although it runs beside
+mypy, and no run of the job has measured it yet."""
 PLATFORM_BASIS: dict[str, tuple[tuple[int, str], tuple[int, str]]] = {
     "develop": ((265, "51646842928"), (109, "51639683775")),
     "staging": ((250, "51611509571"), (109, "51639683775")),
@@ -104,9 +110,11 @@ far below its safety net of 600 s."""
 
 def platform_estimate(event: str) -> int:
     """The part `platform` with the static checks of a cold push run: both measurements, less the setup the static
-    checks no longer make, plus the saves of the caches and the step of the two lists."""
+    checks no longer make, plus the saves of the caches, the step of the two lists and the check of the subscription
+    kinds."""
     (part, _run), (static, _static_run) = PLATFORM_BASIS[event]
-    return part + static - SETUP_SAVED + SAVES_ESTIMATE + LISTS_ESTIMATE.get(event, 0)
+    steps = LISTS_ESTIMATE.get(event, 0) + KINDS_ESTIMATE.get(event, 0)
+    return part + static - SETUP_SAVED + SAVES_ESTIMATE + steps
 
 
 WEB_UPDATE = (194, "51677963302")
@@ -201,7 +209,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 526, "develop": 436, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 449, "staging": 443, "main": 273}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -411,14 +419,14 @@ def test_the_warm_update_is_named_beside_the_cold_figures_and_changes_none() -> 
 @pytest.mark.parametrize("event", sorted(PLATFORM_BASIS))
 def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net_even_cold(event: str) -> None:
     """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
-    jobs with their own setups, the saves of a cold run and the two lists, without the setup it saves, it stays under
-    `COLD_LIMIT` and
+    jobs with their own setups, the saves of a cold run, the two lists and the check of the kinds, without the setup it
+    saves, it stays under `COLD_LIMIT` and
     its warning of 7 minutes, so far under its safety net of 10 minutes; its figure is that sum less the saved setup,
     an estimate until a push run measures it."""
     (part, run), (static, static_run) = PLATFORM_BASIS[event]
     assert run.isdigit()
     assert static_run.isdigit()
-    upper = part + static + SAVES_ESTIMATE + LISTS_ESTIMATE.get(event, 0)
+    upper = part + static + SAVES_ESTIMATE + LISTS_ESTIMATE.get(event, 0) + KINDS_ESTIMATE.get(event, 0)
     assert upper <= COLD_LIMIT
     assert upper < WARN_SECONDS
     assert INVENTORY[event][(CHECK, "platform")] == (upper - SETUP_SAVED, ESTIMATE)
@@ -530,6 +538,15 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
                         "`scripts/list_checks.py` over the whole repository on one core, not measured by a run yet",
                     )
                     for event, seconds in LISTS_ESTIMATE.items()
+                ),
+                *(
+                    (
+                        f"The check of the subscription kinds on a push to `{event}`",
+                        str(seconds),
+                        f"`scripts/subscription_kinds.py` on one core, measured by test run {KINDS_RUN};"
+                        " no run of the job yet",
+                    )
+                    for event, seconds in KINDS_ESTIMATE.items()
                 ),
             ],
         ),
@@ -813,7 +830,13 @@ def test_the_measured_cold_update_stays_within_the_limit() -> None:
     assert own == 511
     total = own + static_work(("pull_request",)) + other_work(("pull_request",))
     assert total == SUMS["pull_request"] == 526
-    assert total + LISTS_ESTIMATE["develop"] <= LIMIT_SECONDS < BUDGET_SECONDS
+    steps = LISTS_ESTIMATE["develop"]
+    assert total + steps <= LIMIT_SECONDS < BUDGET_SECONDS
+    # the check of the kinds counted in full, though it runs beside mypy: over the warning with the part `web` of
+    # before its cached environment, under it with the longest cold run since, and within the budget either way
+    steps += KINDS_ESTIMATE["develop"]
+    assert LIMIT_SECONDS < total + steps <= BUDGET_SECONDS
+    assert total + steps - WEB_UPDATE[0] + COLD_UPDATE[(CHECK, "web")][0] <= LIMIT_SECONDS
 
 
 def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[str, Any]) -> None:
@@ -1006,8 +1029,9 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
         assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
     assert files[GATE]["permissions"]["actions"] == "read"
-    # the pull request into main alone starts it: an event of develop or of a pull request into develop costs nothing
-    assert set(ci_workflows.triggers(files[GATE])) == {"pull_request"}
+    # the pull request into main alone starts it, and once the automation that opened that pull request, whose own run
+    # GitHub holds (ADR-1821 section 15): an event of develop or of a pull request into develop costs nothing
+    assert set(ci_workflows.triggers(files[GATE])) == {"pull_request", "workflow_dispatch"}
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
     # ADR-1478: the coordinator can start both before Review 1; the gate checks the dispatch history for each and only
     # starts missing workflows (test_ci_start_rule runs the script)
@@ -1020,10 +1044,12 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
         assert inputs["extended"]["type"] == "boolean"
         assert inputs["extended"]["default"] is False
         assert inputs["head"]["required"] is True
-        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it)
+        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it);
+        # develop has one per head, so each head gets its result (ADR-957), and the budget counts per push
         assert files[name]["concurrency"] == {
-            "group": name.removesuffix(".yml") + "-${{ github.ref }}",
-            "cancel-in-progress": "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}",
+            "group": name.removesuffix(".yml") + "-${{ github.ref == 'refs/heads/develop' && "
+            "format('head-of-develop-{0}', github.sha) || github.ref }}",
+            "cancel-in-progress": "${{ github.ref != 'refs/heads/develop' }}",
         }
 
 

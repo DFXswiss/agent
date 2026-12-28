@@ -15,9 +15,11 @@ import {
   listLoading,
   listPage,
   newestFirst,
+  orgScope,
   putLaunch,
   putSession,
   putTasks,
+  scopeOrg,
   setHubOffset,
   staleSession,
   staleTask,
@@ -138,6 +140,26 @@ describe('lists', () => {
     putTasks(store, [row('b', '2026-11-21T12:00:05.000Z', { state: 'idle' })]);
     expect(lists()).toEqual([['b', 'a'], [], ['a']]);
     expect(taskList(store.getState().tasks, 'other', null).ids).toEqual([]);
+  });
+
+  it('follows the changed rows of every workgroup in the list of their organization', () => {
+    const store = createStore();
+    expect([scopeOrg(orgScope('o')), scopeOrg('w')]).toEqual(['o', null]);
+    const mine = 'mine=1';
+    const rows = [row('a', '2026-11-21T12:00:01.000Z'), row('b', '2026-11-21T12:00:00.000Z', { wg_id: 'w2' })];
+    for (const [wg, state] of [
+      [orgScope('o'), null],
+      [orgScope('o'), mine],
+      [orgScope('p'), null],
+    ] as const)
+      listPage(store, { wg, state, rows: wg === orgScope('p') ? [] : rows, nextBefore: null, first: true });
+    const ids = (org: string, state: string | null) => taskList(store.getState().tasks, orgScope(org), state).ids;
+    putTasks(store, [row('b', '2026-11-21T12:00:05.000Z', { wg_id: 'w2' })]);
+    putTasks(store, [row('c', '2026-11-21T12:00:09.000Z', { wg_id: 'w3' })]);
+    expect(ids('o', null)).toEqual(['c', 'b', 'a']);
+    // whose task a new row is the hub decides
+    expect(ids('o', mine)).toEqual(['b', 'a']);
+    expect(ids('p', null)).toEqual([]);
   });
 
   it('keeps the rows of a list by overview and takes no new one (the row does not say its overview, ADR-108)', () => {

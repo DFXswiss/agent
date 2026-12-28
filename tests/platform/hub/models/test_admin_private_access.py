@@ -29,20 +29,23 @@ from agent_hub.agents import combinations, defaults, review2_fallback, review_ch
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
+from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
 from agent_hub.health.subscriptions import StateStore
 from agent_hub.models import access, candidate_rows, choice, explain, occasions
-from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.models import programs
+from tests.platform.hub.models.candidate_support import PROGRAM as SECOND
+from tests.platform.hub.models.candidate_support import pin as _pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
@@ -51,16 +54,27 @@ from tests.platform.hub.models.test_access import (
     _child,
     _current,
     _decide,
-    _file,
-    _files,
     _further,
     _limit,
     _private_org,
     _session,
     _settings,
     _task,
+    org_credential,
+    org_further,
 )
-from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
+from tests.platform.hub.models.test_access_urgency import (
+    NEXT,
+    OPENAI,
+    PROGRAMS,
+    _again,
+    _holds,
+    _later,
+    _low,
+    _now,
+    _placed,
+    _used,
+)
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -442,6 +456,7 @@ def test_the_views_promise_an_organization_only_while_a_device_of_the_private_or
     - exactly when a decision of a session of it can place it there."""
     private, record, session = _scene(keys)
     writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
+    [(wg,)] = keys.rows("SELECT default_wg FROM hub.org WHERE id = %s", private)
     # a live DFX key of the private organization: without the organization's subscriptions its default is DFX access
     keys.execute(
         "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
@@ -453,7 +468,7 @@ def test_the_views_promise_an_organization_only_while_a_device_of_the_private_or
 
     def default_kind() -> str:
         with keys.hub.pool.connection() as connection:
-            return defaults.current_access(connection, writer, UUID(private), root, admin_on=True).kind
+            return defaults.within(connection, wg, writer, root, None, admin_on=True)[0].kind
 
     assert _offered(keys, private)
     assert default_kind() == combinations.SUBSCRIPTION
@@ -485,8 +500,9 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     # the device state of the scene's device, read before the private organization below exists (its rows are no
     # verified log, which the device state reads)
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
+    assert subscriptions.pop("family_elected") is True  # whatever the switch
     assert "admin_private" not in subscriptions
-    assert set(subscriptions) == {"api", "shared", "duplicates"}
+    assert set(subscriptions) == {"api", "shared", "duplicates", "usage_unknown", "primary_renewal"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -498,14 +514,10 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
 @without_the_switch
 def test_with_the_switch_off_the_session_route_explains_without_the_admins_organization(keys: Keys) -> None:
     """`GET /v1/sessions/{session}` reads the switch of the request's configuration (`sessions.routes`): a decision
-    made while the switch was on (the decision's binding, here with every switch) on a token file of the admin's
-    organization is explained without its label while the route's switch is off."""
-    _private, session, _platform = _pool_scene(keys)
-    settings.bind(replace(keys.hub.config, features=Switches("local", frozenset(FEATURES))))
-    try:
-        assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
-    finally:
-        settings.unbind()
+    while the token files were subscriptions (before 2026-12-27) on one of the admin's organization is explained
+    without its label while the route's switch is off."""
+    private, session, _platform, _record = _pool_scene(keys)
+    _on_file(keys, session, private)
     response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
     assert response.status_code == 200, response.text
     chosen = response.json()["subscriptions"]["decision"]["chosen"]
@@ -516,51 +528,71 @@ def test_right_after_a_start_the_routes_read_the_switch_of_their_configuration(k
     """Before anything bound the decision's settings (`agent_hub.scheduler.settings`, as after a restart) the routes
     answer by their own configuration: the model picker, the quotas and the explanation of a decision of
     `GET /v1/sessions/{session}`; the decision itself is made only once bound, and then with the same switch."""
-    private, session, _platform = _pool_scene(keys)
+    private, session, _platform, record = _pool_scene(keys)
     settings.bind(keys.hub.config)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
     settings.unbind()
     assert settings.access() is None
     assert _offered(keys, private)
     assert _granted(keys, private)
     response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{session}")
     assert response.status_code == 200, response.text
-    chosen = response.json()["subscriptions"]["decision"]["chosen"]
-    assert chosen["label"] == "max-01"  # the labels of the admin organization's token files, by the request's switch
+    assert response.json()["subscriptions"]["decision"]["source"] == SHARED
+    # a former decision on a token file of the admin's organization: its label, by the request's switch
+    former = _session(keys, keys.device, org_id=private)
+    _task(keys, former, org_id=private)
+    _on_file(keys, former, private)
+    response = keys.bill.scene.writer.browser.get(f"/v1/sessions/{former}")
+    assert response.status_code == 200, response.text
+    assert response.json()["subscriptions"]["decision"]["chosen"]["label"] == "max-01"
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert access.decide_placed(connection, session, T0, trigger=access.START) is None  # unbound: no decision
 
 
-# --- the operator's pool through the admin's organization (`access._files`, the routes) ---
+# --- the operator's pool through the admin's organization (the decision, the routes) ---
 
 
-def _pool_scene(keys: Keys) -> tuple[str, str, Any]:
+def _pool_scene(keys: Keys) -> tuple[str, str, Any, str]:
     """The scene's organization (the writer an active admin of it) is granted the operator's subscriptions in the
-    verified platform log, the private organization is not; the scene's device is a platform device of both, admits
-    such orders and reports the token file `max-01`. `(private organization, a session of it, the verified platform
-    state)`."""
+    verified platform log, the private organization is not; the scene's device is a platform device of both and admits
+    such orders; the reader, an operator, puts a further subscription into the pool. `(private organization, a session
+    of it, the verified platform state, the subscription)`."""
     from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
 
-    writer = keys.bill.scene.writer.id
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
     _role(keys, keys.org, writer, "admin")
     device = keys.bill.platform(keys.device)
     private = _private_org(keys, device)
     _admits(keys, device)
-    _grant_operator_subscriptions(keys)
-    _files(keys, device, _file("max-01", 10))
+    _grant_operator_subscriptions(keys, reader)
+    record = _further(keys, reader, 10, orgs=[], pool=True)
     session = _session(keys, device, org_id=private)
     _task(keys, session, org_id=private)
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-    return private, session, platform
+    return private, session, platform, record
+
+
+def _on_file(keys: Keys, session: str, org: str) -> None:
+    """The decision of a session of `org` as the hub logged it before 2026-12-27, on the token file `max-01`."""
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'file',"
+        " 'operator:max-01', NULL, NULL, '[]'::jsonb, true, %s)",
+        new_id(),
+        session,
+        org,
+        keys.device.id,
+        T0,
+    )
 
 
 def test_the_operators_pool_of_the_admins_organization_serves_the_private_organization(keys: Keys, bound: None) -> None:
-    private, session, platform = _pool_scene(keys)
+    private, session, platform, record = _pool_scene(keys)
     assert platform is not None
     assert platform.operator_subscribed(keys.org)
     assert not platform.operator_subscribed(private)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
     writer = keys.bill.scene.writer.id
     assert _offered(keys, private)
     assert _granted(keys, private)
@@ -568,12 +600,12 @@ def test_the_operators_pool_of_the_admins_organization_serves_the_private_organi
     assert _granted(keys, keys.org, keys.bill.scene.reader)
     # not for a member who is no admin
     _role(keys, keys.org, writer, "member")
-    assert _decide(keys, session, T0 + timedelta(seconds=1)) != Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) != Order("subscription", SHARED, record)
     assert not _offered(keys, private)
     assert not _granted(keys, private)
     _role(keys, keys.org, writer, "admin")
     settings.bind(replace(keys.hub.config, features=WITHOUT))
-    assert _decide(keys, session, T0 + timedelta(seconds=2)) != Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) != Order("subscription", SHARED, record)
 
 
 # --- the occasions, the default access kind and the explanation ---
@@ -618,11 +650,13 @@ def test_a_release_of_the_admins_organization_wakes_a_waiting_session_of_the_pri
     assert woken() == (False, False)
 
 
-def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organization(keys: Keys, bound: None) -> None:
-    """`occasions.unserved`, its token-file branch: a reading of `operator:<label>` looks at a session of the private
+def test_a_reading_of_the_operators_pool_wakes_a_waiting_session_of_the_private_organization(
+    keys: Keys, bound: None
+) -> None:
+    """`occasions.unserved` for a record of the operator's pool: its reading looks at a session of the private
     organization that has no access while the verified platform log grants the operator's subscriptions to an
     organization its owner is an active admin of (`_asked`), though not to the private organization itself; not for a
-    member who is no admin, and not with the switch off."""
+    member who is no admin, and not with the switch off. The key of a former token file wakes nobody."""
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     device = keys.bill.platform(keys.device)
@@ -635,13 +669,14 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
     waiting = _decide(keys, session, T0)
     assert waiting is not None
     assert waiting.kind is None  # nothing granted yet: no access
-    _grant_operator_subscriptions(keys)
-    _files(keys, device, _file("max-01", 10))
+    reader = keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, reader)
+    record = _further(keys, reader, 10, orgs=[], pool=True)
     config = keys.hub.config
 
-    def woken(found_config: Any = config) -> bool:
+    def woken(found_config: Any = config, key: str = record) -> bool:
         with keys.hub.pool.connection() as connection:
-            return UUID(session) in occasions.unserved(connection, ["operator:max-01"], found_config)
+            return UUID(session) in occasions.unserved(connection, [key], found_config)
 
     from agent_hub.orgs.logs import platform_state  # noqa: PLC0415
 
@@ -651,6 +686,7 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
     assert platform.operator_subscribed(keys.org)
     assert not platform.operator_subscribed(private)
     assert woken()
+    assert not woken(key="operator:max-01")
     assert not woken(replace(config, features=WITHOUT))
     _role(keys, keys.org, writer, "member")
     assert not woken()
@@ -658,9 +694,9 @@ def test_a_reading_of_a_token_file_wakes_a_waiting_session_of_the_private_organi
 
 def test_the_default_access_kind_and_the_explanation_follow_the_rule(keys: Keys, bound: None) -> None:
     """`agents.defaults._pooled` of the private organization (its owner's tasks start on the organization's
-    subscriptions when an admin's organization releases one) and `explain.shown` (the labels of the token files of an
-    admin's organization whose pool served the decision), each by the switch its caller passes."""
-    private, _session_id, platform = _pool_scene(keys)
+    subscriptions when an admin's organization releases one) and `explain.shown` (the labels of the former token
+    files of an admin's organization whose pool served the decision), each by the switch its caller passes."""
+    private, _session_id, platform, _record = _pool_scene(keys)
     writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
     with keys.hub.pool.connection() as connection:
         assert defaults._pooled(connection, UUID(private), writer, root, admin_on=True)
@@ -697,8 +733,9 @@ def _obeying_on(keys: Keys, **columns: Any) -> str:
     return session
 
 
+@pytest.mark.parametrize("program", PROGRAMS)
 def test_a_session_of_the_private_organization_is_held_and_released_by_the_figure_of_the_admins_organization(
-    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch, program: str
 ) -> None:
     """Through the decision (`decide` -> `_subject` -> `urgency.store.record`): a session of the private organization
     on a subscription of the admin's organization is held and released by that organization's figure exactly as a
@@ -710,10 +747,14 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
     wg = _private_wg(keys, private)
-    record = _low(keys)  # the admin organization's only subscription: its figure is 5 %, below `normal` (6 %)
+    # the admin organization's only subscription: its figure is 5 %, below `normal` (6 %)
+    record = _low(keys, program=program)
     ours = _obeying_on(keys)
     theirs = _obeying_on(keys, org_id=private, wg_id=wg)
     _task(keys, theirs, org_id=private, wg_id=wg)
+    if program == OPENAI:
+        _pin(keys, ours)
+        _pin(keys, theirs)
     now = _now(keys)
     held = Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
     assert _placed(keys, ours) == held
@@ -722,11 +763,14 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
         "SELECT session_id::text, org_id::text, variant FROM hub.urgency_hold WHERE released_at IS NULL"
         " ORDER BY session_id"
     )
-    assert rows == sorted([(ours, keys.org, "general"), (theirs, private, "general")])
+    assert rows == sorted([(ours, keys.org, program), (theirs, private, program)])
     summary = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary")
     assert summary.status_code == 200, summary.text
     counted = {item["org_id"]: item["held"] for item in summary.json()["urgency_holds"]["orgs"]}
     assert counted[private] == 1
+    asked = {"part": "urgency_holds", "limit": "1"}
+    page = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary", params=asked).json()
+    assert (page["entries"], page["total"]) == (summary.json()["urgency_holds"]["orgs"][:1], len(counted))
     # the figure of the admin's organization recovers: both holds end alike once the minimum hold has passed
     _used(keys, record, 10.0)
     released_at = _later(keys, rule.HOLD_MIN.total_seconds() / 60)
@@ -735,21 +779,21 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     assert _holds(keys, ours) == _holds(keys, theirs) == [("normal", released_at, rule.FIGURE)]
 
 
-def test_a_token_file_of_the_admins_organization_holds_by_that_organizations_figure(
+def test_the_operators_pool_of_the_admins_organization_holds_by_that_organizations_figure(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The operator's token file granted to the admin's organization, nearly used up: its figure holds the private
-    organization's session on it (the private organization is granted nothing, so it has no figure); the hold row
-    carries the private organization. With the file's figure recovered no new hold begins."""
+    """A subscription of the operator's pool, granted to the admin's organization and nearly used up: its figure holds
+    the private organization's session on it (the private organization is granted nothing, so it has no figure); the
+    hold row carries the private organization."""
     kept_as_computed(keys, monkeypatch)
-    private, session, _platform = _pool_scene(keys)
-    _files(keys, keys.device, _file("max-01", 97))
+    private, session, _platform, record = _pool_scene(keys)
+    _used(keys, record, 97)
     keys.execute(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id
     )
     order = _placed(keys, session)
     assert order is not None
-    assert (order.source, order.key, order.reason) == (FILE, "operator:max-01", rule.REASON)
+    assert (order.source, order.key, order.reason) == (SHARED, record, rule.REASON)
     assert keys.rows("SELECT org_id::text FROM hub.urgency_hold WHERE session_id = %s", session) == [(private,)]
 
 
@@ -787,10 +831,10 @@ def _released(keys: Keys, orgs: list[str], used: float) -> str:
     return record
 
 
-def _figure(keys: Keys, org: str) -> float | None:
-    """The general figure of `org` as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
+def _figure(keys: Keys, org: str, variant: str = "general") -> float | None:
+    """The figure of `org` in one variant as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
     with keys.hub.pool.connection() as connection:
-        found, _fable = rule.org_figures(connection, UUID(org), _now(keys), None)
+        found = rule.org_figures(connection, UUID(org), _now(keys), None)[variant]
     return None if found is None else found.free_percent
 
 
@@ -822,7 +866,7 @@ def test_a_record_released_for_the_private_organization_itself_holds_by_its_own_
     assert _figure(keys, admin_org) == pytest.approx(10.0)
     assert _figure(keys, private) == pytest.approx(4.0)
     with keys.hub.pool.connection() as connection:
-        releases = shared.released_in(connection, [private, admin_org], None)
+        releases = shared.released_in(connection, [private, admin_org], None, kinds=shared.FIRST_PROGRAM)
     released = {release.id: release.orgs() for release in releases}
     assert released[UUID(record)] == [admin_org, private]  # both name it, the admin's organization first
     assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
@@ -854,7 +898,7 @@ def test_the_figure_of_the_ordered_record_is_found_among_several_releases(
     assert _figure(keys, ordering) == pytest.approx(4.0)
     assert _figure(keys, other) == pytest.approx(8.0)
     with keys.hub.pool.connection() as connection:
-        first = shared.released_in(connection, [private, ordering, other], None)[0]
+        first = shared.released_in(connection, [private, ordering, other], None, kinds=shared.FIRST_PROGRAM)[0]
     assert (str(first.id), first.orgs()) == (newer, [other])  # the newer record is read before the ordered one
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True)[0] == other
@@ -900,6 +944,33 @@ def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions
     assert _figure(keys, keys.org) == pytest.approx(1.0)  # the admin's organization would still hold it
 
 
+def test_a_record_of_the_second_program_withdrawn_after_the_walk_leaves_the_sessions_own(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a subscription of the second program, which only the organization that holds it orders: when none
+    the session is served for holds the ordered record any more, the session is judged by its own organization's
+    figure - here none -, although the admin's organization keeps a low one of that program."""
+    kept_as_computed(keys, monkeypatch)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    _private, session = _private_session(keys)
+    _pin(keys, session)
+    record = _low(keys, 90.0, OPENAI)
+    org_further(keys, keys.bill.scene.admin, 99.0, SECOND)
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_RECORDS)
+    assert _figure(keys, keys.org, OPENAI) == pytest.approx(5.5)
+    walked = access._walked
+
+    def withdrawn_after_the_walk(*args: Any, **kwargs: Any) -> Any:
+        found = walked(*args, **kwargs)
+        keys.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), record)
+        return found
+
+    monkeypatch.setattr(access, "_walked", withdrawn_after_the_walk)
+    assert _placed(keys, session) == Order("subscription", SHARED, record)
+    assert keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE session_id = %s", session) == [(0,)]
+    assert _figure(keys, keys.org, OPENAI) == pytest.approx(1.0)  # the admin's organization would still hold it
+
+
 # --- the jobs read the switch of their configuration ---
 
 
@@ -910,8 +981,9 @@ def _job(keys: Keys, features: Switches | None = None, **settings_: Any) -> Any:
     return SimpleNamespace(config=config, pool=keys.hub.pool, clock=keys.hub.clock)
 
 
+@pytest.mark.parametrize("program", PROGRAMS)
 def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while_the_switch_is_on(
-    keys: Keys, bound: None
+    keys: Keys, bound: None, program: str
 ) -> None:
     """`urgency.jobs.figures` from the job's configuration: on, a live session of the private organization on a
     subscription of the admin's organization makes the pass keep that organization's figure as well, and the private
@@ -919,14 +991,16 @@ def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
-    record = _low(keys)
+    record = _low(keys, program=program)
     session = _obeying_on(keys, org_id=private)
     _task(keys, session, org_id=private)
+    if program == OPENAI:
+        _pin(keys, session)
     assert _placed(keys, session) is not None  # on the admin organization's subscription (no figure is kept yet)
     assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [(SHARED, record)]
 
     def kept() -> dict[str, Any]:
-        rows = keys.rows("SELECT org_id::text, free_percent FROM hub.urgency_figure WHERE variant = 'general'")
+        rows = keys.rows("SELECT org_id::text, free_percent FROM hub.urgency_figure WHERE variant = %s", program)
         return {str(org): free for org, free in rows}
 
     assert urgency_jobs.figures(_job(keys, WITHOUT)) == 1
@@ -937,6 +1011,28 @@ def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while
     assert set(found) == {private, keys.org}
     assert found[private] is not None  # the private organization's figure counts the admin organization's record
     assert float(found[private]) == pytest.approx(float(found[keys.org]))
+
+
+def test_the_volume_bound_keeps_the_second_programs_subscriptions_of_the_admins_organization_out(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`summary.org_rows` with `admin` (ADR-1907 section 7a): the private organization's figure counts the second
+    program's subscriptions of the organizations it is served for beside its own; above the bound its own alone."""
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
+    theirs = _low(keys, program=OPENAI)
+    own = _program_record(keys, private)
+
+    def counted() -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            return {row.key for row in summary.org_rows(connection, UUID(private), _now(keys), None, admin=True)}
+
+    assert counted() == {theirs, own}
+    # the read itself holds the bound (`released_in` with `private`), also when the count before it passed
+    monkeypatch.setattr(shared, "withheld", lambda *_args, **_names: set())
+    monkeypatch.setattr(shared, "ADMIN_PRIVATE_LIMIT", 1)
+    assert counted() == {own}
 
 
 def test_the_health_state_of_a_private_organization_counts_nothing_of_an_admin_organization(
@@ -1071,7 +1167,10 @@ PROGRAM_KIND = "openai_subscription"
 
 def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
     """The organization's (or, with `owner_kind` `user`, a person's) primary record of the second program's
-    subscription (the migration `20261221215857_org_program_subscription` admits the organization's)."""
+    subscription (the migration `20261221215857_org_program_subscription` admits the organization's); an organization's
+    is signed by an admin of it, as the decision asks its verdict."""
+    if owner_kind == "org":
+        return org_credential(keys, org, PROGRAM_KIND, primary=True)
     record = new_id()
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -1098,16 +1197,6 @@ def _holds_key(keys: Keys, org: str, device: Actor, held: bool = True) -> None:
         " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
         org, device.id, b"\x00" * 80, keys.bill.scene.admin.id, b"\x00" * 64, T0,
     )  # fmt: skip
-
-
-def _pin(keys: Keys, session: str) -> None:
-    """The session's task is pinned to the second program's subscription (`hub.task_combination`, ADR-1027)."""
-    keys.execute(
-        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
-        " SELECT task_id, 'codex-app-server', 'openai', 'subscription', %s FROM hub.session WHERE id = %s",
-        T0,
-        session,
-    )
 
 
 def _program_scene(keys: Keys) -> tuple[str, str, str]:
@@ -1145,16 +1234,16 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     """Every subscription of X serves the admin's private organization (ADR-1907, "The organization's own subscription
     of the second program"): a session of the admin's private organization pinned to the second program's
     subscription is ordered X's record (`shared` with its ID), as a session of X is; the decision stays the private
-    organization's. The private organization's own
-    record of the family comes first, as for every organization. The hold by urgency judges such a session by no
-    figure of the first program's subscriptions, so `figure_org` reads no release for it."""
+    organization's. The private organization's own record of the family stands in one ranking with X's: the higher
+    selection figure serves, whoever holds the record. The hold by urgency judges such a session by the figure of the
+    organization that holds the record, so `figure_org` reads no release of the first program for it."""
     private, record, session = _program_scene(keys)
     asked: list[object] = []
     released = shared.released_in  # the function `access` imported from the one rule
 
-    def counted(*args: Any) -> Any:
+    def counted(*args: Any, **named: Any) -> Any:
         asked.append(args[1])
-        return released(*args)
+        return released(*args, **named)
 
     monkeypatch.setattr(access, "released_in", counted)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
@@ -1164,9 +1253,11 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     # the same record serves a session of X
     theirs = _pinned_session(keys)
     assert _decide(keys, theirs, T0) == Order("subscription", SHARED, record)
-    # the private organization's own record first; the record of X only while it does not serve
+    # the private organization's own record has more left; the record of X serves once that one is used up
     own = _program_record(keys, private)
     _holds_key(keys, private, keys.device)
+    for found, used in ((own, 10), (record, 50)):
+        programs.SECOND.read(keys, found, programs.windows(used, 0, T0))
     assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, own)
     _limit(keys, own, "exhausted", session, until=LATER)
     assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
@@ -1188,10 +1279,8 @@ def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_l
     _holds_key(keys, keys.org, keys.device, held=False)
     theirs = _pinned_session(keys)
     for decided in (session, theirs):
-        found = _decide(keys, decided, T0 + timedelta(seconds=2))
-        assert found is not None
-        assert found.source is None, found  # no access now: tried again later
-        assert found.wait_until is not None
+        # not eligible on this device, and no time to wait for: no access, as for a pinned session of the first program
+        assert _decide(keys, decided, T0 + timedelta(seconds=2)) == programs.SECOND.nothing()
 
 
 def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_program(keys: Keys, bound: None) -> None:
@@ -1219,38 +1308,35 @@ def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_p
 def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The switched-off path runs exactly the former statements: no organization is served (`admin_served` makes no
-    statement), and the steps of the organizations served for read nothing (`admin_program_steps` with none)."""
+    """The switched-off path reads no record of another organization: none is served (`admin_served` makes no
+    statement), so `access._program_reads` asks for the records of none, which makes no statement either."""
     _private, record, session = _program_scene(keys)
     asked: list[tuple[UUID, ...]] = []
-    steps = access.admin_program_steps
+    records = shared.admin_records
 
-    def spy(connection: Any, facts: Any, admin: Any) -> Any:
+    def spy(connection: Any, private: Any, admin: Any, kind: str) -> Any:
         asked.append(tuple(admin))
-        return steps(connection, facts, admin)
+        return records(connection, private, admin, kind)
 
-    def never(*_args: Any) -> Any:
-        raise AssertionError("no release of an organization served for is read")
-
-    monkeypatch.setattr(access, "admin_program_steps", spy)
-    monkeypatch.setattr(access, "_admin_released", never)
+    monkeypatch.setattr(shared, "admin_records", spy)
     monkeypatch.setattr(shared, "ADMIN_RECORDS", "SELECT 1 / 0")  # no record of an organization served for is read
     settings.bind(replace(keys.hub.config, features=WITHOUT))
     assert not _served(_decide(keys, session, T0), record)
     assert asked == [()]
 
 
-def test_a_session_on_the_admins_organizations_record_keeps_its_order_while_its_provider_refuses_it(
+def test_a_session_on_the_admins_organizations_record_leaves_it_while_its_provider_refuses_it(
     keys: Keys, bound: None
 ) -> None:
-    """`_holds_organization` (ADR-081 section 4 point 7) for X's record: a session of the private organization on it
-    keeps its order while X's provider refuses exactly that record and the owner holds no free own record."""
+    """X's record as a subscription of the organization of either program: refused by its provider it serves no session,
+    so a session of the private organization on it looks again at the time of the next try and does not fail."""
     _private, record, session = _program_scene(keys)
     _obeying(keys)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
     _limit(keys, record, "blocked", session)
     _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True)
-    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+    assert _current(keys, session)[1:4] == (None, None, None)
+    assert _current(keys, session)[4] is not None
     # with a free own record of the family it moves there, as a session of X would
     _program_record(keys, keys.bill.scene.writer.id, owner_kind="user")
     _decide(keys, session, T0 + timedelta(seconds=2), trigger=access.REFUSAL, again=True)
@@ -1273,7 +1359,7 @@ def test_after_a_read_of_production_logs_the_admins_organizations_record_still_s
 ) -> None:
     """Production logs bar no step of the second program's family (ADR-775 section 3, `access._logs_bar`), so a session
     of the private organization whose task has read them is ordered X's record exactly as a session of X whose task has
-    read them, and keeps it while X's provider refuses that record (`_holds_organization`). With the switch off X's
+    read them. With the switch off X's
     free record does not serve a session of the private organization whose task has read them; the same session gets
     it once the switch is on again."""
     private, record, session = _program_scene(keys)
@@ -1291,14 +1377,10 @@ def test_after_a_read_of_production_logs_the_admins_organizations_record_still_s
     # the positive control: the same session gets X's free record once the switch is on again
     settings.bind(keys.hub.config)
     assert _decide(keys, other, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
-    # the hold: X's provider refuses the record, the session on it keeps its order
-    _limit(keys, record, "blocked", session)
-    _decide(keys, session, T0 + timedelta(seconds=3), trigger=access.REFUSAL, again=True)
-    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
 
 
 def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, bound: None) -> None:
-    """`Reader._former_program` judges the record the order names among every record the decision read: leaving X's
+    """`Reader.former` judges the record the order names among every record the decision read: leaving X's
     used-up record for the owner's own record names `exhausted` with its release, not `removed` - also while the
     private organization's own record, used up as well, is the first step the decision read."""
     private, record, session = _program_scene(keys)
@@ -1318,11 +1400,11 @@ def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, b
 
 
 def _program_offered(keys: Keys, org: str) -> bool:
-    """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on the subscription kind."""
+    """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on a subscription."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
     assert response.status_code == 200, response.text
     return any(
-        entry["kind"] == "subscription" and entry["available"]
+        entry["kind"] in ("subscription", "operator") and entry["available"]
         for model in response.json()["models"]
         if model.get("provider_family") == "openai"
         for entry in model["access"]
@@ -1332,7 +1414,7 @@ def _program_offered(keys: Keys, org: str) -> bool:
 def test_the_model_picker_of_the_private_organization_offers_the_admins_organizations_subscription(
     keys: Keys, bound: None
 ) -> None:
-    """`choice._family_access`: the private organization's picker offers the second program's subscription while an
+    """`choice._family_pool`: the private organization's picker offers the second program's subscription while an
     organization it is served for - by the reading of the views, with their device condition - holds its record; not
     for a member who is no admin, not once no device of the private organization serves X."""
     private, _claude, _session_id = _scene(keys)
@@ -1371,7 +1453,14 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
     def reviewer(admin_on: bool) -> Any:
         with keys.hub.pool.connection() as connection:
             return review_child._access(
-                connection, combinations.CODEX, owner=writer, org=UUID(private), model="m", now=T0, admin_on=admin_on
+                connection,
+                combinations.CODEX,
+                task=UUID(int=1),
+                owner=writer,
+                org=UUID(private),
+                model="m",
+                now=T0,
+                admin_on=admin_on,
             )
 
     assert reviewer(admin_on=True) == (held, None)
@@ -1406,9 +1495,9 @@ ON = Switches("local", frozenset(FEATURES))
 def test_the_reviewer_takes_an_admins_organizations_record_after_the_private_organizations_used_up_one(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The reviewer's walk follows the access walk (`access.org_program_steps`): with the private organization's own
-    record of the second program used up, the record of an organization it is served for serves the reviewer - the
-    first free one by organization ID, an earlier used-up one skipped - and the preferred model is kept; no personal
+    """The reviewer's walk follows the access walk (`access.walk`): with the private organization's own
+    record of the second program used up, the record of an organization it is served for serves the reviewer, an
+    earlier used-up one skipped, and the preferred model is kept; no personal
     record or API key is involved. Only when every record is used up does it fall back to the base model (`quota`)."""
     _accepted(monkeypatch, accepted=True)
     private, _claude, session = _scene(keys)
@@ -1497,57 +1586,29 @@ class _Counting:
 
 
 class _Reads:
-    """What the decisions of a test read of the second program's admin records: `records` one entry per call of
-    `access._admin_records`, True when it ran the statement (`_read_admin_records`), False when the pass's kept reads
-    answered, and `record_statements` the SQL statements each such read ran (`shared.admin_records`: three - the
-    settings of `shared.PINNED`, `ADMIN_RECORDS` with the volume bound, the scans allowed again); `holders` the
-    organizations each batched `released_owners` call asked for (the one rule of the release) and `release_statements`
-    the SQL statements each call ran (`eligibility.eligible_owners`: two, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS`);
-    `released` the calls of `access._admin_released`; `steps` the organizations whose record step was read
-    (`access._record_step`)."""
+    """What the decisions of a test read of the second program's admin records: `records` the SQL statements of each
+    call of `shared.admin_records` (three - the settings of `shared.PINNED`, `ADMIN_RECORDS` with the volume bound, the
+    scans allowed again); `holders` the organizations each `released_owners` call asked for (the one rule of the
+    release) and `release_statements` the SQL statements each call ran (`eligibility.eligible_owners`: two,
+    `_ELIGIBLE_OWNERS` and `_ORG_OWNERS`, none without an owner)."""
 
-    def __init__(self, keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.records: list[bool] = []
-        self.record_statements: list[int] = []
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.records: list[int] = []
         self.holders: list[list[str]] = []
         self.release_statements: list[int] = []
-        self.released = 0
-        self.steps: list[str] = []
-        records, read, holders, released, steps = (
-            access._admin_records,
-            access._read_admin_records,
-            access.released_owners,
-            access._admin_released,
-            access._record_step,
-        )
+        records, holders = shared.admin_records, access.released_owners
 
-        def counted_records(connection: Any, private: Any, admin: Any, kind: str, kept: Any = None) -> Any:
-            self.records.append(False)
-            return records(connection, private, admin, kind, kept)
-
-        def counted_read(connection: Any, private: Any, admin: Any, kind: str) -> Any:
-            self.records[-1] = True  # the statement itself, not the pass's kept reads
-            self.record_statements.append(0)
-            return read(cast(Any, _Counting(connection, self.record_statements)), private, admin, kind)
+        def counted_records(connection: Any, private: Any, admin: Any, kind: str) -> Any:
+            self.records.append(0)
+            return records(cast(Any, _Counting(connection, self.records)), private, admin, kind)
 
         def counted_holders(connection: Any, device: Any, owners: Any) -> Any:
             self.holders.append(sorted(str(owner) for owner in owners))
             self.release_statements.append(0)
             return holders(cast(Any, _Counting(connection, self.release_statements)), device, owners)
 
-        def counted_released(*args: Any) -> Any:
-            self.released += 1
-            return released(*args)
-
-        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any) -> Any:
-            self.steps.append(str(org))
-            return steps(connection, facts, org, record, released)
-
-        monkeypatch.setattr(access, "_admin_records", counted_records)
-        monkeypatch.setattr(access, "_read_admin_records", counted_read)
+        monkeypatch.setattr(shared, "admin_records", counted_records)
         monkeypatch.setattr(access, "released_owners", counted_holders)
-        monkeypatch.setattr(access, "_admin_released", counted_released)
-        monkeypatch.setattr(access, "_record_step", counted_steps)
 
 
 def _pass(keys: Keys, sessions: list[str], at: Any = T0) -> None:
@@ -1572,37 +1633,36 @@ def test_a_pass_reads_the_admin_records_and_their_release_once_for_every_private
 ) -> None:
     """Two sessions of the private organization on the same device in one pass of `decide_again`: the records of the
     organizations they are served for and their release are read once for the pass (`Pass.shared`), and each session is
-    ordered the first free record."""
+    ordered the first record of the one ranking - no reading and no placement among them: the lower ID."""
     private, record, first = _program_scene(keys)
     other, other_record = _second_admin_org(keys)
     second = _pinned_session(keys, org_id=private)
-    reads = _Reads(keys, monkeypatch)
+    reads = _Reads(monkeypatch)
     _pass(keys, [first, second])
-    expected = record if keys.org < other else other_record
     for session in (first, second):
-        assert _current(keys, session)[1:4] == ("subscription", SHARED, expected)
-    assert reads.records == [True, False]  # one read of the records for the pass
-    assert reads.record_statements == [3]  # `shared.admin_records`: `PINNED`, `ADMIN_RECORDS`, the scans again
-    assert reads.released == 2
-    assert reads.holders == [sorted([keys.org, other])]  # one batched `released_owners` call for both organizations
+        assert _current(keys, session)[1:4] == ("subscription", SHARED, min(record, other_record))
+    assert reads.records == [3]  # `shared.admin_records`: `PINNED`, `ADMIN_RECORDS`, the scans again
+    assert reads.holders == [sorted([keys.org, other])]  # one `released_owners` call for both organizations
     assert reads.release_statements == [2]  # that call: two SQL statements (`_ELIGIBLE_OWNERS`, `_ORG_OWNERS`)
 
 
-def test_a_pass_reads_only_the_releases_it_has_not_read(
+def test_a_pass_reads_the_records_of_each_set_of_organizations_once(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Mixed kept and missing releases: a session of X decided first in the pass reads X's release (`org_released`);
-    the private organization's session after it reads only the release of the other organization it is served for."""
+    """A session of X and two of the private organization in one pass: X's session reads X's records, the private
+    organization's those of every organization they are served for, each set once."""
     theirs = _pinned_session(keys)  # an earlier ID: decided first (`decide_again` decides in the order of the IDs)
-    _private, record, mine = _program_scene(keys)
+    private, record, mine = _program_scene(keys)
     other, other_record = _second_admin_org(keys)
-    assert theirs < mine
-    reads = _Reads(keys, monkeypatch)
-    _pass(keys, [theirs, mine])
+    second = _pinned_session(keys, org_id=private)
+    assert theirs < mine < second
+    reads = _Reads(monkeypatch)
+    _pass(keys, [theirs, mine, second])
     assert _current(keys, theirs)[1:4] == ("subscription", SHARED, record)
-    expected = record if keys.org < other else other_record
-    assert _current(keys, mine)[1:4] == ("subscription", SHARED, expected)
-    assert reads.holders == [[keys.org], [other]]  # X's session, then only the organization missing
+    for session in (mine, second):
+        assert _current(keys, session)[1:4] == ("subscription", SHARED, min(record, other_record))
+    assert reads.records == [0, 3]  # X's session is served for no other organization: no statement
+    assert reads.holders == [[keys.org], sorted([keys.org, other])]
     assert reads.release_statements == [2, 2]  # each call two SQL statements
 
 
@@ -1614,45 +1674,42 @@ def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
     private, _claude, first = _scene(keys)
     _pin(keys, first)
     second = _pinned_session(keys, org_id=private)
-    reads = _Reads(keys, monkeypatch)
+    reads = _Reads(monkeypatch)
     _pass(keys, [first, second])
-    assert reads.records == [True, False]
-    assert reads.record_statements == [3]
-    assert (reads.released, reads.holders, reads.release_statements) == (0, [], [])
+    assert reads.records == [3]
+    assert (reads.holders, reads.release_statements) == ([[]], [0])
     for session in (first, second):
         assert _current(keys, session)[2] is None
 
 
-def test_the_steps_after_the_first_free_record_are_not_read(
+def test_the_records_of_every_organization_stand_in_one_ranking(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`admin_program_steps` is lazy: the decision reads no record of an organization it is served for while the
-    private organization's own record is free, only the first one while that is free, and all of them only when none
-    is; the selection is the same."""
+    """The private organization's own record and those of the organizations it is served for are ranked together by the
+    selection figure, whatever organization holds them (`access.order_key`); the used-up ones are passed over, and the
+    number of reads does not depend on which one is free."""
     private, record, session = _program_scene(keys)
-    early, early_record = _second_admin_org(keys, first=True)  # sorts before the scene's organization
+    _early, early_record = _second_admin_org(keys, first=True)  # sorts before the scene's organization
     own = _program_record(keys, private)
     _holds_key(keys, private, keys.device)
-    reads = _Reads(keys, monkeypatch)
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, own)
-    assert reads.steps == []
-    _limit(keys, own, "exhausted", session, until=LATER)
-    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, early_record)
-    assert reads.steps == [early]
-    _limit(keys, early_record, "exhausted", session, until=LATER)
-    assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
-    assert reads.steps == [early, early, keys.org]
-    _limit(keys, record, "exhausted", session, until=LATER)
+    for found, used in ((own, 90), (early_record, 50), (record, 10)):
+        programs.SECOND.read(keys, found, programs.windows(used, 0, T0))
+    reads = _Reads(monkeypatch)
+    for number, found in enumerate((record, early_record, own)):
+        at = T0 + timedelta(seconds=number)
+        assert _decide(keys, session, at) == Order("subscription", SHARED, found)
+        assert (reads.records[-1], reads.release_statements[-1]) == (3, 2)
+        assert set(_candidates(keys, session)) == {own, early_record, record}
+        _limit(keys, found, "exhausted", session, until=LATER)
     order = _decide(keys, session, T0 + timedelta(seconds=3))
     assert order is not None
     assert order.wait_until is not None
-    assert reads.steps == [early, early, keys.org, early, keys.org]
+    assert (reads.records, reads.release_statements) == ([3] * 4, [2] * 4)
 
 
-def test_leaving_a_record_the_decision_did_not_read_names_its_state(keys: Keys, bound: None) -> None:
-    """`Reader.org_program_of`: the session runs on the second organization's record; the first becomes free and the
-    session's record used up. The decision stops at the first, and the former access reads the record of the current
-    order on demand: `exhausted` with its release, not `removed`."""
+def test_leaving_a_used_up_record_for_another_organizations_names_its_state(keys: Keys, bound: None) -> None:
+    """The session runs on one organization's record; another's becomes free and the session's used up: it moves there,
+    and the former access names the record it left as `exhausted` with its release."""
     _private, record, session = _program_scene(keys)
     _early, early_record = _second_admin_org(keys, first=True)
     _limit(keys, early_record, "exhausted", session, until=LATER)
@@ -1927,7 +1984,7 @@ def test_the_count_reads_a_bounded_number_of_rows_above_the_volume_bound(keys: K
     with keys.hub.pool.connection() as connection:
         served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
         names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
-        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        names.update(over=LIMIT + 1)
         plan = _explained(connection, names)
         assert shared.candidates_of(connection, served) == {private: LIMIT + 1}
     rows = _plan_rows(plan[0]["Plan"], [])
@@ -1990,7 +2047,7 @@ def test_the_count_reads_the_pool_and_the_named_releases_through_their_indexes(k
     with keys.hub.pool.connection() as connection:
         served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
         names: dict[str, Any] = {"served": json.dumps({private: [private, *served[private]]})}
-        names.update(kinds=shared.PROGRAM_KINDS, over=LIMIT + 1)
+        names.update(over=LIMIT + 1)
         plan = _explained(connection, names)
         assert shared.candidates_of(connection, served) == {private: 1 + 20 + 3}
     nodes = _plan_nodes(plan[0]["Plan"], [])
@@ -2389,7 +2446,7 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     """The private organization's model picker (`GET /v1/orgs/{org}/models`): its reading counts 180 candidates and
     serves; another connection then commits the 181st, of either family. The picker's pool entries
     (`choice.shared_with`) keep only the private organization's own releases - none here - and it offers no record of
-    X of the second program (`choice._admin_record`). One candidate fewer offers X's record again."""
+    X of the second program (`choice._family_pool`). One candidate fewer offers X's record again."""
     scene = _mixed(keys, direction)
     if scene.records:
         assert _program_offered(keys, scene.private)
@@ -2418,7 +2475,14 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     def reviewer() -> Any:
         with keys.hub.pool.connection() as connection:
             return review_child._access(
-                connection, combinations.CODEX, owner=writer, org=UUID(scene.private), model="m", now=T0, admin_on=True
+                connection,
+                combinations.CODEX,
+                task=UUID(int=1),
+                owner=writer,
+                org=UUID(scene.private),
+                model="m",
+                now=T0,
+                admin_on=True,
             )
 
     if scene.records:
@@ -2438,9 +2502,8 @@ def test_the_read_and_its_count_are_one_statement(keys: Keys, bound: None) -> No
     private, release, _session_id = _scene(keys)
     with keys.hub.pool.connection() as connection:
         names = shared._bounded_names(private, [private, keys.org])
-        rows = shared.pinned(
-            connection, shared.RELEASED_BOUNDED, {**names, "orgs": sorted([private, keys.org]), "pooled": False}
-        )
+        asked = {"orgs": sorted([private, keys.org]), "pooled": False, "kinds": list(shared.FIRST_PROGRAM)}
+        rows = shared.pinned(connection, shared.RELEASED_BOUNDED, {**names, **asked})
         assert [(row[0], str(row[1])) for row in rows] == [(1, release)]
         rows = shared.pinned(connection, shared.ADMIN_RECORDS, {**names, "admin": [keys.org], "kind": PROGRAM_KIND})
         assert rows == [(1, None, None)]
@@ -2460,12 +2523,12 @@ def test_the_read_counts_once_however_many_records_it_reads(keys: Keys, bound: N
     _fillers(keys, LIMIT - 1)
     with keys.hub.pool.connection() as connection:
         names = {**shared._bounded_names(private, [private, keys.org]), "orgs": sorted([private, keys.org])}
-        [row] = shared.pinned(
-            connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.RELEASED_BOUNDED, {**names, "pooled": False}
-        )
+        names.update(pooled=False, kinds=list(shared.FIRST_PROGRAM))
+        [row] = shared.pinned(connection, "EXPLAIN (ANALYZE, FORMAT JSON) " + shared.RELEASED_BOUNDED, names)
         found = next(iter(row.values())) if isinstance(row, dict) else row[0]
         plan = json.loads(found) if isinstance(found, str) else found
-        assert len(shared.released_in(connection, [private, keys.org], None, private=private)) == LIMIT
+        found = shared.released_in(connection, [private, keys.org], None, kinds=shared.FIRST_PROGRAM, private=private)
+        assert len(found) == LIMIT
     nodes = _plan_nodes(plan[0]["Plan"], [])
     aggregates = [int(node["Actual Loops"]) for node in nodes if node["Node Type"] == "Aggregate"]
     assert aggregates
@@ -2549,7 +2612,9 @@ def test_above_the_bound_the_read_keeps_exactly_the_private_organizations_own_re
 
     def read() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
         with keys.hub.pool.connection() as connection:
-            found = shared.released_in(connection, [private, keys.org], platform, private=private)
+            found = shared.released_in(
+                connection, [private, keys.org], platform, kinds=shared.FIRST_PROGRAM, private=private
+            )
         assert len({release.id for release in found}) == len(found)
         return {str(release.id): (release.named, release.pooled) for release in found}
 

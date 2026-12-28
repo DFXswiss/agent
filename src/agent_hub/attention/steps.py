@@ -1,9 +1,10 @@
-"""The open steps of a person: `GET /v1/me/open-steps` (ADR-2911, 03-api.md section 4.6).
+"""The tasks that wait for a person by name: `GET /v1/me/open-steps` (ADR-2911, 03-api.md section 4.6).
 
-A session asks no question. What only a person can do it records with `person.request` as a task that waits for that
-person; its attention record is `needs_decision/assigned` with the person as its reference until the task is closed
-(`agent_hub.attention.derive`, rule 1a). This list holds every such record that waits for the caller - also a task a
-colleague assigned to them -, across all their organizations, in the workgroups they read now: the most urgent first
+A person assigns a task to another, and a session recorded one with `person.request` until the hub refused that
+(ADR-2911 as amended by #3282); no session adds one any more. Its attention record is `needs_decision/assigned` with
+the person as its reference (`agent_hub.attention.derive`): a task a person assigned until it is started or closed, a
+step a session recorded until it is closed (rule 1a). This list holds every such
+record that waits for the caller, across all their organizations, in the workgroups they read now: the most urgent first
 (`RANKS`), within an urgency the longest waiting first. It is a view of `hub.task_attention` and stores nothing.
 
 The page is one statement, so its rights and its rows are of one state of the database: no row is read after the right

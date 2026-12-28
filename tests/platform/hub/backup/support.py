@@ -1145,6 +1145,11 @@ class Estate:
                 (wg, org, company, writer.id, now),
             ),
             (
+                # the workgroup whose pull requests the hub leads (ADR-1417, migration 20261228084800_wg_hub_leads)
+                "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (wg, org, writer.id, now),
+            ),
+            (
                 # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
                 # 20261216200512_auto_merge_orders)
                 "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
@@ -1306,8 +1311,8 @@ class Estate:
             (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
-                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
-                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                " default_handling, default_modes, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
             ),
             # the organization's unique name and a former one (ADR-2813)
@@ -1422,8 +1427,9 @@ class Estate:
             ),
             (
                 # the open mark of a model credential write that left tasks for after its answer (ADR-2431)
-                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes) VALUES (%s, %s, 1)",
-                (writer.id, now),
+                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes, kinds)"
+                " VALUES (%s, %s, 1, jsonb_build_object('openai_subscription', %s::timestamptz))",
+                (writer.id, now, now),
             ),
             (
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"
@@ -1934,7 +1940,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-                " VALUES (%s, %s, false, %s, %s)",
+                " VALUES (%s, %s, false, %s, %s)"
+                " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
                 (self.org_subscription, org, Jsonb([org]), now),
             ),
             (

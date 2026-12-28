@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_runner/relay/families.py",
+  "why": "The families of the relay are registered in a way of their own for each.",
+  "found": {
+    "kind": 1,
+    "provider": 2
+  }
+}

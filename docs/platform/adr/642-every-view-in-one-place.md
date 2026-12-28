@@ -125,6 +125,9 @@ Telegram.)
 the one place of the agent vault in the web client, with the full list of one collection on its sub-page
 `/settings/connections/vault`; the entry "Connections" is current on it.)
 
+(Amended 2026-12-27 by the owner order that the subscriptions of both providers are treated the same: "Manage subscriptions" lists the own Claude and ChatGPT subscriptions, each named by its provider.
+The one of the own sessions, of either provider, is changed on "Model access", where its row links.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
@@ -299,16 +302,10 @@ also opens that page of the chosen one.
   Removing either would take a function from the conversation or the register.
   (The run line of a `test.run`
   operation is in the register only, row 9 of section 3.)
-- The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section
-  shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
-  limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
-  their organizations, as subscriptions they keep, with the readings and the course of "net free".
-  A different scope
-  and audience; removing either would hide the pool from the members or the files from the operator.
-  (Amended by
-  [ADR-703](703-subscriptions-my-tasks-may-use.md), 2026-12-07: the members now also see the pool's further
-  subscription records on the overview, under "Used by your tasks, owned by others"; the token files, which have no
-  record ID, stay on the overview for the operator only, so the section remains the members' one view of them.)
+- The operator's subscriptions in "Model access and quotas" and in the list: the section says to every member of the active organization whether it may use the operator's pool.
+  Corrected 2026-12-28 (pull request #3664): this text called that the release of shared subscriptions; it is the permission alone and says nothing of a released subscription.
+  The list `/subscriptions/all` shows the pool's subscriptions themselves, under "Used by your tasks, owned by others" ([ADR-703](703-subscriptions-my-tasks-may-use.md)).
+  Until 2026-12-27 the section and, for the operator, the overview also listed token files, which are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
   Amended 2026-12-26: "on the overview" is the list `/subscriptions/all` here and in the entries above on "Needs a decision", "Manage subscriptions" and the readings; the overview `/subscriptions` keeps the totals and the course ([ADR-796](796-calm-pages.md) section 13).
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at

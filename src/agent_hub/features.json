@@ -417,14 +417,6 @@
         "local": false
       }
     },
-    "coordinator_default": {
-      "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
-      }
-    },
     "vm_launcher": {
       "environments": {
         "dev": true,
@@ -435,7 +427,7 @@
     },
     "placed_test_runs": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
@@ -674,14 +666,6 @@
       }
     },
     "org_program_subscriptions": {
-      "environments": {
-        "dev": true,
-        "stg": true,
-        "prd": true,
-        "local": true
-      }
-    },
-    "hub_leads_pulls": {
       "environments": {
         "dev": true,
         "stg": true,

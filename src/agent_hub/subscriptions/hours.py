@@ -19,8 +19,8 @@ providers. A line of `workspace` or `view` is listed when a subscription the pag
 holds tokens; in the order of the categories (`workspace`, `view`, `other`) and in each by the provider's ID, as the
 summary orders its lines. Every line has one value per hour. `hours[].tokens` is the sum of the lines of the hour, so
 the hours add up to the overview's totals of its subscriptions (`total.tokens`, and the caller's row on the others) for
-the answer's span. Only `hub.subscription_usage` holds tokens: a token file of a platform device (the operator's
-subscriptions) has no rows there, adds nothing and makes no line (ADR-896 section 7).
+the answer's span. Only `hub.subscription_usage` holds tokens: the use of the operator's token files before 2026-12-27
+has no rows there, adds nothing and makes no line (ADR-896 section 7).
 
 The span: `since` (required) and `until` (default now), at most 92 days (`agent_hub.analysis.reads.period`), and
 `minute` (default 0): the minute after the full UTC hour at which the viewer's hours begin (a multiple of 5 from 0 to
@@ -50,18 +50,20 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.analysis.reads import period
-from agent_hub.credentials.records import SUBSCRIPTION
+from agent_hub.analysis.reads import MAX_DAYS, period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import STILL_USABLE, usable_by, usable_names
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, owner_records, provider_of
+from agent_hub.subscriptions.store import family_records, owner_records, provider_of
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
+MOST_HOURS = MAX_DAYS * 24 + 2
+"""The most hours of an answer (`maxItems` of the contract): the longest span, the part of an hour before its `since`,
+and the hour that can begin between the request and the work."""
 MINUTES = frozenset(str(minute) for minute in range(0, 60, 5))
 """The values of `minute`: the slots of five minutes (`outbox.SLOT`) an hour can begin with."""
 WORKSPACE, VIEW, OTHER = "workspace", "view", "other"
@@ -168,8 +170,9 @@ class Query:
     opened: bool = False
 
     def begun(self, now: datetime) -> Query:
-        """The span once the work for it begins: a span without a named end reaches to `now`."""
-        return replace(self, until=now if self.opened else self.until, now=now)
+        """The span once the work for it begins: a span without a named end reaches to `now`, but holds at most
+        `MOST_HOURS` hours, however long the work waited."""
+        return replace(self, until=min(now, self.since + MOST_HOURS * HOUR) if self.opened else self.until, now=now)
 
 
 def hour_of(at: datetime, minute: int) -> datetime:
@@ -258,13 +261,15 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         for identity in stored
     }
     kinds = {identity.id: identity.kind for identity in stored}
-    # the caller's own subscription of a further agent program serves the caller's sessions without a release
-    for record in family_records(connection, caller):
-        own[record.identity.id], kinds[record.identity.id] = WORKSPACE, record.identity.kind
+    # the caller's own subscriptions of a further agent program: the primary one serves the caller's sessions, a further
+    # one those its use names, as those of the first program
+    for identity in (record.identity for record in family_records(connection, caller)):
+        own[identity.id] = WORKSPACE if identity.primary or identity.id in released else VIEW
+        kinds[identity.id] = identity.kind
     shared = {}
     for item in usable_by(connection, caller, platform):
         shared[item.id] = item.workspace()
-        kinds[item.id] = SUBSCRIPTION if item.family is None else FAMILY_KINDS[item.family]
+        kinds[item.id] = item.kind
     return Listed(own, shared, kinds)
 
 

@@ -30,14 +30,16 @@ devices get the hint `credentials {owner_id}` and, after a rotation, the recipie
 frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
-exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
+exactly like the first program's; since 2026-12-27 a person's own first-program login, which may be a full login with
+a refresh token, is renewed the same way). A device writes the owner's stored record of a kind of `RENEWABLE` with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
-`/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
-first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
-measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7. The record is
+`/renewal` - by the rule of the further subscriptions (`PUT /v1/device/subscriptions/{id}`,
+`agent_hub.credentials.renewal.may_renew`): the device the hub names for the owner in `quota_poll_owners`, or the one
+that wrote the stored version and finishes a renewal after the election moved; announced with `subscriptions.api` 7
+for the second program's kind and with `subscriptions.primary_renewal` for the first program's. The record is
 checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
-epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
-device without a stored record `404 not_found`.
+epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; without a stored
+record `404 not_found`.
 
 **The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
 (`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
@@ -46,27 +48,37 @@ renewal `403 forbidden`). A record of them stored while the switch was on is sti
 (`records.rotate`), which notes the change for the eligible devices; the device's read of such a kind answers `404`
 and clears that notice, so the owner leaves `credentials_changed` like after any read.
 
-A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
-owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
-ADR-079; the attempts are created waiting in the same transaction, and the scheduler's worker places them right after
-the answer, ADR-2431). A stored or removed record
+A stored model credential of either agent program (`agent_hub.sessions.model_kinds.MODEL_KINDS`), by the owner or by a
+device answering the owner's request, lets the owner's tasks that failed because they had no access of that kind
+continue (`agent_hub.sessions.model_retry`, ADR-079; the attempts are created waiting in the same transaction, and the
+scheduler's worker places them right after the answer, ADR-2431); a renewal continues no task that already waits, and
+counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
-The owner's `claude_subscription` write may name the account behind the sealed token (`account_ref`, HOT-39, ADR-081
-section 8; any other kind with it is `400 params_invalid`): when that account is already a subscription of one of the
-owner's organizations nothing is stored (`409 subscription_duplicate_account`,
-`agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
-it forgets the previous naming until the next measurement names the account again. A write that names the account the
-upload of the current version named, a naming no measurement of another account replaced since, is a login of the same
-account (`accounts.same`, read before the write; a measured naming alone never is): it keeps the
-used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
-subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
-amendment 2026-12-17).
+The owner's write of a subscription of either program (`records.SUBSCRIPTION_KINDS`) may name the account behind the
+sealed token (`account_ref`, HOT-39, ADR-081 section 8; any other kind with it is `400 params_invalid`): when that
+account is already a subscription of the same program of one of the owner's organizations nothing is stored (`409
+subscription_duplicate_account`, `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with
+the record, and a write without it forgets the previous naming until the next measurement names the account again. A
+write that names the account the upload of the current version named, a naming no measurement of another account
+replaced since, is a login of the same account (`accounts.same`, read before the write; a measured naming alone never
+is): it keeps the used-up marks of the own subscription, as a device's renewal of a stored login does; every other new
+version of an own subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`,
+ADR-818 section 6 amendment 2026-12-17).
 The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
-addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
-`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
-names no account, always; a repeat of the stored bytes keeps them.
+addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c) when it is
+no login of the same account (`accounts.same`) and does not say that the login is the stored one (below); a repeat of
+the stored bytes keeps them.
+
+**A write that leaves the login alone** (`same_login: true`, PR-3381, ADR-1882 as amended on 2026-12-27). The owner's
+primary `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see
+that only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a
+write ends no used-up mark, no block and no stored address, keeps the naming of the account it does not name, and is no
+occasion to decide the access of sessions again. `PUT /v1/subscriptions/{id}` does decide again after every write,
+because the record's sealed use may have changed; a primary login lends nobody anything. A false statement keeps only
+limits and the account's naming of the writer's own subscription. Any other kind with it, and a write without a stored
+version to keep (`expected_version` 0), is `400 params_invalid`.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -177,11 +189,14 @@ BotId = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
 class PutBody(RecordBody):
-    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for `claude_subscription` (HOT-39), `bot_id` only and
-    always for `telegram_bot` (`records.put_record`)."""
+    """Body of `PUT /v1/me/credentials/{kind}`; `account_ref` only for a subscription of either program
+    (`records.SUBSCRIPTION_KINDS`, HOT-39), `bot_id` only and always for `telegram_bot` (`records.put_record`),
+    `same_login` only for a new version of an `openai_subscription` whose login is the stored one (module
+    docstring)."""
 
     account_ref: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     bot_id: BotId | None = None
+    same_login: Literal[True] | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -194,12 +209,9 @@ class DevicePutBody(RecordBody):
     bot_id: BotId | None = None
 
 
-RENEWABLE = frozenset({"openai_subscription"})
-"""The kinds a device renews without a request (`renewal: true`): the second agent program's subscription login, renewed
-only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
-`agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
-program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
-epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""
+RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
+"""The kinds a device renews without a request (`renewal: true`): the primary subscription login of both programs, by
+the rule of their further subscriptions (`agent_hub.credentials.renewal.may_renew`)."""
 
 
 class RulesPutBody(RecordBody):
@@ -309,8 +321,11 @@ def _bind_scheduler(context: HubContext) -> None:
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
-    subscription = found_kind == records.SUBSCRIPTION
+    subscription = found_kind in records.SUBSCRIPTION_KINDS
     if body.account_ref is not None and not subscription:
+        raise HubError("params_invalid")
+    words_only = body.same_login is True
+    if words_only and (found_kind != records.PROGRAM_SUBSCRIPTION or body.expected_version == 0):
         raise HubError("params_invalid")
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
@@ -324,10 +339,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
-            accounts.refuse_duplicate(connection, user, body.account_ref)
+            accounts.refuse_duplicate(connection, user, body.account_ref, found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
-            same = accounts.same(connection, user, body.account_ref)
+            same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
@@ -338,6 +353,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         occasions.new_version(
             connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
         )
+        if words_only and body.account_ref is None:
+            accounts.login_kept(connection, user, now, found_kind)  # read against the version the write replaces
         change = records.put_record(
             connection,
             owner=user,
@@ -349,19 +366,20 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
-        if subscription and change.stored:
+        if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
-            # account since the write keeps its naming
-            accounts.uploaded(connection, user, body.account_ref, now)
+            # account since the write keeps its naming, and so does a write that leaves the login alone
+            accounts.uploaded(connection, user, body.account_ref, now, found_kind)
         if change.stored and found_kind in addresses.KINDS and not same:
             # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
             # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
-            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
-            # so every new version of it ends them
+            # the owner's client writes the new ones
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
+        account = _account_change(connection, user, found_kind, now)
+        if words_only:
+            return change, account, effects  # the login is the one the last decisions were made on
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
@@ -492,13 +510,19 @@ async def put_device_credential(
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
             return False
-        if not renewal.measures_owner(
-            connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
-        ):
-            return False
-        if records.stored_epoch(connection, owner_id, kind, owner_kind) is None:
+        stored = records.stored_epoch(connection, owner_id, kind, owner_kind)
+        if stored is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
-        return True
+        epoch, header_text = stored
+        return renewal.may_renew(
+            connection,
+            owner=owner_id,
+            device=device,
+            epoch=epoch,
+            header_text=header_text,
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
 
     def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
@@ -573,8 +597,10 @@ async def put_device_credential(
             # an idempotent repeat of the login stores no version and keeps an address written since
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
-            # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
-            model_retry.after_credential(connection, owner_id, kind, written, effects)
+            # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079);
+            # the renewal of a stored login is no login and starts nothing, as a rotation
+            if body.renewal is None:
+                model_retry.after_credential(connection, owner_id, kind, written, effects)
             # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
             # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is
             # read by the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)

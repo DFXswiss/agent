@@ -311,7 +311,7 @@ def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
         **kept(3, "review_1", order=order),
         "others": {
             "example-org/app#1": kept(1, "checks", wait_reason="checks_pending"),
-            "example-org/app#2": kept(2, "observe", wait_reason="fork_head"),
+            "example-org/app#2": kept(2, "observe", wait_reason="new_wait"),
         },
     }
     for task, state in ((led, states), (secret, kept(5, "checks", wait_reason="checks_pending"))):
@@ -349,7 +349,7 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
     assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == ("running", "review_1", by)
     assert found[3]["until"] == format_time(now - timedelta(minutes=5) + timedelta(hours=4))
     assert (found[1]["kind"], found[1]["step"], found[1]["by"]["kind"]) == ("waiting", "checks_pending", "checks")
-    assert (found[2]["kind"], found[2]["step"], found[2]["unknown"]) == ("idle", "unknown", "fork_head")
+    assert (found[2]["kind"], found[2]["step"], found[2]["unknown"]) == ("idle", "unknown", "new_wait")
     assert (found[8]["kind"], found[8]["step"]) == ("idle", "not_seen")
     assert found[5] == {
         "kind": "hidden",
@@ -392,14 +392,14 @@ def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, see
         },
     )
     assert works(desk)[3]["by"] == {"kind": "test_run", "id": operation}
-    # a review works on the pull request it read
+    # a review created before the job works on the pull request it read; one created after it belongs to the job
     review = seed.id()
     profile = json.dumps({"name": "review", "operations": [], "reads": "all"})
     seed.run(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
-        " agent_profile) SELECT %(id)s, task_id, org_id, wg_id, owner_id, id, 1, 'working', %(now)s, %(profile)s::jsonb"
+        " agent_profile) SELECT %(id)s, task_id, org_id, wg_id, owner_id, id, 1, 'working', %(at)s, %(profile)s::jsonb"
         " FROM hub.session WHERE id = %(main)s",
-        {"id": review, "now": now, "profile": profile, "main": main},
+        {"id": review, "at": now - timedelta(minutes=7), "profile": profile, "main": main},
     )
     read_link = {"operation_id": seed.id(), "role": "read", "source": "operation", "at": now, "session_id": review}
     row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 2, "task_id": led}
@@ -435,6 +435,13 @@ def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: 
         "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
         {"state": json.dumps({**state, "order": order}), "task": world["led"]},
     )
+    # the session began its turn on the job right after the delivery, and rests now
+    seed.run(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT %(id)s, coalesce(max(seq), 0) + 1, 'working', %(at)s, %(received)s FROM hub.session_transition"
+        " WHERE session_id = %(id)s",
+        {"id": world["main"], "at": given, "received": given + timedelta(seconds=1)},
+    )
     seed.run("UPDATE hub.session SET state = 'idle' WHERE id = %(id)s", {"id": world["main"]})
     resting = {"kind": "idle", "step": "fix_review", "unknown": None, "by": None, "since": times["at"]}
     assert works(desk)[3] == {**resting, "until": format_time(given + repeat), "overdue": False}
@@ -453,20 +460,36 @@ def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: 
     row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
     link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
     seed.insert("core_pull_task", {**row, **link})
-    found = works(desk)
+    rows = works(desk)
     by = {"kind": "session", "id": helper}
-    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == ("waiting", "work_running", by)
-    assert (found[8]["kind"], found[8]["by"]) == ("running", by)
+    assert (rows[3]["kind"], rows[3]["step"], rows[3]["by"]) == ("waiting", "work_running", by)
+    assert (rows[8]["kind"], rows[8]["by"]) == ("running", by)
 
 
 def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(desk: Desk, seed: Seed) -> None:
-    """The wait is the row of the hub (`agent_hub.personwaits`), no label."""
-    work_world(desk, seed)
+    """The wait is the row of the hub (`agent_hub.personwaits`), no label, and holds a finished pull request only; after
+    it the hub has its time for the merge, counted from the newest end of a check run of the head too."""
+    world = work_world(desk, seed)
     person_waits.wait(desk.fleet, number=8)
+    assert works(desk)[8]["step"] == "not_seen"
+    since, ended = seed.now - timedelta(minutes=20), seed.now - timedelta(minutes=2)
+    state = {"step": "done", "repo": "example-org/app", "number": 8, "head": SHA_A, "since": format_time(since)}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {
+            "state": json.dumps({**state, "wait_reason": "merge_pending", "hub_since": format_time(since)}),
+            "task": world["led"],
+        },
+    )
+    check = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "head_sha": SHA_A, "github_id": 1}
+    run = {"kind": "check_run", "name": "tests", "status": "completed", "completed_at": ended, "read_at": seed.now}
+    seed.insert("core_check", {**check, **run})
     found = works(desk)[8]
     assert (found["kind"], found["step"], found["by"], found["until"]) == ("idle", "person_wait", None, None)
     person_waits.end(desk.fleet, number=8)
-    assert works(desk)[8]["step"] == "not_seen"
+    found = works(desk)[8]
+    assert (found["kind"], found["step"], found["since"]) == ("waiting", "merge_pending", format_time(since))
+    assert found["until"] == format_time(ended + timedelta(hours=1))
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:

@@ -9,12 +9,18 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
 - **Who is held** (section 2): the main session (depth 0) of a task whose walk gives it an access of the organization's
   subscriptions (`source` `shared` or `file`) without a wait, on a runner that carries the access orders out
   (`obeys`), and never the hosted orchestrator (`Subject.pooled`). A session on the owner's own subscription or API
-  key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held; nor, while the
-  switch `open_pull_guard` is on, the session of a task that works on an open pull request waiting for no person
-  (ADR-1517, "Never paused"; released with the cause `open_pull`).
+  key (also in the relay form), on DFX access, a subagent, and a task of urgency `urgent` are never held; nor, while
+  the switch `open_pull_guard` is on, the session of a task that works on an open pull request waiting for no person
+  (ADR-1517, "Never paused"; released with the cause `open_pull`). A session on the organization's subscription is
+  held in the relay form too: the form changes who opens the record, not whose quota the session draws on.
+- **By which figure** (section 1): one rule for the subscriptions of every agent program, kept per quota a session can
+  draw on (`VARIANTS`) - `general` and, for a session on a model of that family, `fable` over the subscriptions of the
+  first program, and the family of a further program over the organization's subscriptions of that family. A session is
+  judged by the variant it draws on (`Subject.variant`), so it is neither held while its own program has plenty of free
+  quota because another one is used up, nor runs on while its own is used up because another one is free.
 - **When** (section 3): held while the kept figure of the session's variant (`kept_figure`: the row of
   `hub.urgency_figure` the job `urgency.sweep` keeps with `org_figures`, `summary.org_figure` over `summary.org_rows`,
-  at most `STALE` old; `fable` for a session on a model of that family) is strictly below the threshold of its task's
+  at most `STALE` old) is strictly below the threshold of its task's
   urgency (`THRESHOLDS`). An open hold is released once the figure is at the threshold of the task's current urgency or
   above and the hold lasted at least `HOLD_MIN` (cause `figure`); at once, whatever the minimum hold, with the cause
   `urgency` in the decision made for a raise of the task's urgency (`Subject.raised_from`, trigger `TRIGGER`) when the
@@ -42,6 +48,7 @@ from agent_hub.features import URGENCY_QUOTA_PAUSE
 from agent_hub.log.platform import PlatformState
 from agent_hub.scheduler import settings as bound
 from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.shared import ORG_PROGRAM_FAMILIES
 
 if TYPE_CHECKING:
     from agent_hub.subscriptions.summary import OrgFigure
@@ -75,14 +82,19 @@ FIGURE, URGENCY, NO_FIGURE, SWITCH_OFF, ACCESS, QUOTA_WAIT, ENDED, OPEN_PULL = C
 POOLED = frozenset({"shared", "file"})
 """The sources of an order on the organization's subscriptions (`agent_hub.models.access.SHARED`, `FILE`)."""
 GENERAL, FABLE = "general", "fable"
-"""The variants of a figure (ADR-091 section 3a)."""
+"""The variants of the first program's figure (ADR-091 section 3a)."""
+VARIANTS = (GENERAL, FABLE, *sorted(ORG_PROGRAM_FAMILIES.values()))
+"""Every variant of an organization's figure: the quotas its sessions can draw on, a further program's by the name of
+its family (module docstring; the checks of `hub.urgency_figure.variant` and `hub.urgency_hold.variant`)."""
 
 STALE = timedelta(minutes=5)
 """How old a kept figure may be for the rule and the reads (five missed passes of the job `urgency.sweep`, which keeps
 it every 60 s): an older one is no figure - nothing is held by it, and an open hold ends with the cause `no_figure`."""
 
-Figure = Callable[[Connection, UUID, datetime, bool], "OrgFigure | None"]
-"""How the rule reads the figure of an organization: `(connection, org, now, fable)`."""
+Figure = Callable[[Connection, UUID, datetime, str], "OrgFigure | None"]
+"""How the rule reads the figure of an organization: `(connection, org, now, variant)`."""
+OrgFigures = dict[str, "OrgFigure | None"]
+"""The figures of an organization by variant, every one of `VARIANTS`."""
 Held = Callable[[Connection, UUID], "OpenHold | None"]
 """How the rule reads the open hold of a session: `(connection, session)`."""
 
@@ -102,8 +114,8 @@ only the live sessions of the hub, never the ended history of the organization (
 
 def org_figures(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
-) -> tuple[OrgFigure | None, OrgFigure | None]:
-    """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
+) -> OrgFigures:
+    """The figures of an organization in every variant (`VARIANTS`) over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
     `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions its sessions can run
     on count (ADR-1148 amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose
@@ -118,24 +130,27 @@ def org_figures(
         if admin
         else summary.org_rows(connection, org, now, platform, devices or None)
     )
-    general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
-    fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
-    return general, fable
+    return {
+        GENERAL: summary.org_figure(rows, now, fable=False),
+        FABLE: summary.org_figure(rows, now, fable=True),
+        **{
+            family: summary.org_figure(rows, now, fable=False, provider=family)
+            for family in ORG_PROGRAM_FAMILIES.values()
+        },
+    }
 
 
 class Figures:
-    """The figures the job `urgency.sweep` computes: each organization's rows are read and both variants computed once
-    (`org_figures`) per pass, however often the pass asks (`agent_hub.urgency.store.live_figures`)."""
+    """The figures the job `urgency.sweep` computes: each organization's rows are read and every variant computed
+    once (`org_figures`) per pass, however often the pass asks (`agent_hub.urgency.store.live_figures`)."""
 
     def __init__(self, *, admin: bool = False) -> None:
-        self._found: dict[UUID, tuple[OrgFigure | None, OrgFigure | None]] = {}
+        self._found: dict[UUID, OrgFigures] = {}
         self.admin = admin
         """The switch `admin_private_accesses` (`org_figures`, ADR-1907)."""
 
-    def both(
-        self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
-    ) -> tuple[OrgFigure | None, OrgFigure | None]:
-        """`(general, fable)` of `org`, computed at the first ask of this pass."""
+    def of(self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> OrgFigures:
+        """The figures of `org` by variant, computed at the first ask of this pass."""
         if org not in self._found:
             if self.admin:
                 self._found[org] = org_figures(connection, org, now, platform, admin=True)
@@ -153,20 +168,20 @@ class Kept:
     def __init__(self) -> None:
         self._found: dict[UUID, dict[str, OrgFigure]] = {}
 
-    def __call__(self, connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+    def __call__(self, connection: Connection, org: UUID, now: datetime, variant: str) -> OrgFigure | None:
         if org not in self._found:
             rows = connection.execute(KEPT, (org, now - STALE)).fetchall()
             self._found[org] = {
-                str(variant): summary.OrgFigure(float(free), measured, 0)
-                for variant, free, measured in rows
+                str(kept): summary.OrgFigure(float(free), measured, 0)
+                for kept, free, measured in rows
                 if free is not None
             }
-        return self._found[org].get(FABLE if fable else GENERAL)
+        return self._found[org].get(variant)
 
 
-def kept_figure(connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+def kept_figure(connection: Connection, org: UUID, now: datetime, variant: str) -> OrgFigure | None:
     """The kept figure of `org` in one variant for a single decision (`Kept` of its own)."""
-    return Kept()(connection, org, now, fable)
+    return Kept()(connection, org, now, variant)
 
 
 @dataclass(frozen=True)
@@ -199,6 +214,8 @@ class Subject:
     private organization on a subscription of an organization its owner is an active admin of,
     `agent_hub.models.access.figure_org`); None for every other session. `org` stays the organization of the session's
     hold (`hub.urgency_hold.org_id`)."""
+    family: str | None = None
+    """The family of the further agent program the session is pinned to, None for a session of the first program."""
 
     @property
     def judged_by(self) -> UUID:
@@ -207,8 +224,8 @@ class Subject:
 
     @property
     def variant(self) -> str:
-        """The variant of the figure the session draws on (section 1 point 3)."""
-        return FABLE if self.fable else GENERAL
+        """The variant of the figure the session draws on (section 1 point 3; `VARIANTS`)."""
+        return self.family or (FABLE if self.fable else GENERAL)
 
     @property
     def pooled(self) -> bool:
@@ -318,7 +335,7 @@ def judge(
     threshold = THRESHOLDS.get(subject.urgency)
     if cause is not None or threshold is None:
         return _verdict(subject, opened, cause=None if opened is None else cause)
-    found = figure(connection, subject.judged_by, subject.now, subject.fable)
+    found = figure(connection, subject.judged_by, subject.now, subject.variant)
     if found is None:
         return _verdict(subject, opened, cause=None if opened is None else NO_FIGURE)
     read = {"free_percent": found.free_percent, "measured_at": found.measured_at}

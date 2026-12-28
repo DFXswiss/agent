@@ -70,7 +70,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
-The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
@@ -120,7 +121,10 @@ How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
   A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Whether a new time of a test run names a repair task or an overrun of 100 ms and is short enough, the check `heavy test rows` and the hub judge, not the review ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
+- So is a functional failure the pull request ignores as an overrun: no check can see that, because a row says only that its run failed.
+  An overrun that a later commit of CSV files alone names comes after the review; the next review that reads the row judges it.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 
 Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do.
@@ -248,6 +252,7 @@ For a change of the web client each of these is a defect:
   the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
+  It holds as well for the chart "GitHub quota" below them, which only platform admins see, by the owner's order of 2026-12-27 (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
@@ -292,6 +297,23 @@ The web client is brought to the limit of 10 entries and to loading while scroll
 Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
 The guard's list of open places only shrinks; an entry added to it is a defect.
 Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
+
+## Every chart spans its card (web client)
+
+This is a binding rule of the owner of 2026-12-28 ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart spans its card").
+Each of these is a finding of the class `merge_blocker` with the harm `rule`:
+
+- A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path, polyline or bars, its own canvas, another chart library, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
+  The check finds the forms ADR-3670 point 11 lists; the review looks for the others, such as a relative path command alone in its template, bars of `<div>`s sized in a style or a path built by a helper of another name.
+- At some viewport width a chart does not span the content width of its card or container, or is lower than a readable course needs (below 861 px 128 px, 64 px in a compact card).
+- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width.
+- From 861 px a chart in a cell of a table does not span its cell, or the open chart's cell is narrower than 18 rem (288 px), or it makes the page scroll sideways.
+- A small drawing beside a label is the only drawing of a chart that has a card of its own, a chart below 861 px has a fixed width, or it lacks the value range above or the time range below its drawing.
+- A range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis.
+- A screen reader hears a text of the chart twice, or a text of the visible rows is not in the drawing's name.
+- An entry is added to `ACCEPTED` of `web/tests/ui/charts-span-their-card.test.ts` for something that is a time series, or the check is weakened.
+
+Not a defect: a chart that a change does not touch and that met the rule before; an icon, an arrow or an illustration, which is no chart.
 
 ## The hub does not delete (E-66)
 
@@ -603,6 +625,24 @@ Each of these is a defect of a change:
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
 Anything wider is a defect.
+
+## A page shows only what the database holds (E-101)
+
+This is a rule of the owner ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101), [CONTRIBUTING.md](CONTRIBUTING.md#the-frontend-shows-what-the-database-holds)): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown.
+Nothing a page shows is computed or fetched from another system when the page asks for it.
+Each of these is a defect of a change:
+
+- The change lets the client compute a figure, total, count, order or state it shows, or take a value from anything but the Agent API.
+- The change adds or changes a hub route a page reads so that the hub computes a shown figure, total, count, order or state while it answers, instead of reading a result stored before.
+  Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
+- The change lets the hub ask GitHub, a log store or any other system while it answers a request a page reads.
+- The change shows a value that is stored nowhere in the hub database in the form the page shows.
+- The change lets a page wait for a computation or a fetch, or start one, in order to have something to show.
+- The change hides a failed or missing background fetch instead of showing the stored state with its time and outcome.
+- The change adds an exception the owner did not decide, or cites an older text as a permission to compute or fetch at request time.
+
+Not a defect of a change is what [E-58](docs/platform/KONZEPT.md#e-58) already leaves in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
+Not a defect of a change either: a place the target branch already has, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) or not, that the change leaves as it is; it stays a defect of the platform.
 
 ## No work below the minimum runner version (E-89)
 

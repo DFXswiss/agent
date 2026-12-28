@@ -1,14 +1,15 @@
-"""U-RUN-credentials (ADR-1882 as amended on 2026-12-24): an organization's subscriptions of the second agent program by
-record ID. The primary record stays in the cache of one record per owner and kind, every further one is kept by its ID;
-no record evicts another, an ordered record is opened as exactly that record or not at all, a login writes exactly the
-named one, and a purge names the record it deleted. Real store, keys, seals and verified organization logs; the hub's
-endpoints are the kit's (`SubscriptionHub`). Every token is a test double."""
+"""U-RUN-credentials (ADR-1882 as amended on 2026-12-24 and 2026-12-27): the subscriptions of the second agent program
+of an organization and of a person by record ID. The primary record stays in the cache of one record per owner and
+kind, every further one is kept by its ID; no record evicts another, an ordered record is opened as exactly that record
+or not at all, a login writes exactly the named one, and a purge names the record it deleted. Real store, keys, seals
+and verified organization logs; the hub's endpoints are the kit's (`SubscriptionHub`). Every token is a test double."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,17 +21,21 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import access, gateways, ordered, orders
+from agent_runner.model import access, gateways, operator, ordered, orders
+from agent_runner.relay import book as books
+from agent_runner.relay import families
 from agent_runner.relay.resolver import ExecutorResolver
 from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, WALL, Env, Stored, kit_env
+from .kit import ALICE, BOB, WALL, Env, Stored, kit_env
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
+PERSONAL = {"subscriptions": {"api": program_records.PERSONAL_API}}
+"""The desired state of a hub that lists a person's further records of the second program."""
 
 
 def login(token: str, **extra: Any) -> dict[str, Any]:
@@ -222,7 +227,7 @@ def test_a_record_that_cannot_be_read_from_the_hub_is_unreadable(
                         await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wanted)
                     assert unreadable.value.reason == orders.UNREADABLE
                 else:
-                    assert await relay._organization(ORG_A, wanted) == orders.UNREADABLE
+                    assert await relay._organization(ORG_A, wanted, PROGRAM_KIND) == orders.UNREADABLE
         assert await token_of(env, wanted) == ("one" if case == "primary_lost" else "two")
 
     run(store_dsn, body)
@@ -442,7 +447,7 @@ def test_towards_an_older_hub_the_notice_reads_the_primary_record_alone(
     run(store_dsn, body)
 
 
-def test_the_list_is_read_only_for_an_organization_and_from_a_hub_that_knows_it(store_dsn: str) -> None:
+def test_the_list_is_read_only_from_a_hub_that_knows_it_for_the_owner(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         three(hub)
         older = {"subscriptions": {"api": program_records.API - 1}}
@@ -450,6 +455,10 @@ def test_the_list_is_read_only_for_an_organization_and_from_a_hub_that_knows_it(
         for owner, desired in ((ORG_A, older), (ORG_A, None), (ORG_A, broken), (ALICE, DESIRED)):
             assert await program_records.sync(env.context, owner, desired) is False
         assert [target for target in gets(env) if "kind=" in target] == []
+        # a person's further ones from a hub that knows them (owner order of 2026-12-27)
+        own = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND)
+        assert await program_records.sync(env.context, ALICE, PERSONAL) is True
+        assert await by_id(env, ALICE) == [own]
 
     run(store_dsn, body)
 
@@ -513,6 +522,33 @@ def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(st
     run(store_dsn, body)
 
 
+def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(store_dsn: str) -> None:
+    """PR-3381: the write of a person's primary login reads the record it replaces as an organization's does; one that
+    does not open is replaced, as before."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        words = {"name": "Seat", "note": "Kept"}
+        before = login("one", account_id="account-one", email="a@example.com", **words)
+        own = hub.add(before, owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        same = login("same", account_id="account-one")
+        assert await program_records.store_login(env.context, ALICE, None, same, request) == 2
+        assert hub.opened(own) == {**same, **words, "email": "a@example.com"}
+        # another account: its address goes, the owner's words stay
+        other = login("other")
+        assert await program_records.store_login(env.context, ALICE, None, other, request) == 3
+        assert hub.opened(own) == {**other, **words}
+        assert hub.puts == []
+        stored = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored["ct"] = "A" * len(stored["ct"])
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 4
+        assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
 def test_a_login_naming_another_owners_record_is_refused(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         three(hub)
@@ -521,5 +557,183 @@ def test_a_login_naming_another_owners_record_is_refused(store_dsn: str) -> None
             await program_records.store_login(env.context, ORG_A, theirs, login("x"), org_request(env))
         assert (refused.value.reason, refused.value.code) == ("refused", "owner")
         assert hub.served[theirs].record["header"]["version"] == 1
+
+    run(store_dsn, body)
+
+
+# --- a person's further records, and a released record of either owner (owner order of 2026-12-27) ---
+
+
+def test_a_change_notice_of_a_person_reads_every_record(store_dsn: str) -> None:
+    """A person's records of the second program follow the hub like an organization's: the list first, then the primary
+    one; a removed one goes, and a hub that lists none for a person leaves the primary one alone."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        second, third = (hub.add(login(name), owner=ALICE, kind=PROGRAM_KIND) for name in ("two", "three"))
+        await program_records.reread(env.context, ALICE, DESIRED)
+        assert await by_id(env, ALICE) == []
+        await program_records.reread(env.context, ALICE, PERSONAL)
+        assert await by_id(env, ALICE) == sorted([second, third])
+        [(owner, kind, _version, record)] = await env.cache_rows()
+        assert (owner, kind, record["header"]["id"]) == (ALICE, PROGRAM_KIND, primary)
+        del hub.served[second]
+        await program_records.reread(env.context, ALICE, PERSONAL)
+        assert await by_id(env, ALICE) == [third]
+        hub.list_refusals[ALICE] = (503, {"error": "unavailable"})
+        await program_records.reread(env.context, ALICE, PERSONAL)
+        assert cache.unread(env.context) == {ALICE}  # asked again with the next round
+
+    run(store_dsn, body)
+
+
+def test_a_notice_of_a_person_before_the_first_state_of_the_hub_is_read_again(store_dsn: str) -> None:
+    """Before this device knows the level of the hub it asks no list of a person's records of the second program, but
+    the read of the primary one clears the shared notice: the person is noted and read with the next round. An
+    organization's notice stays at the hub, so it needs no note."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        second = hub.add(login("two"), owner=ALICE, kind=PROGRAM_KIND)
+        await program_records.reread(env.context, ORG_A, None)
+        assert cache.unread(env.context) == set()
+        await program_records.reread(env.context, ALICE, None)
+        assert await by_id(env, ALICE) == []
+        assert cache.unread(env.context) == {ALICE}
+        await program_records.reread(env.context, ALICE, PERSONAL)
+        assert await by_id(env, ALICE) == [second]
+        assert cache.unread(env.context) == set()
+
+    run(store_dsn, body)
+
+
+def test_a_persons_login_by_id_writes_exactly_that_record_and_keeps_its_use(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        use = {"pool": False, "orgs": [ORG_A]}
+        second = hub.add(login("two", use=use, name="Seat"), owner=ALICE, kind=PROGRAM_KIND)
+        request = uuid7()
+        env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, second, fresh, request) == 2
+        assert hub.opened(second) == {**fresh, "use": use, "name": "Seat"}
+        created = uuid7()
+        assert await program_records.store_login(env.context, ALICE, created, login("new"), request) == 1
+        assert (hub.opened(created), hub.served[created].primary) == (login("new"), False)
+        assert hub.served[primary].record["header"]["version"] == 1
+        assert await by_id(env, ALICE) == sorted([second, created])
+
+    run(store_dsn, body)
+
+
+def released(env: Env, rows: list[tuple[str, str, list[str]]]) -> Any:
+    """The session service's environment whose desired state releases `rows` (record, owner, organizations)."""
+    shared = [
+        {"subscription_id": record, "owner_id": owner, "orgs": orgs, "kind": PROGRAM_KIND}
+        for record, owner, orgs in rows
+    ]
+    section = {"api": program_records.PERSONAL_API, "shared": shared}
+    return SimpleNamespace(context=env.context, desired={"subscriptions": section})
+
+
+def session_of(org: str) -> Any:
+    return SimpleNamespace(session_id=uuid7(), parent_session_id=None, depth=1, org_id=org, owner_id=BOB)
+
+
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_a_released_record_opens_only_by_the_hubs_list_and_its_sealed_use(store_dsn: str, owner: str) -> None:
+    """The two checks of the first program (`model.ordered.entry`) for a record of the second one, a person's and an
+    organization's by the same rule: the hub's row names the session's organization, and the sealed use allows it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        def add(token: str, **extra: Any) -> str:
+            return hub.add(login(token, **extra), owner=owner, kind=PROGRAM_KIND)
+
+        named = add("named", use={"pool": False, "orgs": [ORG_A]})
+        other = add("other", use={"pool": False, "orgs": []})
+        plain = add("plain")
+        rows = [(record, owner, [ORG_A]) for record in (named, other, plain)]
+        service = released(env, rows)
+
+        async def opened(record: str, org: str = ORG_A, given: Any = service) -> Any:
+            try:
+                return await ordered._released_opened(given, session_of(org), PROGRAM_KIND, record)
+            except ordered.Refused as refused:
+                return refused.reason
+
+        assert await opened(named) == (owner, ("named", "account-named", 1))
+        assert await opened(other) == orders.SEALED_USE
+        # without a use the record serves its owner alone: the organization, nobody for a person
+        assert await opened(plain) == ((owner, ("plain", "account-plain", 1)) if owner == ORG_A else orders.SEALED_USE)
+        assert await opened(named, org=uuid7()) == orders.NOT_RELEASED
+        assert await opened(named, given=released(env, [(named, owner, [])])) == orders.NOT_RELEASED
+        assert await opened(named, given=released(env, [])) is None  # not in the list: the former path decides
+        assert await opened(named, given=SimpleNamespace(context=env.context, desired=None)) is None
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["gone", "primary", "elsewhere", "refused", "lost", "no_account"])
+def test_a_released_record_of_a_person_that_does_not_open_is_refused(
+    store_dsn: str, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never another record: `absent` when the hub does not know it, or it is a primary record or another owner's;
+    `unreadable` when it could not be read or carries no login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG_A]}
+        found = login("two", use=use)
+        if case == "no_account":
+            del found["account_id"]
+        owner = ORG_A if case == "elsewhere" else ALICE
+        record = hub.add(found, owner=owner, kind=PROGRAM_KIND, primary=case == "primary")
+        if case == "gone":
+            del hub.served[record]
+        elif case == "refused":
+            hub.refusals[record] = (503, {"error": "unavailable"})
+        elif case == "lost":
+
+            def lost(_record_id: str) -> tuple[int, dict[str, Any]]:
+                raise httpx.ReadError("connection lost")
+
+            monkeypatch.setattr(hub, "answer", lost)
+        service = released(env, [(record, ALICE, [ORG_A])])
+        with pytest.raises(ordered.Refused) as refused:
+            await ordered._released_opened(service, session_of(ORG_A), PROGRAM_KIND, record)
+        absent = case in {"gone", "primary", "elsewhere"}
+        assert refused.value.reason == (orders.ABSENT if absent else orders.UNREADABLE)
+
+    run(store_dsn, body)
+
+
+def test_the_relay_opens_a_persons_released_record_by_its_sealed_use(store_dsn: str) -> None:
+    """The central relay has no list of the hub for its sessions: it opens the ordered record of a person like a
+    further one of the first program, also when it reads it for the first time, and only while its sealed use names
+    the session's organization."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        named = hub.add(login("named", use={"pool": False, "orgs": [ORG_A]}), owner=ALICE, kind=PROGRAM_KIND)
+        other = hub.add(login("other", use={"pool": False, "orgs": []}), owner=ALICE, kind=PROGRAM_KIND)
+        primary = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+
+        def sealed(owner: str, use: object, org: str) -> bool:
+            return operator.sealed_use_allows(env.context, owner, use, org)
+
+        at = datetime.fromtimestamp(WALL, UTC)
+        relay = ExecutorResolver(env.context, platform_key=lambda: None, sealed=sealed, now=lambda: at)
+        injection = families.FAMILIES["openai"].kinds["subscription"]
+
+        async def given(record: str) -> Any:
+            access = {"seq": 1, "kind": "subscription", "source": "shared", "subscription_id": record}
+            listed = books.Listed("s", "d", ORG_A, BOB, "A" * 43, "openai", access, None)
+            return await relay.secret(listed, injection)
+
+        for _round in range(2):  # read by its ID, then from the cache
+            found = await given(named)
+            assert isinstance(found, families.Secret)
+            assert (found.value, found.fields) == ("named", {"owner_id": ALICE, "account_id": "account-named"})
+            assert await given(other) == orders.SEALED_USE
+            assert isinstance(await given(primary), str)
+            assert isinstance(await given(uuid7()), str)
 
     run(store_dsn, body)

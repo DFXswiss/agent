@@ -1,11 +1,11 @@
 """The window of a cloud task (KONZEPT E-51 and E-56, ADR-484 and ADR-544; 11-agent-access.md section 8.4): a program on
-the desktop starts a normal task of agent.dfx.swiss and puts this terminal into the real Claude Code of its main
+the desktop starts a normal task of agent.dfx.swiss and puts this terminal into the agent's own terminal of its main
 session - a `tmux attach` over OpenSSH to the session's pane in its VM, exactly like a local `claude` in tmux.
 
 The task is an ordinary platform task: it is created with `tasks.task_create` (`POST /v1/tasks`, as `task create` and
-the browser do, here with `start`: the main session starts without a first prompt and Claude Code waits for the
+the browser do, here with `start`: the main session starts without a first prompt and the agent waits for the
 person), placed by the hub, and runs in a work VM with the platform harness on the platform's subscriptions. On the
-computer runs only the person's own `ssh`, while the window is open (`agent_platform.terminal`): no Claude Code, no
+computer runs only the person's own `ssh`, while the window is open (`agent_platform.terminal`): no agent program, no
 model access, no runner, no VM, no service, nothing as root, no device. Closing the window, sleep, a lost network or a
 switched-off computer never stop, pause or change the session; opening it again attaches again.
 
@@ -32,7 +32,7 @@ switched-off computer never stop, pause or change the session; opening it again 
   on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
   session (E-56, change of 2026-12-04); it ends when that session ends (the hub's `running` is false) instead of
   waiting for the next main session; with an older hub that serves no `running` it keeps waiting and says so.
-  In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
+  In a terminal it says in one line that the agent is starting while the main session has no pane yet, then attaches
   (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
   and every key are tmux's own. A person who may only read the task watches (`tmux attach -r`); the hub refuses a person
   who may not read it. `Ctrl-b d` detaches and ends the window; when the connection breaks (sleep, network), it
@@ -252,18 +252,18 @@ def retire_local_session(local: Local) -> list[str]:
 COMMAND_FILE = "DFX Cloud Task.command"
 COMMAND_TEXT = (
     "#!/bin/sh\n# DFX Cloud Task: every double click starts a new task on agent.dfx.swiss and puts this window into its"
-    " Claude Code, which runs there (KONZEPT E-51, E-56; ADR-484, ADR-544)\n"
+    " agent, which runs there (KONZEPT E-51, E-56; ADR-484, ADR-544)\n"
     "exec {program} window new --wg {wg}\n"
 )
 PURPOSE = "new tasks of the DFX Cloud Task program"
 """What the organization is chosen for (`choose_workgroup`), when the account has several."""
 TITLE = "DFX Cloud Task {when}"
-"""The title of a task the program starts: it has no text of its own (the person types into Claude Code)."""
+"""The title of a task the program starts: it has no text of its own (the person types to the agent)."""
 FOLLOW_WAIT_S = 10
 """How long one read of the text log waits for news: the situation line is read again after each read, so a change of
 the task's state shows within this time (the 60 s default of `task follow` serves one call of an agent instead)."""
 RETRY_S = tasks.FOLLOW_POLL_S
-"""How often the window asks the hub again while it does not answer, or while Claude Code is not there yet: the poll
+"""How often the window asks the hub again while it does not answer, or while the agent is not there yet: the poll
 interval of `task follow`."""
 HUB = "agent.dfx.swiss"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
@@ -276,14 +276,14 @@ HEADER = (
 )
 PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming"})
 """Main session states the window attaches in: the pane is there, or the device wakes a paused session for it."""
-STARTING = "Claude Code of this task is starting on agent.dfx.swiss; this window attaches as soon as it runs."
+STARTING = "The agent of this task is starting on agent.dfx.swiss; this window attaches as soon as it runs."
 OPENED = (
-    "Task {task}: Claude Code runs on agent.dfx.swiss. Ctrl-b d leaves it (it keeps running); `agent-platform window"
+    "Task {task}: the agent runs on agent.dfx.swiss. Ctrl-b d leaves it (it keeps running); `agent-platform window"
     " open {again}` comes back.\n"
 )
-LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
-FAILED = "The terminal of Claude Code in its VM ended unexpectedly; Claude Code keeps running there. Trying again ...\n"
-GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
+LOST = "The connection to the agent broke ({why}); it keeps running there. Connecting again ...\n"
+FAILED = "The terminal of the agent in its VM ended unexpectedly; the agent keeps running there. Trying again ...\n"
+GONE = "The agent of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
 NO_TERMINAL = (
     "This session has no terminal for you there (yet): it may still be starting, be paused (credit or model quota) or"
@@ -632,7 +632,7 @@ ENDED_SESSION = (
 )
 UNKNOWN_SESSION = (
     "agent.dfx.swiss does not say whether this session still runs (an older hub); this window attaches when its"
-    " Claude Code runs and waits until then. Ctrl-b d or closing the window ends it; `agent-platform window open"
+    " agent runs and waits until then. Ctrl-b d or closing the window ends it; `agent-platform window open"
     " {task}` opens the task's main session.\n"
 )
 
@@ -676,7 +676,7 @@ class Window:
                     if self.once(str(main["session_id"]), str(main["device_id"]), wg if isinstance(wg, str) else None):
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
-                    # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
+                    # no agent yet: it starts (a new session), or the task waits for something the situation names
                     running = None if main is None else main.get("running")
                     if self.session is not None and running is None:
                         # an older hub serves no `running`: the window cannot tell an ended session from one that
@@ -690,7 +690,7 @@ class Window:
                 if error.code == "device_request_failed" and error.fields.get("failure") == "no_terminal":
                     self.say(NO_TERMINAL.format(task=self.task))
                 else:
-                    self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
+                    self.say(f"{problem(error)} The agent goes on there; this window tries again.\n")
                 self.local.sleep(RETRY_S)
                 # read the task again: the refused session may have ended and the task have a next one
                 with contextlib.suppress(PlatformError):
@@ -952,7 +952,7 @@ def situation(answer: dict[str, Any]) -> str:
         return f"The task waits for a place to run ({tasks.waiting_reason(row)}): {task_next(row)}"
     if state == "failed":
         reason = row.get("state_reason") or "no reason given"
-        return f"The session failed ({reason}): {task_next(row)} A prompt starts it again."
+        return f"The session failed ({reason}): {task_next(row, tasks.main_session(answer))} A prompt starts it again."
     said = None if state == "closed" else _record(row, answer.get("attention"))
     if said is not None:
         return said
@@ -1053,7 +1053,7 @@ WORDS = "fenster window cloud programm program schreibtisch desktop"
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("window", "a cloud task's Claude Code in a terminal of this computer (KONZEPT E-51, E-56)")
+    group = tree.group("window", "a cloud task's agent in a terminal of this computer (KONZEPT E-51, E-56)")
     sub = tree.command(
         group,
         "install",

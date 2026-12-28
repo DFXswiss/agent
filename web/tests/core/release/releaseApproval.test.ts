@@ -34,10 +34,10 @@ import {
   counted,
   findProposal,
   isReleasePull,
+  isReleaseTarget,
   listApprovals,
   loadReleasePull,
   type Proposal,
-  releaseTarget,
   RENEWABLE,
   renewable,
   send,
@@ -147,14 +147,14 @@ describe('the release pull request', () => {
   it('takes only an opened, live target of agent-core/agent-hub', async () => {
     const by = await device();
     const good = await targetOf(by);
-    expect(releaseTarget([good])).toBe(good);
+    expect(isReleaseTarget(good)).toBe(true);
     const secret = good.secret!;
     for (const other of [
       { retiredAt: '2026-12-19T10:00:00.000Z' },
       { secret: null },
       { secret: { ...secret, release: false } },
     ]) {
-      expect(releaseTarget([await targetOf(by, other)])).toBeNull();
+      expect(isReleaseTarget(await targetOf(by, other))).toBe(false);
     }
   });
 });

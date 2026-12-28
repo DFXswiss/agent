@@ -9,6 +9,7 @@ request before a Review 1 comment names its current head; the label `ci` no long
 Amended by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision of 2026-12-21) for rule 4: the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`, where a heavy suite starts only on a person's order.
 Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
+Rule 4 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy suite starts by hand only once every light check of the head is green.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -191,6 +192,7 @@ new control workflow needs the owner's decision and an entry there.
 A job that builds or tests anything is light or
 heavy and follows rules 1 to 5.
 One control workflow starts another since the addendum of [ADR-943](943-release-pull-request-within-seconds.md): the release step dispatches the release source check of each release pull request it opens, and nothing else (`SOURCE_DISPATCH` of the same test).
+Since 2026-12-28 it also dispatches the release gate of the one into `main` ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15, `GATE_DISPATCH`).
 
 **No deadlock of the lifecycle.**
 `platform-pr-check` is the required workflow of `.github/pr-guard.json`.
@@ -205,6 +207,7 @@ A draft that a person marks ready without `ci` gets no run (above).
 **Release pull requests.**
 `auto-release-pr.yaml` opens them as drafts (#880 `staging` -> `main` and #881 `develop` ->
 `staging` were both drafts of `github-actions[bot]` on 2026-12-10).
+Since 2026-12-28 `staging` -> `main` opens ready (ADR-1821 section 15); `develop` -> `staging` stays a draft.
 Their `pull_request` runs were not held as "Action
 required": on the head of #880 (`staging`, c03af7d8) the pull request runs `check`, `release source branch` and `event`
 and the push runs `static` and `web` all completed `success` (before this change the light workflows ran on drafts).

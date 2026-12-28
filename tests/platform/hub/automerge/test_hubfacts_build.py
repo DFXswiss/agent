@@ -357,6 +357,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "checks": "failure",
         "migrations": "success",  # the head's lists read; the migration status of its own module failed...
         "changes_requested": True,
+        "changes_unread": True,  # nobody requests changes: the reviews did not read
         "approvals": 0,
         "protected": True,
         "head_at": "2026-12-15T20:00:00.000Z",
@@ -369,6 +370,22 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
+
+
+def test_the_facts_name_each_review_that_requests_changes(rules: Rules) -> None:
+    """Review 2 of #3371: the coordinator orders each request once, so it must tell two reviewers apart. A review that
+    its author replaced, by an approval or a newer request, stands no more; a comment replaces nothing."""
+    read = world()
+    states = [("one", "CHANGES_REQUESTED"), ("two", "CHANGES_REQUESTED"), ("one", "APPROVED"), ("three", "DISMISSED")]
+    states += [("two", "COMMENTED"), ("four", "CHANGES_REQUESTED"), ("four", "CHANGES_REQUESTED")]
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
+        {"id": ident, "user": {"login": f"dev-{name}"}, "state": state, "commit_id": HEAD}
+        for ident, (name, state) in enumerate(states, start=1)
+    ]
+    facts = build(read).facts
+    assert (facts["changes_requested"], facts["changes_by"]) == (True, [2, 7])
+    assert "changes_unread" not in facts
+    assert not {"changes_by", "changes_unread"} & build(world()).facts.keys()
 
 
 def test_the_migrations_are_judged_on_the_changed_files(rules: Rules) -> None:
@@ -606,11 +623,13 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
     """For the release page (ADR-1821 section 12): whether GitHub sees a conflict and its word are two facts. Red
     without the change: `blocked` and an answer not computed yet looked like a conflict. The `mergeable` of auto-merge
     stays true for `clean` alone, for the release and for every other pull request, repository and base, which keep no
-    such fact and whose facts are the ones of before."""
+    such fact and whose facts are the ones of before - but for the mark of a merge state GitHub has not computed yet
+    (ADR-3487)."""
     answer = {"mergeable": mergeable, "mergeable_state": word}
+    unread = {hubfacts.MERGEABLE_UNREAD: True} if word == "unknown" else {}
     read = world()
     read.pulls = [pull(**answer)]
-    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean"}
+    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean", **unread}
     monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
     for head, base, kept in (("staging", "main", True), ("feature", "main", False), ("staging", "develop", False)):
         read = world()
@@ -638,7 +657,9 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
         read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
         facts = build(read).facts
-        assert (facts["checks"], facts["red_checks"]) == (other, True)
+        # a branch of the repository itself owes the verdict on its heavy runs, which no job gave here (ADR-3478)
+        state = "pending" if head == "feature" and other == "success" else other
+        assert (facts["checks"], facts["red_checks"]) == (state, True)
         kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
@@ -886,6 +907,48 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
     read.answers[f"{base}/commits/{HEAD}/check-runs"] = GitHubAppError("unavailable", 502)
     assert "triage" not in asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
     assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
+
+
+def _with_rows(state: str, *, check: str = "success") -> Answers:
+    read = world()
+    base = f"/repos/{REPO}"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", check, ident=22)]}
+    read.answers[f"{base}/check-runs/22/annotations"] = []
+    read.answers[f"{base}/commits/{HEAD}/status"] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": state}]}
+    return read
+
+
+def _built(read: Answers) -> dict[str, Any]:
+    return asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
+
+
+def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: Rules) -> None:
+    """ADR-3478, on a head that owes no verdict of a run (`heavyrows`): the red status holds Ready and the merge like
+    every other one, and `light_alone` and the triage say how the light checks stand without it. The gate is red for
+    the rows as well, so it changes neither."""
+    rules.gate = False
+    found = _built(_with_rows("failure"))
+    assert (found["checks"], found["red_checks"]) == ("failure", True)
+    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success", "rows": "failure"}
+    assert (found["triage"]["red"], found["triage"]["checks"]) == (False, "success")
+    red = _built(_with_rows("failure", check="failure"))[checks.LIGHT_ALONE]
+    assert red == {"red": True, "checks": "failure", "rows": "failure"}
+    pending = _built(_with_rows("pending"))[checks.LIGHT_ALONE]
+    assert pending == {"red": False, "checks": "success", "rows": "pending"}
+    rules.light = False
+    found = _built(_with_rows("failure"))
+    assert (found[checks.LIGHT_ALONE]["checks"], found["triage"]["checks"]) == ("failure", "failure")
+    rules.gate = rules.light = True
+    found = _built(_with_rows("success"))
+    assert checks.LIGHT_ALONE not in found
+    assert (found["checks"], found["red_checks"]) == ("success", False)
+
+
+def test_the_light_checks_alone_fail_closed_on_an_unread_list() -> None:
+    rows = [{"context": checks.HEAVY_ROWS, "state": "failure"}]
+    found = checks.light_alone([], rows, frozenset(), None, "success", leave_out=frozenset(), rows="failure")
+    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure", "rows": "failure"}}
+    assert checks.rows_state({checks.LIGHT_ALONE: {"red": False, "checks": "success"}}) == "failure"  # an older build
 
 
 def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:

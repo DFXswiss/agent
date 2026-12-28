@@ -175,7 +175,9 @@ describe('the charts of the platform overview', () => {
     expect([load.dataset.legend, work.dataset.legend]).toEqual(['false', 'false']);
     const charts = screen.getAllByTestId('monitoring.chart');
     expect(charts.map((chart) => chart.dataset.chart)).toEqual(['platform-fleet-load', 'platform-fleet-work']);
-    for (const chart of charts) expect(chart).toHaveClass('p-3', 'gap-1');
+    // below 861 px (`md`) less room above and below, so the overview with the drawings across its cards keeps the height
+    // of C2 (ADR-3670)
+    for (const chart of charts) expect(chart).toHaveClass('px-3', 'py-2', 'md:py-3', 'gap-1');
     // the devices behind the load stand in its data table: a device without a figure is told, never hidden in the
     // line of the load; newest step first
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
@@ -198,6 +200,12 @@ describe('the charts of the platform overview', () => {
       ['2', '0'],
       ['3', '2'],
     ]);
+    // the work stands in core hours, a step without a figure as a dash
+    fireEvent.click(within(charts[1]!).getByTestId('monitoring.chart.table-toggle'));
+    const hours = within(charts[1]!)
+      .getAllByTestId('monitoring.chart.table.row')
+      .map((row) => within(row).getAllByRole('cell').at(-1)!.textContent);
+    expect(hours).toEqual(['–', '–', '1.50 core hours']);
     // the range switch reads its range and keeps it in the address
     fireEvent.click(screen.getByTestId('platform-fleet.charts.range.7d'));
     await waitFor(() => expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=7d'));
@@ -288,6 +296,18 @@ describe('the charts of one device', () => {
       [60, 62],
       [30, null],
     ]);
+    // the data table writes the shares in percent, newest step first
+    fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
+    const shares = screen.getAllByTestId('monitoring.chart.table.row').map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .slice(-4)
+        .map((cell) => cell.textContent),
+    );
+    expect(shares).toEqual([
+      ['–', '–', '62%', '–'],
+      ['60%', '10%', '60%', '30%'],
+    ]);
     fireEvent.click(screen.getByTestId('platform-fleet.device.charts.range.30d'));
     await waitFor(() =>
       expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=30d`),
@@ -296,27 +316,29 @@ describe('the charts of one device', () => {
 });
 
 describe('the one state of a device', () => {
-  // the codes of `$defs/status_reason` of contracts/api/platform-fleet.response.json, and one of a newer hub
+  // the codes of `$defs/status_reason` of contracts/api/platform-fleet.response.json, one of a newer hub and
+  // `start_failures`, which a hub before FLEET-STATE-STARTS sent
   const REASONS = [
     'offline',
     'paused',
     'capacity_low',
     'below_minimum_version',
-    'start_failures',
     'not_active',
     'not_reachable',
     'a_reason_of_a_newer_hub',
+    'start_failures',
   ];
 
   it('is exactly one label per row for every state with any of its reasons, the reasons in its hint', async () => {
     const LABEL = { offline: 'Offline', paused: 'Paused', restricted: 'Restricted', online: 'Online' } as const;
     for (const state of STATES) {
       cleanup();
-      // eight devices of one state, each with another reason: all of them rows of the landing page
+      // eight devices of one state, each with another reason: all of them rows of the full list (the landing page
+      // renders the first five)
       const devices = REASONS.map((code) => ({ status: statusJson(state, [code]) }));
       const counts = { offline: 0, paused: 0, restricted: 0, online: 0, [state]: REASONS.length };
       const w = await adminWorld(() => fleetBody(devices, counts));
-      mount(w, at, '/platform/fleet');
+      mount(w, at, '/platform/fleet/all');
       await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(REASONS.length));
       for (const row of screen.getAllByTestId('platform-fleet.device')) {
         const labels = within(row).getAllByTestId('platform-fleet.device.status.label');
@@ -329,10 +351,13 @@ describe('the one state of a device', () => {
       }
       const cells = screen.getAllByTestId('platform-fleet.device.status');
       expect(cells.map((cell) => cell.dataset.reasons).sort()).toEqual([...REASONS].sort());
-      const newer = cells.find((cell) => cell.dataset.reasons === 'a_reason_of_a_newer_hub')!;
-      // a reason this page does not know yet reads as one, never as its code
-      expect(within(newer).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: Another reason$/);
-      expect(newer).not.toHaveTextContent('a_reason_of_a_newer_hub');
+      // a reason this page does not know reads as one, never as its code: of a newer hub, and the failed starts an
+      // older hub named, which are no reason of a state any more
+      for (const code of ['a_reason_of_a_newer_hub', 'start_failures']) {
+        const other = cells.find((cell) => cell.dataset.reasons === code)!;
+        expect(within(other).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: Another reason$/);
+        expect(other).not.toHaveTextContent(code);
+      }
       const offline = cells.find((cell) => cell.dataset.reasons === 'offline')!;
       expect(within(offline).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
         /^: The device does not report to the hub$/,
@@ -395,59 +420,163 @@ describe('the one state of a device', () => {
     }
   });
 
-  it('names the failed starts with their window and the device state behind its reasons, in English and German', async () => {
+  it('names the device state behind its reasons, in English and German', async () => {
     const DECERTIFIED = '01930014-0000-7000-8000-000000000399';
-    // the hub takes the device out of the placement for 4 failed starts in its 30 minutes (rule E-78 point 6); one
-    // device waits for its certification, another was decertified (both `not_active`)
-    const failing = { count: 4, failing: true, threshold: 3, window_seconds: 1800 };
+    // one device waits for its certification, another was decertified (both `not_active`)
     const devices = [
-      { device_id: DEVICE, status: statusJson('restricted', ['start_failures']), start_failures: failing },
       { status: statusJson('restricted', ['not_active']), state: 'pending_certification' },
       { device_id: DECERTIFIED, status: statusJson('offline', ['offline', 'not_active']), state: 'decertified' },
       // a device state the page does not know reads as one, never as its code
       { status: statusJson('restricted', ['not_active']), state: 'a_state_of_a_newer_hub' },
     ];
-    for (const [locale, starts, pending, decertified, other] of [
+    for (const [locale, pending, decertified, other] of [
       [
         'en',
-        'Its VMs fail to start: 4 failed starts in the last 30 minutes – gets no new sessions while another device can take them',
         'Its device state is not active: Waiting for certification',
         'Its device state is not active: Decertified',
         'Its device state is not active: Another state',
       ],
       [
         'de',
-        'Seine VMs starten nicht: 4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann',
         'Sein Gerätezustand ist nicht aktiv: Wartet auf Zertifizierung',
         'Sein Gerätezustand ist nicht aktiv: Dezertifiziert',
         'Sein Gerätezustand ist nicht aktiv: Anderer Zustand',
       ],
     ] as const) {
       cleanup();
-      const w = await adminWorld(() => fleetBody(devices, { offline: 1, paused: 0, restricted: 3, online: 0 }));
+      const w = await adminWorld(() => fleetBody(devices, { offline: 1, paused: 0, restricted: 2, online: 0 }));
       const { router } = mount(w, at, '/platform/fleet', {}, locale);
-      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(4));
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
       // the hint of the one state, as its title and for a screen reader
       const titles = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.title);
-      expect(titles).toEqual([starts, pending, expect.stringMatching(new RegExp(` · ${decertified}$`)), other]);
-      expect(titles[2]).not.toContain(pending);
-      expect(screen.getAllByTestId('platform-fleet.device.status.hint')[0]).toHaveTextContent(`: ${starts}`);
+      expect(titles).toEqual([pending, expect.stringMatching(new RegExp(` · ${decertified}$`)), other]);
+      expect(titles[1]).not.toContain(pending);
+      expect(screen.getAllByTestId('platform-fleet.device.status.hint')[0]).toHaveTextContent(`: ${pending}`);
       // the page of the device says the same in words, one reason per line
-      for (const [device, line] of [
-        [DEVICE, starts],
-        [DECERTIFIED, decertified],
+      await act(async () => {
+        await router.navigate(`/platform/fleet/${DECERTIFIED}`);
+      });
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('platform-fleet.device.reasons'))
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+            .at(-1),
+        ).toBe(decertified),
+      );
+    }
+  });
+
+  it('shows the starts that did not come up as a detail of the scheduling, never as a state, in English and German', async () => {
+    // 08-monitoring.md section 1.2: failed starts are no host health. The hub takes the first device out of the
+    // placement for 4 starts in its 30 minutes (rule E-78 point 6), counted 1 on the second, none on the third; each
+    // is online, and none needs attention
+    const failing = { count: 4, failing: true, threshold: 3, window_seconds: 1800 };
+    const counted = { count: 1, failing: false, threshold: 3, window_seconds: 1800 };
+    const none = { count: 0, failing: false, threshold: 3, window_seconds: 1800 };
+    const devices = [
+      { device_id: DEVICE, status: statusJson('online'), start_failures: failing },
+      { status: statusJson('online'), start_failures: counted },
+      { status: statusJson('online'), start_failures: none },
+    ];
+    for (const [locale, failingText, countedText] of [
+      [
+        'en',
+        '4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them',
+        '1 start did not come up in the last 30 minutes – it keeps getting new sessions below 3',
+      ],
+      [
+        'de',
+        '4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann',
+        '1 Start kam in den letzten 30 Minuten nicht zustande – unter 3 bekommt es weiter neue Sessions',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() => fleetBody(devices, { offline: 0, paused: 0, restricted: 0, online: 3 }));
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
+      const rows = screen.getAllByTestId('platform-fleet.device');
+      // the state stays online with no hint; the info beside the active work says it, only where the hub counted any
+      for (const row of rows) {
+        expect(within(row).getByTestId('platform-fleet.device.status')).toHaveAttribute('data-state', 'online');
+        expect(within(row).queryByTestId('platform-fleet.device.status.hint')).toBeNull();
+      }
+      expect(within(rows[2]!).queryByTestId('platform-fleet.device.starts')).toBeNull();
+      for (const [row, text, failed] of [
+        [rows[0]!, failingText, 'true'],
+        [rows[1]!, countedText, 'false'],
+      ] as const) {
+        const info = within(row).getByTestId('platform-fleet.device.starts');
+        expect(info).toHaveAttribute('data-failing', failed);
+        expect(within(row).getByTestId('platform-fleet.device.active')).toContainElement(info);
+        const button = within(row).getByTestId('platform-fleet.device.starts.info');
+        fireEvent.click(button);
+        expect(screen.getByTestId('platform-fleet.device.starts.info.text')).toHaveTextContent(text);
+        fireEvent.click(screen.getByTestId('platform-fleet.device.starts.info.close'));
+      }
+      // the page of the device: a value of its own beside the work in its further values, no reason of the state, and
+      // those values not opened as attention: they stay closed until asked for, as for every calm device
+      await act(async () => {
+        await router.navigate(`/platform/fleet/${DEVICE}`);
+      });
+      const values = await screen.findByTestId('platform-fleet.device.values');
+      // the attribute stands only where the section has its lock (`calm/Disclosure.tsx`); never 'true' here
+      expect(values).not.toHaveAttribute('data-attention', 'true');
+      // opened unless the choice of the first language keeps them open
+      if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
+      const detail = await screen.findByTestId('platform-fleet.device.starts.detail');
+      expect(detail).toHaveTextContent(failingText);
+      expect(screen.queryByTestId('platform-fleet.device.reasons')).toBeNull();
+    }
+  });
+
+  it('says exactly one failing start and several starts that are not failing, in English and German', async () => {
+    // Review 2 of #3523, point 5: the two texts the test above leaves out (`useStartsText`): the hub takes the first
+    // device out of the placement for its one start (threshold 1), and counted five on the second below its threshold
+    const one = { count: 1, failing: true, threshold: 1, window_seconds: 1800 };
+    const several = { count: 5, failing: false, threshold: 6, window_seconds: 1800 };
+    const second = '01930014-0000-7000-8000-000000000777';
+    const devices = [
+      { device_id: DEVICE, status: statusJson('online'), start_failures: one },
+      { device_id: second, status: statusJson('online'), start_failures: several },
+    ];
+    for (const [locale, oneText, severalText] of [
+      [
+        'en',
+        '1 start did not come up in the last 30 minutes – new sessions go to another device while one can take them',
+        '5 starts did not come up in the last 30 minutes – it keeps getting new sessions below 6',
+      ],
+      [
+        'de',
+        '1 Start kam in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann',
+        '5 Starts kamen in den letzten 30 Minuten nicht zustande – unter 6 bekommt es weiter neue Sessions',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() => fleetBody(devices, { offline: 0, paused: 0, restricted: 0, online: 2 }));
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(2));
+      const rows = screen.getAllByTestId('platform-fleet.device');
+      for (const [row, text, failed] of [
+        [rows[0]!, oneText, 'true'],
+        [rows[1]!, severalText, 'false'],
+      ] as const) {
+        expect(within(row).getByTestId('platform-fleet.device.starts')).toHaveAttribute('data-failing', failed);
+        fireEvent.click(within(row).getByTestId('platform-fleet.device.starts.info'));
+        expect(screen.getByTestId('platform-fleet.device.starts.info.text')).toHaveTextContent(text);
+        fireEvent.click(screen.getByTestId('platform-fleet.device.starts.info.close'));
+      }
+      // the page of each device says the same as a value of its own
+      for (const [device, text] of [
+        [DEVICE, oneText],
+        [second, severalText],
       ] as const) {
         await act(async () => {
           await router.navigate(`/platform/fleet/${device}`);
         });
-        await waitFor(() =>
-          expect(
-            within(screen.getByTestId('platform-fleet.device.reasons'))
-              .getAllByRole('listitem')
-              .map((item) => item.textContent)
-              .at(-1),
-          ).toBe(line),
-        );
+        const values = await screen.findByTestId('platform-fleet.device.values');
+        if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
+        expect(await screen.findByTestId('platform-fleet.device.starts.detail')).toHaveTextContent(text);
       }
     }
   });
@@ -559,5 +688,22 @@ describe("a device's runner below the minimum version", () => {
     expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(
       'Runs 4, below the minimum version 5',
     );
+  });
+
+  it('is told without a running version the hub does not know, and a current one with its two numbers', async () => {
+    const page = async (runner: Record<string, unknown>) => {
+      const w = await adminWorld(() => fleetBody([{ device_id: DEVICE, runner_version: runner }]));
+      mount(w, at, `/platform/fleet/${DEVICE}`);
+      const toggle = await screen.findByTestId('platform-fleet.device.values.toggle');
+      if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+      return screen.getByTestId('platform-fleet.device.runner-version');
+    };
+    await page({ state: 'below_minimum_version', running: null, expected: 5 });
+    const outdated = screen.getByTestId('platform-fleet.device.outdated');
+    expect(outdated).toHaveTextContent(/^Runner version not known, minimum version 5$/);
+    expect(outdated).toHaveAttribute('data-running', '');
+    cleanup();
+    expect(await page({ state: 'ok', running: 6, expected: 5 })).toHaveTextContent('Runs 6, minimum version 5');
+    expect(screen.queryByTestId('platform-fleet.device.outdated')).toBeNull();
   });
 });

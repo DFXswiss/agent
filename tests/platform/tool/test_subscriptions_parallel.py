@@ -253,6 +253,7 @@ def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake,
         ("Link", "authorize"),
         ("Slow", "progress"),
     ]
+    assert [row["provider"] for row in rows] == ["claude"] * 4
     assert "next" not in rows[0]
     assert "check --request" in rows[1]["next"]
     assert "claude login --request" in rows[2]["next"]
@@ -276,6 +277,8 @@ def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake,
         ("Refused", "hub_refused", None),
         ("Failed", None, "failed"),
     ]
+    # also one whose login never started names its provider (SUB-PROVIDER)
+    assert [row["provider"] for row in rows["subscriptions"]] == ["claude", "claude"]
 
 
 def test_add_many_takes_two_hundred_and_paces_its_reads(

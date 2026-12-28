@@ -8,12 +8,16 @@ nothing is assigned; a closed task or a merged pull request gives way to the nex
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.tasks import repairs
+from agent_hub.boards import rank
+from agent_hub.tasks import repairs, requests
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
@@ -510,3 +514,104 @@ def test_the_read_is_for_members_and_its_cursor_is_checked(ops: Ops, repo: str) 
         refused = ops.scene.writer.browser.get(path, params={"after": after}, extensions=NOT_CONTRACT)
         assert refused.status_code == 400, after
         assert refused.json()["detail"]["pointers"] == ["/after"]
+
+
+# ------------------------------------------------------------------------------------------- the registration of a task
+
+
+def _registration_takes_no_lock_of_the_ranks(ops: Ops) -> None:
+    """ADR-906 section 3 (WM-05): the registration that captures a task takes no lock of the ranks (the trigger
+    `task_rank_assign` ranks the task on its organization's counter row): it goes through while a move holds
+    `RANK_LOCK`; and an insert of the previous hub code after its audit row beside a waiting registration deadlocks
+    nothing."""
+    _asking, session = ops.session()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (906005, ops.desk.org))
+        assert _capture(ops, session)[2]["state"] == "accepted"
+    body, _new = _body(ops, session, "hub/other")
+    out: dict[str, Any] = {}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL statement_timeout = '5s'")
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        thread = threading.Thread(target=lambda: out.setdefault("answer", ops.register(body)))
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'"):
+            assert time.monotonic() < deadline, "the registration never waited for the audit lock"
+            time.sleep(0.02)
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+            " WHERE id = %s",
+            (new_id(), _asking),
+        )
+    thread.join(30)
+    assert out["answer"].status_code == 200, out["answer"].text
+
+
+def test_a_registration_takes_no_lock_of_the_ranks(ops: Ops, repo: str) -> None:
+    _registration_takes_no_lock_of_the_ranks(ops)
+
+
+@switched_off
+def test_switched_off_a_registration_takes_no_lock_of_the_ranks(ops: Ops, repo: str) -> None:
+    _registration_takes_no_lock_of_the_ranks(ops)
+
+
+def test_a_registration_with_no_rank_left_is_a_conflict(ops: Ops, repo: str, owner: psycopg.Connection[Any]) -> None:
+    """The organization has no head left: the registration is `409 conflict` (`rank`) and captures no task."""
+    _asking, session = ops.session()
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (rank.HEADS - 1, ops.desk.org))
+    body, task = _body(ops, session)
+    answer = ops.register(body)
+    assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "rank"}})
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
+def _registration_beside_a_deadlock(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, entry: str, errors: list[type[Exception]]
+) -> tuple[Any, str]:
+    """The registration that captures a task, whose insert the database ends with each of `errors` in turn (a stand-in
+    raises them where the insert runs) and then lets through: the answer."""
+    original = requests.create
+    left = list(errors)
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        if left:
+            raise left.pop(0)("detected")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(requests, "create", create)
+    _asking, session = ops.session()
+    body, task = _body(ops, session, entry)
+    return ops.register(body), task
+
+
+def _registration_deadlocks(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-906 section 3 (WM-05): one deadlock is run again, as for every registration; a second one, or a
+    serialization failure, is `409 conflict` (`hierarchy`) and captures nothing - never a failure."""
+    answer, task = _registration_beside_a_deadlock(ops, monkeypatch, RUN, [psycopg.errors.DeadlockDetected])
+    assert answer.status_code == 200, answer.text
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(1,)]
+    cases: list[list[type[Exception]]] = [
+        [psycopg.errors.DeadlockDetected, psycopg.errors.DeadlockDetected],
+        [psycopg.errors.SerializationFailure],
+        [psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure],
+    ]
+    for errors in cases:
+        answer, task = _registration_beside_a_deadlock(ops, monkeypatch, "hub/other", errors)
+        assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "hierarchy"}})
+        assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
+def test_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
+    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registration_deadlocks(ops, monkeypatch)
+
+
+@switched_off
+def test_switched_off_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
+    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registration_deadlocks(ops, monkeypatch)

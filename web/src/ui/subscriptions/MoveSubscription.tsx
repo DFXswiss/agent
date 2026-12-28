@@ -1,13 +1,13 @@
-// Moving a subscription without a new login (`core/subscriptions/transfer.ts`), for both agent programs alike: "Move to
+// Moving a subscription without a new login (`core/subscriptions/transfer.ts`), for both providers alike: "Move to
 // an organization" for an own one (`MoveToOrg`: which organization, what changes, then the move) and "Move back to me"
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
-// A login of the second program that could not be compared with some of the organization's records names them after the
-// move (`NotComparedNote`), until the user closes that.
+// A login that could not be compared with some of the organization's records of its provider names them after the move
+// (`NotComparedNote`), until the user closes that.
 import { type ReactNode, useCallback, useState } from 'react';
-import type { Program } from '../../core/credentials/subscriptions';
+import type { Subscription } from '../../core/credentials/subscriptions';
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
-import { moveBack, moveToOrg } from '../../core/subscriptions/transfer';
+import { moveBack, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -104,14 +104,13 @@ interface MoveProps {
   readonly onClose: () => void;
 }
 
-/** "Move to an organization" of an own subscription: one of the first program by its ID, or the own login of the second
- *  program. */
+/** "Move to an organization" of an own subscription. */
 export function MoveToOrg({
   target,
   onMoved,
   onClose,
 }: MoveProps & {
-  readonly target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' };
+  readonly target: MoveTarget & Pick<Subscription, 'primary'>;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -123,7 +122,8 @@ export function MoveToOrg({
   const org = orgs.length === 1 ? orgs[0]! : picked;
   return (
     <MoveForm
-      text={t(`subscription-login.move.to-org.confirm.${target.program}`)}
+      // the one of the own sessions leaves them without a login
+      text={t(target.primary ? 'subscription-login.move.to-org.confirm.own' : 'subscription-login.move.to-org.confirm')}
       label={t('subscription-login.move.to-org')}
       ready={org !== null}
       work={() => moveToOrg(app.tasks, org!, target)}
@@ -145,11 +145,10 @@ export function MoveToOrg({
 /** "Move back to me" of one of the organization's subscriptions. */
 export function MoveBack({
   org,
-  program,
-  id,
+  target,
   onMoved,
   onClose,
-}: MoveProps & { readonly org: string; readonly program: Program; readonly id: string }) {
+}: MoveProps & { readonly org: string; readonly target: MoveTarget }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   return (
@@ -157,8 +156,8 @@ export function MoveBack({
       text={t('subscription-login.move.back.confirm')}
       label={t('subscription-login.move.back')}
       ready
-      // a person holds one login of the second program, so there is nothing to compare
-      work={() => moveBack(app.tasks, org, program, id).then(() => [])}
+      // the hub compares the accounts of a person's subscriptions of either provider alike (`account_ref`)
+      work={() => moveBack(app.tasks, org, target.provider, target.id).then(() => [])}
       onMoved={onMoved}
       onClose={onClose}
     />

@@ -109,11 +109,16 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    as for a pending command. With the definition the controller follows that head with, the names are judged by the
    comment command's own rule (`orders_check`: a named check, light or heavy; none: every heavy check): the intent is
    ended `taken` at the hub (`start_end`), or `refused` `unknown_check` when a name is no check of it
-   (`ci.start_ended number=<n> reason=unknown_check`). Only a `taken` the hub confirmed becomes a pending command
-   exactly as a comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the
-   intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
-   same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
-   controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
+   (`ci.start_ended number=<n> reason=unknown_check`). A start the hub ordered itself for light checks this controller
+   owes (ADR-3419, the runner's list `automatic`) names none and orders every light check of that definition, never a
+   heavy one (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time: only the
+   next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
+   end says the latter again (`automatic`), for a start an older controller saved with names. Only a `taken` the hub
+   confirmed becomes a pending command exactly as a comment's, from where it starts like a comment (`_take_orders`,
+   `_grow`); an unknown outcome keeps the intent and asks the same end again, also after a restart, and the hub
+   answers the repeat of its own end with the same state. The hub's end is conditional, so a start applies at
+   most once, also across restarts and between two controllers. The hub alone decides the
+   head and the open pull request: it no longer lists a start whose head was
    pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
    turned on in the one activation): from then on no command starts anything, so the comments are not read at all and
@@ -442,6 +447,10 @@ PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"
 """In `Head.orders`: the manual command named no check, so every heavy check of the definition starts."""
+ALL_LIGHT = "+"
+"""In `Head.orders`: a start the hub ordered itself (ADR-3419), so every light check of the definition starts and no
+heavy one. No check has this name, and it is resolved only against the definition the head is followed with
+(`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start."""
 BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counts a head's Review 1 now (`Controller._review1`, `Head.reviewed_by`): its release rule, the hub's fresh
 clean Review 1 record while the review records decide (docs/platform/pull-request-records.md, switch `records_decide`),
@@ -1036,7 +1045,8 @@ waits for the hub's schedule, when the end came on the wall clock (`pending`, `R
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
-head SHA and the check names (`ALL_HEAVY` for every heavy check; none in a handled command that named no check)."""
+head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one; none in a handled
+command that named no check)."""
 
 
 def command_of(value: object) -> Command | None:
@@ -1052,7 +1062,7 @@ def command_of(value: object) -> Command | None:
         or not isinstance(sha, str)
         or SHA.fullmatch(sha) is None
         or not isinstance(names, list)
-        or not all(isinstance(name, str) and (name == ALL_HEAVY or NAME.fullmatch(name)) for name in names)
+        or not all(isinstance(name, str) and (name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(name)) for name in names)
     ):
         return None
     return repo.lower(), number, sha, tuple(names)
@@ -1060,9 +1070,10 @@ def command_of(value: object) -> Command | None:
 
 def orders_check(check: Check, orders: set[str] | frozenset[str]) -> bool:
     """Whether a manual start (`Head.orders`: a command's names, `ALL_HEAVY` for none) orders `check`: a check it
-    names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5). The one rule of the
-    comment command (`_grow_runs`) and of the hub's starts (`_start_end`)."""
-    return check.name in orders or (check.heavy and ALL_HEAVY in orders)
+    names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5); a start the hub ordered
+    itself (`ALL_LIGHT`, ADR-3419) orders every light check and never a heavy one. The one rule of the comment command
+    (`_grow_runs`) and of the hub's starts (`_start_end`)."""
+    return check.name in orders or (ALL_HEAVY if check.heavy else ALL_LIGHT) in orders
 
 
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -1074,21 +1085,31 @@ START_ENDS = ("taken", UNKNOWN_CHECK)
 @dataclass
 class StartIntent:
     """A hub's start the controller read whose end the hub has not confirmed yet (`Controller.start_intents`, step 2b
-    of the module docstring): `(repository key, number, head sha, names)` as the hub stored them, and the end asked of
-    the hub - `taken`, or `unknown_check` - once the head is followed under its definition (None until then)."""
+    of the module docstring): `(repository key, number, head sha, names)` as the hub stored them (`ALL_LIGHT` for a
+    start the hub ordered itself), and the end asked of the hub - `taken`, or `unknown_check` - once the head is
+    followed under its definition (None until then). `member`: the hub listed the named start as a member's own; a
+    ledger from before the list `automatic` does not say it."""
 
     repo: str
     number: int
     sha: str
     names: tuple[str, ...]
     end: str | None = None
+    member: bool = False
+
+    @property
+    def unsure(self) -> bool:
+        """Nothing says yet whether the named start is a member's or one the hub ordered itself."""
+        return bool(self.names) and ALL_LIGHT not in self.names and not self.member
 
     def entry(self, ident: str) -> dict[str, Any]:
-        """The ledger's entry (`starts`); `end` only once it was asked."""
+        """The ledger's entry (`starts`); `end` only once it was asked, `member` only where it is known."""
         found: dict[str, Any] = {"id": ident, "repo": self.repo, "number": self.number, "sha": self.sha}
         found["names"] = list(self.names)
         if self.end is not None:
             found["end"] = self.end
+        if self.member:
+            found["member"] = True
         return found
 
 
@@ -1102,7 +1123,7 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
         return None
     if end is not None and end not in START_ENDS:
         return None
-    return ident, StartIntent(*found, end=end)
+    return ident, StartIntent(*found, end=end, member=value.get("member") is True)
 
 
 def _direct_url() -> str | None:
@@ -2449,7 +2470,8 @@ class Controller:
         """The open starts of the hub (step 2b of the module docstring), once per poll through the runner (`starts`):
         those of the workgroups the device is assigned to whose head is still the head of the open pull request. None
         while the runner cannot read them (`unknown_op`: an older runner, logged once) or the read failed (asked again
-        on the next poll).
+        on the next poll). Each start says with `automatic` whether the hub ordered it itself (the runner's list
+        `automatic`, ADR-3419), None while the answer has no such list.
 
         The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
         answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
@@ -2471,8 +2493,15 @@ class Controller:
             self.comments_end = None
             return None
         self.comments_end = answer.get("action") is True
-        found = answer.get("starts")
-        return [start for start in found if isinstance(start, Mapping)] if isinstance(found, list) else None
+        found, automatic = answer.get("starts"), answer.get("automatic")
+        if not isinstance(found, list):
+            return None
+        # an older hub or runner names no such list: then a start of `starts` may be one the hub ordered itself
+        own, others = (automatic, False) if isinstance(automatic, list) else ([], None)
+        return [
+            *({**start, "automatic": others} for start in found if isinstance(start, Mapping)),
+            *({**start, "automatic": True} for start in own if isinstance(start, Mapping)),
+        ]
 
     async def _starts(
         self, repository: Repository, pulls: Sequence[Pull], starts: Sequence[Mapping[str, Any]] | None
@@ -2482,7 +2511,9 @@ class Controller:
         hub no longer lists is dropped - another controller ended it, it expired, its head was pushed over or its pull
         request closed, all of which the hub decides from its own records. Then each intent of the repository is
         settled (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
-        the intents are settled as they are."""
+        then only an intent whose end was asked goes on. One whose end was not asked waits for the next read that
+        succeeds, which says whether the hub still lists it and whether the hub ordered it itself (`_intend`); a start
+        that expired meanwhile is no longer listed then, so the hub's expiry bounds this wait too."""
         if starts is not None:
             listed = {str(start.get("id")) for start in starts}
             for ident, intent in list(self.start_intents.items()):
@@ -2492,20 +2523,31 @@ class Controller:
                 if start.get("repo") == repository.key:
                     self._intend(start)
         for ident, intent in list(self.start_intents.items()):
-            if intent.repo == repository.key:
+            if intent.repo == repository.key and (starts is not None or intent.end is not None):
                 await self._start_end(ident, intent, pulls)
         self._save_ledger()
 
     def _intend(self, start: Mapping[str, Any]) -> None:
-        """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out."""
-        ident = start.get("id")
-        if not isinstance(ident, str) or START_ID.fullmatch(ident) is None or ident in self.start_intents:
+        """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out. One the hub
+        ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries: also an intent the ledger
+        of a controller from before the list `automatic` kept with names, as long as its end was not asked. One whose
+        end was asked is no longer listed; the answer to its end says whose it is (`_start_end`), as for a named start
+        of a list that does not tell the two apart."""
+        ident, automatic, listed = start.get("id"), start.get("automatic") is True, start.get("automatic") is False
+        if not isinstance(ident, str) or START_ID.fullmatch(ident) is None:
+            return
+        known = self.start_intents.get(ident)
+        if known is not None:
+            if automatic and known.end is None:
+                known.names = (ALL_LIGHT,)
+            elif listed and known.unsure:
+                known.member = True
             return
         record = {"repo": start.get("repo"), "number": start.get("number"), "sha": start.get("head_sha")}
-        found = command_of({**record, "names": start.get("checks")})
-        if found is None or ALL_HEAVY in found[3]:
+        found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
+        if found is None or ALL_HEAVY in found[3] or (ALL_LIGHT in found[3]) is not automatic:
             return
-        self.start_intents[ident] = StartIntent(*found)
+        self.start_intents[ident] = StartIntent(*found, member=bool(found[3]) and listed)
         while len(self.start_intents) > ORDERS_SEEN_MAX:
             del self.start_intents[next(iter(self.start_intents))]
 
@@ -2513,7 +2555,8 @@ class Controller:
         """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
         definition, it waits (`_pull` follows such a head, as for a pending command; the hub's expiry bounds the wait).
         Then its names are judged with the definition the controller follows that head with and the comment command's
-        rule (`orders_check`, `Head.checks`): a name no check holds ends it `refused` `unknown_check`, else `taken`. The
+        rule (`orders_check`, `Head.checks`): a name no check holds - or a start of the hub's own under a definition
+        without a light check - ends it `refused` `unknown_check`, else `taken`. The
         end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
         end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
         end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
@@ -2521,7 +2564,10 @@ class Controller:
         requests (`pulls`) names the pull request with exactly the start's head - followed yet or not, also a draft
         without the label `ci`, as for a comment's command. Else it is dropped (`not_the_head`, or `not_open` when the
         list does not name the pull request), so it never replaces the pending command of a newer head: a pending
-        command it joins is of the same head (`_add_pending`), any other is of an older one. A confirmed refusal, or a
+        command it joins is of the same head (`_add_pending`), any other is of an older one. The hub's answer also says
+        with `automatic` whether it ordered the start itself: then the start orders the light checks alone, whatever
+        names an older controller saved. While the answer does not say so (an older hub or runner), a start nothing else
+        tells apart (`StartIntent.unsure`) starts nothing and its end is asked again. A confirmed refusal, or a
         refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
         drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll."""
         if intent.end is None:
@@ -2533,7 +2579,7 @@ class Controller:
             self._save_ledger()
         outcome, reason = ("taken", None) if intent.end == "taken" else ("refused", intent.end)
         try:
-            await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
+            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
         except LinkRefused as refused:
             self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
             if refused.code in ("ended", "not_found", "request_invalid"):
@@ -2541,11 +2587,16 @@ class Controller:
             return
         except LinkDown:
             return
+        current = next((pull.head_sha for pull in pulls if pull.number == intent.number), None)
+        ordered = answer.get("automatic")
+        if ordered is True:
+            intent.names = (ALL_LIGHT,)
+        elif ordered is None and reason is None and current == intent.sha and intent.unsure:
+            return  # whose start it is, only a later answer says
         del self.start_intents[ident]
         if reason is not None:
             self.log(f"ci.start_ended number={intent.number} reason={reason}")
             return
-        current = next((pull.head_sha for pull in pulls if pull.number == intent.number), None)
         if current != intent.sha:
             # pushed over or closed since the end was asked (a lost answer, then a push): the hub reads it
             # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is
@@ -2553,7 +2604,8 @@ class Controller:
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
-        self.log(f"ci.start number={intent.number} checks={len(intent.names) or 'heavy'}")
+        named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
+        self.log(f"ci.start number={intent.number} checks={named}")
 
     def _start_waits(self, key: tuple[str, int], sha: str) -> bool:
         """A hub's start of exactly this head waits for the head to be followed (`_start_end`): `_pull` follows it then

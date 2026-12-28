@@ -1,0 +1,51 @@
+{
+  "description": "Endpoints of the parts of a task's lists that a client reads page by page (03-api.md sections 4.6 and 4.11, LISTS-HUB-PARTS).",
+  "rights": [
+    "task:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/history",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/people",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/charges/people",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/sessions",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/workvms",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

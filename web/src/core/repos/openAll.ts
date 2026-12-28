@@ -6,9 +6,9 @@
 //   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
 //   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
-//   the one before - the rows the end of the list or "Load all" asked for, read anew with every read of the page, so
-//   nothing of an earlier answer is kept (CONTRIBUTING "The frontend shows what the database holds"). The total and the
-//   next page are those of the last page read.
+//   the one before - the rows the end of the list asked for. With the answer of the pages before (`held`) only the ones
+//   that follow it are read; every other read of the page reads all of them anew. The total and the next page are those
+//   of the last page read.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';
@@ -63,6 +63,7 @@ export const WORK_STEPS = [
   'checks_pending',
   'checks_held',
   'light_missing',
+  'fork_head',
   'auto_fix',
   'conflict_list',
   'rerun_pending',
@@ -82,6 +83,8 @@ export const WORK_STEPS = [
   'carry_pending',
   'review2_unread',
   'silent',
+  'person_merge',
+  'earlier_open',
   'read_throttled',
   'read_failed',
   'not_tied',
@@ -89,7 +92,6 @@ export const WORK_STEPS = [
   'not_read_yet',
   'merge',
   'merge_queued',
-  'merge_blocked',
   'release_merge',
   'work',
   'no_task',
@@ -261,8 +263,9 @@ function pull(value: unknown): OpenAllPull {
   };
 }
 
-/** The query of one page: only the filters that are set, the default order left out. */
-export function openAllQuery(query: OpenAllQuery, after: string | null): URLSearchParams {
+/** The query of one page: only the filters that are set, the default order left out; `limit` the rows of the page
+ *  (null: the hub's `OPEN_ALL_PAGE`). */
+export function openAllQuery(query: OpenAllQuery, after: string | null, limit: number | null = null): URLSearchParams {
   const found = new URLSearchParams();
   if (query.kind !== 'feature') found.set('kind', query.kind);
   for (const name of ['repo', 'state', 'age'] as const) {
@@ -271,6 +274,7 @@ export function openAllQuery(query: OpenAllQuery, after: string | null): URLSear
   }
   if (query.person !== undefined && query.person !== null && query.person !== '') found.set('person', query.person);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
+  if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);
   return found;
 }
@@ -281,8 +285,9 @@ export async function loadOpenAll(
   org: string,
   query: OpenAllQuery,
   after: string | null,
+  limit: number | null = null,
 ): Promise<OpenAll> {
-  const search = openAllQuery(query, after).toString();
+  const search = openAllQuery(query, after, limit).toString();
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
   const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
   if (
@@ -309,16 +314,17 @@ export interface OpenPages extends OpenAll {
   readonly pages: number;
 }
 
-/** The pages `pages` of one list, one after the other from the first (module comment). */
+/** The pages `pages` of one list, one after the other from the first or after `held` (module comment). */
 export async function readOpenAll(
   context: TasksContext,
   org: string,
   query: OpenAllQuery,
   pages: number,
+  held: OpenPages | null,
 ): Promise<OpenPages> {
-  let answer = await loadOpenAll(context, org, query, null);
+  let answer: OpenAll = held ?? (await loadOpenAll(context, org, query, null));
   const pulls = [...answer.pulls];
-  for (let page = 1; page < pages && answer.next !== null; page += 1) {
+  for (let page = held?.pages ?? 1; page < pages && answer.next !== null; page += 1) {
     answer = await loadOpenAll(context, org, query, answer.next);
     pulls.push(...answer.pulls);
   }

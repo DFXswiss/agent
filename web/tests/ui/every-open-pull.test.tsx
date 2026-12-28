@@ -2,20 +2,19 @@
 // "Every open pull request" on the one page "Pull Requests" in jsdom against the core task world and a fake hub, with the
 // switch `pulls_one_page` set by the test. The feature and the release pull requests stand in two lists with the hub's
 // totals; each row shows the hub's state, blockers, task and person and who acts next; the filters, the order and the
-// chosen person go to the hub and stand in the address; "Load more" and "Load all" read further pages; the workgroup's
-// linked list keeps its actions below. With the switch `pulls_age_filter` the lists take the age of the filter at the
-// top (ADR-1516 section 11) and show no age control of their own.
+// chosen person go to the hub and stand in the address; each list asks for its first ten rows, reads no further page and
+// leads with the hub's total to its list page (`every-open-screen.test.tsx`), which takes the filters along; the
+// workgroup's linked list keeps its actions below. With the switch `pulls_age_filter` the lists take the age of
+// the filter at the top (ADR-1516 section 11) and show no age control of their own.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EVERY_KEYS, MAX_PAGES, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
-import { ONE_PAGE_MAX_ROWS } from '../../src/ui/screens/open-pulls/onePage';
+import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
-import { readOn } from './reach';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-0000000000a1';
@@ -71,23 +70,30 @@ interface Served {
 /** The fake hub: the setting's counts, empty workgroup lists and the list of every open pull request. */
 function serve(t: TaskWorld, answer: (query: URLSearchParams) => unknown): Served {
   const targets: URLSearchParams[] = [];
+  t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => ({
+    repos: ['Example-Org/App', 'example-org/lib'],
+    set_at: null,
+  }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
     repos: [
       { repo: 'Example-Org/App', open: 4 },
       { repo: 'example-org/lib', open: 1 },
     ],
+    repos_total: 2,
     total: 5,
     uncounted: 0,
   }));
   t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body: unknown, target: string) =>
     target.includes('state=obligation')
-      ? { items: [], next_cursor: null }
+      ? { items: [], next_cursor: null, total: 0 }
       : {
           items: [],
           next_cursor: null,
+          total: 0,
           counts: { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 },
           stale_people: [],
           open_people: [],
+          open_people_total: 0,
         },
   );
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
@@ -286,16 +292,16 @@ describe('every open pull request on the one page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     await screen.findByTestId('pulls.every');
     await waitFor(() => expect(reads(served).length).toBeGreaterThan(0));
-    expect(reads(served)[0]!.toString()).toBe('');
+    expect(reads(served)[0]!.toString()).toBe('limit=10');
     // the filter "Task" offers "No task" while no person is chosen
     await act(() =>
       router.navigate(`/o/${t.org}/pulls?person=all&ostate=red&oage=week&orepo=example-org%2Flib&otask=none`),
     );
     await waitFor(() =>
-      expect(reads(served).at(-1)!.toString()).toBe('repo=example-org%2Flib&state=red&age=week&person=none'),
+      expect(reads(served).at(-1)!.toString()).toBe('repo=example-org%2Flib&state=red&age=week&person=none&limit=10'),
     );
     expect(reads(served, 'release').at(-1)!.toString()).toBe(
-      'kind=release&repo=example-org%2Flib&state=red&age=week&person=none',
+      'kind=release&repo=example-org%2Flib&state=red&age=week&person=none&limit=10',
     );
     // the order
     fireEvent.change(screen.getByTestId('pulls.every.sort'), { target: { value: 'state' } });
@@ -312,96 +318,41 @@ describe('every open pull request on the one page', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 
-  it('loads further pages on request, all of them with "Load all", and says when it shows a part', async () => {
+  it('shows the first ten of each list, reads no further page and leads to the list page with the filters', async () => {
     const t = await taskWorld();
     switches(t);
-    const served = serve(t, (query) => {
-      if (query.get('kind') === 'release') return { total: 0, uncounted: 0, pulls: [], more: false, next: null };
-      const after = query.get('after');
-      const page = after === null ? 1 : Number(after.slice(-4)) + 1;
-      return { total: 100, uncounted: 0, pulls: [row(page)], more: true, next: id(page) };
-    });
-    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
-    const feature = await screen.findByTestId('pulls.every.feature');
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
-    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('100 open');
-    // the empty release list says so
-    expect(await screen.findByTestId('pulls.every.release.empty')).toHaveTextContent('No open release pull request');
-    readOn('pulls.every.feature.rows', feature);
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
-    expect(reads(served).at(-1)!.get('after')).toBe(id(1));
-    fireEvent.click(within(feature).getByTestId('pulls.every.feature.all'));
-    await waitFor(() => expect(within(feature).getByTestId('pulls.every.feature.capped')).toBeInTheDocument(), {
-      timeout: 10_000,
-    });
-    expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
-    expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
-    // the hub has more: no control reads on, and the rows are not announced as the whole list
-    expect(within(feature).queryByTestId('pulls.every.feature.rows.older')).toBeNull();
-    expect(feature.querySelector('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
-  });
-
-  it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
-    const t = await taskWorld();
-    switches(t);
-    let fail = true;
-    serve(t, (query) => {
-      if (query.get('kind') === 'release') return { total: 0, uncounted: 0, pulls: [], more: false, next: null };
-      if (query.get('after') === null) return { total: 2, uncounted: 0, pulls: [row(1)], more: true, next: id(1) };
-      if (fail) throw new Error('down');
-      return { total: 2, uncounted: 0, pulls: [row(2)], more: false, next: null };
-    });
-    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
-    const feature = await screen.findByTestId('pulls.every.feature');
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
-    readOn('pulls.every.feature.rows', feature);
-    const retry = await within(feature).findByTestId('pulls.every.feature.rows.retry');
-    expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1);
-    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('2 open');
-    expect(within(feature).queryByTestId('pulls.every.feature.failed')).toBeNull();
-    fail = false;
-    fireEvent.click(retry);
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
-    expect(within(feature).queryByTestId('pulls.every.feature.rows.retry')).toBeNull();
-  });
-
-  it('renders at most ONE_PAGE_MAX_ROWS rows of a list, below the window of a table (KOR-35)', async () => {
-    const t = await taskWorld();
-    switches(t);
-    const loaded = 3 * ONE_PAGE_MAX_ROWS;
-    serve(t, (query) =>
+    const ten = (first: number) => Array.from({ length: 10 }, (_, index) => row(first + index));
+    const served = serve(t, (query) =>
       query.get('kind') === 'release'
-        ? { total: 0, uncounted: 0, pulls: [], more: false, next: null }
-        : {
-            total: loaded,
-            uncounted: 0,
-            pulls: Array.from({ length: loaded }, (_, index) => row(index + 1)),
-            more: false,
-            next: null,
-          },
+        ? { total: 10, uncounted: 0, pulls: ten(200), more: false, next: null }
+        : { total: 137, uncounted: 0, pulls: ten(1), more: true, next: id(10) },
     );
-    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=${OTHER}&ostate=red&osort=oldest`);
     const feature = await screen.findByTestId('pulls.every.feature');
-    const shown = () => within(feature).getAllByTestId('pulls.every.row');
-    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
-    // a row of the list is heavy and the one page stacks it with the linked list: two pages of 25, not the 200 of a
-    // table, however many rows the list loaded
-    expect(ONE_PAGE_MAX_ROWS).toBe(50);
-    let moves = 0;
-    while (within(feature).queryByTestId('pulls.every.feature.rows.older') !== null && moves < 10) {
-      readOn('pulls.every.feature.rows', feature);
-      moves += 1;
-      expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
-    }
-    expect(moves).toBeGreaterThan(0);
-    expect(shown()).toHaveLength(ONE_PAGE_MAX_ROWS);
-    expect(within(feature).getByTestId('pulls.every.feature.rows')).toHaveAttribute(
-      'data-shown',
-      String(ONE_PAGE_MAX_ROWS),
-    );
-    // the window moved to the oldest rows: the reader still reaches every loaded row
-    expect(shown().at(-1)).toHaveTextContent(`#${loaded}`);
-  }, 30_000);
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('137 open');
+    const all = within(feature).getByTestId('pulls.every.feature.overview.show-all');
+    expect(all).toHaveTextContent('137');
+    const address = new URL(all.getAttribute('href')!, 'https://hub.example');
+    expect(address.pathname).toBe(`/o/${t.org}/pulls/open`);
+    expect(Object.fromEntries(address.searchParams)).toEqual({ person: OTHER, ostate: 'red', sort: 'oldest' });
+    // a list of exactly ten is whole: no link
+    const release = screen.getByTestId('pulls.every.release');
+    await waitFor(() => expect(within(release).getAllByTestId('pulls.every.row')).toHaveLength(10));
+    expect(within(release).queryByTestId('pulls.every.release.overview.show-all')).toBeNull();
+    // every read asks for ten rows and none for a further page
+    expect(served.targets.map((query) => query.get('limit'))).toEqual(served.targets.map(() => '10'));
+    expect(served.targets.filter((query) => query.has('after'))).toEqual([]);
+  });
+
+  it('says so when a list is empty', async () => {
+    const t = await taskWorld();
+    switches(t);
+    serve(t, () => ({ total: 0, uncounted: 0, pulls: [], more: false, next: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    expect(await screen.findByTestId('pulls.every.release.empty')).toHaveTextContent('No open release pull request');
+    expect(await screen.findByTestId('pulls.every.feature.empty')).toBeInTheDocument();
+  });
 
   it('shows a failed read with its reason and reads again', async () => {
     const t = await taskWorld();
@@ -443,8 +394,8 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=3d&oage=week`);
     const section = await screen.findByTestId('pulls.every');
     // the page's age goes to the hub, the list's own `oage` of an old link counts for nothing
-    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=3d'));
-    await waitFor(() => expect(reads(served, 'release').at(-1)!.toString()).toBe('kind=release&age=3d'));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=3d&limit=10'));
+    await waitFor(() => expect(reads(served, 'release').at(-1)!.toString()).toBe('kind=release&age=3d&limit=10'));
     expect(within(section).getByTestId('pulls.every.filter')).toHaveAttribute('data-active', '0');
     expect(section.querySelector('select[data-key="oage"]')).toBeNull();
     // the totals are the hub's for that age
@@ -453,10 +404,10 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.7d'));
     await waitFor(() => expect(reads(served).at(-1)!.get('age')).toBe('7d'));
     await act(() => router.navigate(`/o/${t.org}/pulls?age=24h&person=${OTHER}`));
-    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`age=24h&person=${OTHER}`));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`age=24h&person=${OTHER}&limit=10`));
     // "All" at the top sends no age
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.'));
-    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`person=${OTHER}`));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`person=${OTHER}&limit=10`));
   });
 
   it('reads the former age=stale as 24h', async () => {
@@ -465,7 +416,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const served = scene(t);
     mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=stale`);
     await screen.findByTestId('pulls.every');
-    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=24h'));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=24h&limit=10'));
   });
 });
 

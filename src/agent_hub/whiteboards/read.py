@@ -8,15 +8,19 @@ the workgroup or task level while reading its workgroup (`wg:read`, which needs 
 (`created_at DESC, id DESC`), at most `limit` (default 50, max 200) with the opaque cursor `next_before` of the other
 lists, and `total`, the number of entries the filters select whatever the page, counted up to `TOTAL_MAX` (that figure
 means "that many or more"). Deleted entries are listed with `deleted: true`. `latest_event` is the scope position of the
-entry's newest projected event. The routes check the named filters first (`404 not_found` for an org the caller is not a
-member of, a workgroup it does not read or a task of such a workgroup).
+entry's newest projected event. With `events` each entry also carries `events`, the one to three stored events that say
+what it is now, ascending: the creating `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`
+(contracts/changes/LISTS-HUB-PARTS.md); such a page holds at most `PAGE_BYTES` stored bytes beyond its first entry, so
+it may end before `limit`, and `next_before` goes on behind it. The routes check the named filters first
+(`404 not_found` for an org the caller is not a member of, a workgroup it does not read or a task of such a workgroup).
 
 **History** (`history`): exactly the events the projection applied, ascending: the creating `whiteboard.entry` and the
 `whiteboard.edit`/`whiteboard.delete` events of the entry in its scope and task up to the latest projected event
 (`agent_hub.whiteboards.projection`: unprojected events with the same `ref` are not part of the entry's history); at
 most `HISTORY_MAX` events, `truncated: true` when the cap cut the history. With `before=<scope_seq>` and/or `limit`
 (ADR-086 section 2) one page of these events **newest first** below `before` (default 50, max 200) with
-`next_before`, the `scope_seq` of the last returned event when older ones exist (else None).
+`next_before`, the `scope_seq` of the last returned event when older ones exist (else None), and `total`, the number of
+these events whatever the page, counted up to `TOTAL_MAX`.
 """
 
 from __future__ import annotations
@@ -38,6 +42,8 @@ LIST_MAX = 200
 TOTAL_MAX = 10001
 """The highest figure of `total`: a count ends there, so its cost has an end as well."""
 HISTORY_MAX = 10000
+PAGE_BYTES = 1024 * 1024
+"""The most stored bytes of events on a page of the list with `events`, beyond those of its first entry."""
 MAX_SEQ = 10**16
 """Above every `scope_seq` (the paged history without `before` starts at the newest event)."""
 _FIELDS = ("entry_id", "org_id", "level", "wg_id", "task_id", "author_id", "created_at", "updated_at", "deleted")
@@ -52,6 +58,25 @@ _WORKGROUPS = (
     " AND m.removed_seq IS NULL WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL"
 )
 """The workgroups whose workgroup and task level the user reads."""
+_PROJECTED = (
+    "FROM hub.event e JOIN hub.event c ON c.id = %(created)s JOIN hub.event l ON l.id = %(latest)s"
+    " WHERE e.scope_id = c.scope_id AND (e.id = c.id OR (e.kind = ANY(%(kinds)s) AND e.ref = c.ref"
+    " AND e.task_id IS NOT DISTINCT FROM c.task_id AND e.scope_seq > c.scope_seq AND e.scope_seq <= l.scope_seq))"
+)
+"""The events `e` the projection applied to an entry: what the history lists and counts."""
+_SHOWN = (
+    "SELECT w.id, v.id, v.size + octet_length(v.header_text) + 64 FROM hub.whiteboard_entry w"
+    " JOIN hub.event c ON c.id = w.created_event_id JOIN hub.event l ON l.id = w.latest_event_id"
+    " CROSS JOIN LATERAL (SELECT c.id, c.size, c.header_text"
+    " UNION ALL SELECT l.id, l.size, l.header_text WHERE l.id <> c.id"
+    " UNION ALL (SELECT e.id, e.size, e.header_text FROM hub.event e WHERE w.deleted AND e.scope_id = c.scope_id"
+    " AND e.kind = 'whiteboard.edit' AND e.ref = c.ref AND e.task_id IS NOT DISTINCT FROM c.task_id"
+    " AND e.scope_seq > c.scope_seq AND e.scope_seq < l.scope_seq ORDER BY e.scope_seq DESC LIMIT 1)) v"
+    " WHERE w.id = ANY(%s)"
+)
+"""The events that say what an entry is now, with their bytes: the latest one is the newest edit or the delete, so only
+a deleted entry needs its newest edit looked up."""
+_STORED = "SELECT id, scope_seq, received_at, header_text, ct, sig FROM hub.event WHERE id = ANY(%s)"
 
 
 @dataclass(frozen=True)
@@ -104,8 +129,27 @@ def _places(filters: Filters) -> list[tuple[str, str, str]]:
     return found
 
 
+def _events(connection: Connection, entries: list[UUID]) -> list[list[dict[str, Any]]]:
+    """The events of the entries (module docstring) as far as the page holds them, at least those of the first one."""
+    of_entry: dict[UUID, list[UUID]] = {entry: [] for entry in entries}
+    size = dict.fromkeys(entries, 0)
+    for entry_id, event, stored in connection.execute(_SHOWN, (entries,)).fetchall():
+        of_entry[entry_id].append(event)
+        size[entry_id] += int(stored)
+    kept: list[UUID] = []
+    held = 0
+    for entry_id in entries:
+        held += size[entry_id]
+        if kept and held > PAGE_BYTES:
+            break
+        kept.append(entry_id)
+    wanted = [event for entry_id in kept for event in of_entry[entry_id]]
+    found = {row[0]: stored_json(row[1:]) for row in connection.execute(_STORED, (wanted,)).fetchall()}
+    return [sorted((found[event] for event in of_entry[key]), key=lambda item: item["scope_seq"]) for key in kept]
+
+
 def list_entries(
-    connection: Connection, user: UUID, filters: Filters, *, before: str | None, limit: int
+    connection: Connection, user: UUID, filters: Filters, *, before: str | None, limit: int, events: bool = False
 ) -> dict[str, Any]:
     """A page of the visible entries (module docstring): the first entries of each place, merged."""
     params: dict[str, Any] = {"user": user, "limit": limit + 1}
@@ -137,12 +181,17 @@ def list_entries(
         params,
     ).fetchall()
     page = found[:limit]
-    entries = []
+    shown = _events(connection, [item[0] for item in page]) if events and page else []
+    if shown:
+        page = page[: len(shown)]
+    entries: list[dict[str, Any]] = []
     for item in page:
         entry = {name: as_json(value) for name, value in zip(_FIELDS, item[:9], strict=True)}
         entry["latest_event"] = {"scope_id": str(item[9]), "scope_seq": int(item[10])}
         entries.append(entry)
-    last: tuple[Any, ...] | None = page[-1] if len(found) > limit else None
+    for entry, stored in zip(entries, shown, strict=False):
+        entry["events"] = stored
+    last: tuple[Any, ...] | None = page[-1] if len(found) > len(page) else None
     return {
         "entries": entries,
         "next_before": None if last is None else encode_cursor(last[6], last[0]),
@@ -166,25 +215,30 @@ def history(
     """The projected events of the entry: ascending and capped, or one page newest first (module docstring)."""
     paged = before is not None or limit is not None
     count = (LIST_DEFAULT if limit is None else limit) if paged else HISTORY_MAX
+    params = {
+        "created": item.created_event_id,
+        "latest": item.latest_event_id,
+        "kinds": [EDIT, DELETE],
+        "before": MAX_SEQ if before is None else before,
+        "limit": count + 1,
+    }
     rows = connection.execute(
-        "SELECT e.scope_seq, e.received_at, e.header_text, e.ct, e.sig FROM hub.event e"
-        " JOIN hub.event c ON c.id = %(created)s JOIN hub.event l ON l.id = %(latest)s"
-        " WHERE e.scope_id = c.scope_id AND (e.id = c.id OR (e.kind = ANY(%(kinds)s) AND e.ref = c.ref"
-        " AND e.task_id IS NOT DISTINCT FROM c.task_id AND e.scope_seq > c.scope_seq AND e.scope_seq <= l.scope_seq))"
+        f"SELECT e.scope_seq, e.received_at, e.header_text, e.ct, e.sig {_PROJECTED}"
         + (" AND e.scope_seq < %(before)s ORDER BY e.scope_seq DESC" if paged else " ORDER BY e.scope_seq")
         + " LIMIT %(limit)s",
-        {
-            "created": item.created_event_id,
-            "latest": item.latest_event_id,
-            "kinds": [EDIT, DELETE],
-            "before": MAX_SEQ if before is None else before,
-            "limit": count + 1,
-        },
+        params,
     ).fetchall()
     events = [stored_json(found) for found in rows[:count]]
     more = len(rows) > count
     if paged:
-        return {"events": events, "next_before": events[-1]["scope_seq"] if more else None}
+        counted = connection.execute(
+            f"SELECT count(*) FROM (SELECT 1 {_PROJECTED} LIMIT {TOTAL_MAX}) counted", params
+        ).fetchone()
+        return {
+            "events": events,
+            "next_before": events[-1]["scope_seq"] if more else None,
+            "total": int(cast(tuple[int], counted)[0]),
+        }
     return {"events": events, "truncated": True} if more else {"events": events}
 
 

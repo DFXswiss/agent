@@ -311,14 +311,18 @@ _RUN = (
 class WriteRefused(Exception):
     """The writer or GitHub refused the write; `code` names why (lower case, at most 40 characters). `unsent`: nothing
     of the write left the hub, for a reason that passes by itself (module docstring); `limited`: a rate limit holds the
-    next requests as well; `partly`: some of its requests were sent, and what stopped the others passes by itself."""
+    next requests as well; `partly`: some of its requests were sent, and what stopped the others passes by itself;
+    `declined`: GitHub answered with its own rate limit, so it carried out nothing of the write (`_each`)."""
 
-    def __init__(self, code: str, *, unsent: bool = False, limited: bool = False, partly: bool = False) -> None:
+    def __init__(
+        self, code: str, *, unsent: bool = False, limited: bool = False, partly: bool = False, declined: bool = False
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.unsent = unsent
         self.limited = limited
         self.partly = partly
+        self.declined = declined
 
     @property
     def passes(self) -> bool:
@@ -504,9 +508,10 @@ class GitHubWriter:
     def _each(self, posts: Iterable[tuple[str, Mapping[str, Any] | None]]) -> None:
         """Every post of `posts`, also after a refusal of one, whoever refused it; only a rate limit ends them. Then one
         refusal other than `_ENDED`: the first that passes by itself, so its post may be sent later, else the first;
-        `unsent` only when no post was sent, `partly` when some were and that refusal passes."""
+        `unsent` only when no post was sent, `partly` when some were and that refusal passes, `declined` (with the code
+        of the rate limit) only when every other post was unsent: none was accepted, refused otherwise or lost."""
         refusals: list[WriteRefused] = []
-        sent = False
+        sent = answered = False
         for path, body in posts:
             try:
                 status, _ = self._call("POST", path, body)
@@ -516,10 +521,13 @@ class GitHubWriter:
                 if refused.limited:
                     break
                 continue
-            sent = True
+            sent = answered = True
             if status >= 400 and status != _ENDED:
                 refusals.append(WriteRefused(f"github_{status}"))
         if refusals:
+            declined = next((refused for refused in refusals if refused.declined), None)
+            if declined is not None and not answered and all(one.unsent or one.declined for one in refusals):
+                raise WriteRefused(declined.code, limited=True, declined=True)
             limited = any(refused.limited for refused in refusals)
             passing = next((refused for refused in refusals if refused.unsent or refused.passes), None)
             code = (passing or refusals[0]).code
@@ -667,17 +675,19 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
 
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
-    no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
-    (`runs.awaited`): an approval that names no run is `done` only when the runs of the head were released already."""
+    no run of a head whose runs a re-run or an approval names, a light run a re-run may still need goes (`runs.going`),
+    or an approval has nothing to decide yet (`runs.awaited`): an approval that names no run is `done` only when the
+    runs of the head were released already."""
     found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
         going = runs.cancelled(found, write.number, write.workflows)
         return replace(write, runs=going.ids, unproven=going.refused)
-    if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
+    again = write.kind == "ci_rerun"
+    if not found.runs or (runs.going(found, write.number, write.workflows) if again else runs.awaited(found, now)):
         return DEFERRED
-    if write.kind == "ci_rerun":
+    if again:
         return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)
@@ -845,12 +855,17 @@ def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> tuple[str,
     """Step 2 of the module docstring, outside every transaction: the outcome of the write, and whether the job sends
     nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent. A write to a repository on which
     GitHub's answer stopped deciding after the claim (`SCOPE_UNKNOWN`) concerns that account alone and holds nothing. A
-    marked start is `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`."""
+    marked start is `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`; one GitHub's
+    rate limit refused whole is `store.LIMITED`."""
     try:
         writer.write(write)
     except WriteRefused as refused:
-        again = refused.passes and write.detail.get(RECORDS) != "true"
-        start = store.UNSENT if refused.unsent else store.AGAIN if again else "refused:"
+        if refused.unsent:
+            start = store.UNSENT
+        elif write.detail.get(RECORDS) == "true":
+            start = store.LIMITED if refused.declined else "refused:"
+        else:
+            start = store.AGAIN if refused.passes else "refused:"
         rest = refused.limited or (refused.unsent and refused.code != SCOPE_UNKNOWN)
         return f"{start}{refused.code}"[: len("refused:") + 40], rest
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass

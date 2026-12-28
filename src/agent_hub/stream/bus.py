@@ -25,7 +25,8 @@ sent again (backoff 0.2 s doubling to 5 s) until they are out, since a listener 
 revoked key, only this way; one that was sent after all arrives twice, which changes nothing. The other frames
 and hints of the batch are dropped, as the hub never queues them for a receiver (03-api.md section 6.2). `stop`
 sends what is queued; what is handed over later, or still unsent then, goes out on a connection of its own
-(`_send_apart`); what that cannot send either is lost and logged, and the next event of its scope closes the gap.
+(`_send_apart`); what that cannot send either is lost and logged. The next event of its scope closes the gap of a lost
+event; the gap of a lost `close_keys` frame closes only when a process next checks its open keys (below).
 The queue is bounded, and no caller ever waits for it: once more than `QUEUE_MAX` messages wait (a database out of
 reach for long), they all give way to one `GAP` on `hub_events`. It is sent again like an event notification, and every
 process that receives it, this one included, reports the gap (`on_gap`).

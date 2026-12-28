@@ -8,8 +8,9 @@ import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 
 const Open = lazy(() => import('./JobMemoryPanel'));
 
-/** The button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, loaded on demand. */
-export function OpenJobMemory({ id }: { readonly id: string }) {
+/** The button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, loaded on demand;
+ *  `inCell`: it opens in a cell of a table, which gives the open panel a readable least width from `md` (ADR-3670). */
+export function OpenJobMemory({ id, inCell = false }: { readonly id: string; readonly inCell?: boolean }) {
   const { t } = useI18n();
   return (
     <ChunkBoundary
@@ -20,7 +21,7 @@ export function OpenJobMemory({ id }: { readonly id: string }) {
       }
     >
       <Suspense fallback={null}>
-        <Open id={id} />
+        <Open id={id} inCell={inCell} />
       </Suspense>
     </ChunkBoundary>
   );

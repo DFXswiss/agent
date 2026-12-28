@@ -43,7 +43,11 @@ ADR-030 (receipts, handler chains).
    Amended by #2706 (ADR-1191): what the `runtime` items of a push read of their sessions, of the device's class and of the market prices is read once per push before this call (`agent_hub.outbox.runtime`).
    Since #2742 these three reads go out in one pipeline behind the lock of the device's stream row (`agent_hub.outbox.process._position`): the row stays the first lock of a push, the reads lock nothing, and the server runs them once the lock is held.
    Their rows of `reservation_counter`, `cost_hour` and `unheld_cost_hour` are written once per push, summed per key and in key order, after the receipts and the audit rows of refused items (`ItemContext.together`), so a push that needs the audit lock has it before it writes a consumption row.
-   When the database refuses one of these rows as data, the push is rolled back and runs once more with every item writing its own rows in its savepoint, so only the item at fault is rejected (decision 8).
+   When the database refuses one of these rows as data, the part is rolled back and runs again with half of its new items until the item at fault is its only new one, which the next run then rejects without its handlers (decision 8, `RowsRefused`).
+   Amended by #3627: until then the push ran once more with every item writing its own rows in its savepoint, before the audit lock of its rejections.
+   Every other push takes the two in the opposite order, so that run could deadlock with one.
+   Now every run of a part keeps one order: the locks of the handlers, the audit lock, the scope heads, the consumption rows.
+   The audit lock is not taken before the first item: the writers of a VM's row and of an owner's principal hold that row and then audit, without a second try.
    Amended by #2742 (ADR-1191): a push whose items take no lock another push waits for only checks its events first and stores them last (`agent_hub.outbox.process.takes_heads_last`).
    Its items are events of `BATCHED_KINDS`, `metrics` items, `runtime` items that run no statement and `usage` items that book no charge.
    The first statement of its last pipeline takes the scope heads and inserts the events; the receipts, the audit rows of refused items and the common rows follow in the same pipeline, then the commit.

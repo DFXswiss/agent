@@ -85,7 +85,6 @@ ALL = frozenset(
         "github_delivery_ledger",
         "placement_free_figure",
         "child_anywhere",
-        "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
         "ci_check_anywhere",
@@ -116,7 +115,6 @@ ALL = frozenset(
         "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
-        "hub_leads_pulls",
         "org_kas",
         "org_program_subscriptions",
     }
@@ -221,7 +219,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_delivery_ledger",
         "placement_free_figure",
         "child_anywhere",
-        "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
         "ci_check_anywhere",
@@ -252,14 +249,11 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
-        "hub_leads_pulls",
         "org_kas",
         "org_program_subscriptions",
     )
     assert features.HUB_SELF_MERGE == "hub_self_merge"
     assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
-    assert features.HUB_LEADS_PULLS == "hub_leads_pulls"
-    assert features.HUB_LEADS_PULLS not in features.KIND_FEATURES.values()
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
     assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -351,8 +345,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
-    assert features.COORDINATOR_DEFAULT == "coordinator_default"
-    assert features.COORDINATOR_DEFAULT not in features.KIND_FEATURES.values()
     assert features.VM_LAUNCHER == "vm_launcher"
     assert features.VM_LAUNCHER not in features.KIND_FEATURES.values()
     assert features.PLACED_TEST_RUNS == "placed_test_runs"
@@ -511,13 +503,13 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, central_images,"
             " child_anywhere,"
             " ci_check_anywhere, ci_start_action, coordinator_base_merge, coordinator_check_triage,"
-            " coordinator_default, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
+            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
             " cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
             " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
-            " guest_hub_link, head_read_installation, hub_leads_pulls, hub_pr_live,"
+            " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, hub_self_merge, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
@@ -718,7 +710,6 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_delivery_ledger",
                 "placement_free_figure",
                 "child_anywhere",
-                "coordinator_default",
                 "vm_launcher",
                 "placed_test_runs",
                 "ci_check_anywhere",
@@ -749,7 +740,6 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_self_merge",
                 "pr_outcomes_book",
                 "central_images",
-                "hub_leads_pulls",
                 "org_kas",
                 "org_program_subscriptions",
             }

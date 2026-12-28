@@ -29,7 +29,8 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
-import { PULLS_MAX_ROWS, PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
+import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
+import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
@@ -188,6 +189,7 @@ describe('registration', () => {
         labelKey: 'pullnav.nav',
         category: 'work',
         also: [
+          '/o/:org/pulls/open',
           '/o/:org/pulls/repos',
           '/o/:org/pulls/repos/:owner/:name',
           '/o/:org/open-pulls',
@@ -352,6 +354,8 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
+    // the row's menu opts in to opening above where below it would be covered (`flipUp`)
+    expect(within(row).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     // no device serves the workgroup: the read fails with its reason
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
@@ -1212,7 +1216,7 @@ describe('situation view line', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1);
   });
 
-  it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {
+  it('names at most LINE_MAX links and links the task tab with the hub’s number of all', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, pr_links: 5, pr_open: 5 }) as TaskRow]);
     const refs = [1, 2, 3, 4, 5].map((number): PullRef => ({ repo: 'Org/App', number }));
@@ -1225,8 +1229,8 @@ describe('situation view line', () => {
     line(t, false);
     const more = await screen.findByTestId('attention.pulls.more');
     expect(screen.getAllByTestId('attention.pull')).toHaveLength(LINE_MAX);
-    expect(more).toHaveAttribute('data-count', '2');
-    expect(more).toHaveTextContent('2 more – all in the task');
+    expect(more).toHaveAttribute('data-count', '5');
+    expect(more).toHaveTextContent(/^Show all 5$/);
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
@@ -2140,6 +2144,26 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(shown()).toHaveLength(PULLS_MAX_ROWS);
     expect(screen.getByTestId('pulls.all.rows')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
     // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
+  }, 30_000);
+
+  it('renders at most PULLS_MAX_ROWS rows of the task tab as well (KOR-35)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items: Record<string, unknown>[] = [];
+    for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    let moves = 0;
+    while (screen.queryByTestId('pulls.list.older') !== null && moves < 10) {
+      readOn('pulls.list');
+      moves += 1;
+      expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
+    }
+    expect(moves).toBeGreaterThan(0);
+    expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    // as above: longer than the default bound in jsdom
   }, 30_000);
 
   it('reads every page for "Oldest first"', async () => {

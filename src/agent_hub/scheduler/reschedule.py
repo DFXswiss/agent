@@ -447,13 +447,15 @@ def _one(
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
     found = load.refreshed(connection, load.candidates(connection, wg, now, online_seconds, reserved_now=False))
-    able = _able(connection, task, found, now, online_seconds)
+    main = waiting_child is None
+    able = _able(connection, task, found, now, online_seconds, session_id=session_id, main=main)
     running = able.running
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: only on a
     # device that takes one placed later and runs its own program when it has one (a review child of ADR-1882 on a
-    # first-program task, whose task's runtime names none), and only a placement
+    # first-program task, or a subagent whose program the hub chose), and only a placement
     # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task. Task 01a29cae: both choices below go only
-    # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`)
+    # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`), judged by
+    # the session's own combination when it has one
     child: list[Candidate] | None
     if waiting_child is not None:
         child = child_retry.waiting_candidates(connection, waiting_child, running, now)
@@ -466,7 +468,9 @@ def _one(
         parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
         if child:
             avoid = health.avoided_child(connection, session_id)
-            decision = load.choose_reaching(connection, child, wg, task.owner_id, task=task.id, now=now, avoid=avoid)
+            decision = load.choose_reaching(
+                connection, child, wg, task.owner_id, task=task.id, now=now, avoid=avoid, session=session_id
+            )
         else:
             # an attempt while the switch is off is read here, a statement by primary keys
             read = waiting_child or cast(child_retry.Waiting, child_retry.waiting(connection, session_id))
@@ -479,7 +483,8 @@ def _one(
         return 0
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
-    decision = _main(connection, task, wg, able, now, avoid=health.avoided(connection, session_id))
+    avoid = health.avoided(connection, session_id)
+    decision = _main(connection, task, wg, able, now, avoid=avoid, session=session_id)
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
@@ -496,38 +501,59 @@ def _one(
 class _Able:
     """The candidates of a task's session (`_able`)."""
 
-    owned: bool
-    """The workgroup has a candidate the task may go to, whatever program it runs."""
     running: list[Candidate]
-    runtime: str | None
+    missing: str | None
+    """The feature that left none of the candidates the task may go to (`load.with_type`), None otherwise."""
 
 
-def _able(connection: Any, task: TaskRow, found: list[Candidate], now: datetime, online_seconds: int) -> _Able:
-    """The candidates of `found` for a session of the task, judged for its owner, its program and its model."""
+def _able(
+    connection: Any,
+    task: TaskRow,
+    found: list[Candidate],
+    now: datetime,
+    online_seconds: int,
+    *,
+    main: bool,
+    session_id: UUID | None = None,
+) -> _Able:
+    """The candidates of `found` for a session of the task, judged for its owner, its program, its model and, for a
+    main session (`main`), its type. `session_id`: that session, whose own combination names its program before the
+    task's (`load.runtime_of`)."""
     owned = load.with_owner(connection, found, task.owner_id)
     # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
     owned = load.held(connection, owned, task.id, now, online_seconds)
-    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
-    runtime = load.runtime_of(connection, task.id)
-    running = load.with_runtime(connection, owned, runtime)
+    # only the devices that run the session's program - a subagent's own, else the task's (ADR-1027) - and, for a main
+    # session, its type (`load.with_type`)
+    runtime = load.runtime_of(connection, task.id, session_id)
+    running, missing = load.with_type(connection, owned, runtime, task.id if main else None)
     # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
-    return _Able(bool(owned), load.with_model(connection, running, load.task_model(connection, task.id)), runtime)
+    return _Able(load.with_model(connection, running, load.task_model(connection, task.id)), missing)
 
 
-def _main(connection: Any, task: TaskRow, wg: UUID, able: _Able, now: datetime, *, avoid: str | None) -> Decision:
-    """The decision for a main session of the task among its candidates (module docstring)."""
+def _main(
+    connection: Any,
+    task: TaskRow,
+    wg: UUID,
+    able: _Able,
+    now: datetime,
+    *,
+    avoid: str | None,
+    session: UUID | None = None,
+) -> Decision:
+    """The decision for a main session of the task among its candidates (module docstring); `session` is the
+    stored one that is placed, None for an attempt that does not exist yet (`elsewhere`)."""
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
     # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
     keyed = load.with_monitor_keys(connection, able.running, wg, task.id)
     pin = load.preference(connection, task.id, load.task_pin(connection, task.id), task.owner_id, now)
     # without a chosen device the device of the workgroup's booked Mac, as `load.decide` prefers it (ADR-1106)
     pick, preferred = load.pinned(keyed, load.mac_preference(connection, wg, pin, now))
-    if able.owned and not able.running:
-        return load.no_runtime(cast(str, able.runtime))
+    if able.missing is not None:
+        return load.no_runtime(able.missing)
     if not pick:
         return load.without_device(connection, wg)
     return load.choose_reaching(
-        connection, pick, wg, task.owner_id, task=task.id, now=now, preferred=preferred, avoid=avoid
+        connection, pick, wg, task.owner_id, task=task.id, now=now, preferred=preferred, avoid=avoid, session=session
     )
 
 
@@ -535,7 +561,8 @@ def elsewhere(connection: Any, task: TaskRow, device: UUID, now: datetime, onlin
     """Whether a main session of the task that got no VM on `device` would be placed on another device now
     (`agent_hub.failover.watchdog`): the decision of its next attempt (`_main` with the device avoided), over candidates
     read without the placement lock, so it only says whether ending the start is worth it."""
-    able = _able(connection, task, load.candidates(connection, task.wg_id, now, online_seconds), now, online_seconds)
+    found = load.candidates(connection, task.wg_id, now, online_seconds)
+    able = _able(connection, task, found, now, online_seconds, main=True)
     decision = _main(connection, task, task.wg_id, able, now, avoid=str(device))
     return isinstance(decision, Placement) and decision.device_id != str(device)
 

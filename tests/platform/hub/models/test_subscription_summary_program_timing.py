@@ -219,11 +219,17 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     figures = {
         f"GET {SUMMARY}": _slowest(lambda: answers.append(_get(writer, SUMMARY))),
         f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
+        # the one list of both providers (PR-3381)
+        f"GET {SUMMARY}?list=one": _slowest(lambda: answers.append(_get(writer, SUMMARY, list="one"))),
+        f"GET {SUMMARY}?list=one (24 h course, variant general)": _slowest(
+            lambda: _get(writer, SUMMARY, list="one", **course)
+        ),
         f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
     }
     keys_of = [item["key"] for item in answers[0]["general"]["subscriptions"]]
     # the second program's login is a row only where the source reads it
     assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
+    assert {item["key"] for item in answers[-1]["general"]["subscriptions"]} == {PRIMARY, PROGRAM}
     figures.update(_pushes(keys, monkeypatch))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
@@ -248,7 +254,7 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
     each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
     one millisecond later, all within the last minute). With this change each push also writes the record's sample
     (`history.record_family_reading`); the base keeps none. The polling device is a central executor that takes the
-    measurement, the only device that reports that quota (decision of 2026-12-22, variant B, #2072): its runner
+    measurement: its runner
     announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
     writer = meter.scene.writer.id

@@ -18,7 +18,7 @@
   are held now. Both read the kept figure (`hub.urgency_figure`, migration `20261215092422_urgency_figure`), none
   older than `rule.STALE`, and compute nothing (ADR-1191 section 4); so does the rule's decision (`rule.Kept`). Only
   the job `urgency.sweep` writes it, every 60 seconds while the switch is on, in a transaction of its own without the
-  lock of the audit chain: `live_figures` computes both variants of every organization with a live main session on
+  lock of the audit chain: `live_figures` computes every variant of every organization with a live main session on
   its subscriptions or an open hold (`rule.Figures`, `rule.org_figures`), `keep_figures` stores them in one upsert. A
   decision never writes it (`record`).
 
@@ -321,14 +321,14 @@ LIVE_ORGS = (
 by the sessions the devices run, as the due query of the periodic review (`agent_hub.models.occasions._DUE`)."""
 
 
-Computed = list[tuple[UUID, OrgFigure | None, OrgFigure | None]]
-"""Per organization its figures `(org, general, fable)` as a pass computed them."""
+Computed = list[tuple[UUID, rule.OrgFigures]]
+"""Per organization its figures by variant as a pass computed them."""
 
 
 def live_figures(
     connection: Connection, now: datetime, platform: PlatformState | None, *, admin: bool = False
 ) -> Computed:
-    """The figures of both variants of every organization with a live main session on its subscriptions (`LIVE_ORGS`),
+    """The figures of every variant of every organization with a live main session on its subscriptions (`LIVE_ORGS`),
     with the one computation of `agent_hub.subscriptions.summary` (`rule.Figures`: `rule.org_figures`, the rows read
     once per organization), in the order of the organizations' IDs. It reads only and locks nothing: the job computes
     in a transaction of its own and stores the result afterwards (`keep_figures`), so no request waits for a lock of
@@ -341,7 +341,7 @@ def live_figures(
     served = admin_orgs_of(connection, [str(org) for org in orgs], on=admin)
     if served:
         orgs = sorted({*orgs, *(UUID(org) for org in served)}, key=str)
-    return [(org, *figures.both(connection, org, now, platform)) for org in orgs]
+    return [(org, figures.of(connection, org, now, platform)) for org in orgs]
 
 
 KEEP_FIGURES = (
@@ -357,12 +357,12 @@ KEEP_FIGURES = (
 
 
 def keep_figures(connection: Connection, computed: Computed, now: datetime) -> int:
-    """Store what `live_figures` computed at `now` - both variants of each organization, in the order of the IDs and
-    `general` before `fable` (the order of `record`) - in one short statement; how many organizations."""
+    """Store what `live_figures` computed at `now` - every variant of each organization, in the order of the IDs and of
+    `rule.VARIANTS` - in one short statement; how many organizations."""
     rows = [
-        (org, variant, *(_pair(found) or (None, None)))
-        for org, general, fable in computed
-        for variant, found in ((rule.GENERAL, general), (rule.FABLE, fable))
+        (org, variant, *(_pair(figures[variant]) or (None, None)))
+        for org, figures in computed
+        for variant in rule.VARIANTS
     ]
     if rows:
         orgs, variants, frees, measured = (list(column) for column in zip(*rows, strict=True))
@@ -419,22 +419,22 @@ ORGS_HELD = (
     " JOIN hub.session s ON s.id = h.session_id"
     " WHERE h.org_id = ANY(%(orgs)s) AND h.released_at IS NULL AND s.state <> ALL(%(ended)s)"
     " AND s.wg_id = ANY(%(wgs)s) GROUP BY h.org_id)"
-    " SELECT held.org_id, held.n, g.free_percent, f.free_percent FROM held"
-    " LEFT JOIN hub.urgency_figure g ON g.org_id = held.org_id AND g.variant = 'general' AND g.computed_at > %(fresh)s"
-    " LEFT JOIN hub.urgency_figure f ON f.org_id = held.org_id AND f.variant = 'fable' AND f.computed_at > %(fresh)s"
+    " SELECT held.org_id, held.n, f.variant, f.free_percent FROM held"
+    " LEFT JOIN hub.urgency_figure f ON f.org_id = held.org_id AND f.computed_at > %(fresh)s"
 )
 """Per organization of the given ones the held tasks in the given workgroups (live sessions with an open hold; the
-workgroup of the session, its task's) and its kept figure of each variant computed within `rule.STALE`: one statement
-for all of them, over the partial index of the open holds per organization and the session's primary key."""
+workgroup of the session, its task's) with its kept figure of each variant computed within `rule.STALE`, a row per
+variant and one row without a variant when it has none: one statement for all of them, over the partial index of the
+open holds per organization, the session's primary key and that of the figures."""
 
 
 def summary_holds(connection: Connection, user: UUID | str, now: datetime) -> dict[str, Any]:
     """The holds of "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`, section 7 point 3):
     the thresholds and, per organization the user is an active member of (by ID) that holds at least one task now in
     the workgroups the user reads, how many of those tasks are held (`held`) and its kept figure of each variant
-    (`general`, `fable`: percent, as the job `urgency.sweep` stored it with its last pass, at most about a minute old;
-    null without one, before the job's first pass for the organization, and when older than `rule.STALE`); the most
-    held first, then by ID. The workgroups are those of every task count of the start page
+    (`rule.VARIANTS`, each under its name: percent, as the job `urgency.sweep` stored it with its last pass, at most
+    about a minute old; null without one, before the job's first pass for the organization, and when older than
+    `rule.STALE`); the most held first, then by ID. The workgroups are those of every task count of the start page
     (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an organization admin reads only the
     workgroups granted to them), so the count matches the list it links to and names nothing of a workgroup the user
     cannot read. An organization without such a held task is left out, so the line stays short (calm pages). The
@@ -453,13 +453,10 @@ def summary_holds(connection: Connection, user: UUID | str, now: datetime) -> di
         if readable
         else []
     )
-    orgs = [
-        {
-            "org_id": str(org_id),
-            "held": int(held),
-            "general": None if general is None else float(general),
-            "fable": None if fable is None else float(fable),
-        }
-        for org_id, held, general, fable in sorted(found, key=lambda row: (-int(row[1]), str(row[0])))
-    ]
-    return {"thresholds": dict(rule.THRESHOLDS), "orgs": orgs}
+    orgs: dict[str, dict[str, Any]] = {}
+    for org_id, held, variant, free in found:
+        entry = orgs.setdefault(str(org_id), {"org_id": str(org_id), "held": int(held), **dict.fromkeys(rule.VARIANTS)})
+        if free is not None:
+            entry[str(variant)] = float(free)
+    ordered = sorted(orgs.values(), key=lambda entry: (-entry["held"], entry["org_id"]))
+    return {"thresholds": dict(rule.THRESHOLDS), "orgs": ordered}

@@ -25,6 +25,7 @@ from tests.platform.hub.models.test_subscription_summary import _record as seale
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
+from tests.platform.hub.walking import walk
 
 TOKENS = sum(COUNTS.values())
 
@@ -60,13 +61,14 @@ def _later(meter: Meter, record: str) -> None:
     )
 
 
-def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter, kind: str) -> None:
     """`still_shown` says of every subscription and organization what the list (`usable_by`) says, in each state the
-    rule knows, before and after a membership, a release or the grant of the pool ended."""
+    rule knows, before and after a membership, a release or the grant of the pool ended, for either program."""
     writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
     stranger, elsewhere = meter.scene.stranger, new_id()
     log = _platform(meter, operator=admin)
-    records = [_record(meter, reader, primary=True), _record(meter, reader, primary=False)]
+    records = [_record(meter, reader, primary=True, kind=kind), _record(meter, reader, primary=False, kind=kind)]
     uses: tuple[tuple[Actor, bool, list[str]], ...] = (
         (writer, True, [org]),
         (reader, False, [org]),
@@ -78,13 +80,21 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
         (stranger, True, [org]),
     )
     for owner, pool, orgs in uses:
-        records.append(_record(meter, owner, primary=False))
+        records.append(_record(meter, owner, primary=False, kind=kind))
         _use(meter, records[-1], owner, pool=pool, orgs=orgs)
-    records.append(_record(meter, admin, primary=False))
+    records.append(_record(meter, admin, primary=False, kind=kind))
     meter.execute(
-        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org', kind = 'openai_subscription' WHERE id = %s",
+        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org' WHERE id = %s",
         org,
         records[-1],
+    )
+    # its use names the organization, as the client or the database writes it
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, jsonb_build_array(%s::text), now()) ON CONFLICT (credential_id) DO NOTHING",
+        records[-1],
+        org,
+        org,
     )
     pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
 
@@ -165,6 +175,10 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
         # the operator's pool stays without owner (ADR-754)
         pooled: ({"pool": True, "orgs": []}, None),
     }
+    page = {"part": "shared", "via": "pool"}
+    through = writer.browser.get("/v1/me/subscriptions", params=page).json()
+    assert ([row["id"] for row in through["shared"]], through["total"]) == ([pooled], 1)
+    assert through["groups"] == [{"via": org, "total": 2}, {"via": "pool", "total": 1}]
     # the owner lists it among the own subscriptions only
     assert pooled not in {row["id"] for row in _shared(admin)}
 
@@ -679,8 +693,40 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     assert set(named["subscriptions"]) == {refused, primary, checked}
     assert named["subscriptions"] == [key for key in rows if key in named["subscriptions"]]
     assert named["count"] == len(named["subscriptions"]) == tile == 3
+    # the page of the list: every one of them once, the longest waiting first
+    listed, totals = walk(writer.browser, "/v1/me/subscriptions/summary", "entries", limit=1, part="owner_requests")
+    own = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    since = {row["id"]: row["need"]["since"] for row in own if row["need"] is not None}
+    assert listed == sorted(named["subscriptions"], key=lambda key: (since[key], key))
+    assert totals == {3}
+    first = writer.browser.get("/v1/me/subscriptions/summary", params={"limit": "1"}).json()["owner_requests"]
+    assert first == {"count": 3, "subscriptions": listed[:1]}
+    nothing = meter.scene.stranger.browser.get("/v1/me/subscriptions/summary", params={"part": "owner_requests"}).json()
+    assert (nothing["entries"], nothing["total"]) == ([], 0)
     # every other row is listed and asks nothing: the renewing, the fine, the forged and the shared refused one
     assert {renewing, fine, forged, shared} <= set(rows) - set(named["subscriptions"])
     # the shared one asks only its owner, in the owner's own figure and tile
     assert _asking(reader)[0] == {"count": 1, "subscriptions": [shared]}
     assert _asking(reader)[2] == 1
+
+
+def test_the_shared_subscriptions_are_read_by_pages(meter: Meter) -> None:
+    """Every row once by its ID, as in the whole answer; the first ones and their number come with `limit`."""
+    writer, reader, path = meter.scene.writer, meter.scene.reader, "/v1/me/subscriptions"
+    for _ in range(3):
+        _use(meter, _record(meter, reader, primary=False), reader, orgs=[meter.desk.org])
+    listed = sorted(_shared(writer), key=lambda row: str(row["id"]))
+    assert len(listed) == 3
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, path, "shared", limit=limit, part="shared") == (listed, {3})
+    cut = writer.browser.get(path, params={"limit": "2"}).json()
+    assert (cut["shared"], cut["shared_total"], cut["subscriptions_total"]) == (listed[:2], 3, 0)
+    org = meter.desk.org
+    groups = [{"via": org, "total": 3}]
+    assert cut["groups"] == groups
+    for asked, rows in (({"via": org, "provider": "claude"}, listed), ({"via": "pool"}, []), ({"via": new_id()}, [])):
+        found = writer.browser.get(path, params={"part": "shared", **asked}).json()
+        # the groups say what is there, whatever `via` leaves
+        assert (found["shared"], found["total"], found["groups"]) == (rows, len(rows), groups)
+    other = writer.browser.get(path, params={"part": "shared", "provider": "openai"}).json()
+    assert (other["shared"], other["total"], other["groups"]) == ([], 0, [])

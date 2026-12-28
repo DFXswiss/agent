@@ -4,7 +4,7 @@
 // its state (a turn ended, the task was closed), after a reconnect and on `again`; a failed re-read shows its failure,
 // never the total of an earlier read (owner rule 2026-12-10: the frontend shows what the database holds).
 import { useCallback, useEffect, useState } from 'react';
-import { loadTaskChargesPage } from '../../../core/billing/billing';
+import { CHARGES_FIRST, loadTaskChargesPage } from '../../../core/billing/billing';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -39,7 +39,7 @@ export function useTaskCharges(row: TaskRow): readonly [Charges, () => void] {
     const done = (value: Charges) => {
       if (live) setRead({ task: taskId, charges: value });
     };
-    loadTaskChargesPage(app.tasks, taskId, null).then(
+    loadTaskChargesPage(app.tasks, taskId, null, CHARGES_FIRST).then(
       // the newest page always names the total (`loadTaskChargesPage` refuses one without it)
       (page) => done({ status: 'ready', micro: page.totalMicroUsd! }),
       (failure: unknown) => {

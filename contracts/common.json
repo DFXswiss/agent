@@ -630,6 +630,17 @@
         },
         "default_handling": {
           "$ref": "#/$defs/task_handling"
+        },
+        "default_modes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "coordinator"
+            ]
+          },
+          "description": "ADR-1417 addendum The default is a setting: the working modes the clients preselect for a new task, empty for none; only coordinator may be preselected (E-32); absent from the answer of a hub older than the field, which a client reads as none; a request without it keeps the stored value"
         }
       },
       "required": [
@@ -639,7 +650,7 @@
         "default_handling"
       ],
       "additionalProperties": false,
-      "description": "ADR-1012 section 4: the organization's role models and the handling the clients preselect"
+      "description": "ADR-1012 section 4: the organization's role models, the handling and the working modes the clients preselect"
     },
     "model_family": {
       "type": "string",
@@ -831,7 +842,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 64
+          "maxItems": 72
         },
         "missing": {
           "type": "array",
@@ -840,7 +851,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 128
+          "maxItems": 144
         }
       },
       "required": [
@@ -5855,7 +5866,7 @@
     },
     "mode_way": {
       "type": "string",
-      "description": "how a working mode was chosen (ADR-098 section 3): web (a person in the browser), tool (a person's agent outside the platform), sentence (task.mode with a quote of the person's instruction), inherited (passed on by a session of a task that has the mode), hub (the hub itself, only for coordinator while hub_leads_pulls is on; a device reads inherited)",
+      "description": "how a working mode was chosen (ADR-098 section 3): web (a person in the browser), tool (a person's agent outside the platform), sentence (task.mode with a quote of the person's instruction), inherited (passed on by a session of a task that has the mode), hub (the hub itself, only for coordinator and only for a task of a workgroup whose setting hub-leads is on, GET /v1/workgroups/{wg}/hub-leads; a device reads inherited)",
       "enum": [
         "web",
         "tool",
@@ -6088,7 +6099,7 @@
       "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
     },
     "access_order": {
-      "description": "the access order of a session (ADR-818 section 5): the model access the hub decided for it, which the runner carries out and never replaces by a choice of its own. seq grows with every new order of the session. The forms: no access (kind null; cause.reason says why); the owner's own record of the kind (source own); a further subscription (source shared, the record subscription_id); a token file of this device (source file, its name file); DFX platform access (kind platform, no source). wait is set while nothing the session may use is free: a main session with a kind starts on that access and waits until wait.until",
+      "description": "the access order of a session (ADR-818 section 5): the model access the hub decided for it, which the runner carries out and never replaces by a choice of its own. seq grows with every new order of the session. The forms: no access (kind null; cause.reason says why); the owner's own record of the kind (source own); a further subscription (source shared, the record subscription_id); a token file of this device (source file, its name file; only an order of a hub before 2026-12-27, which the runner refuses as missing); DFX platform access (kind platform, no source). wait is set while nothing the session may use is free: a main session with a kind starts on that access and waits until wait.until",
       "oneOf": [
         {
           "type": "object",
