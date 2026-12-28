@@ -645,7 +645,7 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     # the columns of `access.SESSION` in their order
     row = (
         *(org, owner, device, 0, "auto", None, False, False, True, None, False, True, task, None, None, False, None),
-        *(logs, *pin, profile, False, "normal", False, False),
+        *(logs, *pin, profile, False, "normal", False, False, [None, None, None]),
     )
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
@@ -822,7 +822,7 @@ def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -
 
 def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(keys: Keys) -> None:
     """An own record the session's device cannot open (it holds no `CK` of the owner): not usable now, tried again
-    after `RECHECK` - exactly the first program's rule (`_own_record`)."""
+    after `RECHECK` - exactly the first program's rule (`_shut_until`)."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, CODEX_KEY).status_code == 200

@@ -86,6 +86,7 @@ export function limited(answer: Record<string, unknown>, limit: number): Record<
         left -= shown.length;
         return { series, names: shown, total: names.length };
       }) ?? null,
+    migrations_total: (answer.migrations as Series[] | null)?.flatMap(({ names }) => names).length ?? null,
     switches: switches?.slice(0, limit) ?? null,
     switches_total: switches?.length ?? null,
   };
@@ -146,7 +147,12 @@ export class TargetsHub {
       const limit = Number(query.get('limit') ?? '20');
       const before = query.get('before');
       const start = before === null ? 0 : this.rows.findIndex((row) => row.id === before) + 1;
-      const page = this.rows.slice(start, start + limit);
+      const people = query.get('people');
+      const page = this.rows
+        .slice(start, start + limit)
+        .map((row) =>
+          people === null ? row : { ...row, ask: row.ask.slice(0, Number(people)), ask_total: row.ask.length },
+        );
       const total = query.get('total') === 'true' ? { total: this.rows.length } : {};
       return { targets: page, more: start + limit < this.rows.length, ...total };
     });

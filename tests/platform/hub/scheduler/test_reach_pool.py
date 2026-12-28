@@ -27,6 +27,7 @@ from tests.platform.hub.scheduler.test_reach import (
     SECOND,
     WALKS,
     both_devices,
+    crossing,
     features,
     lacking,
     own_key,
@@ -74,9 +75,11 @@ def granting(org: str, *operators: str) -> Any:
 
 
 def _found(desk: Desk, walk: reach.Walk, platform: Any) -> reach.Subscriptions:
-    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    devices, now = [desk.scene.device.id, desk.scene.other_device.id], desk.hub.clock()
     with desk.hub.pool.connection() as connection:
-        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, platform=platform)
+        return reach.subscriptions(
+            connection, desk.org, desk.scene.writer.id, walk, devices, now=now, platform=platform
+        )
 
 
 @WALKS
@@ -124,8 +127,9 @@ def test_a_platform_device_that_opens_only_the_pool_is_a_candidate(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, walk: reach.Walk
 ) -> None:
     """The owner's own subscription is refused on the platform device, which opens the pool's; the other device opens
-    the own one: both reach a subscription, so the lower score decides. Without the grant the platform device is left
-    out. Red before: it was left out with the grant as well."""
+    the own one: both reach a subscription, so the lower score decides, while the owner's setting lets a session cross.
+    Before that setting, and without the grant, the platform device is left out. Red before: it was left out with the
+    setting and the grant as well."""
     writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
     pooled(desk, writer, walk)
     own_record(desk, writer, walk.own_kind)
@@ -141,6 +145,8 @@ def test_a_platform_device_that_opens_only_the_pool_is_a_candidate(
             decision = load.choose_reaching(connection, both_devices(desk), desk.wg, writer, task=None, now=NOW)
         return [item.reaches for item in found], cast(Placement, decision).device_id
 
+    assert judged() == ([False, True], other)  # the own subscription bars the pool's without the owner's setting
+    crossing(desk)
     assert judged() == ([True, True], platform)
     state[0] = None
     assert judged() == ([False, True], other)

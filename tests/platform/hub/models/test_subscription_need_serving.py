@@ -85,8 +85,8 @@ def test_a_403_of_the_usage_endpoint_keeps_the_record_serving(
     keys: Keys, org_records: tuple[str, str, str], runner_store: str, *, kind: str, holder: str, forbidden: bool
 ) -> None:
     """From the runner's report to the hub's decision, for both programs and both owners: a `403` for the reading of a
-    quota proves no dead login, so the record stays in service. A renewal the provider refused is reported and takes a
-    record of the second program out of service, as before."""
+    quota proves no dead login, so the record stays in service. A renewal the provider refused is reported and takes the
+    record out of service."""
     meter, session, first = keys.bill.meter, org_records[0], org_records[1]
     device, owner, record = keys.device, keys.org, first
     if holder == "person":
@@ -117,7 +117,7 @@ def test_a_403_of_the_usage_endpoint_keeps_the_record_serving(
         assert keys.rows(unreadable, record) == [(True,)]
     else:
         assert causes == [("renewal_failed",)]
-        assert refused == ({record} if kind == "openai_subscription" else set())
+        assert refused == {record}
     if (holder, kind) == ("organization", "openai_subscription"):
         _again(keys, session)
         assert (_current(keys, session)[3] == first) is forbidden

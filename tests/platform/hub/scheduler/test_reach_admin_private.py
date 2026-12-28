@@ -308,9 +308,9 @@ def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
 
 def judged(desk: Desk, walk: reach.Walk) -> reach.Subscriptions:
     """What the placement reads for a session of the private organization over both devices."""
-    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    devices, now = [desk.scene.device.id, desk.scene.other_device.id], desk.hub.clock()
     with desk.hub.pool.connection() as connection:
-        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, private=True)
+        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, now=now, private=True)
 
 
 @pytest.mark.parametrize(
@@ -346,8 +346,9 @@ def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, wal
     record = offered(scene, walk, admin_org(scene))
 
     def seen(*, on: bool = True) -> tuple[list[str], object]:
+        writer, now = scene.scene.writer.id, scene.hub.clock()
         with scene.hub.pool.connection() as connection:
-            found = reach.subscriptions(connection, scene.org, scene.scene.writer.id, walk, private=on)
+            found = reach.subscriptions(connection, scene.org, writer, walk, now=now, private=on)
         return [item for item, _owner in found.released], found.served
 
     assert seen() == ([record], None)
@@ -380,8 +381,9 @@ def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens
 
     def viewed() -> tuple[tuple[str, str], ...]:
         """The same without a device, as a view reads it."""
+        writer, now = scene.scene.writer.id, scene.hub.clock()
         with scene.hub.pool.connection() as connection:
-            return reach.subscriptions(connection, scene.org, scene.scene.writer.id, SECOND, private=True).released
+            return reach.subscriptions(connection, scene.org, writer, SECOND, now=now, private=True).released
 
     assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
     assert viewed() == ()
