@@ -6449,6 +6449,23 @@
       "owner": "KOR-69"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/renewal-claims",
+      "name": "device-renewal-claims-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-renewal-claims-post.request.json",
+      "response": "api/device-renewal-claims-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-3714"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/subscription-addresses",
       "name": "device-subscription-addresses-list",
