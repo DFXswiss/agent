@@ -71,8 +71,14 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   expect(await statusOf(samUser, 'GET', `/v1/workgroups/${wg}/tasks`)).toBe(404);
   expect(await statusOf(samUser, 'GET', `/v1/tasks/${task}`)).toBe(404);
   expect(await statusOf(samUser, 'GET', `/v1/orgs/${ada.org}/log`)).toBe(404);
+  // the area lists the releases of every organization of the hub, also those of the suite's other workers and of a test
+  // that ended before its revocation: this workgroup is not among them once the list is read
+  const release = samPage.locator(`[data-testid="support.release"][data-wg="${wg}"]`);
+  const listed = samPage.waitForResponse((response) => new URL(response.url()).pathname === '/v1/support/releases');
   await visit(samPage, '/support');
-  await expect(samPage.getByTestId('support.area.empty')).toBeVisible();
+  expect((await listed).status()).toBe(200);
+  await expect(samPage.getByTestId('support.area.loading')).toHaveCount(0);
+  await expect(release).toHaveCount(0);
 
   // Ada releases the workgroup for reading, after the dialog
   await visit(page, `/o/${ada.org}/w/${wg}/settings`);
@@ -88,8 +94,6 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   // support reads: the release by its names, the task, the conversation – and cannot write
   await navigateInApp(samPage, '/support');
   await samPage.getByTestId('support.area.reload').click();
-  // (the suite's other workers release workgroups of their own at the same time)
-  const release = samPage.locator(`[data-testid="support.release"][data-wg="${wg}"]`);
   await release.getByTestId('support.release.open').click();
   await expect(samPage.getByTestId('support.failed')).toHaveCount(0);
   await expect(samPage.getByTestId('support.wg.access')).toHaveAttribute('data-access', 'read');
@@ -123,7 +127,19 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   await expect(write.getByTestId('audit.row.actor')).toHaveText(new RegExp(`^Support ${SUPPORT_NAME} #[A-Z2-7]{4}$`));
   // support's read of the workgroup's tasks: the hub records every authenticated read under its reader (ADR-063
   // section 3), so the organization's own reads of the list are rows of the same action - the newest of them may be
-  // Ada's; support's row is the one its actor names (the audit filtered to the action, so no other row hides it)
+  // Ada's; support's row is the one its actor names (the audit filtered to the action, so no other row hides it).
+  // A read that finds the audit lock held waits for its place in the audit: a sweep every 5 s enters it once the lock
+  // is free (`agent_hub.audit.readwait`). The page reads its list once, so it opens when the row is there.
+  await expect
+    .poll(
+      async () => {
+        const target = `/v1/orgs/${ada.org}/audit?action=read.workgroup.tasks`;
+        const audit = (await adaUser.request('GET', target)) as { rows: { actor_id: string | null }[] };
+        return audit.rows.some((row) => row.actor_id === samUser.userId);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   await navigateInApp(page, `/o/${ada.org}/audit?action=read.workgroup.tasks`);
   const reads = page.getByTestId('audit.row').filter({ has: page.getByText('read.workgroup.tasks', { exact: true }) });
   await expect(reads.first()).toBeVisible();
