@@ -1116,7 +1116,9 @@ describe("the actions of the organization's subscriptions", () => {
     expect(own.getByTestId('subcard.title')).toHaveTextContent('mine@example.com');
     expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
     await waitFor(() => expect(rows('submanage.list')).toHaveLength(2));
+    // the list is whole, so its number is there while the figures of the hub are still awaited
     expect(screen.queryByTestId('submanage.loading')).toBeNull();
+    expect(screen.getByTestId('submanage.overview.figure.all')).toHaveTextContent(/2$/);
     ready = true;
     await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
   });

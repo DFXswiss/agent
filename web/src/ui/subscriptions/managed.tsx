@@ -23,8 +23,8 @@ export type Loaded<T> =
   | { readonly kind: 'error'; readonly found: T | null; readonly code: string };
 
 /** What `load` (a stable function) reads, when shown and again on `reload`; the found one stays while it is read again
- *  and beside a failure, and a part `load` hands on (`Reading`) is shown at once. `ended`: a read has ended before, so
- *  what is shown is not the first one's part. */
+ *  and beside a failure, and a part `load` hands on (`Reading`) is shown at once, a whole one as `ready`. `ended`: a
+ *  whole list or a failure was shown before, so what is shown is not the first read's part. */
 export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
   readonly state: Loaded<T>;
   readonly reload: () => void;
@@ -50,7 +50,7 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
     };
     load({
       shown: shown.current,
-      onPart: (found) => show({ kind: 'loading', found }),
+      onPart: (found, whole = false) => show({ kind: whole ? 'ready' : 'loading', found }),
       live: () => current,
     }).then(
       (found) => show({ kind: 'ready', found }),
