@@ -25,7 +25,9 @@
 //   boxes in one branch of its conditions, fragments added up at any depth (`{show && <><Chart /><Chart /></>}`,
 //   `{show && <>{wide && <><Chart /><Chart /></>}</>}`; charts in exclusive branches, `{a ? <Chart /> : <Chart />}`,
 //   are one box; an element of a component of the same file counts the most boxes one of its returns renders, so
-//   `<Pair />` of `const Pair = () => <><Chart /><Chart /></>` is two). A fragment adds no box: `<>…</>`,
+//   `<Pair />` of `const Pair = () => <><Chart /><Chart /></>` is two; a literal array renders each of its elements,
+//   `{[<Chart key="a" />, <Chart key="b" />]}` is two, also inside a fragment or a branch). A fragment adds no box:
+//   `<>…</>`,
 //   `<Fragment>` and `<React.Fragment>` are opened alike. The box the chart stands in (the child of the row, or the
 //   element a condition or fragment in that child renders around the chart) is no part of a wrapping row
 //   (`flex-wrap`) when it takes the whole line, as long as the row wraps at every width (a `flex-nowrap` of any
@@ -60,12 +62,17 @@
 //   left to the review.
 //
 // Every class is read with or without a variant (`lg:grid-cols-2` fails as `grid-cols-2` does), from the strings of
-// `className` or `class`, also in a template, a condition or a constant string of the same file. Each alternative of
-// a condition (`open ? 'flex flex-col' : 'flex'`, also inside a template) is read on its own, of the element and of
-// the box the chart stands in: the element is a row, a grid of several columns, columns, or a column or grid that
-// narrows the box if any alternative makes it one (paired with any alternative of the box), and the box keeps the
-// whole line of a wrapping row or the full width of a column or grid only if every alternative does. Each offending
-// element is named once per kind, however many charts it holds.
+// `className` or `class`, also in a template, a condition or a constant string of the same file. A name stands for
+// the constant it is bound to: the declaration of that name in the nearest enclosing scope, else the module's, so a
+// local `const CLS` of one function never stands for the `const CLS` of another, whatever their order; a parameter,
+// a `let`, a pattern or an import of that name hides a constant further out. Each alternative of a condition
+// (`open ? 'flex flex-col' : 'flex'`, also inside a template) is read on its own, of the element and of the box the
+// chart stands in: the element is a row, a grid of several columns, columns, or a column or grid that narrows the box
+// if any alternative makes it one (paired with any alternative of the box), and the box keeps the whole line of a
+// wrapping row or the full width of a column or grid only if every alternative does. A style is read the same way,
+// each alternative of a condition between objects (`wide ? { gridTemplateColumns: '1fr 1fr' } : {}`, also a spread
+// one) on its own; every kind read from a style is one property, which is the finding in any alternative. Each
+// offending element is named once per kind, however many charts it holds.
 //
 // The rows of the chat timeline render their items through the chat-item registry (another file): an item that can
 // show a chart declares it (`ChatItem.charts`) and its row is never indented, also a subagent's (`Timeline.tsx`,
@@ -84,6 +91,8 @@
 //   a width computed in `calc(…)`, and a style from a variable or a spread of an object that is no constant of the
 //   file;
 // - more than 32 alternatives of one class expression, which are pooled into one;
+// - a row or an alignment set in the style (`display: 'flex'`, `flexDirection`, `alignItems`, `justifySelf`), which
+//   is not read: of a style only the columns, the width, the basis, the maximum width and the margin are read;
 // - a layout that comes from CSS outside the classes (a stylesheet, a `<style>` element, a CSS module, a selector of
 //   a parent such as `[&>*]:…` beyond the column count it names);
 // - whether a chart in a dialog or drawer fills the dialog's content width, and whether horizontal padding is the own
@@ -129,22 +138,77 @@ const parse = (path: string, text: string): ts.SourceFile =>
     path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 
-/** The initializers of the constants of a file by their name (`const X = …`, at any depth; the last of a name wins). */
-function constants(file: ts.SourceFile): ReadonlyMap<string, ts.Expression> {
-  const found = new Map<string, ts.Expression>();
+/** The constants of a file, each identifier resolved to the initializer of the `const` it is bound to, or undefined. */
+interface Consts {
+  get(name: ts.Identifier): ts.Expression | undefined;
+}
+
+/** Whether a node opens a scope of block-scoped names (`const`, `let`, a function's or class's name). */
+const BLOCK_SCOPE = (node: ts.Node): boolean =>
+  ts.isSourceFile(node) ||
+  ts.isBlock(node) ||
+  ts.isModuleBlock(node) ||
+  ts.isCaseBlock(node) ||
+  ts.isCatchClause(node) ||
+  ts.isForStatement(node) ||
+  ts.isForInStatement(node) ||
+  ts.isForOfStatement(node) ||
+  ts.isFunctionLike(node);
+
+/** The names a binding declares: an identifier, or every name of an object or array pattern. */
+function boundNames(name: ts.BindingName): ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name];
+  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundNames(element.name)));
+}
+
+/** The constants of a file by their lexical binding: an identifier resolves to the declaration of its name in the
+ *  nearest enclosing scope that declares it - a `const`, `let` or `var`, a parameter, a function, a class or an import
+ *  - and from there to the initializer when that declaration is a `const` of a plain name with one, else to nothing
+ *  (a parameter, a `let`, a pattern, an import hide a constant of the same name further out). So a function's local
+ *  `const CLS` never stands for another function's `const CLS`, whatever their order. */
+function constants(file: ts.SourceFile): Consts {
+  const scopes = new Map<ts.Node, Map<string, ts.Expression | null>>();
+  const scopeOf = (node: ts.Node, functionScoped: boolean): ts.Node => {
+    let at = node.parent;
+    while (!(ts.isSourceFile(at) || (functionScoped ? ts.isFunctionLike(at) : BLOCK_SCOPE(at)))) at = at.parent;
+    return at;
+  };
+  const declare = (scope: ts.Node, name: string, init: ts.Expression | null) => {
+    const names = scopes.get(scope) ?? new Map<string, ts.Expression | null>();
+    // a name declared twice in one scope (`var`, an overload) keeps a constant only when every declaration is one
+    names.set(name, names.has(name) ? null : init);
+    scopes.set(scope, names);
+  };
   const visit = (node: ts.Node) => {
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer !== undefined &&
-      ts.isVariableDeclarationList(node.parent) &&
-      (node.parent.flags & ts.NodeFlags.Const) !== 0
-    )
-      found.set(node.name.text, node.initializer);
+    if (ts.isVariableDeclaration(node) && ts.isVariableDeclarationList(node.parent)) {
+      const flags = node.parent.flags;
+      const constant = (flags & ts.NodeFlags.Const) !== 0;
+      const functionScoped = (flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0;
+      const scope = scopeOf(node.parent, functionScoped);
+      if (ts.isIdentifier(node.name))
+        declare(scope, node.name.text, constant && node.initializer !== undefined ? node.initializer : null);
+      else for (const name of boundNames(node.name)) declare(scope, name.text, null);
+    } else if (ts.isParameter(node)) {
+      for (const name of boundNames(node.name)) declare(node.parent, name.text, null);
+    } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name !== undefined) {
+      declare(scopeOf(node, false), node.name.text, null);
+    } else if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name !== undefined) {
+      declare(node, node.name.text, null);
+    } else if (ts.isImportClause(node) || ts.isNamespaceImport(node) || ts.isImportSpecifier(node)) {
+      if (node.name !== undefined) declare(file, node.name.text, null);
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return found;
+  return {
+    get(name) {
+      for (let at: ts.Node | undefined = name.parent; at !== undefined; at = at.parent) {
+        const names = scopes.get(at);
+        if (names?.has(name.text) === true) return names.get(name.text) ?? undefined;
+      }
+      return undefined;
+    },
+  };
 }
 
 /** An expression without what does not change its value (`as const`, parentheses, `satisfies`, `!`). */
@@ -158,7 +222,7 @@ const unwrap = (node: ts.Expression): ts.Expression =>
 
 /** The plain values an expression may have in its file: a number or a string, also through a constant and on both sides
  *  of a condition; none for anything else (arithmetic, a call, a prop). */
-function plainValues(node: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): (number | string)[] {
+function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | string)[] {
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
   if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
@@ -166,68 +230,63 @@ function plainValues(node: ts.Expression, consts: ReadonlyMap<string, ts.Express
   if (ts.isConditionalExpression(plain))
     return [...plainValues(plain.whenTrue, consts, depth + 1), ...plainValues(plain.whenFalse, consts, depth + 1)];
   if (ts.isIdentifier(plain)) {
-    const init = consts.get(plain.text);
+    const init = consts.get(plain);
     return init === undefined ? [] : plainValues(init, consts, depth + 1);
   }
   return [];
 }
 
-/** The object literal an expression stands for in its file, also through a constant; null for anything else. */
-function objectOf(
-  node: ts.Expression,
-  consts: ReadonlyMap<string, ts.Expression>,
-  depth = 0,
-): ts.ObjectLiteralExpression | null {
+/** The object literals an expression may stand for in its file, one per alternative: the literal itself, both sides
+ *  of a condition (`wide ? { display: 'grid', … } : {}`), the right side of `cond && {…}`, either side of `a || b` and
+ *  `a ?? b`, also through a constant; none for anything else (a call, a prop). */
+function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLiteralExpression[] {
   const plain = unwrap(node);
-  if (ts.isObjectLiteralExpression(plain)) return plain;
-  if (ts.isIdentifier(plain) && depth < DEPTH) {
-    const init = consts.get(plain.text);
-    return init === undefined ? null : objectOf(init, consts, depth + 1);
+  if (ts.isObjectLiteralExpression(plain)) return [plain];
+  if (depth >= DEPTH) return [];
+  if (ts.isConditionalExpression(plain))
+    return [...objectsOf(plain.whenTrue, consts, depth + 1), ...objectsOf(plain.whenFalse, consts, depth + 1)];
+  if (ts.isBinaryExpression(plain)) {
+    const operator = plain.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return objectsOf(plain.right, consts, depth + 1);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+      return [...objectsOf(plain.left, consts, depth + 1), ...objectsOf(plain.right, consts, depth + 1)];
   }
-  return null;
+  if (ts.isIdentifier(plain)) {
+    const init = consts.get(plain);
+    return init === undefined ? [] : objectsOf(init, consts, depth + 1);
+  }
+  return [];
 }
 
-/** The values of the property `name` of an object literal, also of the objects spread into it. */
-function properties(
-  object: ts.ObjectLiteralExpression,
-  name: string,
-  consts: ReadonlyMap<string, ts.Expression>,
-  depth = 0,
-): ts.Expression[] {
+/** The values of the property `name` of an object literal, also of the objects spread into it (each alternative of a
+ *  spread condition). */
+function properties(object: ts.ObjectLiteralExpression, name: string, consts: Consts, depth = 0): ts.Expression[] {
   return object.properties.flatMap((property) => {
     if (ts.isPropertyAssignment(property) && property.name.getText() === name) return [property.initializer];
     if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return [property.name];
-    if (ts.isSpreadAssignment(property) && depth < DEPTH) {
-      const inner = objectOf(property.expression, consts);
-      return inner === null ? [] : properties(inner, name, consts, depth + 1);
-    }
+    if (ts.isSpreadAssignment(property) && depth < DEPTH)
+      return objectsOf(property.expression, consts).flatMap((inner) => properties(inner, name, consts, depth + 1));
     return [];
   });
 }
 
 /** The expressions an element gives its attribute `name`: the attribute itself and the property of an object spread. */
-function attribute(
-  element: ts.JsxOpeningLikeElement,
-  name: string,
-  consts: ReadonlyMap<string, ts.Expression>,
-): ts.Expression[] {
+function attribute(element: ts.JsxOpeningLikeElement, name: string, consts: Consts): ts.Expression[] {
   return element.attributes.properties.flatMap((item) => {
     if (ts.isJsxAttribute(item) && item.name.getText() === name && item.initializer !== undefined) {
       const init = item.initializer;
       if (ts.isStringLiteral(init)) return [init];
       return ts.isJsxExpression(init) && init.expression !== undefined ? [init.expression] : [];
     }
-    if (ts.isJsxSpreadAttribute(item)) {
-      const object = objectOf(item.expression, consts);
-      return object === null ? [] : properties(object, name, consts);
-    }
+    if (ts.isJsxSpreadAttribute(item))
+      return objectsOf(item.expression, consts).flatMap((object) => properties(object, name, consts));
     return [];
   });
 }
 
 /** The strings an expression may give a `className`: its literals, the text of a template, both sides of a condition and
  *  a constant string of the file; a property of another object is not followed (`styles.wide`). */
-function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth = 0): string[] {
+function strings(node: ts.Node, consts: Consts, depth = 0): string[] {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
   if (ts.isTemplateExpression(node))
     return [
@@ -235,7 +294,7 @@ function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, dept
       ...node.templateSpans.flatMap((span) => [span.literal.text, ...strings(span.expression, consts, depth)]),
     ];
   if (ts.isIdentifier(node)) {
-    const init = consts.get(node.text);
+    const init = consts.get(node);
     return init === undefined || depth >= DEPTH ? [] : strings(init, consts, depth + 1);
   }
   if (ts.isPropertyAccessExpression(node)) return [];
@@ -256,7 +315,7 @@ const capped = (texts: string[]): string[] => (texts.length > ALTERNATIVES ? [te
  *  condition, `cond && 'x'` as nothing or `x`, `a || b` and `a ?? b` as either, a template as every combination of
  *  the alternatives of its parts, a constant string of the file followed; anything else (a call, an element of an
  *  array) is one alternative of all its strings (`strings`). */
-function alternatives(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth = 0): string[] {
+function alternatives(node: ts.Node, consts: Consts, depth = 0): string[] {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
   if (ts.isExpression(node) && unwrap(node) !== node) return alternatives(unwrap(node), consts, depth);
   if (depth >= DEPTH) return [strings(node, consts, depth).join(' ')];
@@ -281,7 +340,7 @@ function alternatives(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>,
     return texts;
   }
   if (ts.isIdentifier(node)) {
-    const init = consts.get(node.text);
+    const init = consts.get(node);
     return init === undefined ? [''] : alternatives(init, consts, depth + 1);
   }
   return [strings(node, consts, depth).join(' ')];
@@ -295,7 +354,7 @@ interface Token {
 }
 
 /** The classes of an element per alternative of its `className` and `class` (`alternatives`). */
-function tokenSets(element: ts.JsxOpeningLikeElement, consts: ReadonlyMap<string, ts.Expression>): Token[][] {
+function tokenSets(element: ts.JsxOpeningLikeElement, consts: Consts): Token[][] {
   let texts = [''];
   for (const value of [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]) {
     const options = alternatives(value, consts);
@@ -424,7 +483,9 @@ type Returns = ReadonlyMap<string, readonly ts.Expression[]>;
  *  one; text that is no white space one; a comment (`{/* … *\/}`), white space (`{' '}`), `null`, `undefined` and a
  *  boolean literal none; a fragment the sum of the boxes of its children, fragments in it added up at any depth
  *  (`show && <>{wide && <><Chart /><Chart /></>}</>}` is two); a condition its larger branch (`a ? <Chart /> :
- *  <Chart />` is one); `cond && x` the boxes of `x`; `a || b` and `a ?? b` the larger side; an element of a component
+ *  <Chart />` is one); a literal array the sum of the boxes of its elements, a spread one (`[<Chart key="a" />,
+ *  <Chart key="b" />]` is two, also inside a fragment or a branch); `cond && x` the boxes of `x`; `a || b` and
+ *  `a ?? b` the larger side; an element of a component
  *  of the same file (`returns`) the most boxes one of its returns renders (`const Pair = () => <><Chart /><Chart />
  *  </>` is two), followed up to `DEPTH` components deep; any other element, and any other expression - one that
  *  renders JSX or a plain one (`{note}`, `{count}`) - one. */
@@ -450,6 +511,12 @@ function boxes(node: ts.JsxChild | ts.Expression, returns: Returns, depth = 0): 
     (ts.isIdentifier(value) && value.text === 'undefined')
   )
     return 0;
+  // a literal array renders each of its elements (`[<Chart key="a" />, <Chart key="b" />]` is two), a spread one box
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.reduce(
+      (sum, element) => sum + (ts.isSpreadElement(element) ? 1 : ts.isOmittedExpression(element) ? 0 : next(element)),
+      0,
+    );
   if (ts.isConditionalExpression(value)) return Math.max(next(value.whenTrue), next(value.whenFalse));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.kind;
@@ -656,7 +723,7 @@ function placeOffences(
   child: ts.JsxChild | null,
   box: ts.JsxOpeningLikeElement | null,
   repeated: boolean,
-  consts: ReadonlyMap<string, ts.Expression>,
+  consts: Consts,
   returns: Returns,
 ): { readonly kind: Kind; readonly what: string }[] {
   const found: { kind: Kind; what: string }[] = [];
@@ -701,17 +768,9 @@ function placeOffences(
   const fraction = classes.find((token) => fractional(token.base));
   if (fraction !== undefined) found.push({ kind: 'fraction', what: `a fractional width (${fraction.name})` });
   else {
-    const styled = attribute(outer, 'style', consts).flatMap((value) => {
-      const object = objectOf(value, consts);
-      if (object === null) return [];
-      return (['width', 'flexBasis', 'maxWidth'] as const).flatMap((name) =>
-        properties(object, name, consts).flatMap((expression) =>
-          plainValues(expression, consts).flatMap((plain) =>
-            typeof plain === 'string' && share(plain) !== null ? [`${name}: ${plain}`] : [],
-          ),
-        ),
-      );
-    });
+    const styled = styleOf(outer, ['width', 'flexBasis', 'maxWidth'], consts).flatMap(([name, plain]) =>
+      typeof plain === 'string' && share(plain) !== null ? [`${name}: ${plain}`] : [],
+    );
     if (styled.length > 0) found.push({ kind: 'fraction', what: `a fractional width (${styled[0]!})` });
   }
   // a column or grid that narrows the box the chart stands in, by its own alignment or the box's, in any pair of an
@@ -779,19 +838,21 @@ function horizontalMargin(name: string, plain: string | number): boolean {
 function styleOf(
   element: ts.JsxOpeningLikeElement,
   names: readonly string[],
-  consts: ReadonlyMap<string, ts.Expression>,
+  consts: Consts,
 ): [string, string | number][] {
-  return attribute(element, 'style', consts).flatMap((value) => {
-    const object = objectOf(value, consts);
-    if (object === null) return [];
-    return names.flatMap((name) =>
-      properties(object, name, consts).flatMap((expression) =>
-        plainValues(expression, consts).flatMap((plain): [string, string | number][] =>
-          typeof plain === 'string' || typeof plain === 'number' ? [[name, plain]] : [],
+  // every alternative of a conditional style on its own (`objectsOf`); each kind read from a style is one property, so
+  // a property any alternative gives the element is the finding
+  return attribute(element, 'style', consts).flatMap((value) =>
+    objectsOf(value, consts).flatMap((object) =>
+      names.flatMap((name) =>
+        properties(object, name, consts).flatMap((expression) =>
+          plainValues(expression, consts).flatMap((plain): [string, string | number][] =>
+            typeof plain === 'string' || typeof plain === 'number' ? [[name, plain]] : [],
+          ),
         ),
       ),
-    );
-  });
+    ),
+  );
 }
 
 /** Every place of the file at `path` (relative to `web/src`) of content `text` that puts a chart beside other content
@@ -1089,6 +1150,25 @@ describe('every chart fills the full width (ADR-3757)', () => {
         'function Pair() { if (none) return null; return <><Chart id="a" {...props} /><LineChart title="t" series={[]} xLabels={[]} /></>; }\n<div className="flex gap-2"><Pair /></div>',
         '<Pair> stands in a row beside other content (flex)',
       ],
+      // a literal array of two keyed charts in a row
+      [
+        '<div className="flex gap-2">{[<Chart key="a" id="a" {...props} />, <Chart key="b" id="b" {...props} />]}</div>',
+        'a row beside other content (flex)',
+      ],
+      // a local constant of the same name in another function hides nothing, in either order of the functions
+      [
+        'function Plain() { const CLS = \'flex flex-col\'; return <div className={CLS}><p>text</p></div>; }\nfunction Pair() { const CLS = \'grid grid-cols-2\'; return <div className={CLS}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>; }',
+        'a grid of several columns (grid-cols-2)',
+      ],
+      [
+        'function Pair() { const CLS = \'grid grid-cols-2\'; return <div className={CLS}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>; }\nfunction Plain() { const CLS = \'flex flex-col\'; return <div className={CLS}><p>text</p></div>; }',
+        'a grid of several columns (grid-cols-2)',
+      ],
+      // a condition between style objects: each alternative on its own
+      [
+        "<div style={wide ? { display: 'grid', gridTemplateColumns: '1fr 1fr' } : {}}><Chart id=\"a\" {...props} /></div>",
+        'several columns (gridTemplateColumns: 1fr 1fr)',
+      ],
       // a repetition of a list of several tracks, in a class and in a style
       [
         '<div className="grid grid-cols-[repeat(1,1fr_1fr)]"><Chart id="a" {...props} /></div>',
@@ -1151,6 +1231,11 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="flex flex-col items-start"><div className="w-full md:w-full"><Chart id="a" {...props} /></div></div>',
       'const One = () => <Chart id="a" {...props} />;\n<div className="flex"><One /></div>',
       'function One() { if (none) return null; return <><Chart id="a" {...props} /></>; }\n<div className="flex"><One /></div>',
+      // a literal array of one chart in a row; a condition between a column's style and none; a module constant of
+      // several columns hidden by a function's own constant of one column
+      '<div className="flex gap-2">{[<Chart key="a" id="a" {...props} />]}</div>',
+      '<div style={wide ? { display: \'flex\', flexDirection: \'column\' } : {}}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+      "const CLS = 'grid grid-cols-2';\nfunction One() { const CLS = 'grid grid-cols-1'; return <div className={CLS}><Chart id=\"a\" {...props} /></div>; }",
       // a child of a wrapping row that keeps the whole line at every width
       '<div className="flex flex-wrap gap-4"><div className="w-full md:w-full"><Chart id="a" {...props} /></div><p>text</p></div>',
       '<div className="flex flex-wrap gap-4"><div className="basis-full lg:basis-full"><Chart id="a" {...props} /></div><p>text</p></div>',
