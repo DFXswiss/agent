@@ -122,6 +122,35 @@ def test_a_named_run_is_read_however_many_newer_events_the_task_has(tool: Tool, 
     assert foreign["runs"] == []
 
 
+def test_a_check_of_another_run_is_left_out_whatever_the_hub_answers(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The signed `ref` of each event decides, not the hub's filter: with `--job` such a check ends no search either."""
+    _org, wg, device = assign_device(tool, hub, account)
+    task = new_task(tool, wg)
+    session = add_session(hub, task, device=device)
+    asked, other = uuid7(), uuid7()
+
+    def write(run: str, found: dict[str, Any]) -> None:
+        device_event(hub, account, device, "ci.check", found, wg=wg, task=task, session=session, ref=run)
+
+    write(asked, body("coverage", "failed", check_id="ck-0000000000a1"))
+    write(other, body("coverage", "passed", check_id="ck-0000000000b1"))
+    write(other, body("flow", "passed", check_id="ck-0000000000a1"))
+
+    filtered = taskci.newest_events
+
+    def unfiltered(account: Any, wg: str, query: dict[str, str], count: int, before: int | None) -> Any:
+        return filtered(account, wg, {name: query[name] for name in query if name != "ref"}, count, before)
+
+    monkeypatch.setattr(taskci, "newest_events", unfiltered)
+    shown = tool.run("task", "ci", "--task", task, "--run", asked)[1]
+    assert [(r["run"], [c["check"] for c in r["checks"]]) for r in shown["runs"]] == [(asked, ["coverage"])]
+    assert shown["unverified"] == 2
+    one = tool.run("task", "ci", "--task", task, "--run", asked, "--job", "ck-0000000000a1", "--limit", "1")[1]
+    assert [(r["run"], [c["check"] for c in r["checks"]]) for r in one["runs"]] == [(asked, ["coverage"])]
+
+
 def test_task_ci_refuses_wrong_arguments(tool: Tool, hub: HubFake, account: User) -> None:
     _org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)

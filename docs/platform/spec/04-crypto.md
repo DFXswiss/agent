@@ -497,7 +497,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691)
   - Scope: wg
   - Author: device
-  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device (or ran there until the hub moved it) or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`)
+  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`).
+    A session the hub moved off the author device still counts as running there (`LATE_KINDS`).
 
 ### 4.4 Credential record **(new)**
 
