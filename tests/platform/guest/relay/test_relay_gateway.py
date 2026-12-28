@@ -990,8 +990,11 @@ def test_a_journal_that_fails_never_interrupts_the_answer(through: Through, monk
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     through.fails = RuntimeError("unexpected")
-    assert through.send([ENDED]) == ENDED
-    assert errors.getvalue() == "agent-guest-api: journaling the usage of an answer failed: RuntimeError\n"
+    assert through.send([ENDED], named={"Content-Type": "application/json"}) == ENDED
+    assert errors.getvalue().splitlines() == [
+        "agent-guest-api: journal usage failed: RuntimeError",
+        "agent-guest-api: an answered model request named no usage content_type=application/json",
+    ]
 
 
 def test_a_wait_that_is_no_ascii_number_costs_no_record(through: Through) -> None:
@@ -1016,24 +1019,25 @@ def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.Monkey
     def read(limit: int, *chunks: bytes) -> ResponsesMeter:
         monkeypatch.setattr(responses_usage, "MAX_ANSWER_BYTES", limit)
         meter = ResponsesMeter(status=200)
-        kept = Watched()
-        meter._buffer = kept
+        line, data = Watched(), Watched()
+        meter._reader._buffer, meter._reader._data = line, data
         for chunk in chunks:
             meter.feed(chunk)
         meter.finish()
-        assert kept.largest <= limit
+        assert max(line.largest, data.largest) <= limit
         return meter
 
     plain = b" \r\n " + json.dumps({"usage": USAGE}).encode()
     line = b"data: " + ENDED
     parts = [b"data: " + part + b"\n" for part in SPREAD]
-    joined = sum(len(part) - len(b"data:\n") + 1 for part in parts)  # each value and the `\n` that joins the next
+    # the most that is kept: the values so far, joined by `\n`, and the last line as it stands
+    joined = sum(len(part) + 1 for part in SPREAD) - 2 + len(b"data: ")
     for limit, whole in (
         (len(plain), [plain]),
         (len(plain), [plain[:3], plain[3:]]),
         (len(line), [line + b"\r\n\r\n"]),
         (len(line), [line + b"\r", b"\n\r\n"]),
-        (joined + len(b"data:"), [*parts, b"\n"]),
+        (joined, [*parts, b"\n"]),
     ):
         found = read(limit, *whole)
         assert (found.unread, found.usage) == (False, USAGE), whole
@@ -1042,7 +1046,7 @@ def test_what_the_meter_keeps_of_an_answer_is_bounded(monkeypatch: pytest.Monkey
         (len(plain) - 1, [plain[:3], plain[3:]]),
         (len(line) - 1, [line + b"\r\n\r\n"]),
         (len(line) - 1, [line[:9], line[9:], b"\n\n"]),
-        (joined // 2, [*parts, b"\n"]),
+        (joined - 1, [*parts, b"\n"]),
     ):
         found = read(limit, *whole)
         assert (found.unread, found.usage) == (True, None), whole

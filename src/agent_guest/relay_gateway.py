@@ -40,6 +40,7 @@ The control process unreachable is ``503 unavailable`` (``api_routes/model.py``)
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import re
@@ -55,8 +56,16 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
-from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for, guarded, provider_wait
+from agent_guest.apisock import ApiClient, AuthLimited
+from agent_guest.gateway import (
+    GATEWAY_REFUSAL,
+    RESPONSE_DROPPED,
+    Gateway,
+    append_record,
+    gateway_for,
+    guarded,
+    provider_wait,
+)
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
@@ -175,14 +184,15 @@ class _Metered(_Body):
             self.close()
 
     def close(self) -> None:
-        super().close()
         journal, self._journal = self._journal, None
-        if journal is not None:
-            try:
+        try:
+            with contextlib.suppress(Exception):  # a connection that cannot be closed costs neither record nor slot
+                super().close()
+            if journal is not None:
                 guarded(self._meter, self._meter.finish)
                 guarded(self._meter, partial(journal, self._meter), "journaling")
-            finally:
-                self._slot.give_back()
+        finally:
+            self._slot.give_back()
 
 
 def usage_body(
@@ -268,10 +278,7 @@ def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTP
         body = usage_body(call, credential, status, meter, named=named)
         if status >= 400 and wait is not None:
             body["retry_after"] = wait
-        try:
-            call.control.append("usage", body, call.session_id)
-        except ApiSockError as error:
-            sys.stderr.write(f"agent-guest-api: journal usage failed: {error.code}\n")
+        append_record(call.control, "usage", body, call.session_id)
         if 200 <= status < 300:  # after the record: a line that cannot be written loses none
             _note(meter, _media_type(upstream))
 

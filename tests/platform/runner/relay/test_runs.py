@@ -910,6 +910,28 @@ def test_an_answer_that_breaks_off_in_its_body_uses_up_the_limit(rig: Rig, provi
     assert found.used == 100
 
 
+@pytest.mark.parametrize("step", ["feed", "finish"])
+def test_a_meter_that_fails_never_interrupts_the_answer(
+    rig: Rig, provider: tuple[Provider, str], monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The run's client receives the whole answer; what it used is unknown then, so the limit is used up."""
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = stream_answer([START, FIVE, STOP])
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("some of the content")
+
+    monkeypatch.setattr(runs.Reading, step, broken)
+    status, _headers, body = rig.post(MESSAGES, BODY)
+    assert (status, body) == (200, START + FIVE + STOP)
+    assert [used.requests for used in taken(found).values()] == [1]
+    assert (found.used, found.begin(MODEL, NOW)) == (100, runs.USED_UP)
+    [line] = {line for line in rig.lines if "relay.meter" in line}
+    assert line.endswith("reading the usage of an answer failed: RuntimeError")
+
+
 def test_counting_the_tokens_of_a_request_uses_none_of_the_limit(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
     found = meter()
@@ -1079,7 +1101,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
         def end_headers(self) -> None:
             raise BrokenPipeError
 
-    counted = guest_gateway.UsageMeter(streaming=False)
+    counted = guest_gateway.UsageMeter()
     relay = server.Relay(rig.book, rig.reports)
     handler: Any = Handler()
     assert relay._stream(handler, Upstream(), None, counted) == b""  # type: ignore[arg-type]

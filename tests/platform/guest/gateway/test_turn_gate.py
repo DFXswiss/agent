@@ -228,7 +228,7 @@ def test_a_window_answer_too_large_to_read_is_refused(
 
 
 def window_meter(*events: bytes) -> UsageMeter:
-    meter = UsageMeter(streaming=True, window=True)
+    meter = UsageMeter(window=True)
     for event in events:
         meter.feed(event)
     meter.finish()
@@ -269,18 +269,18 @@ def test_text_and_keep_alive_events_of_a_window_answer_pass() -> None:
 
 
 def test_a_json_window_answer_that_cannot_be_read_is_unread() -> None:
-    meter = UsageMeter(streaming=False, window=True)
+    meter = UsageMeter(window=True)
     meter.feed(b'{"content": [{"type": "tool_use"')
     meter.finish()
     assert meter.unread
-    other = UsageMeter(streaming=False)  # outside the window nothing depends on it
+    other = UsageMeter()  # outside the window nothing depends on it
     other.feed(b"{not json")
     other.finish()
     assert not other.unread
 
 
 def test_outside_the_window_only_the_usage_events_are_read() -> None:
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     meter.feed(
         b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"tool_use"}}\n\n'
     )
@@ -364,7 +364,7 @@ def test_white_space_after_the_last_event_and_other_fields_pass() -> None:
 
 
 def test_a_line_too_long_to_read_is_unread() -> None:
-    meter = UsageMeter(streaming=True, window=True)
+    meter = UsageMeter(window=True)
     meter.feed(b"data: " + b"x" * (gateway_module.MAX_SSE_EVENT + 1))
     meter.feed(b"\n\n" + framed(b"\n", b"\n\n", TOOL_START))  # nothing after it is read: it is refused already
     meter.finish()
@@ -374,7 +374,7 @@ def test_a_line_too_long_to_read_is_unread() -> None:
 @pytest.mark.parametrize(("line_end", "event_end"), [(b"\n", b"\n\n"), (b"\r\n", b"\r\n\r\n")], ids=["lf", "crlf"])
 def test_the_usage_of_an_ordinary_answer_is_metered_as_before(line_end: bytes, event_end: bytes) -> None:
     """Outside the window the meter keeps its own reading of the usage events (the window parser is not used)."""
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     stream = framed(line_end, event_end, START, TOOL_START, DELTA)
     for at in range(0, len(stream), 7):  # in small chunks
         meter.feed(stream[at : at + 7])
@@ -563,7 +563,7 @@ def test_an_answer_finishing_while_the_overflow_is_journaled_is_reported_after_i
     journal = SlowJournal("guest.error")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     gateway._usage(call, 200, 0, meter, outside=False)  # the session's first answer since the process started
     overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
     overflow.start()
@@ -593,7 +593,7 @@ def test_two_answers_at_once_report_the_answer_once() -> None:
     journal = SlowJournal("none")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     with gateway._answered_lock:  # the other request holds the lock: this one has passed the check and waits
         second = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
         second.start()
@@ -611,7 +611,7 @@ def test_an_overflow_while_an_answer_is_journaled_is_reported_after_it() -> None
     journal = SlowJournal("usage")
     gateway = Gateway(cast(ApiClient, journal))
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
     answer.start()
     assert journal.entered.wait(10)  # the first answer is being journaled right now

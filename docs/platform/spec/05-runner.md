@@ -3871,11 +3871,14 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Both programs' meters read the form and the events of an answer by one rule (`agent_guest.answers`).
   Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
   A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
-  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`, for the first program `gateway.MAX_USAGE_JSON` and `gateway.MAX_SSE_EVENT`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
   Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
-  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2).
+  A failure while such a request is charged or journaled, or its connection closed, ends the answer neither (`gateway.append_record`), and its model-request slot always comes back.
+  The central relay reads a run's answer under the same guard, and a run whose meter failed counts as one whose usage is not known.
+  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2), and so is a stream without any event and a JSON answer behind a byte order mark.
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
   The program then gets `text/event-stream` for an answered request, the form it asked for.
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
