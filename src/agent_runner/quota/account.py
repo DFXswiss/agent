@@ -11,6 +11,8 @@ same reference; the reference reveals neither the provider's account ID nor its 
 `read_ref(client, usage_url, token)` reads the profile with the runner's HTTP client (`quota.reader`): the reference,
 or None for anything else (another status, a malformed document, a transport error). The token is used for this
 request only and never logged, stored or put into an error.
+`read_address(client, usage_url, token)` reads the account's e-mail address from the same profile, for a login or a
+record that does not name it itself (`credentials.addresses`, `quota.addresses`; ADR-1892 section 6e).
 
 The quota pollers (`quota.subscription`, `quota.further`) read the reference once per record version, after a
 successful reading, and send it with the windows (`quota.account_ref`) only to a hub whose device state carries
@@ -26,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner.crypto.subaddress import is_address
 from agent_runner.quota.reader import ClientFactory, headers
 
 PREFIX = "claude-account:"
@@ -78,3 +81,29 @@ async def read_ref(client: ClientFactory, usage_url: str, token: str) -> str | N
         return ref_of(response.json())
     except ValueError:
         return None
+
+
+async def read_address(client: ClientFactory, usage_url: str, token: str) -> tuple[bool, str | None]:
+    """Whether the provider told the address of the account behind `token` now, and that address: `(True, None)` for a
+    token without the right to the profile (`401`, `403`) and for a profile that names none, `(False, None)` without an
+    answer (a transport error, `429`, `5xx`, any other status, a malformed document). A refusal says nothing about the
+    login itself: the provider refuses the profile also to setup tokens that work (`quota.need`)."""
+    sent = headers(token)
+    try:
+        async with client() as http:
+            response = await http.get(profile_url(usage_url), headers=sent)
+    except httpx.HTTPError:
+        return False, None
+    finally:
+        sent.clear()
+    if response.status_code in (401, 403):
+        return True, None
+    if response.status_code != 200:
+        return False, None
+    try:
+        document = response.json()
+    except ValueError:
+        return False, None
+    account = document.get("account") if isinstance(document, dict) else None
+    found = account.get("email") if isinstance(account, dict) else None
+    return True, str(found) if is_address(found) else None

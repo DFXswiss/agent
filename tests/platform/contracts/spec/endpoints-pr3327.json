@@ -1,0 +1,27 @@
+{
+  "description": "The addresses of the subscriptions a device measures (ADR-1892 section 6c, amendment of 2026-12-27).",
+  "rights": [
+    "device_eligible"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/subscription-addresses",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/subscriptions/{id}/addresses",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

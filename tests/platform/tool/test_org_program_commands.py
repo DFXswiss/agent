@@ -16,7 +16,6 @@ from agent_platform import cli, credentials, creds, devicereq, orgsubs, subscrip
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.request import open_request
@@ -56,6 +55,7 @@ class Routes:
         self.refusal: PlatformError | None = None
         self.removed_kind: str | None = PROGRAM
         self.hidden = False
+        self.unlisted: set[str] = set()  # in the sealed records, not in the list: no outcome of a measurement yet
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
@@ -95,7 +95,10 @@ class Routes:
             {"kind": PROGRAM, "record": record, "primary": found == self.primary, "state": None, "need": None}
             for found, record in sorted(self.hub.program.items(), key=lambda item: item[0] != self.primary)
         ]
-        return self.inner(method, path, body)
+        answer = self.inner(method, path, body)
+        if "kas" in answer:  # the one list; a hub before it waits for no outcome
+            answer["subscriptions"] = [row for row in answer["subscriptions"] if row["id"] not in self.unlisted]
+        return answer
 
 
 @pytest.fixture
@@ -528,6 +531,30 @@ def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes
     assert routes.puts == []
 
 
+def test_a_login_the_list_does_not_name_yet_is_compared_all_the_same(routes: Routes, done: None) -> None:
+    """ADR-1892 section 6d: the list names a record from the outcome of its first measurement on, its sealed records
+    hold it from its creation."""
+    older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    new = routes.hold(_body("seat@example.com", name="Twin"))
+    routes.unlisted = {new}
+    routes.logins["r1"] = new
+    assert _refused_twin(lambda: _followed(routes.account))[0] == older
+    assert set(routes.hub.program) == {older}
+
+
+def test_a_rotation_seals_a_record_the_list_does_not_name_yet_again(routes: Routes) -> None:
+    """The hub refuses a rotation without every record of the organization, also one that waits for its first outcome or
+    its address (ADR-1892 sections 6d and 6e)."""
+    listed, waiting = routes.hold(_body("seat@example.com"), primary=True), routes.hold(_body("new@example.com"))
+    routes.unlisted = {waiting}
+    shown = [row["id"] for row in _run(routes.account, "org", "--org", routes.account.org)["subscriptions"]]
+    # both were changed at the same time, so the ID decides their place in the one order (`sublist._newest_first`)
+    assert shown == (sorted([listed, waiting], reverse=True) if routes.hub.older else [listed])
+    rotated = orgsubs.org_rotate(routes.account, SimpleNamespace(org=routes.account.org), CONTEXT)  # type: ignore[arg-type]
+    assert rotated["records"] == 2
+    assert {rid: record["header"]["epoch"] for rid, record in routes.hub.program.items()} == {listed: 2, waiting: 2}
+
+
 @pytest.mark.parametrize("side", ["new", "older", "none"])
 def test_a_login_taken_back_by_a_stored_address_names_the_reason(routes: Routes, done: None, side: str) -> None:
     """Review 2 of #2748: as for a move, the refusal names why a stored address decided it."""
@@ -625,28 +652,21 @@ def test_a_new_first_program_subscription_belongs_to_the_organization(
     assert started == [("Team", routes.account.org), ("Mine", None)]
 
 
-def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its_login_sent(
+def test_the_login_of_a_new_first_program_subscription_names_the_organization_and_writes_no_record(
     routes: Routes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The way of `add --for-org` with a mailbox of its own to the hub: the record is stored for the organization, opens
-    with the organization's key and not with the admin's own one, and its login is sealed to the device and names the
-    organization. Replaced are only the choice of the device and the wait for its answer."""
+    """The way of `add --for-org` with a mailbox of its own to the hub: only the login goes out, sealed to the device.
+    It names the organization and brings the mailbox and the words of the record, which the device stores once the login
+    completed (ADR-1892 section 6e). Replaced are only the choice of the device and the wait for its answer."""
     found, inner = routes.account, routes.call
     device, device_id = v.identity("device"), v.pid("device")
-    writes: list[Json] = []
     logins: list[Json] = []
 
     def call(method: str, path: str, body: Any = None) -> Json:
         if (method, path) == ("POST", "/v1/device-requests"):
             logins.append(body)
             return {"request_id": body["envelope"]["header"]["id"], "state": "queued"}
-        if method == "PUT" and path.startswith("/v1/subscriptions/"):  # a new record, as the hub's `_write_owner`
-            rid = path.rsplit("/", 1)[1]
-            header, owner = body["record"]["header"], body.get("org_id", found.user_id)
-            assert (header["id"], header["owner"], body["expected_version"]) == (rid, owner, 0)
-            writes.append(body)
-            found.hub.records[rid], found.hub.owners[rid] = body["record"], owner
-            return {"version": 1}
+        assert not (method == "PUT" and path.startswith("/v1/subscriptions/")), "a record before its login"
         return inner(method, path, body)
 
     def serving(_account: Any, org: str, _device: Any, purpose: str) -> tuple[str, tuple[bytes, bytes], list[str]]:
@@ -662,32 +682,30 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
     monkeypatch.setattr(subscriptions, "wait", lambda *_args: {"step": "waiting"})
     context: Any = SimpleNamespace(environ={}, read_stdin=lambda: "mail-password\n")
     argv = ["subscriptions", "add", "--for-org", found.org, "--name", "Team", "--note", "reviews"]
-    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", "team@example.com"]
+    email = "team@example.com"
+    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", email]
     args = cli.build_parser().parse_args([*argv, *box, "--mailbox-password-stdin"])
     rid = subscriptions.add(found, args, context)["subscription_id"]  # type: ignore[arg-type]
 
-    [write] = writes
-    assert write["org_id"] == found.org
-    served = {"pool": False, "orgs": [found.org]}
-    assert write["use"] == served  # a new record serves its organization, sealed for the runners that ask for it
-    assert found.hub.owners == {rid: found.org}
-    record = found.hub.records[rid]
-    assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
-    kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
-    assert (kept["name"], kept["note"], kept["use"], "token" in kept) == ("Team", "reviews", served, False)
-    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == ("team@example.com", "mail-password")
-    with pytest.raises(CryptoError) as closed:
-        open_credential(found.ck[1], record, found.signer.sig_public())
-    assert closed.value.code == "decrypt_failed"
+    assert found.hub.records == {}
     login, body = sent()
     assert (login["org_id"], login["slot"]) == (found.org, rid)
-    assert body == {"mode": "automatic", "subscription_id": rid, "owner": found.org, "extended": True}
+    assert "mail-password" not in json.dumps(login)
+    mailbox = {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "team",
+        "imap_password": "mail-password",
+        "email": email,
+    }
+    named = {"subscription_id": rid, "owner": found.org, "name": "Team", "note": "reviews", "mailbox": mailbox}
+    assert body == {"mode": "automatic", "extended": True, **named}
 
-    # without options of its own the device writes the record: only the login goes out, with the words of the record
     plain = subscriptions.add(found, cli.build_parser().parse_args(argv), context)  # type: ignore[arg-type]
     login, body = sent()
     assert (login["org_id"], body["owner"], body["subscription_id"]) == (found.org, found.org, plain["subscription_id"])
-    assert (body["name"], body["note"], len(writes)) == ("Team", "reviews", 1)
+    assert (body["name"], body["note"], "mailbox" in body) == ("Team", "reviews", False)
+    assert found.hub.records == {}
 
 
 @pytest.mark.parametrize(

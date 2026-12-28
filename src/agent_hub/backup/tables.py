@@ -658,6 +658,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    TableRule("subscription_failure", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-1892 section 6d
     # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
     # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
     # read from the item itself (no subquery per row and file)
@@ -893,6 +894,10 @@ EXCLUDED: Mapping[str, str] = {
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "core_pull_next": (
+        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"

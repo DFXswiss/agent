@@ -2032,7 +2032,7 @@
               },
               "address": {
                 "$ref": "#/$defs/subscription_address",
-                "description": "ADR-1892 section 6c: the record's address sealed for the members of the session's organization, or why there is none; absent from an older hub"
+                "description": "ADR-1892 section 6c: the record's address sealed for the members of the session's organization; absent from an older hub"
               }
             },
             "required": [
@@ -6024,6 +6024,17 @@
             }
           ]
         },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
+        },
         "state": {
           "anyOf": [
             {
@@ -6071,7 +6082,7 @@
         "reading"
       ],
       "additionalProperties": false,
-      "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+      "description": "a subscription of the caller with its newest reading (null when its measurement gave none: then failure names why; a subscription is listed only once its measurement has an outcome), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
     },
     "one_subscription": {
       "type": "object",
@@ -6143,6 +6154,17 @@
             }
           ],
           "description": "the newest reading, null before the first one"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
         },
         "state": {
           "anyOf": [
@@ -6445,7 +6467,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-754, ADR-1892: who owns the subscription, when via.orgs names an organization: for a person's subscription the owner's user ID (the caller and the owner are both active members of that organization), for one an organization owns that organization's ID, which via.orgs names and no member has; null when only the operator's pool makes it usable; the client names the row by address, the e-mail address sealed for one of the caller's organizations, or the reason there is none, never by the owner's member name; absent from an older hub"
+          "description": "ADR-754, ADR-1892: who owns the subscription, when via.orgs names an organization: for a person's subscription the owner's user ID (the caller and the owner are both active members of that organization), for one an organization owns that organization's ID, which via.orgs names and no member has; null when only the operator's pool makes it usable; the client names the row by address, the e-mail address sealed for one of the caller's organizations, never by the owner's member name; absent from an older hub"
         },
         "reading": {
           "anyOf": [
@@ -6456,6 +6478,17 @@
               "type": "null"
             }
           ]
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
         },
         "state": {
           "anyOf": [
@@ -6476,6 +6509,17 @@
               "type": "null"
             }
           ]
+        },
+        "need": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_need"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6f: what the subscription needs before it can be measured again, as its owner reads it in subscriptions[].need; only the owner can act on it; null when it needs nothing, absent from an older hub"
         },
         "mine": {
           "type": "object",
@@ -6543,7 +6587,27 @@
         "fable_state"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (a person's one whose use names an organization the caller and its owner are both active members of, one that an organization of the caller owns, or one of the operator's pool for a granted organization): via - the pool and, for a person's one, the organizations its use names that the caller and the owner are both active members of, for an organization's one that organization; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or why there is none (ADR-1892 section 6c; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (a person's one whose use names an organization the caller and its owner are both active members of, one that an organization of the caller owns, or one of the operator's pool for a granted organization): via - the pool and, for a person's one, the organizations its use names that the caller and the owner are both active members of, for an organization's one that organization; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it (ADR-1892 section 6e; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
+    },
+    "owner_subscription_address": {
+      "type": "object",
+      "description": "ADR-1892 section 6e, 04-crypto.md section 4.4d: a subscription's e-mail address sealed under the owner's credential key (CK of a person, OCK of an organization) of epoch, which the owner's clients and the devices that hold that key open; the hub stores no subscription record without it",
+      "properties": {
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "sealed": {
+          "type": "string",
+          "minLength": 496,
+          "maxLength": 496,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      },
+      "required": [
+        "epoch",
+        "sealed"
+      ],
+      "additionalProperties": false
     },
     "sealed_subscription_address": {
       "type": "object",
@@ -6571,7 +6635,7 @@
     },
     "written_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key, or sealed null when that version names no address (the stored one ends with a cleared row of the reason absent)",
+      "description": "ADR-1892 section 6c, an item of PUT /v1/subscriptions/{id}/addresses: the address of the opened record version sealed for the members of org_id under the current epoch of its scope key",
       "properties": {
         "org_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6580,17 +6644,10 @@
           "$ref": "../common.json#/$defs/epoch"
         },
         "sealed": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 496,
-              "maxLength": 496,
-              "pattern": "^[A-Za-z0-9_-]+$"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "minLength": 496,
+          "maxLength": 496,
+          "pattern": "^[A-Za-z0-9_-]+$"
         }
       },
       "required": [
@@ -6601,55 +6658,21 @@
       "additionalProperties": false
     },
     "subscription_address": {
-      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, also after the owner left it, Limit 2; or a record that served a session and is held by another organization or a person outside the session's organization now, whom the answer never names), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
-      "oneOf": [
-        {
-          "type": "object",
-          "description": "a stored address sealed for one of the reader's organizations",
-          "properties": {
-            "sealed": {
-              "$ref": "#/$defs/sealed_subscription_address"
-            },
-            "missing": {
-              "type": "null"
-            }
-          },
-          "required": [
-            "sealed",
-            "missing"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "description": "no address, and why",
-          "properties": {
-            "sealed": {
-              "type": "null"
-            },
-            "missing": {
-              "type": "string",
-              "enum": [
-                "admins",
-                "owner",
-                "admins_login",
-                "owner_login",
-                "outside",
-                "absent"
-              ]
-            }
-          },
-          "required": [
-            "sealed",
-            "missing"
-          ],
-          "additionalProperties": false
+      "type": "object",
+      "description": "ADR-1892 sections 6c and 6e: the address of a row a member sees, sealed for one of the reader's organizations; a subscription of another owner without a stored address is in no answer",
+      "properties": {
+        "sealed": {
+          "$ref": "#/$defs/sealed_subscription_address"
         }
-      ]
+      },
+      "required": [
+        "sealed"
+      ],
+      "additionalProperties": false
     },
     "own_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared or sealed under an older epoch (due)",
+      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, the organizations that hold none yet or one sealed under an older epoch (due), and the owner's own address (address, ADR-1892 section 6e; owner_due)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6680,6 +6703,21 @@
           "items": {
             "$ref": "../common.json#/$defs/uuid"
           }
+        },
+        "address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/owner_subscription_address"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the owner's own address of the record; null only for a record from before ADR-1892 section 6e that has none yet"
+        },
+        "owner_due": {
+          "type": "boolean",
+          "description": "a writer has to seal address: the record has none, or it is sealed under an older epoch of the owner's credential key than the record"
         }
       },
       "required": [
@@ -6687,13 +6725,42 @@
         "kind",
         "version",
         "sealed",
-        "due"
+        "due",
+        "address",
+        "owner_due"
+      ],
+      "additionalProperties": false
+    },
+    "subscription_failure": {
+      "type": "object",
+      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome); at: when",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "rate_limited",
+            "unreachable",
+            "provider_error",
+            "invalid_answer",
+            "no_windows",
+            "unopened",
+            "no_login",
+            "no_device"
+          ]
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "cause",
+        "at"
       ],
       "additionalProperties": false
     },
     "subscription_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - the usage endpoint refused the reading alone (403), so the subscription may still work, or an older device reported an unreadable reading without a need, since that reading; a need the device reported goes before both, also while the platform's own login runs or after it stopped at a check for humans; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - the usage endpoint refused the reading and the measuring device named no need of its own (a 403 alone, so the subscription may still work, or an older device), since the first refusal (ADR-1892 section 6f); a need the device reported goes before both, also while the platform's own login runs or after it stopped at a check for humans; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
       "properties": {
         "cause": {
           "type": "string",

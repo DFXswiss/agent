@@ -22,6 +22,7 @@ from tests.platform.hub.cistart.support import (
     device_open,
     listed,
     other_workgroup,
+    release,
     review_row,
     reviewed,
     starts_path,
@@ -103,6 +104,43 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     results = desk.rows("SELECT result FROM hub.audit WHERE action = %s ORDER BY seq", store.AUDIT)
     assert [row[0] for row in results] == ["denied"] * 5 + ["ok"] + ["denied"] * 2
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(1,)]
+
+
+@pytest.mark.parametrize("proof", ["facts", "branch"])
+@pytest.mark.parametrize(("head", "base"), [("develop", "staging"), ("staging", "main")])
+def test_the_head_of_a_release_starts_without_a_review_1(
+    checkpoints: Checkpoints, head: str, base: str, proof: str
+) -> None:
+    """A release gets no Review 1, and its head counts as reviewed (ADR-1929 point 4): its checks start, whether the
+    facts or the repository's own branch prove whose branch it is. The current head and `duplicate` hold as ever.
+
+    Red on the old state: `review1_missing` for every release, so checks that ended `error` could not start again."""
+    writer = checkpoints.scene.writer
+    fork, branch = (False, None) if proof == "facts" else (None, HEAD)
+    release(checkpoints, 70, head, base, fork=fork, branch=branch)
+    assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head")
+    status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
+    assert status == 200, body
+    assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
+    assert ask(checkpoints, writer, 70) == _refusal("duplicate")
+
+
+@pytest.mark.parametrize(
+    ("head", "base", "fork", "branch"),
+    [
+        ("staging", "main", True, HEAD),  # a fork's branch of that name
+        ("staging", "main", None, None),  # nothing proves whose branch it is
+        ("staging", "main", None, "e" * 40),  # the repository's own branch stands elsewhere
+        ("develop", "main", False, HEAD),  # no pair of a release
+        ("feature", "staging", False, HEAD),
+    ],
+)
+def test_a_head_that_is_no_proven_release_keeps_the_rule_of_the_review_1(
+    checkpoints: Checkpoints, head: str, base: str, fork: bool | None, branch: str | None
+) -> None:
+    release(checkpoints, 71, head, base, fork=fork, branch=branch)
+    assert ask(checkpoints, checkpoints.scene.writer, 71) == _refusal("review1_missing")
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
 
 
 def test_a_reader_a_session_and_an_unknown_pull_request_are_refused(checkpoints: Checkpoints) -> None:
@@ -323,8 +361,8 @@ def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints
 
 def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoints) -> None:
     """One more of the hub's own starts waits than the page holds and no controller takes any. The page keeps its starts
-    for `TURN_S`, and the next turns show the one it left out. Red on the old state: the ten oldest stayed on the page
-    until they expired."""
+    for `TURN_S`, and the next turns show the one it left out. Every page is oldest first, also one that goes around
+    the end. Red on the old states: the ten oldest stayed on the page until they expired; the newest came first."""
     writer, desk, clock = checkpoints.scene.writer, checkpoints.outbox.desk, checkpoints.outbox.hub.clock
     made = []
     for number in range(60, 60 + store.DEVICE_SHOWN // 2 + 1):
@@ -332,6 +370,7 @@ def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoint
         status, body = ask(checkpoints, writer, number)
         assert status == 200, body
         made.append(body["id"])
+        clock.advance(1)
     desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", made)
 
     def shown() -> list[str]:
@@ -342,8 +381,13 @@ def test_the_hub_s_own_starts_beyond_the_page_take_turns(checkpoints: Checkpoint
     clock.advance(store.TURN_S - clock().timestamp() % store.TURN_S)  # the start of a turn
     first = shown()
     assert (len(first), shown()) == (store.DEVICE_SHOWN // 2, first)
-    clock.advance(store.TURN_S)
-    assert set(first) | set(shown()) == set(made)
+    seen = set(first)
+    for _turn in range(3):  # only two of the places a page can begin at do not go around the end
+        clock.advance(store.TURN_S)
+        page = shown()
+        assert page == [start for start in made if start in page]
+        seen.update(page)
+    assert seen == set(made)
 
 
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:

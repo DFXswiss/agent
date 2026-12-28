@@ -299,6 +299,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.request',
   'read.device.state',
   'read.device.subscription',
+  'read.device.subscription_addresses',
   'read.device.subscriptions',
   'read.device.task',
   'read.device.task.ci',

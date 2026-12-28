@@ -33,7 +33,7 @@ export const sameItem = (a: ListItem, b: ListItem): boolean =>
   a.entry === b.entry && a.now === b.now && a.fable === b.fable && a.onLogin === b.onLogin;
 
 /** The state of a row in words, by which "Sort by" orders it: what it needs in its status' words, else usable or not,
- *  else what it is (view only, no data, not measured, not verifiable). */
+ *  else what it is (view only, no data, measurement failed, not verifiable). */
 export function useStateText(): (entry: Entry) => string {
   const { t } = useTexts();
   return (entry) => {

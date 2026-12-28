@@ -506,6 +506,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "subscription_failure": ("latest", "one row per subscription record whose measurement gave no reading"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
         "org_rotation_record": (
@@ -515,8 +516,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_address": (
             "record",
-            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
-            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+            "the sealed addresses of a subscription per organization, appended with the record's creation and"
+            " login and by a writer where one is due, append-only (ADR-1892 sections 6c and 6e)",
         ),
         "subscription_address_head": (
             "latest",
@@ -730,6 +731,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),

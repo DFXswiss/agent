@@ -2808,6 +2808,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
   - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes andere Ereignis und jede Audit-Zeile.
   - **Zurück** nach diesen Fristen nur aus einem Backup.
+- **Ergänzt am 2026-12-27 – ein Abo-Datensatz, dessen Login nie abgeschlossen wurde, wird entfernt (ausdrückliche Ausnahme):**
+  - **Anlass:** Anweisung des Auftraggebers vom 2026-12-27: Ein Datensatz, dessen Login nie abgeschlossen wurde, darf nicht als Abo existieren ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e).
+  - **Was:** Der Job `subscriptions.unfinished` löscht einen Datensatz von `hub.credential` nur, wenn sein messendes Gerät für genau die gespeicherte Version meldet, dass sie die erste ist und weder einen Login noch eine Spur davon enthält, und wenn diese Version nach der Zeit des Hubs 30 Minuten alt ist.
+  - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
+  - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
+  - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
@@ -5404,6 +5410,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.
     Die Tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` und `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) und das Recht des Writers in `tests/platform/hub/test_schema.py` halten sie fest.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat sie am 2026-12-22 ausdrücklich entschieden (Option 1, [E-66](#e-66), Ergänzung vom 2026-12-22); ändern kann sie nur ein neuer Entscheid des Auftraggebers
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – Abo-Datensätze ohne abgeschlossenen Login ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e)
+  - Gebauter Stand heute: Der Job `subscriptions.unfinished` entfernt sie 30 Minuten nach dem Speichern (`agent_hub.subscriptions.unfinished`); ohne Meldung des messenden Geräts über genau die gespeicherte Version löscht er nichts.
+    Die Tests in `tests/platform/hub/usage/test_subscription_unfinished.py` halten es fest.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: Anweisung des Auftraggebers vom 2026-12-27 ([E-66](#e-66), Ergänzung vom 2026-12-27)
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.

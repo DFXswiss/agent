@@ -16,7 +16,17 @@ import { useI18n } from '../i18n';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
-import { compactRow, type Loaded, LoadState, managedKey, ManagedRow, useLoaded, useShortList } from './managed';
+import {
+  AddedNote,
+  compactRow,
+  type Loaded,
+  LoadState,
+  managedKey,
+  ManagedRow,
+  useAdded,
+  useLoaded,
+  useShortList,
+} from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
@@ -76,6 +86,7 @@ function OrgList({
   const { state, reload } = useOrgManaged(org, round);
   const [adding, setAdding] = useState(false);
   const { found } = state;
+  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
   // no number of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
@@ -95,16 +106,19 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          onAdded={() => {
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
+      <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
-      {whole && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      {whole && count === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {count > 0 && (
         <Overview
           total={whole ? count : null}

@@ -23,6 +23,7 @@ from tests.platform.hub.walking import refused, walk
 
 FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
 NO_CONTRACT = {"contract": False}
+ADDRESSES = "subscriptions.addresses"
 
 
 @pytest.mark.parametrize(
@@ -33,20 +34,23 @@ NO_CONTRACT = {"contract": False}
         (["github.ways"], []),
         (["github.ways", "github.device_flow"], ["github_sign_in"]),
         (["github.ways", "github.operator", "github.oauth_app"], ["github_sign_in", "github_oauth_app"]),
-        (["github.ways", "subscriptions"], ["subscription_login"]),
-        (["github.ways", "subscriptions.parallel", "vnc"], []),  # nothing without `subscriptions`
-        (["github.ways", "subscriptions", "vnc"], ["subscription_login"]),  # a screen only with parallel logins
+        (["github.ways", "subscriptions", ADDRESSES], ["subscription_login"]),
+        # an older runner stores no address with a login (ADR-1892 section 6e): it serves none of either program
+        (["github.ways", "subscriptions", "subscriptions.parallel", "vnc", "login.program"], []),
+        (["github.ways", "subscriptions.parallel", "vnc", ADDRESSES], []),  # nothing without `subscriptions`
+        # a screen only with parallel logins
+        (["github.ways", "subscriptions", "vnc", ADDRESSES], ["subscription_login"]),
         (
-            ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"],
+            ["github.ways", "subscriptions", "subscriptions.parallel", "vnc", ADDRESSES],
             ["subscription_login", "subscription_parallel", "subscription_screen"],
         ),
         # its login program is missing: no subscription purpose, whatever else it announced (2026-12-07)
-        (["github.ways", "subscriptions", "subscriptions.parallel", "vnc", "login.cli_missing"], []),
+        (["github.ways", "subscriptions", "subscriptions.parallel", "vnc", "login.cli_missing", ADDRESSES], []),
         (["github.ways", "github.device_flow", "login.cli_missing"], ["github_sign_in"]),
         # the second program's login: only by its own announcement, apart from the first program's login program
-        (["github.ways", "login.program"], ["program_login"]),
-        (["github.ways", "subscriptions", "login.cli_missing", "login.program"], ["program_login"]),
-        (["github.ways", "subscriptions", "login.program"], ["subscription_login", "program_login"]),
+        (["github.ways", "login.program", ADDRESSES], ["program_login"]),
+        (["github.ways", "subscriptions", "login.cli_missing", "login.program", ADDRESSES], ["program_login"]),
+        (["github.ways", "subscriptions", "login.program", ADDRESSES], ["subscription_login", "program_login"]),
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
         (["github.ways", "github.person_act"], ["person_act"]),
@@ -60,7 +64,7 @@ def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     """`program_login`: a device that runs the first program's login but not the second program's (no `login.program`)
     is never preferred; a central executor takes it in place of a platform device only when it announced it
     (`_central`), else the runner device that runs it stays preferred, and with none the purpose has no device."""
-    first = ["github.ways", "subscriptions"]
+    first = ["github.ways", "subscriptions", ADDRESSES]
     both = [*first, "login.program"]
     rows = [
         {**_row("a", online=True, can=purposes.can(first)), "kind": "platform"},
@@ -105,7 +109,7 @@ def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> 
     """The scene of 2026-12-07: two platform devices online, the one without Claude Code first by ID. The hub prefers
     the other one for every subscription purpose; with only the device without it there is none - also when that
     device still announces the login features beside `login.cli_missing` (the hub's own guard)."""
-    full = ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"]
+    full = ["github.ways", "subscriptions", "subscriptions.parallel", "vnc", ADDRESSES]
     missing = [*full, "login.cli_missing"]
     rows = [
         _row("a", online=True, can=purposes.can(missing)),
@@ -177,7 +181,7 @@ def _presence(desk: Desk) -> None:
                 now - timedelta(minutes=2),
             ),
         )
-        features = ["github.ways", "github.device_flow", "subscriptions", "subscriptions.parallel"]
+        features = ["github.ways", "github.device_flow", "subscriptions", ADDRESSES, "subscriptions.parallel"]
         connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (features, scene.device.id))
         connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (scene.other_device.id,))
 
