@@ -576,9 +576,11 @@ def test_a_stopping_hub_waits_for_the_order_being_made_and_drops_its_others() ->
     assert orders.find(context, USER, running.id) is None
 
 
-def test_a_stop_waits_for_an_order_dropped_while_it_is_made() -> None:
+@pytest.mark.parametrize("left", ["place", "repeated"])
+def test_a_stop_waits_for_an_order_dropped_while_it_is_made(left: str) -> None:
     """PR-3797 finding D: the request that left an order whose work runs is not recorded, so it drops the order
-    (`_lose`); the order is no longer kept, but its work still uses the pool, and the stop of its hub waits for it."""
+    (`_lose`); the order is no longer kept, but its work still uses the pool, and the stop of its hub waits for it. So
+    also for the order of a client of `GET /v1/me/subscriptions/usage` that names no order (`repeated`)."""
     context, begun, go = _Hub(), threading.Event(), threading.Event()
 
     def work() -> bytes:
@@ -586,11 +588,16 @@ def test_a_stop_waits_for_an_order_dropped_while_it_is_made() -> None:
         assert go.wait(WAIT)
         return b"made"
 
-    running = orders.place(context, USER, "a", work, leaving=True)
+    if left == "place":
+        running = orders.place(context, USER, "a", work, leaving=True)
+    else:
+        found = orders.repeated(context, USER, "span", lambda: work, scope=orders.USAGE).left
+        assert found is not None
+        running = found
     assert begun.wait(WAIT)
-    orders.recording(running, frozenset({200})).settle()
+    orders.recording(running, frozenset({200, 429})).settle()
     assert running.dropped
-    assert orders.find(context, USER, running.id) is None
+    assert orders.find(context, USER, running.id, scope=running.scope) is None
     with ThreadPoolExecutor(1) as pool:
         stopping = pool.submit(orders.stop, context)
         time.sleep(0.05)
@@ -639,6 +646,12 @@ def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
     kept = [left(asked, seq) for seq, asked in ((2, "b"), (3, "c"))]
     beyond = left("d", 4)
     assert beyond.dropped
+    # so is the order of a client of `GET /v1/me/subscriptions/usage` that names no order (`repeated`)
+    usage = orders.repeated(hub_context, USER, "span", lambda: lambda: b"usage", scope=orders.USAGE).left
+    assert usage is not None
+    orders.recording(usage, frozenset({200, 429})).recorded(readlog.Stored(seq=6, hash="u"))
+    assert usage.dropped
+    assert orders.repeated(hub_context, USER, "span", lambda: lambda: b"again", scope=orders.USAGE).left is not usage
     orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=5, hash="e"))
     assert sum(len(rows) for _context, rows in orders._PENDING.values()) == 3
     gate.set()
