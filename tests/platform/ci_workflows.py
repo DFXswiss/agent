@@ -59,8 +59,10 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from operator import contains, eq
 from typing import Any, NamedTuple
 
 Cells = dict[str, str]
@@ -622,7 +624,21 @@ class OtherHead:
     name: str
 
 
-Value = str | bool | list[Any] | OtherHead | None
+@dataclass(frozen=True)
+class PullRef:
+    """The `github.ref` of a pull request, `refs/pull/<number>/merge`, whose number is not known."""
+
+    def compared(self, text: str, holds: Callable[[str, str], bool]) -> bool | None:
+        """`holds(ref, text)` without case: decided when `text` names no number, else false when no number of `text`
+        makes it hold, and not known when one does."""
+        text = text.casefold()
+        numbers = re.findall(r"[0-9]+", text)
+        if not numbers:
+            return holds("refs/pull/1/merge", text)
+        return None if any(holds(f"refs/pull/{number}/merge", text) for number in numbers) else False
+
+
+Value = str | bool | list[Any] | OtherHead | PullRef | None
 """A value of a condition; None: not known from the event and the branch alone."""
 _TOKEN = re.compile(r"'(?:[^']|'')*'|&&|\|\||[=!<>]=|[!<>(),]|[\w.*-]+")
 
@@ -641,12 +657,14 @@ def _join(left: Value, right: Value, wins: bool) -> bool | None:
 
 def _equal(left: Value, right: Value) -> bool | None:
     """`left == right` without case, as GitHub compares texts; another head than `name` differs from `name` and may be
-    every other text."""
+    every other text, and the ref of a pull request may hold every number."""
     if isinstance(left, str) and isinstance(right, str):
         return left.casefold() == right.casefold()
-    for head, text in ((left, right), (right, left)):
-        if isinstance(head, OtherHead) and isinstance(text, str) and text.casefold() == head.name.casefold():
+    for value, text in ((left, right), (right, left)):
+        if isinstance(value, OtherHead) and isinstance(text, str) and text.casefold() == value.name.casefold():
             return False
+        if isinstance(value, PullRef) and isinstance(text, str):
+            return value.compared(text, eq)
     return None
 
 
@@ -734,15 +752,27 @@ class _Condition:
                 return item.casefold() in text.casefold()
             case "startswith", [str(text), str(start)]:
                 return text.casefold().startswith(start.casefold())
-        return None
+        return _pull_ref_call(name, values)
+
+
+def _pull_ref_call(name: str, values: list[Value]) -> bool | None:
+    """`contains` and `startsWith` with the ref of a pull request; None for every other call."""
+    match name, values:
+        case "contains", [list(items), PullRef() as ref]:
+            return None if any(ref.compared(str(one), eq) is None for one in items) else False
+        case "contains", [PullRef() as ref, str(item)]:
+            return ref.compared(item, contains)
+        case "startswith", [PullRef() as ref, str(start)]:
+            return ref.compared(start, str.startswith)
+    return None
 
 
 def _known(event: str, branch: str, head: str | OtherHead | None) -> dict[str, Value]:
     """The contexts an event gives for a branch: the pushed or dispatched branch, or the base of a pull request, whose
-    head is `head` (None: any)."""
-    ref = f"refs/heads/{branch}"
+    head is `head` (None: any) and whose number is not known."""
+    ref: Value = f"refs/heads/{branch}"
     if event == "pull_request":
-        ref = "refs/pull/1/merge"
+        ref = PullRef()
     elif event == "merge_group":
         ref = f"refs/heads/gh-readonly-queue/{branch}/pr-1"
     known: dict[str, Value] = {"github.repository": REPOSITORY, "github.event_name": event, "github.ref": ref}
@@ -767,8 +797,8 @@ def condition_allows(condition: Any, event: str, branch: str, head: str | OtherH
 
 def release_only(condition: Any, event: str, branch: str) -> bool:
     """Whether a job condition lets the release pull request into `branch` run and provably no other: it is false for
-    every head but the release head. What is not decided for each of them (another head it names, startsWith, contains,
-    an unreadable condition) is no proof."""
+    every head but the release head. What is not decided for each of them (another head it names, the number of a pull
+    request in its ref, startsWith, contains, an unreadable condition) is no proof."""
     head = RELEASE_HEADS.get(branch)
     return (
         head is not None
