@@ -378,7 +378,7 @@ def opened_keys(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 @pytest.mark.parametrize("found", [True, False], ids=["running-vm", "new-vm"])
 @pytest.mark.parametrize("named", [{"vault": VAULT}, {"ssh_keys": [ITEM]}], ids=["item", "ssh-key"])
 def test_a_credential_for_a_device_not_proven_an_own_one_is_refused_before_the_vm_is_asked_anything(
-    world: World, placed: list[Any], opened_keys: list[Any], named: dict[str, Any], found: bool, own: bool | None
+    world: World, placed: list[Any], opened_keys: list[Any], *, named: dict[str, Any], found: bool, own: bool | None
 ) -> None:
     """Through the real shell of a placed VM, which has no answer for a device without verified keys: neither the task
     volume nor the workspace is tried, for the session's VM as for one the call starts, so the refusal names the

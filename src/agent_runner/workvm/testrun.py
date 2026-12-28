@@ -1546,6 +1546,22 @@ class TestRuns:
         outcome.note = resultfiles.OLD_HELPER
         return False
 
+    async def _send_workspace(
+        self, vm: WorkVm, session: LocalSession, run: Run, outcome: Outcome, *, exported: Path, items: bool
+    ) -> bool:
+        """The exported workspace mirrored into the run's VM; else the run ends unstarted. A run that names vault items
+        (`items`) sends nothing to a device that may not read them (`_device_may_read`)."""
+        if items and not self._device_may_read(vm, run, outcome):
+            return False
+        try:
+            if items:  # `obtain` left the volume closed when the device was not proven an own one by then
+                await self.workvms.volume_ready(vm, session.task_id)
+            await self.workvms.push_export(vm, session, ".", exported)
+        except (WorkVmError, CallFailed):
+            outcome.end("error", reason="transfer_failed")
+            return False
+        return True
+
     async def _execute_job(
         self,
         vm: WorkVm,
@@ -1567,14 +1583,7 @@ class TestRuns:
             outcome.note = relay
             return
         items = vault is not None and bool(vault.entries)
-        if items and not self._device_may_read(vm, run, outcome):
-            return
-        try:
-            if items:  # `obtain` left the volume closed when the device was not proven an own one by then
-                await self.workvms.volume_ready(vm, session.task_id)
-            await self.workvms.push_export(vm, session, ".", exported)
-        except (WorkVmError, CallFailed):
-            outcome.end("error", reason="transfer_failed")
+        if not await self._send_workspace(vm, session, run, outcome, exported=exported, items=items):
             return
         shell = self.workvms.deps.shell_for(vm)
         if run.files.ask is not None and not await self._packs_files(shell, run, outcome):
