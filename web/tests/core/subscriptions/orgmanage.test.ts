@@ -283,14 +283,14 @@ describe('changing a managed subscription', () => {
     await fill(w);
     const further = '0190f000-0000-7000-8000-0000000000fb';
     await w.put(further, programBody({ email: 'further@example.com' }), { program: true, own: true });
+    const nobody = { pool: false, orgs: [] };
     const use = { pool: false, orgs: [w.t.org] };
     for (const id of [SEAT, further]) {
-      await setSubscriptionUse(w.t.context, id, use);
+      await setSubscriptionUse(w.t.context, id, nobody, use);
       expect((await w.opened(id)).use).toEqual(use);
-      await setSubscriptionUse(w.t.context, id, null);
+      await setSubscriptionUse(w.t.context, id, use, null);
       expect(await w.opened(id)).not.toHaveProperty('use');
     }
-    const nobody = { pool: false, orgs: [] };
     expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
       [SEAT, use],
       [SEAT, nobody],
@@ -305,7 +305,7 @@ describe('changing a managed subscription', () => {
     for (const change of [
       () => setSubscriptionMailbox(w.t.context, P2, null, w.t.org),
       () => setSubscriptionMailbox(w.t.context, MINE, null),
-      () => setSubscriptionUse(w.t.context, MINE, { pool: true, orgs: [] }),
+      () => setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] }),
     ])
       await expect(change()).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(w.hub.puts).toEqual([]);

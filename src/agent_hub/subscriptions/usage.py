@@ -848,7 +848,7 @@ def _shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6c): three statements for every row
+    # none (ADR-1892 section 6c): two statements for every row at once
     sealed = addresses.annotate(
         connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
     )
