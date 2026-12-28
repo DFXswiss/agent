@@ -274,7 +274,7 @@
   "tree.found.account_set": "Festgelegt",
   "tree.found.account_missing": "Keines festgelegt",
   "tree.found.from_admin": "Von einem Admin",
-  "tree.found.from_member": "Nicht als von einem Admin bestätigt: eine Person merget ihn",
+  "tree.found.from_member": "Kein Admin als Ersteller bestätigt: eine Person merget ihn",
   "tree.found.ordered_by_admin": "Von einem Admin beauftragt",
   "tree.found.not_set_off": "Nicht ausgeschaltet",
   "tree.found.set_off": "Ausgeschaltet",

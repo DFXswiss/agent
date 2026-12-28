@@ -274,7 +274,7 @@
   "tree.found.account_set": "Set",
   "tree.found.account_missing": "None set",
   "tree.found.from_admin": "From an admin",
-  "tree.found.from_member": "Not confirmed as from an admin: a person merges it",
+  "tree.found.from_member": "Not confirmed as an admin's: a person merges it",
   "tree.found.ordered_by_admin": "Ordered by an admin",
   "tree.found.not_set_off": "Not switched off",
   "tree.found.set_off": "Switched off",
