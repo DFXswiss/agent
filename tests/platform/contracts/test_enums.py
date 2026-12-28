@@ -763,6 +763,9 @@ INDEX.json."""
 ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
 """An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+HUB_LEADS_AUDIT = "workgroup.hub_leads"
+"""An admin of the organization set whether the hub leads the pull requests of a workgroup
+(contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
