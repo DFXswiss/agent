@@ -545,7 +545,8 @@ def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
 SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[float, ...], ...], int | None]] = {
     # rows, links, and whose the job of the last row is; None: nobody knows it
     "the newest one had the head": ([(5, "review_1", JOB)], ((7, -90), (8, -80)), 8),
-    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), 7),
+    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 7.5)), 7),
+    "the newer one was linked while the pass went": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), None),
     "another task could drive the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80, -70)), None),
     "the newest one was handed back": (
         [(4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
@@ -641,11 +642,13 @@ def test_a_row_ends_the_hand_back_of_the_one_pull_request_it_names_alone(number:
         assert drive.unclear == ((last,) if owner is None else ()), own
 
 
-def test_a_hand_back_from_before_the_link_of_a_double_is_of_one_of_the_two() -> None:
-    """The task was linked to a pull request of another repository with the same number only at 5."""
+def test_a_hand_back_from_before_the_link_of_a_double_is_of_the_first_one() -> None:
+    """The task was linked to a pull request of another repository with the same number only at 5: that one is its
+    newest one, and the first one was handed back."""
     links = ((6, -90), (7, -90), (7, 5))
-    drive = _of((0, "handed_back", {}), (10, "observe", {}), links=links, since=NOW + 5 * MINUTE)
-    assert _told(drive) == [(10, UNREAD, None)]
+    rows: tuple[tuple[float, str, dict[str, Any]], ...] = ((0, "handed_back", {}), (10, "observe", {}))
+    assert _told(_of(*rows, links=links, since=NOW + 5 * MINUTE)) == [(10, "observe", None)]
+    assert _told(_of(*rows, links=links, since=NOW - 90 * MINUTE)) == [(0, "handed_back", None)]
 
 
 def test_a_job_no_session_got_yet_is_told_once() -> None:

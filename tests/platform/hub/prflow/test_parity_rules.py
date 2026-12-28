@@ -2784,7 +2784,7 @@ def test_a_job_of_the_pass_in_which_its_double_was_linked_is_of_nobody(before: f
 def test_a_change_of_a_head_that_is_read_twice_counts_once() -> None:
     moves = [(_at(-30), False), (_at(-20), True), (_at(-10), False)]
     found = [
-        parity_store._beside(Kept([], {7: {A}}, moves={(HERE, 7): kept}), (HERE, 7), [(7, AT, HERE, None)], (A,))
+        parity_store._beside(Kept([], {7: {A}}, moves={(HERE, 7): kept}), (HERE, 7), [(7, AT, HERE, None)])
         for kept in (moves, [move for move in moves for _ in range(2)])
     ]
     assert found[0] == found[1] == ({}, {(A, None): [(parity.EVER, _at(-30)), (_at(-20), _at(-10))]})

@@ -18,7 +18,7 @@ reads as well, and the insert of a day's rows with every list full - every call,
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -43,9 +43,12 @@ ROWS = parity_store.ROWS - 100
 HEADS = 300
 CHANGED = 1_000_000
 """The kept changes of the ended pull requests."""
-MOVING, MOVES = [*range(1_001, 1_001 + parity_store.PLACES)], parity_store.ROWS // 2
-"""Ended pull requests that went back and forth between the two heads `BETWEEN`, each so often that its rows, one for
-the head it left and one for the head it came to, are just as many as a statement reads."""
+MOVING, WHOLE = [*range(1_001, 1_001 + parity_store.PLACES)], 20
+MOVES = parity_store.MOVES // WHOLE - 20
+"""Ended pull requests that went back and forth between the two heads `BETWEEN`, each so often that the changes of the
+first `WHOLE` of them, with the others they have, are nearly as many as the comparison reads of a task."""
+LAST = f"{3:040x}"
+"""The head the last one of those came to with its newest change."""
 BETWEEN = [f"{number:040x}" for number in (1, 2)]
 AUDIT = 100_000
 STOPPED = 100
@@ -196,6 +199,11 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             (ORG, repo, now, MOVING, MOVES),
         )
         run(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
+            (ORG, repo, MOVING[WHOLE - 1], now, BETWEEN[1], LAST),
+        )
+        run(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
             " run, passes, models, blockers, todos, hints) SELECT md5('r' || n)::uuid, %s, %s, %s,"
             f" CASE WHEN n <= %s THEN %s ELSE n END, 'review', {_sha('n')}, gen_random_uuid(), %s, %s, 1 + n %% 2, 1,"
@@ -330,27 +338,58 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
     print(f"{label}: longest {max(taken):.1f} ms, median {sorted(taken)[CALLS // 2]:.1f} ms")
 
 
+class Watched:
+    """A connection on which each single statement keeps the bound."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection, self.taken, self.found = connection, list[float](), list[Any]()
+
+    def execute(self, statement: str, params: Sequence[Any]) -> Watched:
+        started = time.perf_counter()
+        self.found = self.connection.execute(statement, params).fetchall()
+        self.taken.append((time.perf_counter() - started) * 1000)
+        assert self.taken[-1] <= 1000 * BOUND, f"page {len(self.taken)} took {self.taken[-1]:.1f} ms (ADR-1191)"
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return self.found
+
+
 def _check_moves(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
-    """One pull request with as many moves as a statement reads is read whole, and two are too many. The read ends with
-    the row that says so: nothing of the plan takes all of the rows before the limit."""
+    """The heads of a task's pull requests are read whole over their pages, also the one its last change came to, and
+    one pull request more is too many. A page reads what it returns, by the index alone, also where nobody ever had the
+    head in question."""
     first, minute = MOVING[0], timedelta(minutes=1)
     links = [(number, now, repo, None) for number in MOVING]
-    beside, times = parity_store._beside(writer, (repo, first), links[:1], BETWEEN)
+    for _ in range(CALLS // 4):
+        watched = Watched(writer)
+        beside, times = parity_store._beside(watched, (repo, first), links[:WHOLE])
+        assert len(watched.taken) == 1 + parity_store.MOVES // parity_store.ROWS
+        print(f"heads of {WHOLE} pull requests: longest of {len(watched.taken)} {max(watched.taken):.1f} ms")
     one, two = (times[sha, None] for sha in BETWEEN)
-    assert beside == {}
     assert one == [(now - k * minute, now - (k - 1) * minute) for k in range(MOVES, 0, -2)]
     assert two == [
         (parity.EVER, now - MOVES * minute),
         *((now - k * minute, now - (k - 1) * minute) for k in range(MOVES - 1, 1, -2)),
         (now - minute, None),
     ]
-    for many in (links[:2], links):
+    assert beside[BETWEEN[0]] == beside[BETWEEN[1]] == {*MOVING[1:WHOLE]}
+    assert (beside[LAST], times[LAST, MOVING[WHOLE - 1]]) == ({MOVING[WHOLE - 1]}, [(now, None)])
+    assert "0" * 40 not in beside
+    for many in (links[: WHOLE + 1], links):
+        watched = Watched(writer)
         with pytest.raises(parity_store.TooMany):
-            parity_store._beside(writer, (repo, first), many, BETWEEN)
-    asked = (repo, MOVING, BETWEEN)
-    read = (*asked, *asked, parity_store.ROWS + 1)
-    plan = "\n".join(row[0] for row in writer.execute("EXPLAIN " + parity_store.HOLDERS, read))
-    assert not [step for step in ("Unique", "Aggregate", "Sort") if step in plan], plan
+            parity_store._beside(watched, (repo, first), many)
+        assert len(watched.taken) <= 2 + parity_store.MOVES // parity_store.ROWS
+    plan = "\n".join(row[0] for row in writer.execute("EXPLAIN " + parity_store.HOLDERS, _page(repo, MOVING)))
+    assert "core_pull_change_head" in plan, plan
+    assert not [step for step in ("Unique", "Aggregate", "Sort", "Seq Scan") if step in plan], plan
+
+
+def _page(repo: UUID, numbers: list[int], after: datetime = parity.EVER) -> tuple[Any, ...]:
+    """The parameters of a page of the changes of the heads after a time."""
+    each = len(numbers)
+    return (numbers, [after] * each, [UUID(int=0)] * each, repo, parity_store.ROWS, parity_store.ROWS)
 
 
 @pytest.mark.timing
@@ -364,8 +403,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     light = [".github/workflows/platform-static.yml", ".github/workflows/platform-pr-check.yml"]
     every = [f"{number:040x}" for number in range(HEADS)]
     heads = every[: parity_store.HEADS]
-    held = (repo, [*range(1, parity_store.PLACES), NUMBER], every)
-    moving = (repo, MOVING, BETWEEN)
+    held, whole = [*range(1, parity_store.PLACES), NUMBER], parity_store.ROWS
     pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][1]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
@@ -399,10 +437,10 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("coordinator's earlier rows", parity_store.JOBS, (further, jobs, TASK), jobs),
         ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),
         ("pull requests of the task", parity_store.LINKS, (TASK, most), ROWS),
-        # the newest heads of all but one, and each fourth change of the pull request with the head before and after it:
-        # more than one read takes
-        ("holders of the heads", parity_store.HOLDERS, (*held, *held, most), most),
-        ("holders that moved often", parity_store.HOLDERS, (*moving, *moving, most), most),
+        ("newest heads", parity_store.NEWEST_HEADS, (repo, held, most), parity_store.PLACES),
+        ("holders of the heads", parity_store.HOLDERS, _page(repo, held), whole),
+        ("holders that moved often", parity_store.HOLDERS, _page(repo, MOVING), whole),
+        ("their later page", parity_store.HOLDERS, _page(repo, MOVING, now - timedelta(minutes=MOVES // 2)), whole),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("heads with a reason", parity_store.UNSETTLED, (heads, 70, "dfxswiss", most), parity_store.HEADS),

@@ -41,7 +41,7 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
 - the runs of one start: `_act`, all within one hour, also those that only may be of it.
 - a job of the coordinator: `parity_waits.Standing`, with its head and since when it was given. Only the row that gives
   it is a fact (`History.jobs`); one that tells of it again is none. It is of one pull request of the task, decided once
-  for all of them (`parity_waits._owner`), or of none that is known (`Drive.unclear`).
+  for all of them (`parity_waits._Whose`), or of none that is known (`Drive.unclear`).
 - that the coordinator ordered the re-run: `parity_waits.gave`, from the begin of the runs that miss an attempt on. No
   wait explains one it ordered and nothing followed (`_not_rerun`).
 - the merge: `Merge`. What the head showed and what the merge answers is asked for the time it happened by GitHub's

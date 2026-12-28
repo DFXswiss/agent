@@ -608,8 +608,12 @@ Since #3542 it also lists since when, until when and after which wait the planne
     One task alone drives a pull request at a time, and the one that no longer does writes no row of that; so of several the one with the newest row counts (`parity_waits.together`).
     Since #3690 the coordinator is judged by what was so at that time, as the next lines say.
     From the link of another task with the mode on no row keeps which of them was the one, so nobody takes today's responsible task for that time: a row without a number that can be of either pull request counts for neither (`jobs_cut`), and the time before that link stays with the task that had it.
-    Since #3766 whose a row without a number is has one answer for all pull requests of its task (`parity_waits._owner`): of those that had its head (`parity_store.HOLDERS`) it belongs to the one the coordinator drives without a number, its newest one.
+    Since #3766 whose a row without a number is has one answer for all pull requests of its task (`parity_waits._Whose`): of those that had its head (`parity_store.HOLDERS`) it belongs to the one the coordinator drives without a number, its newest one.
     Where two can be that one, or one was handed back beside another or (since #3841) both were, it counts for neither (`jobs_cut`).
+    Since #3903 the head changes of the task's pull requests are read page by page, at most 20,000 (`parity_store.MOVES`): with more the pull request is `unread`.
+    Since #3903 the comparison keeps every state of the hand-backs the rows before allow, at most 64, and a row counts for a pull request only where each of them says so.
+    `test_parity_whose.py` holds that against a reference of its own over every state two or three pull requests can come to.
+    A row of the pass in which the task was linked to a further pull request may be of that one already, so without a number or a head it counts for neither.
     Since #3841 the pull requests of the task in every repository are asked, since no row names one: where two of them have one number and the same commit, not even a row with that number says which is meant.
     Only one that had the head within a pass of the row counts, by the kept changes of its head; where they give it to none then, each that ever had it does.
     A job that counts for none is asked for only within its own stay at the head, like every other one.
