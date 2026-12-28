@@ -106,3 +106,11 @@ The document height (`scrollHeight`) of `/platform/fleet` at 390 × 844 px on th
   70 px would reach the limit exactly and 72 px is over it; the 12 px are kept as a reserve for a label that wraps in another language or with other data, so 64 px is the largest height that fits with it.
 - The value page `/o/:org/costs/value` shows no chart at load (2233 px measured, no chart drawn), so it is not changed.
   The other landing pages with a chart open at load (the Pull Requests page, the subscriptions and the organization start page) are accepted exceptions of C2.
+
+## Amendment of 2026-12-28
+
+[ADR-3757](3757-every-chart-fills-the-full-width.md) extends this ADR: every chart fills the full width of its content area at every width, and two charts never stand side by side.
+
+- Point 2: "the content width of its card or container" counts only where that card or container itself fills the full width up to the page's content column (ADR-3757 point 3); a card at half the width, a column of a grid or a cell of a table is no such container.
+- Point 10: from 861 px too, a chart that a row of a table opens takes a row of its own across every column of the table; a chart in a cell beside other cells, with or without the least width of 18 rem (`inCell`), is a placement ADR-3757 point 6 forbids.
+- The heights of points 2, 3 and 8 and the mechanical check of points 11 and 13 stay as they are; the implementation pull request of ADR-3757 extends that check.
