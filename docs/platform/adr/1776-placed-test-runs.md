@@ -45,7 +45,7 @@ A ticket whose devices are left out only by that hold waits `refused` instead, w
 Until the target accepts the attempt, the ticket's open grant counts the run on the target and books its RAM there; with `accepted` the target holds the VM, the grant goes back in the same statement (`store.ACCEPTED`), and the accepted or running attempt counts the run there while its lease lives, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
 So the transfer of the workspace never holds the target's own work and CI VMs or other placed runs, and the open run ticket without a grant is no waiting start and no turn of its source (`starts.NOT_PLACED_RUN`).
 The source renews its ticket's time for one attempt lease (90 s, the time a target has) with every ask, also while it streams the workspace, so a transfer or a slow request of the source never makes it look gone.
-The backstop of a waiting run ticket counts from the end of its last attempt, as the source's own queue bound does.
+The backstop of a waiting run ticket counts from the end of its last attempt, as the source's own queue bound does, or, when that is later, from its last judgement with a reason the backstop does not bound (`starts.anew`, #3871).
 
 ### 3. One authorization per operation
 
