@@ -378,6 +378,49 @@ def test_a_runner_cut_off_after_the_files_were_kept_leaves_them_to_the_next_one(
     assert len(world.started) == 2
 
 
+@pytest.mark.parametrize("vm_left", [True, False])
+@pytest.mark.parametrize("bound", [True, False])
+def test_a_runner_cut_off_before_the_vm_went_leaves_the_files_to_the_next_one(
+    world: World, vm_left: bool, bound: bool
+) -> None:
+    """The scratch directory with the fetched files goes with the restart; the VM still has them while it runs."""
+    if bound:
+        real = world.deps
+
+        def deps(db: Any) -> Any:
+            found = real(db)
+            found.run_lifetime = lambda: Life(5400, 60, 60)
+            return found
+
+        world.deps = deps  # type: ignore[method-assign]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms, [RUN_FILES.name])
+        folder = runkeep.Folder(directory=resultfiles.directory(world.tmp), log=world.logs.append)
+        old, new = runs_for(world, vms), runs_for(world, vms)
+        old.keep = new.keep = folder
+        await old.reconcile()
+        delete = vms.delete
+
+        async def dies(*_args: Any, **_kwargs: Any) -> bool:
+            raise RuntimeError("the runner is gone")
+
+        vms.delete = dies  # type: ignore[method-assign]
+        asked = ctx("echo kept > out", files=["out"])
+        operation(world, asked.operation.id)
+        with pytest.raises(RuntimeError, match="the runner is gone"):
+            await old.execute(asked)
+        vms.delete = delete  # type: ignore[method-assign]
+        if not vm_left:
+            world.instances.clear()
+        assert await new.reconcile() == 1
+        return await new.execute(replace(asked, resumed=True))
+
+    result = world.run(body)
+    assert (result["state"], len(world.started)) == ("passed", 1)
+    assert (result["files"]["count"], result["files"]["reason"]) == ((1, None) if vm_left else (0, "not_collected"))
+
+
 def test_the_parts_that_wait_for_another_device_count_for_this_one(world: World) -> None:
     folder = resultfiles.directory(world.tmp)
     folder.mkdir()

@@ -1634,25 +1634,36 @@ def test_a_record_that_cannot_be_removed_is_logged_and_never_written_again(scene
     assert any("keep_failed kind=placed" in line for line in world.logs)
 
 
-def test_the_end_of_a_run_is_never_written_into_the_time_of_the_deletion(scene: dict[str, Device]) -> None:
+@pytest.mark.parametrize("disk", ["hangs", "slow", "fails_once", "fails"])
+def test_the_end_of_a_run_has_its_moment_also_when_the_time_of_the_deletion_has_come(
+    scene: dict[str, Device], disk: str
+) -> None:
+    """Red before: a finalization that used up its window left the write no time, and a failed one was not noticed."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
+    puts: list[bool] = []
 
     async def main() -> None:
         async with stores(scene):
             runs = carrier(scene, hub).runs
 
-            async def hangs(*_args: Any) -> bool:
-                await asyncio.Event().wait()
-                return True
+            async def put(*_args: Any) -> bool:
+                if disk == "hangs":
+                    await asyncio.Event().wait()
+                await asyncio.sleep(0.05)
+                puts.append(disk == "slow" or (disk == "fails_once" and bool(puts)))
+                return puts[-1]
 
-            runs.keep.put = hangs
+            runs.keep.put = put
             life = lifetime.Lifetime(lifetime.Policy(100, 10, 10), runs.clock() - 95, START)
-            run = SimpleNamespace(run_id="tr-1", attempt=OP, begun={}, identity=SimpleNamespace(task_id=TASK))
+            identity = SimpleNamespace(task_id=TASK)
+            run = SimpleNamespace(run_id="tr-1", operation_id=OP, attempt=OP, begun={}, identity=identity)
             outcome = testrun.Outcome()
             await asyncio.wait_for(runs._keep_end(run, outcome, "", None, life), testrun.KEEP_END_SECONDS / 2)
 
     asyncio.run(main())
-    assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
+    assert puts == {"hangs": [], "slow": [True], "fails_once": [False, True], "fails": [False, False]}[disk]
+    lost = any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
+    assert lost == (disk in ("hangs", "fails"))
 
 
 @pytest.mark.parametrize("case", ["record", "withdrawn"])
