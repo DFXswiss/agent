@@ -12,7 +12,9 @@ owner's connection with the triggers on, so the kept state is the database's own
 one just linked (`hub.milestone_pr_check`). The ended list is measured in both states: `MARKED` with these marks, so the
 state of all 5,000 pull requests of its page comes from their link rows, and `QUERIES` after the marks are gone, as the
 job leaves them 10 minutes later. The parts (`PARTS`) are those of one of the open milestones, whose items were added
-through the route, so each has its sealed text. Every measured call goes through the auto-fix timing test's timer around
+through the route, so each has its sealed text. At last a second workgroup gets `UNREADABLE` ended milestones, changed
+later than the older ones, and `writer`, who does not read that workgroup, asks for the `HIDDEN` lists: the rows the
+list must leave out cost it nothing. Every measured call goes through the auto-fix timing test's timer around
 the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
 
 from __future__ import annotations
@@ -30,9 +32,11 @@ from agent_hub.milestones import service
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.milestones.support import SEALED, Board
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 
 ENDED, OLDER, ITEMS, TASKS = 50, 1_500, 50, 100
+UNREADABLE = 10_000
 DAYS = {"open": "2027-06-01", "at_risk": "2026-11-22", "overdue": "2026-11-01"}
 """A target day per state at the hub clock (2026-11-21T12:00) for a milestone with something live."""
 MILESTONES = "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.milestone WHERE org_id = %(org)s) AS m"
@@ -83,6 +87,7 @@ QUERIES: dict[str, dict[str, str]] = {
     "ended": {"state": "ended", "limit": "50"},
 }
 MARKED = {"ended, every pull request marked": QUERIES["ended"]}
+HIDDEN = {f"{name}, with unreadable ended ones": QUERIES[name] for name in ("first page", "ended")}
 PARTS = {"prs": service.PRS_MAX, "tasks": TASKS, "items": ITEMS}
 """The rows of each part of the milestone that is read by its parts."""
 PART_PAGES = ("10", str(service.PAGE_MAX))
@@ -131,10 +136,10 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
     monkeypatch.setattr(board.hub.app, "middleware_stack", timer)
     over: dict[str, list[float]] = {}
 
-    def call(given: dict[str, str]) -> dict[str, Any]:
+    def call(given: dict[str, str], actor: Actor = board.scene.admin) -> dict[str, Any]:
         board.hub.clock.advance(1)
         query = {key: board.wg if value == "wg" else value for key, value in given.items()}
-        response = board.listed(board.scene.admin, **query)
+        response = board.listed(actor, **query)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -182,4 +187,12 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
         assert (len(page[part]), page["total"]) == (service.PAGE_MAX, total)
     assert len(page["item_texts"]) == ITEMS
     measure({f"{part}, {limit} rows": partial(read, part, limit) for part in PARTS for limit in PART_PAGES})
+    writer = board.scene.writer
+    readable = {name: call(given, writer) for name, given in HIDDEN.items()}
+    board.ended_elsewhere(owner, board.second_wg(), UNREADABLE)
+    quiet(migrated_db, "hub.milestone")
+    assert call(QUERIES["ended"])["counts"]["ended"] == ended + UNREADABLE
+    # what the person does not read is in no row and in no number
+    assert {name: call(given, writer) for name, given in HIDDEN.items()} == readable
+    measure({name: partial(call, given, writer) for name, given in HIDDEN.items()})
     assert not any(over.values()), over
