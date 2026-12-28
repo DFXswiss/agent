@@ -157,11 +157,11 @@ VM_FULL = "vm_full"
 NO_ROOM = "capacity_exhausted"
 """The device has no room for any VM of the session, its own stopped one included. The resume fails with it, and the hub
 then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session for a
-monitor, a fix order or a conflict notice once the last one ended. A wake for a person's terminal, a Telegram message or
-the instruction of a merge obligation fails with it too. With `waits_for_room` a `suspended` session is left as it is
-instead, as with `VM_FULL`, because the failure would end the task: the wake of a ping (`pings.wake`) and the
-continuation of a turn that failed (`model.retry`) or was paused for credit (`billing.pause`) or for its model access
-(`model.fallback`)."""
+monitor, a fix order or a conflict notice once the last one ended. Every other resume fails with it too, such as the one
+for a person's terminal, a Telegram message, a merge obligation, a working mode or the end of a model pause, which would
+hold every prompt and notice back while it waited (`model.fallback`). Only with `waits_for_room` a `suspended` session
+is left as it is instead, as with `VM_FULL`, because the failure would end the task: the wake of a ping (`pings.wake`)
+and the continuation of a turn that failed (`model.retry`) or was paused for credit (`billing.pause`)."""
 VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 

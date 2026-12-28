@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.model import (
     access,
@@ -273,33 +272,6 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
         assert await found.pause_row(third) is None
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(third)
         assert len(found.guest.texts()) == told
-
-    case(store_dsn, tmp_path, body)
-
-
-@pytest.mark.parametrize("prompt", [False, True])
-def test_a_continuation_waits_for_room_unless_a_prompt_waits(store_dsn: str, tmp_path: Path, prompt: bool) -> None:
-    """The VM of the paused session finds no room (`capacity_exhausted`): the session stays `suspended` and its pause
-    open, and a later run continues it. Red before: the session failed, and its interrupted turn was lost. The open
-    pause holds a person's prompt back, so with one waiting the session still fails and the hub places it elsewhere."""
-
-    async def body(found: FKit) -> None:
-        store_record(found.env, "anthropic_api_key", api_key_body())
-        sid = await started(found, 1, on_entry("a"))
-        found.set_desired(obeying(listed(1, {**on_entry("a", 2), "wait": waiting(AT + HOUR)})))
-        await fallback.run_once(found.deliverer)
-        assert (await found.stored(sid)).state == "suspended"
-        found.set_desired(obeying(listed(1, on_entry("a", 3))))
-        found.kit.vms.error = RunnerError("capacity_exhausted", "memory")
-        if prompt:
-            found.deliverer.wanted[sid] = 1
-        await fallback.run_once(found.deliverer)
-        assert (await found.stored(sid)).state == ("failed" if prompt else "suspended")
-        assert (await found.pause_row(sid) is None) is prompt
-        assert found.guest.texts() == []
-        found.kit.vms.error = None  # room again
-        await fallback.run_once(found.deliverer)
-        assert found.guest.texts() == ([] if prompt else [fallback.AVAILABLE])
 
     case(store_dsn, tmp_path, body)
 

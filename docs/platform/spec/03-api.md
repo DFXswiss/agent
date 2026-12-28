@@ -2119,7 +2119,7 @@ Refusals in a row for the same prompts (sessions refused before they ever worked
 `AGENT_HUB_CAPACITY_REFUSALS` (default 3) are placed at once; from then on the next attempt waits `scheduling`
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)
 – the task never fails for want of capacity (ADR-075 §7).
-A wake for a finished subagent, operation or open step and the continuation of a turn that failed or was paused are no such refusal: without room the runner leaves the session `suspended` and reports nothing (`05-runner.md` §3.3.1).
+A wake for a finished subagent, operation or open step and the continuation of a turn that failed or was paused for credit are no such refusal: without room the runner leaves the session `suspended` and reports nothing (`05-runner.md` §3.3.1).
 The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 **The hub decides alone** (ADR-819 §8, in place of the former rule "a device over its capacity"): the same order
