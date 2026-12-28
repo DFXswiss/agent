@@ -8,6 +8,7 @@
   "retry": "Erneut versuchen",
   "range": "Einträge {from}–{to} von {total} angezeigt",
   "range.loaded": "Einträge {from}–{to} von {total} geladenen angezeigt",
+  "range.uncounted": "Einträge {from}–{to} angezeigt",
   "clip.more": "Mehr anzeigen ({count} weitere Zeichen)",
   "clip.download": "Ganzen Text herunterladen",
   "picker.search": "Suchen",

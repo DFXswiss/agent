@@ -45,6 +45,9 @@ import type { TasksContext } from '../tasks/pull';
 /** The most tasks and sessions one read lists (`contracts/api/session-starts.response.json`). */
 export const TASKS_MAX = 200;
 export const SESSIONS_MAX = 5000;
+/** The highest exact figure of `more`: the hub counts up to one more (`COUNT_MAX` of `agent_hub.sessions.starts`),
+ *  which means more than this many. */
+export const MORE_COUNTED = 1000;
 
 export interface StartSession {
   readonly session_id: string;
@@ -98,7 +101,7 @@ export interface CardCounts {
 export interface Starts {
   readonly generatedAt: string;
   readonly tasks: readonly StartTask[];
-  /** Tasks the read left out (beyond `TASKS_MAX`). */
+  /** Tasks the read left out (beyond `TASKS_MAX`); above `MORE_COUNTED` it means more than that many. */
   readonly more: number;
   readonly sessions: readonly StartSession[];
   /** The read cut the sessions at `SESSIONS_MAX`. */

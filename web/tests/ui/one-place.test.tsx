@@ -1466,6 +1466,10 @@ const renderers = (name: string): string[] =>
     .map((file) => file.path)
     .sort();
 
+/** The modules that pass the component `name` to a list as its `Row`. */
+const passers = (name: string): string[] =>
+  FILES.filter((file) => new RegExp(`\\bRow=\\{${name}\\}`).test(file.text)).map((file) => file.path);
+
 /** The modules that render the exported component `name`: a module with a local component of the same name renders its
  *  own one, a different view (the `RunView` of the tab "CI" is not the one of the chat item `workvm.run`, the `InviteList` of
  *  the platform invitations not the one of the organization's). */
@@ -1546,12 +1550,13 @@ describe('the navigation tree', () => {
 
 describe('every view in one place', () => {
   it('renders each view in its one module only', () => {
-    expect(Object.entries(VIEWS).filter(([name, module]) => renderers(name).join() !== module)).toEqual([]);
-    const passers = (name: string): string =>
-      FILES.filter((file) => new RegExp(`\\bRow=\\{${name}\\}`).test(file.text))
-        .map((file) => file.path)
-        .join();
-    expect(Object.entries(ROWS).filter(([name, module]) => passers(name) !== module)).toEqual([]);
+    // a list renders a view also when it gets it as its `Row`
+    const places = (name: string): string => [...new Set([...renderers(name), ...passers(name)])].sort().join();
+    expect(Object.entries(VIEWS).filter(([name, module]) => places(name) !== module)).toEqual([]);
+    expect(Object.entries(ROWS).filter(([name, module]) => passers(name).join() !== module)).toEqual([]);
+    // the check finds a module that only passes a row, so a second one with `Row={ListRow}` fails it
+    expect(renderers('MonitorRow')).toEqual([]);
+    expect(places('MonitorRow')).toBe(ROWS.MonitorRow);
   });
 
   it('shows each figure without a component of its own in its one module only', () => {

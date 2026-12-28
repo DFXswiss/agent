@@ -805,6 +805,18 @@ describe('server paging', () => {
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 500');
   });
 
+  it('tells a screen reader no number of a list the hub does not count', () => {
+    const items = newestFirst(10);
+    const view = mount({ items, uncounted: true });
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    readOn('list');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 1–6');
+    view.update({ items, uncounted: true, hasMore: true, onLoadMore: vi.fn() });
+    readOn('list');
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 3–8');
+  });
+
   it('skips a jump when a custom window renders no keyed row at either newest edge', () => {
     for (const newest of ['start', 'end'] as const) {
       const scroll = vi.fn();
