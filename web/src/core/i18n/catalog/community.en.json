@@ -41,6 +41,7 @@
   "mutes.unmute": "Unmute",
   "mutes.back": "Back to the community",
   "mutes.failed": "The muted users could not be loaded: {reason}",
+  "mutes.names-failed": "The names could not be loaded: {reason}",
   "composer.label": "Message to everyone",
   "composer.placeholder": "Write a message to everyone…",
   "name.label": "Your name in the community",

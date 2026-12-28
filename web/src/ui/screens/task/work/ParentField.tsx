@@ -3,9 +3,10 @@
 // and links to it; an epic has none. A writer changes it in the picker: the hub's tasks one level above in the task's
 // workgroup (`core/work/parents.ts`), found by a key (resolved through the hub), by a number (the hub's query) or by a
 // word of the title (over the tasks read, which the hub bounds by pages; while fewer candidates match than the
-// picker shows, it reads the next page by itself and says how many tasks were searched), and "Remove the parent" where the level allows none. The hub judges the choice again
-// (`409 conflict`, `hierarchy`), which the field says in words. The picker never lists a task the reader cannot read:
-// every row it shows is one the hub answered to this reader.
+// picker shows, or a search has found no task titled exactly so, it reads the next page by itself, up to the bound of
+// the picker, and says how many tasks were searched), and "Remove the parent" where the level allows none. The hub
+// judges the choice again (`409 conflict`, `hierarchy`), which the field says in words. The picker never lists a task
+// the reader cannot read: every row it shows is one the hub answered to this reader.
 //
 // Focus: opening the picker gives the focus to its search field; Escape, "Cancel" and a choice close it and give the
 // focus back to "Change the parent", which keeps it while the write waits and after the hub's answer.
@@ -41,7 +42,7 @@ import {
 import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
-import { matching } from '../../../lists/choices';
+import { isWhole, matching } from '../../../lists/choices';
 import { useAppEnv } from '../../../shell/context';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
@@ -216,6 +217,10 @@ export function ParentPicker({
     app.store,
   );
   useTitles(numberRows);
+  const titleOf = (candidate: TaskRow): string | null => {
+    const title = info.get(candidate.task_id)?.title;
+    return title?.status === 'verified' ? title.text : null;
+  };
   const candidates: readonly TaskRow[] =
     lookup.status === 'found'
       ? lookup.row.wg_id === row.wg_id && lookup.row.task_id !== row.task_id && levelIn(lookup.row, types) === level
@@ -228,13 +233,18 @@ export function ParentPicker({
           : matching(
               pageRows,
               (candidate) => {
-                const title = info.get(candidate.task_id)?.title;
-                return title?.status === 'verified' ? [title.text] : [];
+                const title = titleOf(candidate);
+                return title === null ? [] : [title];
               },
               text,
               locale,
             ).slice(0, CANDIDATES);
-  // too few candidates among the tasks read so far: the next page is read by itself, up to the bound of the picker
+  // the task titled exactly as searched stands first once it is read; until then eight others may hide it, so the
+  // search is over with it, not with a full list
+  const first = candidates[0] === undefined ? null : titleOf(candidates[0]);
+  const unmet = text.trim() !== '' && (first === null || !isWhole(first, text, locale));
+  // too few candidates among the tasks read so far, or not the one searched for: the next page is read by itself, up to
+  // the bound of the picker
   const further = () => {
     setPage((was) => ({ ...was, status: 'loading' }));
     setRound((value) => value + 1);
@@ -245,7 +255,7 @@ export function ParentPicker({
     page.status === 'ready' &&
     page.next !== null &&
     page.pages < PARENT_PAGES &&
-    candidates.length < CANDIDATES;
+    (candidates.length < CANDIDATES || unmet);
   const onward = useRef(further);
   useLayoutEffect(() => {
     onward.current = further;

@@ -3,9 +3,13 @@
 // read in pages of 100 as the list is scrolled, each as the row of the dialog. "Unmute" reads the range loaded so far
 // again. A failed read of a further page is said above the list with "Read again", a failed first read - also the
 // refusal for everybody who is no moderator - instead of the list.
+//
+// The page is a part of the community screen: while it is open the client reads and follows the messages, whose
+// newest names the rows show and the search finds, also when the page is opened directly (`Community.visitNames`). A
+// user without a readable name among them shows the mark alone; a failed read of the messages is said above the list.
 import { useCallback, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { type Mute, MUTES } from '../../../core/community/engine';
+import { type Community, type Mute, MUTES } from '../../../core/community/engine';
 import type { ListPage } from '../../../core/org/pages';
 import { FullListPage } from '../../calm/FullListPage';
 import { useStore } from '../../hooks/useStore';
@@ -17,17 +21,23 @@ import { sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
 import { useListSorts } from '../task/work/sorts';
 import { FailedRead } from '../task/work/TaskOfPage';
-import { useCommunity } from './CommunityScreen';
+import { useCommunity, useVisitRead } from './CommunityScreen';
 import { type MuteItem, muteKey, MuteRow, useMuteItems } from './MutedUsers';
 
 const muteId = (mute: Mute): string => mute.user;
 const muteName = (item: MuteItem): string => item.name ?? '';
 const attributes = (): RowAttributes => ({ 'data-testid': 'community.mutes.item' });
 const NONE: readonly Mute[] = [];
+const visitNames = (engine: Community): Promise<void> => engine.visitNames();
 
 function MutesPage() {
+  const { app } = useAppEnv();
   const { t, error } = useI18n();
   const engine = useCommunity();
+  const names = useVisitRead(engine, true, visitNames);
+  // a failed start of the client stands in the store, a failed read of its messages in the visit
+  const startFailed = useStore((state) => (state.community.phase === 'error' ? state.community.code : null), app.store);
+  const namesCode = typeof names.read === 'object' ? names.read.code : startFailed;
   const [round, setRound] = useState(0);
   const again = useCallback(() => setRound((value) => value + 1), []);
   const read = useCallback(
@@ -42,6 +52,8 @@ function MutesPage() {
   const sorts = useListSorts(items, muteKey, { given: 'newest', back: true, name: muteName }, list.paging);
   const failedFirst = list.rows === null && list.code !== null;
   const failedLater = !failedFirst && list.code !== null;
+  // without the list its own failure says enough
+  const failedNames = list.rows !== null && namesCode !== null;
   return (
     <FullListPage<MuteItem>
       title={t('community.mutes.title')}
@@ -62,9 +74,17 @@ function MutesPage() {
       failed={list.paging.failed}
       onLoadMore={list.paging.loadMore}
       testId="community.mutes.page"
-      {...((failedLater || code !== null) && {
+      {...((failedLater || failedNames || code !== null) && {
         intro: (
           <>
+            {failedNames && (
+              <FailedRead
+                textKey="community.mutes.names-failed"
+                code={namesCode}
+                retry={names.retry}
+                testId="community.mutes.page.names-failed"
+              />
+            )}
             {failedLater && (
               <FailedRead
                 textKey="community.mutes.failed"

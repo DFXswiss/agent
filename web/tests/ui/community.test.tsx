@@ -98,6 +98,7 @@ function world(options: { phase?: 'unlocked' | 'locked'; landing?: string | null
     start: vi.spyOn(engine, 'start').mockResolvedValue(),
     refresh: vi.spyOn(engine, 'refresh').mockResolvedValue(),
     readLatest: vi.spyOn(engine, 'readLatest').mockResolvedValue(),
+    pullNew: vi.spyOn(engine, 'pullNew').mockResolvedValue(),
     markRead: vi.spyOn(engine, 'markRead').mockResolvedValue(),
     post: vi.spyOn(engine, 'post').mockResolvedValue(),
     remove: vi.spyOn(engine, 'remove').mockResolvedValue(),
@@ -757,6 +758,53 @@ describe('muted users', () => {
     fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);
     expect(await screen.findByTestId('community.mutes.error')).toHaveTextContent('Service unavailable');
     expect(screen.getByTestId('community.mutes.page.back')).toHaveAttribute('href', '/community');
+  });
+
+  it('shows the names on the list page opened directly, and its search finds them', async () => {
+    const w = world();
+    const watch = vi.spyOn(w.engine, 'watch');
+    // a new client: the visit starts it, and the start reads the messages because the page follows them
+    w.spies.start.mockImplementation(async () => {
+      expect(watch).toHaveBeenCalledTimes(1);
+      ready(w.store, { moderator: true, messages: [message(1, { name: 'Old Bob' }), message(2, { name: 'Bob' })] });
+    });
+    w.spies.mutes.mockResolvedValue(
+      mutesPage([
+        { user: MOD, mutedAt: 0 },
+        { user: BOB, mutedAt: 0 },
+      ]),
+    );
+    mount(w, 'en', '/community/mutes');
+    await waitFor(() => expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bob'));
+    expect(w.spies.start).toHaveBeenCalledTimes(1);
+    expect(w.app.activate).toHaveBeenCalledWith('o1');
+    // a user without a readable name keeps the mark alone
+    expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(2);
+    expect(screen.getAllByTestId('community.mutes.mark')).toHaveLength(2);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'bob' } });
+    await waitFor(() => expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(1));
+    expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bob');
+    // a name that arrives while the page is open is shown as well
+    act(() => patchCommunity(w.store, { messages: [message(2, { name: 'Bob' }), message(3, { name: 'Bobby' })] }));
+    await waitFor(() => expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bobby'));
+    expect(w.spies.markRead).not.toHaveBeenCalled();
+  });
+
+  it('says on the list page that the names could not be read, and reads them again', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    w.spies.mutes.mockResolvedValue(mutesPage([{ user: BOB, mutedAt: 0 }]));
+    w.spies.pullNew.mockRejectedValueOnce(new HubError('unavailable', 503));
+    mount(w, 'en', '/community/mutes');
+    const failure = await screen.findByTestId('community.mutes.page.names-failed');
+    expect(failure).toHaveTextContent('The names could not be loaded: Service unavailable');
+    expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('community.mutes.page.names-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('community.mutes.page.names-failed')).toBeNull());
+    expect(w.spies.pullNew).toHaveBeenCalledTimes(2);
+    // a failed start of the client is said the same way
+    act(() => patchCommunity(w.store, { phase: 'error', code: 'unavailable' }));
+    expect(screen.getByTestId('community.mutes.page.names-failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
   it('says why the list page has no list', async () => {

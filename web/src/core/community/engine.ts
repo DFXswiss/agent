@@ -4,9 +4,9 @@
 //
 // - Start: `POST /v1/community/join`, `GET /v1/community`; a hub without the community (`404`) makes the area `absent`
 //   and nothing further runs.
-// - Messages are read only while the community screen is open (`watch`): the client runs behind every page, and a page
-//   that shows no message asks for none (ADR-796). Meanwhile a frame reads the state alone, which carries the hub's
-//   figures (the unread badge); a visit of the screen reads the newest page (`visit`).
+// - Messages are read only while the community screen or its list page of the muted users is open (`watch`): the client
+//   runs behind every page, and a page that shows no message asks for none (ADR-796). Meanwhile a frame reads the state
+//   alone, which carries the hub's figures (the unread badge); a visit of the screen reads the newest page (`visit`).
 // - Key: no epoch → draw `CMK_1`, key check, self-wrap, `POST /v1/community/epochs` (`community_epoch_exists` → read
 //   again); a self-wrap → check its signature, open it, compare the key check; neither → a one-off X25519 request key
 //   (memory only), `PUT /v1/community/request`, wait for the frame `key` (and read again every minute); a wrapped
@@ -320,7 +320,10 @@ export class Community {
     return this.#deps.client.request(method, target, body === undefined ? {} : { body });
   }
 
-  /** The community screen is open until the returned function is called: only then messages are read and pulled. */
+  /**
+   * The community screen (or its list page of the muted users) is open until the returned function is called: only then
+   * messages are read and pulled.
+   */
   watch(): () => void {
     this.#watchers += 1;
     let open = true;
@@ -342,6 +345,16 @@ export class Community {
     }
     await this.start();
     if (this.#state.phase === 'ready' && !this.#state.loaded) await this.readLatest();
+  }
+
+  /**
+   * The read of a visit of the list page of the muted users, which is a part of the community screen and names them
+   * from the loaded messages: messages a visit of the screen loaded stay, with the older pages read there, and what is
+   * newer is pulled; without any it is the read of a visit of the screen.
+   */
+  async visitNames(): Promise<void> {
+    const { phase, loaded } = this.#state;
+    await (phase === 'ready' && loaded ? this.pullNew() : this.visit());
   }
 
   /**

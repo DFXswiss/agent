@@ -715,6 +715,28 @@ describe('a client behind another page', () => {
     expect(state(reader).messages.map((m) => m.text)).toEqual(['one', 'two', 'three', 'four']);
   });
 
+  it('reads the names for the muted users like a visit, and keeps the messages the screen loaded', async () => {
+    const { hub, a, raw } = await withHolder();
+    for (let i = 0; i < 55; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const leave = reader.engine.watch();
+    hub.calls.length = 0;
+    // opened directly: the newest page of messages
+    await reader.engine.visitNames();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ author: a.id, name: 'Anna' });
+    await reader.engine.loadOlder();
+    leave();
+    await hub.sealed(a, raw, body('Anna B.', 'new'));
+    // after the screen: its older pages stay, and what is newer is pulled
+    reader.engine.watch();
+    hub.calls.length = 0;
+    await reader.engine.visitNames();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=55&limit=100']);
+    expect(state(reader).messages).toHaveLength(56);
+    expect(state(reader).messages.at(-1)).toMatchObject({ name: 'Anna B.' });
+  });
+
   it('reads the page after a start that read none, and none after a failed start', async () => {
     const { hub, a } = await withHolder();
     const late = connect(hub, hub.signIn(a), true, false);

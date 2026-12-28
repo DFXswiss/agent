@@ -150,6 +150,41 @@ describe('the parent picker', () => {
     expect(candidates()[0]).toHaveTextContent('#50 Release 1');
   });
 
+  it('finds the task titled exactly so on a further page, although eight others match before it', async () => {
+    const { t, row } = await world();
+    const epic = (n: number, title: string) =>
+      task(
+        t,
+        `0190f000-0000-7000-8000-00000000d2${String(n).padStart(2, '0')}`,
+        { issue_type: 'epic', number: 60 + n },
+        title,
+      );
+    const others = Array.from({ length: 9 }, (_, n) => epic(n, `Release 1${n}`));
+    const exact = epic(9, 'Release 1');
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
+      new URL(target, 'https://x').searchParams.get('before') === null
+        ? { tasks: others, next_before: 'c1' }
+        : { tasks: [exact], next_before: 'c2' },
+    );
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    await act(async () => undefined);
+    expect(candidates()).toHaveLength(8);
+    expect(reads()).toHaveLength(1);
+    fireEvent.change(search(), { target: { value: 'release 1' } });
+    await waitFor(() => expect(candidates()[0]).toHaveTextContent('#69 Release 1'));
+    expect(candidates()).toHaveLength(8);
+    // once it is found no further page is read
+    await act(async () => undefined);
+    expect(reads()).toHaveLength(2);
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, parent_id: exact.task_id } }));
+    fireEvent.click(candidates()[0]!);
+    await waitFor(() =>
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ parent_id: exact.task_id }),
+    );
+  });
+
   it('finds the parent by number through the hub', async () => {
     const { t, row } = await world();
     mountWork(t, <ParentField row={row} writer />);

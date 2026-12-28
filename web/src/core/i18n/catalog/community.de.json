@@ -41,6 +41,7 @@
   "mutes.unmute": "Stummschaltung aufheben",
   "mutes.back": "Zurück zur Community",
   "mutes.failed": "Die stummgeschalteten Nutzer konnten nicht geladen werden: {reason}",
+  "mutes.names-failed": "Die Namen konnten nicht geladen werden: {reason}",
   "composer.label": "Nachricht an alle",
   "composer.placeholder": "Nachricht an alle schreiben …",
   "name.label": "Dein Name in der Community",

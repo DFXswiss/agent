@@ -152,15 +152,22 @@ function Failure(props: {
 /** The read of one visit: running, back (`read`), or failed with its catalog code. */
 type VisitRead = 'reading' | 'read' | { readonly code: string };
 
+const visitScreen = (engine: Community): Promise<void> => engine.visit();
+
 /**
  * The read of this visit (06-web.md section 12.2a, CONTRIBUTING.md "The frontend shows what the database holds"): a
  * client that already runs reads `GET /v1/community` and the newest page again, side by side, a new one starts and
  * reads both (`Community.visit`); what the store holds shows meanwhile. The visit is read once
  * that is back and the client is ready (a failed start shows the start error); a failed read is shown with "Try
  * again". An answer of an earlier attempt or of a left screen changes nothing. While the screen is open the client
- * follows the messages (`Community.watch`).
+ * follows the messages (`Community.watch`) over a live channel. The list page of the muted users is a part of the
+ * screen: it uses the same hook with its own read (`Community.visitNames`). `run` is a constant of the module.
  */
-function useVisitRead(engine: Community, unlocked: boolean): { readonly read: VisitRead; readonly retry: () => void } {
+export function useVisitRead(
+  engine: Community,
+  unlocked: boolean,
+  run: (engine: Community) => Promise<void> = visitScreen,
+): { readonly read: VisitRead; readonly retry: () => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<VisitRead>('reading');
   const [attempt, setAttempt] = useState(0);
@@ -172,14 +179,21 @@ function useVisitRead(engine: Community, unlocked: boolean): { readonly read: Vi
     const done = (next: VisitRead) => {
       if (live) setRead(next);
     };
-    engine.visit().then(
+    run(engine).then(
       () => done(app.store.getState().community.phase === 'ready' ? 'read' : 'reading'),
       (caught: unknown) => done({ code: codeOf(caught) }),
     );
     return () => {
       live = false;
     };
-  }, [app, engine, unlocked, attempt]);
+  }, [app, engine, unlocked, attempt, run]);
+  useEffect(() => {
+    if (!unlocked) return;
+    // the live channel follows the active org; without one, the landing org's channel carries the community frames
+    if (app.store.getState().session.activeOrg !== null) return;
+    const org = app.landingOrg();
+    if (org !== null) app.activate(org);
+  }, [app, unlocked]);
   const retry = () => {
     setRead('reading');
     setAttempt((count) => count + 1);
@@ -197,13 +211,6 @@ export function CommunityScreen() {
   const moderator = useStore((state) => state.community.moderator, app.store);
   const engine = useCommunity();
   const visit = useVisitRead(engine, unlocked);
-  useEffect(() => {
-    if (!unlocked) return;
-    // the live channel follows the active org; without one, the landing org's channel carries the community frames
-    if (app.store.getState().session.activeOrg !== null) return;
-    const org = app.landingOrg();
-    if (org !== null) app.activate(org);
-  }, [app, unlocked]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   const failed = typeof visit.read === 'object' ? visit.read.code : null;
   return (

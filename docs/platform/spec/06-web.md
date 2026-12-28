@@ -3106,7 +3106,7 @@ blocks (§12.3c).
   "Change the parent" opens the picker: the hub's tasks
   one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
   level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
-  most 4 pages, each read by itself while fewer than eight tasks match ("N tasks one level above searched.", "Every task one level above was searched.") -
+  most 4 pages, each read by itself while fewer than eight tasks match or a search has found no task titled exactly so, which then stands first ("N tasks one level above searched.", "Every task one level above was searched.") -
   filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
   key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
   one.
