@@ -1216,7 +1216,8 @@ class State:
     Any other reason clears it (`_waiting`)."""
     wait_until: datetime | None = None
     """Until when the wait lasts at the latest while the facts stay as they are, for a wait whose end the rest of the
-    state does not tell. It decides nothing: `nextstep` shows it (ADR-3368). Every new wait, job and step clears it."""
+    state does not tell. It decides nothing: `nextstep` shows it (ADR-3368). Every decision starts without it,
+    so an end never outlives the wait it was named for (`decide`)."""
 
     @property
     def waiting(self) -> bool:
@@ -1383,6 +1384,7 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     or code is a new start, a changed failed read alone only updates `State.start_read`. While the hub leads, a wait
     of an open pull request always names its reason (`_named`), and a late start is an error (`_lateness`); every other
     decision ends that error, so it never stays after the hub stopped leading the head."""
+    state = replace(state, wait_until=None)  # this decision names it again while it still holds
     if state.waiting and cast(Order, state.order).kind == QUICK:
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
     if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
@@ -1734,8 +1736,8 @@ def _turn_until(facts: Facts, state: State) -> datetime | None:
 
 
 def _reason(facts: Facts, state: State, now: datetime) -> str | None:
-    """The reason of a wait the decision named none for (`_named`); None when there is none, which is an error. The waits
-    before a review for something the hub is to know are named where they are decided (`_awaiting`)."""
+    """The reason of a wait the decision named none for (`_named`); None when there is none, which is an error. The
+    waits before a review for something the hub is to know are named where they are decided (`_awaiting`)."""
     if not facts.turn_ended:
         return TURN_OPEN
     if state.step == DONE:

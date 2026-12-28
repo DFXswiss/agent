@@ -993,6 +993,11 @@ def test_a_fix_job_without_the_hub_s_lead_waits_for_a_check_run_from_the_start()
         assert derive(Pull(found.head, hub=False), kept.json(now), None, now).until == end
         steps = [cases.step(found, kept, end - cases.NOW + late).step for late in (0 * minute, minute)]
         assert steps == ["fixing", machine.ASKED]
+        # the end goes with its wait: the session's turn opens, or the red check turned green and a review is unread
+        green = replace(found, ci="success", review2_unread=True)
+        for later in (replace(found, turn_ended=False), green):
+            after = cases.step(later, kept, seen)
+            assert (after.step, after.order, after.wait_until) == ("fixing", kept.order, None)
 
 
 def test_a_review_ordered_beside_an_unread_one_is_the_wait() -> None:
