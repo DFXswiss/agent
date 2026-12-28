@@ -15,6 +15,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
+import { UNNAMED_LOGIN } from './managed';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { failureCode, useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
@@ -43,7 +44,9 @@ export function AddOrgSubscription({
   readonly org: string;
   /** The organization holds a subscription of the second provider (`OrgManaged`). */
   readonly programHeld: boolean;
-  readonly onAdded: () => void;
+  /** The login ended: the ID of the new subscription (`UNNAMED_LOGIN` for the one without an ID), which the list names
+   *  seconds later (`useAdded`); none when the login was taken back. */
+  readonly onAdded: (ids: readonly string[]) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -85,11 +88,18 @@ export function AddOrgSubscription({
       <SubscriptionLogin
         org={org}
         input={{ subscriptionId: started.id, mode: 'manual', name, note }}
-        onDone={onAdded}
+        onDone={() => onAdded([started.id])}
         onClose={onClose}
       />
     );
-  if (started !== null) return <OrgProgramLogin target={started.target} onDone={onAdded} onClose={onClose} />;
+  if (started !== null)
+    return (
+      <OrgProgramLogin
+        target={started.target}
+        onDone={(kept) => onAdded(kept ? [started.target.subscriptionId ?? UNNAMED_LOGIN] : [])}
+        onClose={onClose}
+      />
+    );
   return (
     <form
       className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"

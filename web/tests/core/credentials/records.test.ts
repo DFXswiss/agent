@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { Secret } from '../../../src/core/crypto/secret';
 import {
   currentKey,
@@ -386,6 +388,29 @@ describe('putCredential', () => {
     const second = t.hub.records.get('anthropic_api_key')!;
     expect(second.record.header.id).toBe(first.record.header.id);
     expect(second.version).toBe(2);
+  });
+
+  it('stores no subscription without the address of its account and sends it sealed with the record', async () => {
+    // ADR-1892 section 6e, both agent programs alike
+    const t = await credWorld();
+    const cases = [
+      ['claude_subscription', { ...SUBSCRIPTION, email: null }, SUBSCRIPTION],
+      ['openai_subscription', { token: 'program-token' }, { token: 'program-token', email: 'program@example.com' }],
+    ] as const;
+    for (const [kind, without, body] of cases) {
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+        throw new HubError('not_found', 404);
+      });
+      t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+      const put = `PUT /v1/me/credentials/${kind}`;
+      expect(await codeOf(() => putCredential(t.context, kind, without))).toBe('address_required');
+      expect(t.client.of(put)).toHaveLength(0);
+      expect(await putCredential(t.context, kind, body)).toBe(1);
+      const sent = t.client.of(put)[0]!.body as { record: Sealed; address: { epoch: number; sealed: string } };
+      expect(JSON.stringify(sent)).not.toContain(body.email);
+      const slot = { ownerId: t.me.id, epoch: sent.address.epoch, recordId: String(sent.record.header.id) };
+      expect(await openOwnerAddress(t.credKey, slot, sent.address.sealed)).toBe(body.email);
+    }
   });
 
   it('retries once after a version conflict or a stale epoch', async () => {

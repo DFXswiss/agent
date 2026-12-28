@@ -746,13 +746,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
       'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
   },
-  'src/ui/subscriptions/AddressOutcomes.tsx': {
-    count: 1,
-    reason:
-      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
-      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
-      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
-  },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,
     reason:

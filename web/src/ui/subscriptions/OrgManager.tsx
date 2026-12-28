@@ -17,12 +17,15 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
 import {
+  AddedNote,
   compactRow,
   foundOf,
   type Loaded,
   LoadState,
   managedKey,
   ManagedRow,
+  UNNAMED_LOGIN,
+  useAdded,
   useLoaded,
   useShortList,
 } from './managed';
@@ -85,6 +88,7 @@ function OrgList({
   const { state, reload } = useOrgManaged(org, round);
   const [adding, setAdding] = useState(false);
   const found = foundOf(state);
+  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
@@ -102,17 +106,21 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          programHeld={found.programHeld}
-          onAdded={() => {
+          // a login without an ID the list does not name yet is held too: a second one would replace it
+          programHeld={found.programHeld || waiting.includes(UNNAMED_LOGIN)}
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
+      <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      {found !== null && count === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {count > 0 && (
         <Overview total={count} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (

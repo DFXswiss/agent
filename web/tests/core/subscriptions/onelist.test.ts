@@ -121,7 +121,7 @@ describe('the order of both providers of an older hub', () => {
     expect(ids(await ownList(hub(routes).context))).toEqual(['d', 'c', 'b', 'a']);
   });
 
-  it("mixes an organization's records, its primary one not before the others", async () => {
+  it("mixes an organization's records, the one meant without an ID not before the others", async () => {
     const second = (id: string) => ({
       ...changed(id),
       kind: 'openai_subscription',
@@ -198,7 +198,7 @@ describe("an organization's list", () => {
         records: [{ id: 'a', record: record('a') }],
         program_records: [
           second,
-          // before the further ones the hub named the primary one alone, by its record
+          // before the further ones the hub named the one meant without an ID alone, by its record
           { kind: 'openai_subscription', record: record('q') },
           { kind: 'kas', record: record('k') },
           { kind: 'openai_subscription', record: { header: 'x' } },

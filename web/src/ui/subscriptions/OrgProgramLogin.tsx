@@ -4,10 +4,10 @@
 // by an active admin. Then the device is chosen by itself among those that hold the organization's key
 // (`orgLoginDevices`) and the `program.login` request names the organization. Either names the record's ID, unless an
 // older device takes none (`startRecordLogin`); then the address and the code to confirm (`ProgramLoginRequest`).
-// The device stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount`
-// compares its account with the organization's others: a second login of one account is taken back and refused with the
-// title of the one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named
-// (`NotComparedNote`).
+// The device stores the record itself, the token never reaches this page. Once the login ended and its record is listed
+// (its first measurement ended, seconds later), `refuseSameAccount` compares its account with the organization's
+// others: a second login of one account is taken back and refused with the title of the one that stays (ADR-1882, "One
+// account, one record"), and the ones that do not open here are named (`NotComparedNote`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProgramLoginTarget } from '../../core/credentials/login';
 import {
@@ -23,6 +23,7 @@ import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { ProgramLoginRequest } from '../settings/sections/credentials/ProgramLogin';
 import { useAppEnv } from '../shell/context';
+import { RELOAD_MS } from './addedPace';
 import { NotComparedNote } from './NotComparedNote';
 import { useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
@@ -52,7 +53,8 @@ export function OrgProgramLogin({
 }: {
   /** The subscription: an organization's with `org`, without it one of the user's own. */
   readonly target: ProgramLoginTarget;
-  readonly onDone: () => void;
+  /** The login ended; `kept` false when it was taken back (`refused`), so its record may be gone. */
+  readonly onDone: (kept: boolean) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -91,21 +93,28 @@ export function OrgProgramLogin({
     const wanted = first.current;
     if (phase.kind !== 'checking') return;
     // the comparison is the organization's; a person's duplicate is the hub's to name (`account_ref`)
-    if (wanted.org === undefined) return finished.current();
+    if (wanted.org === undefined) return finished.current(true);
     let closed = false;
-    refuseSameAccount(app.tasks, wanted.org, wanted.subscriptionId ?? null).then(
-      ({ refused, notCompared }) => {
-        if (closed) return;
-        if (refused !== null) setPhase({ kind: 'refused', title: refused });
-        else if (notCompared.length > 0) setPhase({ kind: 'partly', items: notCompared });
-        else finished.current();
-      },
-      (error: unknown) => {
-        if (!closed) setPhase({ kind: 'unchecked', code: requestErrorCode(error) });
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const { org } = wanted;
+    const compare = () =>
+      refuseSameAccount(app.tasks, org, wanted.subscriptionId ?? null).then(
+        ({ listed, refused, notCompared }) => {
+          if (closed) return;
+          // the record is listed once its first measurement ended: until then there is nothing to compare
+          if (!listed) timer = setTimeout(() => void compare(), RELOAD_MS);
+          else if (refused !== null) setPhase({ kind: 'refused', title: refused });
+          else if (notCompared.length > 0) setPhase({ kind: 'partly', items: notCompared });
+          else finished.current(true);
+        },
+        (error: unknown) => {
+          if (!closed) setPhase({ kind: 'unchecked', code: requestErrorCode(error) });
+        },
+      );
+    void compare();
     return () => {
       closed = true;
+      clearTimeout(timer);
     };
   }, [app, phase]);
   const check = useCallback(() => setPhase({ kind: 'checking' }), []);
@@ -162,7 +171,12 @@ export function OrgProgramLogin({
           {t('subscription-login.org.same-account', { title: phase.title, url: PROGRAM_REVOKE_URL })}
         </p>
       )}
-      <button type="button" className={BUTTON} onClick={ended ? onDone : onClose} data-testid="orgprogram.close">
+      <button
+        type="button"
+        className={BUTTON}
+        onClick={ended ? () => onDone(phase.kind !== 'refused') : onClose}
+        data-testid="orgprogram.close"
+      >
         {t('subscription-login.close')}
       </button>
     </section>

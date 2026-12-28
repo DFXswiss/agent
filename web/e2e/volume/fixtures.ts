@@ -23,6 +23,7 @@ import {
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
+import { memberKeyOf, writtenAddress } from '../helpers/orgsubs.ts';
 import { PageUser } from '../helpers/user.ts';
 import { appliedThrottle, calibrate, frozenPages, instrumentation, useCdp } from './budget.ts';
 import { director, seed, type VolumeData } from './data.ts';
@@ -57,7 +58,7 @@ const SUBSCRIPTION = 'claude_subscription';
  *  name, an address of example.com, a token that is none (every twelfth is not logged in) and its use - shared with the
  *  volume org, or measured only for every sixth, which the seed leaves without reading and usage
  *  (`scripts/hub_test_volume.py` `subscriptions`: the same order, by record ID). */
-export function subscriptionBody(index: number, org: string): Record<string, unknown> {
+export function subscriptionBody(index: number, org: string): Record<string, unknown> & { readonly email: string } {
   const loggedIn = index % 12 !== 11;
   return {
     ...(loggedIn ? { token: 'volume-token-not-real' } : {}),
@@ -73,12 +74,12 @@ export function subscriptionBody(index: number, org: string): Record<string, unk
  * The volume user's own Claude subscriptions (`counts.subscriptions` of the seed, decisions/KOR-35.md section 20),
  * written once per worker while the user is signed in. A subscription record is sealed under its owner's credential
  * key, which only the user's browser holds, so the test's own side writes them as the web client does: sealed under
- * the user's newest own `CK`, signed by the user, `PUT /v1/subscriptions/{id}` with the mirror of the use. That is the
- * job of `createSubscription` (`core/credentials/subscriptions.ts`), which is not used here because it needs the app's
- * store and request client (`RequestsContext`), and the test's Node side has neither: it acts through `PageUser`, like
- * the suite's other writes through the API. The device double then adds what has no content - readings, usage per
- * person and session, the subscriptions of another owner (`POST /volume/subscriptions`). Records the user has already
- * are kept (a repeat adds only the missing ones).
+ * the user's newest own `CK`, signed by the user, `PUT /v1/subscriptions/{id}` with the mirror of the use and the
+ * account's address, sealed for the user and for the members of the volume org (ADR-1892 section 6e). In the app a
+ * device stores a new record at the end of its login, which this data set has none of; the test acts through
+ * `PageUser`, like the suite's other writes through the API. The device double then adds what has no content -
+ * readings, usage per person and session, the subscriptions of another owner (`POST /volume/subscriptions`). Records
+ * the user has already are kept (a repeat adds only the missing ones).
  */
 async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void> {
   const wanted = data.counts.subscriptions;
@@ -94,6 +95,7 @@ async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void>
   if (own === undefined) throw new Error('the volume user has no credential key');
   const slot = { scope: 'cred', scope_id: user.userId, epoch: own.epoch, recipient: user.userId };
   const key = await unwrapKey(user.identity.kem, slot, own.wrap);
+  const members = have < wanted ? [await memberKeyOf(user, data.org)] : [];
   // IDs in the order of the numbers (one millisecond apart), so the seed finds the same order by ID
   const first = Date.now() - wanted;
   for (let index = have; index < wanted; index += 1) {
@@ -109,7 +111,8 @@ async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void>
       ts: formatTime(Date.now()),
     });
     const record = await sealCredential(key, header, bodyJson(body), user.identity.sig.privateKey);
-    await user.request('PUT', `/v1/subscriptions/${id}`, { record, expected_version: 0, use: body.use });
+    const written = await writtenAddress({ id, owner: user.userId, epoch: own.epoch, key }, body.email, members);
+    await user.request('PUT', `/v1/subscriptions/${id}`, { record, expected_version: 0, use: body.use, ...written });
   }
   await director('POST', '/volume/subscriptions', { user_id: user.userId });
 }

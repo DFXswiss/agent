@@ -18,15 +18,18 @@ describe('the devices of a purpose', () => {
   });
 
   it('serve what the hub computes from the announced features (purposes.can and its test cases)', () => {
-    const logins = ['github.ways', 'subscriptions', 'subscriptions.parallel', 'vnc'];
+    const logins = ['github.ways', 'subscriptions', 'subscriptions.addresses', 'subscriptions.parallel', 'vnc'];
     expect(capabilities(logins)).toEqual(['subscription_login', 'subscription_parallel', 'subscription_screen']);
     // the login program is missing: no subscription purpose, whatever else the device announced (2026-12-07)
     expect(capabilities([...logins, 'login.cli_missing'])).toEqual([]);
     expect(capabilities(['github.ways', 'github.device_flow', 'login.cli_missing'])).toEqual(['github_sign_in']);
     expect(capabilities([])).toEqual(['github_sign_in']);
     // the second program's login: by its own announcement only, apart from the first program's login program
-    expect(capabilities(['github.ways', 'login.program'])).toEqual(['program_login']);
+    expect(capabilities(['github.ways', 'login.program', 'subscriptions.addresses'])).toEqual(['program_login']);
     expect(capabilities([...logins, 'login.cli_missing', 'login.program'])).toEqual(['program_login']);
+    // a runner that does not store the account's address with a login is offered none (ADR-1892 section 6e)
+    const older = [...logins, 'login.program'].filter((name) => name !== 'subscriptions.addresses');
+    expect(capabilities(older)).toEqual([]);
     // the GitHub approval of a release (ADR-1821 section 7)
     expect(capabilities(['github.ways', 'github.release_review'])).toEqual(['release_review']);
   });

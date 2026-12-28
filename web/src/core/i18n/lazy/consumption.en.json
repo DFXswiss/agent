@@ -106,7 +106,7 @@
   "decision.chosen.most": "Runs on {name} – {free}, the most of the subscriptions it may use.",
   "decision.chosen.kept": "Runs on {name} – {free}. It keeps the subscription it runs on while that stays usable.",
   "decision.chosen.flight": "Runs on {name} – {free}. Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it.",
-  "decision.chosen.unread": "Runs on {name} – its quota has not been read yet.",
+  "decision.chosen.unread": "Runs on {name} – no figure of its quota.",
   "decision.chosen.waits.used_up": "The subscription it waits on, {name}, is used up.",
   "decision.chosen.waits.refuses_model": "The subscription it waits on, {name}, does not cover its model right now.",
   "decision.chosen.waits.other": "The subscription it waits on, {name}, cannot be used right now.",

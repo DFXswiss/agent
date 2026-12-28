@@ -48,6 +48,7 @@ function usage(
   return {
     subscriptionId: id,
     ownerId: 'owner',
+    address: null,
     provider: 'claude',
     own: total !== undefined,
     workspace: false,

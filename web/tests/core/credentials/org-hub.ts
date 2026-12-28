@@ -93,8 +93,8 @@ export function refuseOneList(target: string): void {
 }
 
 /** The organization's waiting subscriptions of the second provider beside the first one's (`orgWorld`): `plain` the
- *  primary one without a name, `named` a further one with a name, `shut` one that does not open here; `older`: from a
- *  hub before the one list, which names them in an array of their own. */
+ *  one the forms without an ID mean, without a name, `named` a further one with a name, `shut` one that does not open
+ *  here; `older`: from a hub before the one list, which names them in an array of their own. */
 export async function orgPrograms(world: Awaited<ReturnType<typeof orgWorld>>, older = false) {
   const { t, key, answer } = world;
   const plain = '0190f000-0000-7000-8000-0000000000d1';

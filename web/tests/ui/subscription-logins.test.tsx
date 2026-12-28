@@ -92,7 +92,7 @@ async function page(
         wg_ids: [t.wg],
         online: true,
         last_seen_at: null,
-        features: options.features ?? ['subscriptions'],
+        features: options.features ?? ['subscriptions', 'subscriptions.addresses'],
       },
     ],
   }));
@@ -157,7 +157,7 @@ describe('SubscriptionManager', () => {
           wg_ids: [t.wg],
           online: false,
           last_seen_at: null,
-          features: ['subscriptions'],
+          features: ['subscriptions', 'subscriptions.addresses'],
         },
       ],
     }));
@@ -230,10 +230,8 @@ describe('SubscriptionCard', () => {
     expect(login.className).toContain('bg-blue-700');
     expect(within(card).queryByTestId('subcard.remove')).toBeNull();
     openMenu(card);
-    // named by its title (a setup token names no address: the sentence with its ID), never by a placeholder
-    const menu = within(card).getByRole('menu', {
-      name: `Actions for No address stored (subscription ${A}) – log the subscription in again, which stores its account's address.`,
-    });
+    // named by its title (a record from before that names no address: its ID), never by a placeholder
+    const menu = within(card).getByRole('menu', { name: `Actions for ${A}` });
     expect(
       within(menu)
         .getAllByRole('menuitem')
@@ -339,7 +337,7 @@ describe('SubscriptionCard', () => {
     { provider: 'claude', content: body, kind: 'claude_subscription' },
     { provider: 'openai', content: programBody, kind: 'openai_subscription' },
   ])('sets whether one of $provider serves the own sessions, beside what it is shared with', async (given) => {
-    const content = given.content({ name: 'Team', use: { pool: false, orgs: [ORG] } });
+    const content = given.content({ name: 'Team', email: 'team@example.com', use: { pool: false, orgs: [ORG] } });
     const { t, hub } = await withCard({ kind: given.kind }, content);
     const kind = () => within(screen.getByTestId(`subcard.${A}`)).getByTestId('subcard.use-kind');
     const none = { pool: false, orgs: [] };
@@ -427,11 +425,9 @@ describe('SubscriptionCard', () => {
         .map((entry) => entry.dataset.action),
     ).toEqual(['login', 'edit', 'use', 'mailbox', 'logout', 'remove']);
     fireEvent.keyDown(within(own).getByRole('menu'), { key: 'Escape' });
-    // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
+    // one that does not open says nothing of what it claims: its record ID, no placeholder
     const broken = screen.getByTestId(`subcard.${other}`);
-    expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(
-      `Address cannot be read: the subscription does not verify (subscription ${other}) – log it in again.`,
-    );
+    expect(within(broken).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${other}$`));
     expect(broken).not.toHaveTextContent('team@example.com');
     expect(within(broken).queryByTestId('subcard.detail')).toBeNull();
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
@@ -453,11 +449,11 @@ describe('SubscriptionCard', () => {
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
   });
 
-  it('shows no address and no placeholder when the record names none, also once its login expired', async () => {
+  it('names a record from before that has no address by its record ID, also once its login expired', async () => {
     const other = '0190f000-0000-7000-8000-0000000000c9';
     await page({
       seed: async (hub) => {
-        // the one of the own sessions with a setup token, whose account the provider never names, needing a new login
+        // the one of the own sessions with a setup token stored before the address was required, needing a new login
         await hub.add(A, body({ email: null }), { primary: true, reading: reading(null, true) });
         // another of the user's records names an address: it is never shown for the first
         await hub.add(other, body({ name: 'Spare' }));
@@ -465,9 +461,7 @@ describe('SubscriptionCard', () => {
     });
     const card = await screen.findByTestId(`subcard.${A}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'login_needed');
-    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(
-      `No address stored (subscription ${A}) – log the subscription in again, which stores its account's address.`,
-    );
+    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${A}$`));
     expect(card).not.toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent(/e-mail unknown/i);
     const spare = screen.getByTestId(`subcard.${other}`);
@@ -512,9 +506,7 @@ describe('SubscriptionCard', () => {
     const card = await screen.findByTestId(`subcard.${ghost}`);
     expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unchecked');
     expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/);
-    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(
-      `Address not loaded (subscription ${ghost}) – reload the page.`,
-    );
+    expect(within(card).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${ghost}$`));
     expect(card).not.toHaveTextContent('team@example.com');
     expect(within(card).getByTestId('subcard.state')).toHaveAttribute('data-tone', 'neutral');
     fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
@@ -553,7 +545,7 @@ describe('the list of the subscriptions', () => {
           wg_ids: [t.wg],
           online: true,
           last_seen_at: null,
-          features: ['subscriptions'],
+          features: ['subscriptions', 'subscriptions.addresses'],
         },
       ],
     }));

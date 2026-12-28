@@ -15,6 +15,7 @@ import {
   kindOfProvider,
   listedProvider,
   loadSubscriptions,
+  loginDevices,
   loginIsPlain,
   logoutSubscription,
   mirrorOfUse,
@@ -25,6 +26,7 @@ import {
   plainLoginDevices,
   plainProgramLoginDevices,
   PROGRAM_PERSONAL,
+  programLoginDevices,
   programRecordDevices,
   providerOfKind,
   readingOf,
@@ -38,9 +40,12 @@ import {
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { Secret } from '../../../src/core/crypto/secret';
+import { openAddress, openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { blockOrg, logsIncomplete, type OrgsState, setLog } from '../../../src/core/store/slices/orgs';
+import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
+import type { AddressedWrite, OrgAddress } from './address-rule';
 import { manageWorld, MINE, programBody } from './manage-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
 import { programWorld } from './full-records';
@@ -95,7 +100,9 @@ describe('bodies', () => {
     expect(validRequestBody('claude.login', { mode: 'manual', subscription_id: A, name: 'N', note: 'x' }, false)).toBe(
       true,
     );
-    expect(validRequestBody('claude.login', { mode: 'manual', email: 'a@example.com' }, false)).toBe(false);
+    // a login by link and code names the address of its account nowhere else (ADR-1892 section 6e)
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'a@example.com' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'a' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'automatic', email: 'a@example.com' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'manual', name: '' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual', note: '' }, false)).toBe(false);
@@ -352,9 +359,14 @@ describe('the login', () => {
     const { features: _none, ...bare } = item([], true);
     t.client.on('GET /v1/me/devices', () => ({ devices: [item([], true), bare] }));
     expect((await subscriptionDevices(t.context)).preselected).toBeNull();
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions'], false)] }));
+    // a runner that would store the login without its account's address (ADR-1892 section 6e)
+    t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions', 'login.program'], true)] }));
+    expect(await loginDevices(t.context)).toMatchObject({ devices: [], preselected: null, cause: 'device_outdated' });
+    expect(await programLoginDevices(t.context)).toEqual({ devices: [], preselected: null, cause: 'device_outdated' });
+    const logins = ['subscriptions', 'subscriptions.addresses'];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [item(logins, false)] }));
     expect(await subscriptionDevices(t.context)).toMatchObject({ preselected: null });
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item(['subscriptions'], true)] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [item(logins, true)] }));
     expect((await subscriptionDevices(t.context)).preselected).toBe(t.device.id);
     t.client.on('POST /v1/device-requests', (sent) => ({
       request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
@@ -405,23 +417,33 @@ describe('the login', () => {
       state: 'pending',
     }));
     const login = async (plain: boolean) => {
-      await startSubscriptionLogin(t.context, t.device.id, { subscriptionId: A, mode: 'manual', plain });
+      const email = 'a@example.com';
+      await startSubscriptionLogin(t.context, t.device.id, { subscriptionId: A, mode: 'manual', email, plain });
       const { envelope } = t.client.of('POST /v1/device-requests').at(-1)!.body as { envelope: never };
       const sig = b64uDecode(t.me.identity.public().sig);
       return JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, envelope, sig))) as unknown;
     };
     const byId = { mode: 'manual', subscription_id: A };
+    // the relay of a form without an ID asks for the address of the account
+    const named = { mode: 'manual', email: 'a@example.com' };
     features(['subscriptions']);
-    expect(await login(true)).toEqual({ mode: 'manual' });
+    expect(await login(true)).toEqual(named);
     // every other record, and every record on a device that keeps them all, by its ID
     expect(await login(false)).toEqual(byId);
     features(['subscriptions', OWN_RECORDS]);
     expect(await login(true)).toEqual(byId);
     // what another device or none announces says nothing of the asked one
     features(undefined);
-    expect(await login(true)).toEqual({ mode: 'manual' });
+    expect(await login(true)).toEqual(named);
     features(['subscriptions', OWN_RECORDS], ORG);
-    expect(await login(true)).toEqual({ mode: 'manual' });
+    expect(await login(true)).toEqual(named);
+    // without one nothing is sent
+    const sent = t.client.of('POST /v1/device-requests').length;
+    const nameless = { subscriptionId: A, mode: 'manual' as const, plain: true };
+    await expect(startSubscriptionLogin(t.context, t.device.id, nameless)).rejects.toMatchObject({
+      code: 'address_required',
+    });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(sent);
   });
 });
 
@@ -443,7 +465,8 @@ describe('the devices of a login that names no record', () => {
       wg_ids: [t.wg],
       online,
       last_seen_at: null,
-      features,
+      // every device of a login stores the account's address with the record
+      features: ['subscriptions.addresses', ...features],
     });
     const listed = (...devices: ReturnType<typeof item>[]) => t.client.on('GET /v1/me/devices', () => ({ devices }));
     const found = async () => {
@@ -482,7 +505,7 @@ describe('the devices of a login that names no record', () => {
             wg_ids: [t.wg],
             online: true,
             last_seen_at: null,
-            features: ['login.program', ...features],
+            features: ['login.program', 'subscriptions.addresses', ...features],
           },
         ],
       }));
@@ -512,12 +535,19 @@ describe('the devices of a login that names no record', () => {
   });
 });
 
-/** A login of either program: its body, what stays of it when it is logged out, and whether one from before
- *  `own_sessions` with a name serves the own sessions. */
+/** A login of either program: its body, the one of a record from before that names no address, what stays of it when
+ *  it is logged out, and whether one from before `own_sessions` with a name serves the own sessions. */
 const KINDS = [
-  { kind: 'claude_subscription', login: body, out: { email: 'team@example.com', kind: 'setup_token' }, named: false },
+  {
+    kind: 'claude_subscription',
+    login: body,
+    bare: (extra: Record<string, unknown> = {}) => body({ email: null, ...extra }),
+    out: { email: 'team@example.com', kind: 'setup_token' },
+    named: false,
+  },
   {
     kind: 'openai_subscription',
+    bare: programBody,
     login: (extra: Record<string, unknown> = {}) => programBody({ email: 'team@example.com', ...extra }),
     out: { email: 'team@example.com', relogin: 'logged_out' },
     named: true,
@@ -536,15 +566,17 @@ describe('changes', () => {
     expect((await hub.opened(A)).note).toBe('for reviews');
     await noteSubscription(t.context, A, ' ');
     expect('note' in (await hub.opened(A))).toBe(false);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG, ORG] });
-    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [ORG] });
-    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [ORG] });
+    // the account stays, and with it the stored addresses: a write that named it anew would end them
+    expect(hub.puts.every((put) => put.body.address === undefined && put.body.addresses === undefined)).toBe(true);
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, t.org] });
+    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [t.org] });
+    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [t.org] });
     await setSubscriptionUse(t.context, A, { pool: true, orgs: [] });
     expect((await hub.opened(A)).use).toEqual({ pool: true, orgs: [] });
     await setSubscriptionUse(t.context, A, null);
     expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [] });
     // logged out it keeps what its owner set: the name and whom it serves
-    const use = { pool: false, orgs: [ORG] };
+    const use = { pool: false, orgs: [t.org] };
     await setSubscriptionUse(t.context, A, use);
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', use, own_sessions: one.named });
@@ -555,7 +587,7 @@ describe('changes', () => {
 
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
-    await hub.add(A, programBody(), { kind: 'openai_subscription' });
+    await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });
     const change = changeSubscription(t.context, A, (found) => void (found.mailbox = {}));
     await expect(change).rejects.toMatchObject({ code: 'invalid_argument' });
     // a record of another kind is no subscription
@@ -570,6 +602,58 @@ describe('changes', () => {
     expect(mirrorOfUse({}, undefined)).toEqual({ use: { pool: false, orgs: [] } });
     // the organization's keeps the mirror the hub holds
     expect(mirrorOfUse({}, ORG)).toEqual({});
+  });
+
+  it.each(KINDS)('store the address of a $kind for an organization in the step of its release', async (one) => {
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ name: 'Team' }), { kind: one.kind });
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org] });
+    const { epoch, key } = memberKey(t.store, t.org);
+    const [sent] = hub.puts.at(-1)!.body.addresses as OrgAddress[];
+    expect([sent!.org_id, sent!.epoch]).toEqual([t.org, epoch]);
+    expect(await openAddress(key, { orgId: t.org, epoch, recordId: A }, sent!.sealed)).toBe('team@example.com');
+    expect(JSON.stringify(hub.puts)).not.toContain('team@example.com');
+    // to one whose key this browser does not hold nothing is sent
+    const missing = { code: 'address_key_missing' };
+    const writes = hub.puts.length;
+    await expect(setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org, ORG] })).rejects.toMatchObject(missing);
+    expect(hub.puts).toHaveLength(writes);
+  });
+
+  it.each(KINDS)('store a $kind from before again only with its address', async ({ kind, bare }) => {
+    const { t, hub } = await world();
+    await hub.add(A, bare({ name: 'Old' }), { kind });
+    const own = async (email: string | null) => {
+      const entry = await ownedEntry(t.me.id, t.credKey, A, email);
+      t.client.on('GET /v1/me/subscriptions', () => ({ ...hub.list(), own_addresses: [entry] }));
+    };
+    await own(null);
+    await expect(renameSubscription(t.context, A, 'New')).rejects.toMatchObject({ code: 'address_required' });
+    expect(hub.puts).toEqual([]);
+    await own('stored@example.com');
+    expect((await loadSubscriptions(t.context))[0]!.email).toBe('stored@example.com');
+    await renameSubscription(t.context, A, 'New');
+    expect(await hub.opened(A)).toMatchObject({ name: 'New', email: 'stored@example.com' });
+  });
+
+  it.each(KINDS)('leave out a $kind without an address anywhere, and no other one', async ({ kind, bare }) => {
+    const { t, hub } = await world();
+    await hub.add(A, bare(), { kind });
+    await hub.add(B, body());
+    const { subscriptions } = hub.list();
+    const serve = (more: object) => t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions, ...more }));
+    const listed = async () => (await loadSubscriptions(t.context)).map((item) => item.id).sort();
+    const entry = (email: string | null, more: object = {}) => ownedEntry(t.me.id, t.credKey, A, email, more);
+    // the hub says that it holds none, with an entry or without one
+    for (const own_addresses of [[], [await entry(null)]]) {
+      serve({ own_addresses });
+      expect(await listed()).toEqual([B]);
+    }
+    // it does not say so, or holds one that does not open here: the row stays
+    for (const more of [{}, { own_addresses: [await entry('stored@example.com', { epoch: 9 })] }]) {
+      serve(more);
+      expect(await listed()).toEqual([A, B]);
+    }
   });
 
   it('logs a full login out with both tokens and keeps its other fields when it is renamed', async () => {
@@ -596,9 +680,10 @@ describe('changes', () => {
     expect(await hub.opened(A)).toMatchObject({ name: 'Mine', own_sessions: true });
     // the mirror names it only when it is set
     expect(mirror()).toEqual(none);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG] }, false);
-    expect(await hub.opened(A)).toMatchObject({ own_sessions: false, use: { pool: false, orgs: [ORG] } });
-    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ pool: false, orgs: [ORG], own: false }, false]);
+    const shared = { pool: false, orgs: [t.org] };
+    await setSubscriptionUse(t.context, A, shared, false);
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: false, use: shared });
+    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ ...shared, own: false }, false]);
     await setSubscriptionUse(t.context, A, null, true);
     expect(await hub.opened(A)).toMatchObject({ own_sessions: true, use: none });
     expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ ...none, own: true }, true]);
@@ -623,17 +708,27 @@ describe('changes', () => {
 
   it('writes the use of the own login a form without an ID means by its ID, its words by its kind', async () => {
     const w = await manageWorld();
-    await w.put(MINE, programBody(), { program: true, own: true, primary: true });
-    const byKind = () => w.t.client.of('PUT /v1/me/credentials/openai_subscription').length;
+    const email = 'mine@example.com';
+    await w.put(MINE, programBody({ email }), { program: true, own: true, primary: true });
+    const writes = () => w.t.client.of('PUT /v1/me/credentials/openai_subscription');
+    const byKind = () => writes().length;
     await renameSubscription(w.t.context, MINE, 'Mine');
-    expect([byKind(), await w.opened(MINE)]).toEqual([1, programBody({ name: 'Mine', own_sessions: true })]);
+    expect([byKind(), await w.opened(MINE)]).toEqual([1, programBody({ email, name: 'Mine', own_sessions: true })]);
     // only the route by its ID takes the mirror of the use
-    const use = { pool: false, orgs: [ORG] };
+    const use = { pool: false, orgs: [w.t.org] };
     await setSubscriptionUse(w.t.context, MINE, use);
     expect([byKind(), w.hub.puts.at(-1)!.body.use]).toEqual([1, use]);
     await setSubscriptionUse(w.t.context, MINE, use, false);
     expect([byKind(), w.hub.puts.at(-1)!.body.use]).toEqual([1, { ...use, own: false }]);
-    expect(await w.opened(MINE)).toEqual(programBody({ name: 'Mine', use, own_sessions: false }));
+    expect(await w.opened(MINE)).toEqual(programBody({ email, name: 'Mine', use, own_sessions: false }));
+    // by its kind a changed login counts as a new one, so a logout names its account again
+    await logoutSubscription(w.t.context, MINE);
+    expect(byKind()).toBe(2);
+    const { address, addresses } = writes()[1]!.body as AddressedWrite;
+    const binding = { ownerId: w.t.me.id, epoch: 1, recordId: MINE };
+    expect(await openOwnerAddress(w.t.credKey, binding, address!.sealed)).toBe(email);
+    expect(addresses!.map((item) => item.org_id)).toEqual([w.t.org]);
+    expect(await w.opened(MINE)).toEqual({ email, name: 'Mine', use, own_sessions: false, relogin: 'logged_out' });
   });
 
   it('refuses bad input and gone records, and retries one concurrent write', async () => {

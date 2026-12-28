@@ -1,7 +1,7 @@
 // Form parts of adding Claude subscriptions on a device that runs logins side by side (KOR-73, ADR-100): the
-// subscription's own mailbox, the data of a new account with the consents of the account holder (each unticked, each
-// saying that the person whose address it is gave it), the organizations that may use it, and whether the device can
-// do it (`useParallel`).
+// subscription's own mailbox (sent with its login, which stores it), the data of a new account with the
+// consents of the account holder (each unticked, each saying that the person whose address it is gave it), the
+// organizations that may use it, and whether the device can do it (`useParallel`).
 import { useEffect, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type Account, isMailbox, type Mailbox, parallelAvailable } from '../../core/credentials/subscriptions';
