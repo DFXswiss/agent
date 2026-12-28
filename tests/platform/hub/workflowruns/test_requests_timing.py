@@ -80,12 +80,13 @@ BRANCH = (*REPOSITORY, "(head_repository_id = ", "(head_branch = ")
 KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "RUNS": ("gh_workflow_run_open", (*REPOSITORY, "(as_of > ")),  # never the whole primary key
     "STARTED": ("gh_workflow_run_branch", (*BRANCH, "(created_at >= ", "(created_at < ")),
-    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", BRANCH),
-    "NEWEST": ("gh_workflow_run_newest", REPOSITORY),
+    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", (*BRANCH, "(created_at IS NOT NULL)")),
+    "NEWEST": ("gh_workflow_run_newest", (*REPOSITORY, "(created_at IS NOT NULL)")),
     "REQUESTS": ("workflow_run_request_branch", ("(org_id = ", "(repo = ", "(branch = ", "(created_at > ")),
 }
-"""The index each of these statements enters and every condition it must enter it by. A condition missing there is only
-a filter: the statement then reads the rows of other repositories, owners, branches or times first."""
+"""The index each of these statements enters and the condition on every leading column of it the statement filters on. A
+condition missing there is only a filter: the statement then reads rows of other organizations, repositories, owners,
+branches or times, or runs without a creation time, and drops them."""
 RUN = (
     "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status, conclusion,"
     " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
