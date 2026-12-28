@@ -364,7 +364,7 @@ DEFAULT = programs.FAMILY_DEFAULTS[FAMILY]
     ids=["no-model", "the-owners-default", "the-tasks-model", "the-requests-model", "the-setting-for-subagents"],
 )
 def test_a_refused_model_is_judged_by_the_model_the_device_runs(
-    keys: Keys, named: dict[str, str], setting: str | None, task: str | None, *, ran: str, of: str
+    keys: Keys, named: dict[str, Any], setting: str | None, task: str | None, *, ran: str, of: str
 ) -> None:
     """A `refused_model` limit names the model the session ran, so the decision reads it for the model the hub sends to
     the device (`access.PROGRAM_MODELS`, `programs.session_model`): the one its request or its owner's setting for
