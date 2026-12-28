@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import sublist
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
 
 Json = dict[str, Any]
@@ -134,8 +134,10 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
     before = answers[("GET", MINE)]
     account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}})
     listed = sublist.mine(account)
-    *first, second = listed["subscriptions"]
+    [second] = [row for row in listed["subscriptions"] if row["kind"] == PROGRAM_KIND]
+    first = [row for row in listed["subscriptions"] if row["kind"] == CLAUDE_KIND]
     assert len(first) == len(before["subscriptions"])
+    first.sort(key=lambda row: [given["id"] for given in before["subscriptions"]].index(row["id"]))
     for row, given in zip(first, before["subscriptions"], strict=True):
         assert set(row) >= SHAPE
         assert (row["kind"], row["provider"]) == (CLAUDE_KIND, "claude")
@@ -158,6 +160,88 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
     assert {k: v for k, v in listed.items() if k != "subscriptions"} == {
         k: v for k, v in before.items() if k != "subscriptions"
     }
+
+
+def row_at(record_id: str, changed: str) -> Json:
+    return {"id": record_id, "updated_at": changed}
+
+
+NEWEST_FIRST = [("d", "12:00"), ("c", "11:00"), ("b", "11:00"), ("a", "10:00")]
+"""Four records in the order of the one list: the newest change first, then the ID descending."""
+
+
+@pytest.mark.parametrize("seconds", ["d", "c", "b", "a"])
+def test_the_users_rows_of_both_providers_stand_newest_first_together(seconds: str) -> None:
+    """An older hub names the login of the second provider apart, wherever it belongs in the one order."""
+    times = {name: f"2026-12-21T{hour}:00.000Z" for name, hour in NEWEST_FIRST}
+    first = [row_at(name, at_) for name, at_ in times.items() if name != seconds]
+    answers = {
+        ("GET", f"{MINE}?list=one"): OLDER,
+        ("GET", MINE): {"subscriptions": first},
+        ("GET", sublist.SECOND_PATH): {"record": login(id=seconds, ts=times[seconds])},
+    }
+    rows = sublist.mine(at(answers))["subscriptions"]
+    assert [row["id"] for row in rows] == list(times)
+    assert [row["id"] for row in rows if row["kind"] == PROGRAM_KIND] == [seconds]
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_an_organizations_rows_of_both_providers_stand_newest_first_together(sealed: bool) -> None:
+    """The older hub lists each provider apart and the primary login first."""
+    times = {name: f"2026-12-21T{hour}:00.000Z" for name, hour in NEWEST_FIRST}
+    seconds = [
+        {"kind": PROGRAM_KIND, "record": login(id=name), "id": name, "primary": name == "a", "updated_at": times[name]}
+        for name in ("a", "c")
+    ]
+    answer = {"subscriptions": [row_at(name, times[name]) for name in ("d", "b")], "program_records": seconds}
+    path, more = (f"{OF_ORG}?records=sealed", "&") if sealed else (OF_ORG, "?")
+    listed = sublist.of_org(at({("GET", f"{path}{more}list=one"): OLDER, ("GET", path): answer}), ORG, sealed=sealed)
+    assert [row["id"] for row in listed["subscriptions"]] == ["d", "c", "b", "a"]
+
+
+NEED = {"cause": "provider_refused", "blocker": "manual", "since": "2026-12-21T12:00:00.000Z"}
+
+
+def figures_of(*rows: Json) -> Json:
+    return {"general": {"subscriptions": list(rows)}, "fable": None}
+
+
+@pytest.mark.parametrize(
+    ("figures", "named"),
+    [
+        (figures_of({"key": RECORD, "source": "program", "program": {"need": NEED}}), {"need": NEED}),
+        (figures_of({"key": RECORD, "source": "program", "program": {"need": None}}), {"need": None}),
+        # another record's need is not its
+        (figures_of({"key": ORG, "source": "program", "program": {"need": NEED}}), {"need": None}),
+        (figures_of({"key": RECORD, "source": "record", "need": NEED}), {"need": None}),
+        # figures that cannot be read are never "nothing needed"
+        (refused("rate_limited"), {"need": None, sublist.UNREAD: "rate_limited"}),
+        (PlatformError("hub_refused", reason="summary_waiting"), {"need": None, sublist.UNREAD: "summary_waiting"}),
+        (PlatformError("hub_unreachable"), {"need": None, sublist.UNREAD: "hub_unreachable"}),
+        ({"general": None}, {"need": None, sublist.UNREAD: "response_invalid"}),
+    ],
+    ids=["refused", "nothing", "another", "first", "rate-limited", "waiting", "unreachable", "malformed"],
+)
+def test_what_the_own_login_needs_comes_from_an_older_hubs_figures(figures: Any, named: Json) -> None:
+    answers = older("subscriptions-list.response", "basic", MINE)
+    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", SUMMARY): figures})
+    listed = sublist.mine(account, lambda: account.call("GET", SUMMARY))["subscriptions"]
+    [row] = [row for row in listed if row["kind"] == PROGRAM_KIND]
+    assert {name: row[name] for name in ("need", sublist.UNREAD) if name in row} == named
+    assert account.calls.count(("GET", SUMMARY)) == 1
+
+
+def test_the_figures_are_read_for_that_case_alone() -> None:
+    """Not at a hub that serves the one list, not without such a login, and not for a caller that shows no need."""
+
+    def never() -> Json:
+        raise AssertionError("the figures were read")
+
+    own = fixture("subscriptions-list.response", "one-list")
+    assert sublist.mine(at({("GET", f"{MINE}?list=one"): own}), never) == own
+    answers = older("subscriptions-list.response", "basic", MINE)
+    sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): GONE}), never)
+    sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}}))
 
 
 def test_a_user_without_a_login_of_the_second_provider_and_a_refused_read_of_it() -> None:
@@ -187,6 +271,7 @@ def test_an_organizations_list_of_an_older_hub_in_the_one_shape(case: str, secon
     given = [item for item in before.get("program_records", []) if item["kind"] == PROGRAM_KIND]
     assert (len(ours), len(rows)) == (seconds, seconds + len(before["subscriptions"]))
     assert all(set(row) >= SHAPE and sublist.checked(row) is row for row in rows)
+    given.sort(key=lambda item: [row["id"] for row in ours].index(item["record"]["header"]["id"]))
     for row, item in zip(ours, given, strict=True):
         named = {name: value for name, value in item.items() if name != "record"}
         assert ({name: row[name] for name in named}, "record" in row) == (named, False)
@@ -327,10 +412,19 @@ def test_a_removal_names_the_kind_the_hub_names() -> None:
     assert sublist.discard(at({("DELETE", BY_ID): {"kind": kind}}), RECORD) == kind
     assert sublist.discard(at({("DELETE", BY_ID): {}}), RECORD) is None  # an older hub
     assert sublist.discard(at({("DELETE", BY_ID): GONE}), RECORD) is None
-    assert sublist.discard(at({("DELETE", sublist.SECOND_PATH): {}}), RECORD, by_kind=True) == kind
-    assert sublist.discard(at({("DELETE", sublist.SECOND_PATH): GONE}), RECORD, by_kind=True) is None
     with pytest.raises(PlatformError):
         sublist.discard(at({("DELETE", BY_ID): refused("forbidden")}), RECORD)
+
+
+def test_a_hub_that_removes_by_the_kind_alone_is_asked_for_no_removal() -> None:
+    """`DELETE /v1/me/credentials/{kind}` of an older hub removes whatever login is there, also one that replaced the
+    chosen one since it was read: the removal is refused and that route never called."""
+    account = at({("DELETE", BY_ID): GONE})
+    with pytest.raises(PlatformError) as passed:
+        sublist.discard(account, RECORD, by_kind=True)
+    assert (passed.value.code, passed.value.fields["reason"]) == ("hub_refused", sublist.REMOVAL_OUTDATED)
+    assert ("hub_refused", sublist.REMOVAL_OUTDATED) in NEXT_FOR_REASON
+    assert account.calls == [("DELETE", BY_ID)]
 
 
 def test_the_kind_of_a_record_is_its_headers() -> None:

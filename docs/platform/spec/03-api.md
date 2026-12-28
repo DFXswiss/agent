@@ -639,7 +639,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
     the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
-    `max_output` and `price_per_mtok` null; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
+    `max_output` null and `price_per_mtok` the catalog's list prices, null for a model the catalog names none for; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
     and, for `subscription`, also the organization's `openai_subscription` record (ADR-1882 as amended on 2026-12-21), a model of the relayed family `google` only the caller's own `api_key` record of that family, ADR-1027 §4;
     for the owner of an admin's private organization, while the switch `admin_private_accesses` is on, that record of an organization its owner is an active admin of that a device of the private organization can serve counts as well (ADR-1907);
     with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
@@ -3644,7 +3644,8 @@ Malformed query: `400 request_invalid` with the pointer |
 `{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
-Each subscription is listed once, one of another owner under its owner at the use, or under the one that holds it now when that one held it at a use as well.
+Each subscription is listed once; who holds, may use and used it is read in one snapshot, so a transfer meanwhile changes nothing.
+One of another owner, also one of the workspace, is listed under the owner of the use the caller sees in that entry's own span: the present holder when it held the subscription at such a use, else the first of the earlier ones by ID.
 `primary` is true for a person's own subscription of either provider, also another person's, while that person still holds it, and false for every one an organization holds or held at the use.
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
@@ -3657,6 +3658,7 @@ Without `order` a running window comes in the first answer, and a `range` is `42
 `five_hour`/`week`: the running window of each subscription by its newest reading (`measured`), else the last 5 h / 7 d (`measured` null); `range`: `since` required, `until` default now, at most 92 days, `measured` null.
 Every own subscription with every person and the `total`; every subscription of the caller's workspace (ADR-896: another owner's that the caller's sessions may use through one of the caller's organizations, the scope of `shared`) when anybody used it in the span, with `workspace: true`, every person of its use by the sessions of those organizations and the caller's own use, and their `total`;
 any other subscription of another owner only when the caller used it in the span, with the caller's row only and `total` null.
+One the caller held at the use and gave away since is such a subscription: its `own` is false, also when `owner_id`, the owner at the use, is the caller.
 `token_share` is over the tokens of everybody on the subscription.
 `estimated_percent` = `token_share` × `measured.used_percent` (an estimate; null without `measured`).
 `people` and `people_total` (ADR-103 §7, the owner's decision of 2026-12-11; contract change USAGE-PER-PERSON): every person listed in any entry once, the most consumed first – the sums of the counts, `sessions` (distinct), `quota_percent` (the sum of the person's `estimated_percent` over the subscriptions with a measured window:
@@ -4665,15 +4667,20 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
   `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
   It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
-  Each entry of `subscriptions` names its `provider` like every list of subscriptions (SUB-PROVIDER), and also `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the rule below).
-  A subscription counts when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
+  Each entry of `subscriptions` names its `provider` like every list of subscriptions (SUB-PROVIDER).
+  It also names `owner_id`: the organization's ID when the organization itself holds the record, the record's owner while an active member of the organization, else null, for either kind of record.
+  It names `pool` too (the operator's pool reaches the organization through the record under the rule below).
+  Each entry also names `offered_tiers`, the plans of the record's provider, the only tiers an assignment of it takes.
+  The subscriptions are the `claude_subscription` and `openai_subscription` records alike.
+  A subscription counts when the organization owns it, when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
   The rule releases a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through.
   A use mirror that names the organization while its owner is no active member of it adds nothing.
 - `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): the stored settings, `{org_id, at, prices, assignments}` - the newest price of every tier with a price row and the newest tier of every subscription with an assignment row.
   Each assignment comes with `provider` (null when the record no longer exists) and `owner_id` as above (`contracts/api/org-costs-value-settings.response.json`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
   One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the 100 ms of ADR-1191.
-  An assignment of a subscription the rule does not release for the organization now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
+  An assignment of a subscription the organization does not own, the rule does not release for it now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
+  A tier that is no plan of the subscription's provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind of record.
 - Errors as above.
   The settings read follows the read rule of §1: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden`.
   The settings write follows the write rule of §1: after the form of the body (`400 request_invalid`), a caller who is no admin of a known organization (a member or not) `403 forbidden`, an unknown or malformed organization `404 not_found`.
@@ -5495,7 +5502,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull`: one row by key (`pull_record_pull_key`), then one range of `pull_record_outside_by_pull` for the page and one for the total.
     A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
-    Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once what the reason names no longer holds) at the time of the hub's build that says so.
+    Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once nothing is open any more) at the time of the hub's build that says so.
     It is null while nothing holds the head, the pull request is not open, its base moved since the build, or the hub merges nothing outside the core repositories; each new hold is audited `pr.merge_held {number, reason, merged_by}`.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
@@ -6213,12 +6220,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
+    A placed start (ML-18) carries it too: the reason judged over every eligible device of the workgroup, with the caller's figures, each null where the judgement read none of them.
     **PR 3021** (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): the answers `waiting`, `unplaced` and `moving` of a judgement add `rollout: true` while a release request holds the caller's device closed; that time counts toward no bound (13 §2).
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
+    A ticket whose VM started on a placement (ML-18) is the exception: its `poll` answers that placement until the session stops, stopped or failed or its task closed, so a suspended session's device still reads how the VM stands that other sessions of the task use.
+    No other device and no other session reads it: the hub finds the ticket by the session, the ticket and the asking device together, and that device must be the session's own.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
@@ -6305,6 +6315,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     No resume ever moves to another device or gets a new disk.
     Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
+    From `kept_until` on a stop or a resume of a stopped placement is `keep_expired`, also before the job below ran, and so is a stop that gives up a resume; a resume nobody stops may still reach its VM.
     A placement whose VM never ran is `400 request_invalid`.
     The job `workplace.kept` ends a stopped placement for the same first three reasons within a minute, and puts a resume nobody asks about back to `stopped`; its target deletes the disk once its desired state no longer lists the placement, also when it was offline meanwhile.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**

@@ -11,8 +11,7 @@ of 2026-12-26), never a constant of the code.
   that does not name it leaves it as it is. A rule of `main` never has it: a release carries what its source took.
 - For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
   the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
-  `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back; a gate
-  `inputs.DECLARED_GATES` names stays, whatever the rule says.
+  `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back.
 - **Read at the decision.** Every statement that decides Ready or a merge reads the setting live as the fact `KEY`
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a

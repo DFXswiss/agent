@@ -4,11 +4,15 @@
 // subscription of either provider moves to the organization. Every failure says what to do; the full list is the page of
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Subscription } from '../../src/core/credentials/subscriptions';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
+import { setPhase } from '../../src/core/store/slices/session';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { programTarget } from '../../src/ui/subscriptions/AddOrgSubscription';
 import { OrgChecks } from '../../src/ui/subscriptions/OrgChecks';
 import { OrgPicker } from '../../src/ui/subscriptions/OrgPicker';
@@ -35,6 +39,7 @@ const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
   { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
+  { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
 ];
 
 afterEach(cleanup);
@@ -43,12 +48,13 @@ async function page(
   options: Parameters<typeof manageWorld>[0] = {},
   path: string | ((org: string) => string) = '/subscriptions/manage',
   seed: (w: ManageWorld) => Promise<void> = fill,
+  locale: 'en' | 'de' = 'en',
 ) {
   const w = await manageWorld(options);
   await seed(w);
   manageDevices(w);
   const d = device(w.t);
-  const mounted = mount(w.t, PAGES, typeof path === 'string' ? path : path(w.t.org));
+  const mounted = mount(w.t, PAGES, typeof path === 'string' ? path : path(w.t.org), locale);
   return { ...w, d, router: mounted.router };
 }
 
@@ -265,6 +271,36 @@ describe('the room both lists share on the landing page', () => {
     if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);
     // adding stays on the page
     expect(screen.getByTestId('orgmanage.add')).toBeEnabled();
+  });
+
+  it.each([
+    { provider: 'ChatGPT', id: P3 },
+    { provider: 'Claude', id: A },
+  ])('keeps an open $provider card of the organization when the own list takes its room', async ({ id }) => {
+    const w = await page();
+    await screen.findByTestId('orgmanage.list');
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    const open = await act(id, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // the own list is read again and holds seven now
+    await seats(5, 0)(w);
+    const list = 'GET /v1/me/subscriptions';
+    const answer = w.t.client.routes.get(list)!;
+    let release: () => void = () => undefined;
+    const late = new Promise<void>((resolve) => (release = resolve));
+    w.t.client.on(list, (...sent) => late.then(() => answer(...sent)));
+    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
+    // while it is read, the rows of both lists stay
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(rows('submanage.list')).toEqual([MINE, SEAT]);
+    expect(rows('orgmanage.list')).toEqual([P2, P3, P1, A]);
+    release();
+    await waitFor(() => expect(rows('submanage.list')).toHaveLength(7));
+    await waitFor(() => expect(rows('orgmanage.list')).toEqual([id]));
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(open.getByTestId('subcard.cancel'));
+    expect(screen.queryByTestId('orgmanage.list')).toBeNull();
+    expect(screen.getByTestId('orgmanage.overview.show-all')).toHaveTextContent('Show all 4');
   });
 
   it('keeps ten own ones for a person who manages no organization', async () => {
@@ -604,6 +640,63 @@ describe("the actions of the organization's subscriptions", () => {
     expect(owner(P2)).toBe('org');
   });
 
+  it.each([
+    { provider: 'claude' as const, id: SEAT, name: 'My seat', note: 'the review seat' },
+    { provider: 'openai' as const, id: P2, name: 'Second', note: 'for reviews' },
+  ])('writes only the label the person changed in the open form ($provider)', async ({ provider, id, name, note }) => {
+    const w = await manageWorld();
+    await fill(w);
+    const read = {
+      id,
+      provider,
+      primary: false,
+      status: 'logged_in' as const,
+      code: null,
+      name,
+      note,
+      email: 'seat@example.com',
+      use: null,
+      reading: null,
+      mailbox: null,
+      ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
+    };
+    // the record could not be read first, then it was, then another writer changed its note
+    const answers: Subscription[] = [
+      { ...read, status: 'unchecked', code: 'unavailable', name: null, note: null, email: null },
+      read,
+      { ...read, note: 'changed meanwhile' },
+    ];
+    const Page = () => {
+      const [index, setIndex] = useState(0);
+      return (
+        <>
+          <button type="button" data-testid="reread" onClick={() => setIndex(index + 1)} />
+          <SubscriptionCard item={answers[index]!} onChanged={() => undefined} />
+        </>
+      );
+    };
+    mount(w.t, [{ path: '/s', element: <Page /> }], '/s');
+    fireEvent.click(await screen.findByTestId('reread'));
+    const rename = async (value: string) => {
+      fireEvent.change(screen.getByTestId('subcard.name'), { target: { value } });
+      fireEvent.click(screen.getByTestId('subcard.save'));
+      await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    };
+    await act(id, 'edit');
+    expect(screen.getByTestId('subcard.name')).toHaveValue(name);
+    expect(screen.getByTestId('subcard.note')).toHaveValue(note);
+    await rename('One');
+    expect(await w.opened(id)).toMatchObject({ name: 'One', note });
+    // the record is read again below the open form: what the person did not see there is not written over
+    await act(id, 'edit');
+    const changed = { ...(await w.opened(id)), note: 'changed meanwhile' };
+    await w.put(id, changed, provider === 'openai' ? { program: true } : { own: true });
+    fireEvent.click(screen.getByTestId('reread'));
+    expect(screen.getByTestId('subcard.note')).toHaveValue(note);
+    await rename('Two');
+    expect(await w.opened(id)).toMatchObject({ name: 'Two', note: 'changed meanwhile' });
+  });
+
   it('logs out with the address of the right provider, sets the mailbox and removes', async () => {
     const w = await page();
     await act(P2, 'logout');
@@ -624,6 +717,37 @@ describe("the actions of the organization's subscriptions", () => {
     fireEvent.click(gone.getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${P3}`)).toBeNull());
     expect(w.hub.rows.has(P3)).toBe(false);
+  });
+
+  it.each([
+    ['en', 'The hub must be updated first'],
+    ['de', 'Der Hub muss zuerst aktualisiert werden'],
+  ] as const)('says at an older hub why the own login of the second provider stays (%s)', async (locale, words) => {
+    const w = await page({ older: true }, '/subscriptions/manage', fill, locale);
+    const own = await act(MINE, 'remove');
+    fireEvent.click(own.getByTestId('subcard.remove.yes'));
+    const failed = await own.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'removal_hub_outdated');
+    expect(failed).toHaveTextContent(words);
+    expect(w.hub.rows.has(MINE)).toBe(true);
+  });
+
+  it('links the limits of an own subscription only where the hub serves them by its ID', async () => {
+    await page({ older: true }, '/subscriptions/all', async (w) => {
+      await fill(w);
+      setPhase(w.t.store, 'unlocked');
+    });
+    await screen.findByTestId('subscriptions.all.rows');
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
+    const linked = (id: string) => {
+      const row = screen.getAllByTestId('subscriptions.account').find((found) => found.dataset.key === id)!;
+      const toggle = row.querySelector<HTMLButtonElement>('[aria-expanded]')!;
+      if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+      expect(within(row).getByTestId('subscriptions.account.manage')).toBeVisible();
+      return within(row).queryByTestId('subscriptions.account.limits') !== null;
+    };
+    // an older hub answers the limits of the second provider's own login with `404`
+    expect([linked(SEAT), linked(MINE)]).toEqual([true, false]);
   });
 
   it('removes one that does not open, and offers nothing else for it', async () => {

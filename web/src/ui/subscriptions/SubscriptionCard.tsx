@@ -12,7 +12,7 @@
 // as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
 // provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   type Program,
@@ -43,6 +43,9 @@ import { UseEditor } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
 type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'move' | 'remove';
+
+/** Whether the subscription `id` has an open form now. */
+export type OnOpen = (id: string, open: boolean) => void;
 
 /** The tone of a state's word. */
 export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
@@ -131,11 +134,14 @@ export function SubscriptionCard({
   item,
   onChanged,
   onMoved = onChanged,
+  onOpen,
 }: {
   readonly item: Subscription;
   readonly onChanged: () => void;
   /** After a move, which changes the own list and the organization's (default `onChanged`). */
   readonly onMoved?: () => void;
+  /** Told when a form of the card opens and when it closes, for a short list that keeps an open card. */
+  readonly onOpen?: OnOpen;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -143,11 +149,26 @@ export function SubscriptionCard({
   const reason = useReason();
   const refusal = useRefusal();
   const adminOf = useAdminOrgs();
-  const { owned } = item;
+  const { id, owned } = item;
   const [open, setOpen] = useState<Open>('none');
-  const current = { name: item.name ?? '', note: item.note ?? '' };
-  const [name, setName] = useState(current.name);
-  const [note, setNote] = useState(current.note);
+  const busy = open !== 'none';
+  useEffect(() => {
+    if (!busy || onOpen === undefined) return undefined;
+    onOpen(id, true);
+    return () => onOpen(id, false);
+  }, [busy, id, onOpen]);
+  // the labels the edit form opened with: only a field changed against what the person saw there is written, also when
+  // the record is read again below the open form
+  const [seen, setSeen] = useState({ name: '', note: '' });
+  const [name, setName] = useState('');
+  const [note, setNote] = useState('');
+  const edit = () => {
+    const labels = { name: item.name ?? '', note: item.note ?? '' };
+    setSeen(labels);
+    setName(labels.name);
+    setNote(labels.note);
+    setOpen('edit');
+  };
   const [failure, setFailure] = useState<string | null>(null);
   const [revoke, setRevoke] = useState(false);
   const run = async (work: () => Promise<void>, after: () => void = () => setOpen('none')) => {
@@ -163,12 +184,12 @@ export function SubscriptionCard({
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      if (name.trim() !== current.name) await renameManaged(app.tasks, item, name);
-      if (note.trim() !== current.note) await noteManaged(app.tasks, item, note);
+      if (name.trim() !== seen.name) await renameManaged(app.tasks, item, name);
+      if (note.trim() !== seen.note) await noteManaged(app.tasks, item, note);
     });
   };
   // a name is asked for; a subscription that has none (titled by its address) may stay without
-  const named = isLabel(name.trim(), 64) || (current.name === '' && name.trim() === '');
+  const named = isLabel(name.trim(), 64) || (seen.name === '' && name.trim() === '');
   // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
   // with its ID and the repair; its own name or "own sessions" is the second line
   const row = cardRow(item);
@@ -276,7 +297,7 @@ export function SubscriptionCard({
                 changeable
                   ? [
                       ...(asksLogin ? [] : [login]),
-                      action('edit', t('subscription-login.edit')),
+                      action('edit', t('subscription-login.edit'), edit),
                       // the use of a further one alone is a choice: a primary one serves the own sessions, an
                       // organization's its own
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),

@@ -98,6 +98,11 @@ TOKENS = {"input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000,
         ("api_key", OPUS, {**TOKENS, "thinking_tokens": 50}, "list_price", 9500),
         ("subscription", OPUS, TOKENS, "subscription_equivalent", 9500),
         ("api_key", "claude-unknown", TOKENS, "list_price", 0),
+        # the second program's models by the same rule: 8 / 40 / 0.4 / 10 and 1.75 / 14 / 0.175 / 1.75 USD per Mtok
+        ("subscription", "gpt-6.3-astra", TOKENS, "subscription_equivalent", 19_000),
+        ("subscription", "gpt-5.2-codex", TOKENS, "subscription_equivalent", 5600),
+        ("api_key", "gpt-6.3-astra", TOKENS, "list_price", 19_000),
+        ("subscription", "gpt-unknown", TOKENS, "subscription_equivalent", 0),
     ],
 )
 def test_cost_per_basis(

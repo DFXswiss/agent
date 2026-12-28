@@ -7,11 +7,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { SITUATIONS } from '../../src/core/attention/situation';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { OVERVIEWS } from '../../src/core/tasks/filters';
 import { I18nProvider } from '../../src/ui/i18n';
+import { PICKER_LIMIT } from '../../src/ui/lists/Picker';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
@@ -290,11 +293,17 @@ describe('task overview', () => {
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
     expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
-    // more than ten situations: the field is searched
-    fireEvent.change(status, { target: { value: 'running' } });
-    await waitFor(() => expect(choices(status).map((option) => option.textContent)).toEqual(['Running (1)']));
-    fireEvent.change(status, { target: { value: 'an answer' } });
-    expect(choices(status).map((option) => option.textContent)).toEqual(['Waiting for an answer (1)']);
+    // "Any" and the ten states: eleven options, so the field is the searched one, which shows ten of them at a time
+    fireEvent.click(status);
+    expect(choices(status)).toHaveLength(PICKER_LIMIT);
+    expect(screen.getByTestId('tickets.filter.overview.more')).toHaveTextContent('Showing 10 of 11');
+    await waitFor(() => expect(choices(status)[1]).toHaveTextContent(/^Waiting for an answer \(1\)$/));
+    // every one of the eleven is found by its own name, as the first match
+    const found = new Set(choices(status).map((option) => option.dataset.value));
+    fireEvent.change(status, { target: { value: 'Running' } });
+    expect(choices(status)[0]).toHaveTextContent(/^Running \(1\)$/);
+    found.add(choices(status)[0]!.dataset.value);
+    expect(found).toEqual(new Set(['', ...OVERVIEWS]));
   });
 
   it('keeps a list situation choice while the board requests and shows every overview column', async () => {
@@ -640,6 +649,10 @@ describe('task overview', () => {
       'tasks.labels.manage',
     ])
       expect(panel).toContainElement(screen.getByTestId(id));
+    // "All" and every situation of the closed list; a native select, so there are at most ten (`PickerSelect`)
+    expect(barSelect('situation')!.tagName).toBe('SELECT');
+    expect([...barSelect('situation')!.options].map((option) => option.value)).toEqual(['', ...SITUATIONS]);
+    expect(barSelect('situation')!.options.length).toBeLessThanOrEqual(PICKER_LIMIT);
     for (const id of ['tasks.filter.search', 'tasks.filter.wg', 'tasks.filter.work-state', 'tasks.filter.mine'])
       expect(screen.getAllByTestId(id)).toHaveLength(1);
     // a second click closes it and takes it out of the address

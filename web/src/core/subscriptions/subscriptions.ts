@@ -184,6 +184,8 @@ export interface SubscriptionRow {
   /** An own record of the list the load is still opening (`listedRow`): no name, no use, no login yet; absent for
    *  every other row. */
   readonly opening?: true;
+  /** This hub serves the record by its kind alone (`onelist.ts`), so its limits have no page; absent otherwise. */
+  readonly byKind?: true;
 }
 
 const time = (value: unknown): number | null => {
@@ -235,7 +237,14 @@ export interface Listed {
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
   readonly need: Need | null;
+  /** Why the need could not be read (`ownList`, an older hub alone); absent otherwise. */
+  readonly needCode?: string;
+  readonly byKind?: true;
 }
+
+/** The mark of a record the hub serves by its kind alone (`SubscriptionRow.byKind`). */
+const served = (item: { readonly byKind?: true }): { readonly byKind?: true } =>
+  item.byKind === true ? { byKind: true } : {};
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
  *  out: nothing is listed twice). */
@@ -256,6 +265,8 @@ export function listedItems(body: unknown): Listed[] {
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
             need: need(item.need),
+            ...(typeof item.need_code === 'string' && { needCode: item.need_code }),
+            ...(item.by_kind === true && { byKind: true as const }),
           },
         ]
       : [],
@@ -466,6 +477,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
       changedAt: item.updatedAt,
       need: null,
       mailbox: false,
+      ...served(item),
     };
   }
   // never "not readable" (2026-12-01): what is needed - the hub's `need`, also for an unreadable reading (owner rule
@@ -487,6 +499,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     changedAt: item.updatedAt,
     need: found,
     mailbox: opened.mailbox,
+    ...served(item),
   };
 }
 
@@ -511,6 +524,7 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
     changedAt: item.updatedAt,
     need: item.need,
     mailbox: false,
+    ...served(item),
   };
 }
 
@@ -606,6 +620,7 @@ function listedRow(item: Listed): SubscriptionRow {
     need: item.need,
     mailbox: false,
     opening: true,
+    ...served(item),
   };
 }
 
@@ -693,6 +708,8 @@ export async function openSubscriptions(
       try {
         const found = await openSubscription(context, item.id, answer, opened);
         if (found.contract) writable?.set(item.id, { version: found.version, sig: found.sig });
+        // an older hub's word on what it needs could not be read: no verdict, never "logged in"
+        if (item.needCode !== undefined && found.token) return unloadedRow(item, item.needCode);
         return recordRow(item, found, null);
       } catch (failure) {
         const code = requestErrorCode(failure);

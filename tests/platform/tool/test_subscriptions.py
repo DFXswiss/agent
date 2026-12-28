@@ -783,6 +783,53 @@ def test_list_holds_the_own_subscriptions_of_both_providers_with_the_same_fields
     assert (row["status"], row["address_missing"]) == ("unverifiable", "unverifiable")
 
 
+def _figures(record_id: str, need: Json | None) -> Json:
+    """An older hub's figures with what the own login of the second provider needs."""
+    row = {"key": record_id, "source": "program", "provider": "openai", "program": {"need": need}}
+    return {"at": now_ms_text(), "general": {"subscriptions": [row]}, "fable": None}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_a_refused_login_of_either_provider_asks_for_a_login(
+    tool: Tool, hub: HubFake, account: User, *, form: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's need shows whatever the provider; an older hub names the second one's in its figures alone, which it
+    may first order."""
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    found = state_of(hub)
+    found.older = form == "older-hub"
+    first = kind == KIND
+    rid = add(hub, account.id, sealed(hub, account, body(name="Team"))) if first else second(hub, account, GPT)
+    need = {"cause": "provider_refused", "blocker": "manual", "since": now_ms_text()}
+    found.needs[rid] = need
+    apart = found.older and kind == PROGRAM_KIND
+    if apart:
+        found.summary = _figures(rid, need)
+        found.summary_orders = [{"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader)["subscriptions"]
+    assert (entry["status"], entry["since"]) == ("login_needed", need["since"])
+    assert entry["need"] == {"cause": "provider_refused", "blocker": "manual"}
+    assert entry["next"] == f"agent-platform subscriptions login --id {rid}"
+    assert found.summary_queries == ([{}, {"order": "o1"}] if apart else [])
+
+
+def test_a_need_that_cannot_be_read_is_no_verdict(tool: Tool, hub: HubFake, account: User) -> None:
+    """At an older hub whose figures do not come the login is never shown as logged in; a logged-out one needs no
+    word."""
+    state_of(hub).older = True
+    rid = second(hub, account, GPT)
+    state_of(hub).summary = {"general": None, "fable": None}
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader)["subscriptions"]
+    assert (entry["status"], entry["code"], entry["email"]) == ("unchecked", "response_invalid", "gpt@example.com")
+    assert "next" not in entry
+    second(hub, account, {"relogin": "logged_out", "email": "gpt@example.com"}, record_id=rid)
+    [entry] = subscriptions.overview(reader)["subscriptions"]
+    assert (entry["status"], "code" in entry) == ("not_logged_in", False)
+
+
 @pytest.mark.parametrize("form", onelist.FORMS)
 def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
@@ -807,7 +854,14 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     # a use and a mailbox are the first provider's
     assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
-    assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
+    if form == "older-hub":
+        # it would remove whatever login is there: refused with the way until its update, and nothing is removed
+        assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
+        assert "updated first" in removed["next"]
+        assert _held(hub, account)["name"] == "Seat"
+        del hub.credentials[(account.id, PROGRAM_KIND)]
+    else:
+        assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert (account.id, PROGRAM_KIND) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)

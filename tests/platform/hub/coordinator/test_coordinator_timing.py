@@ -6,11 +6,12 @@ ended main sessions and 2,000 hosted orchestrators of other users), measured by 
 whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
 state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs, two in each prompt, and
 the outcome finds a job there too. Both are measured for sessions whose turn ended and, as a hub that leads lists their
-jobs too (ADR-3486), for sessions whose turn runs. `delivered` is measured from an undelivered job each time: the reset
-sets it undelivered again outside the timer. The reason of `start` is measured per statement and per decision of the
-sweep (its own test), and so are the statements and the decision of a task with several open pull requests (the
-addendum's own test) and the closing record a pass writes, the enrolment of `hub_leads_pulls` and what a hub that leads
-reads (their own tests)."""
+jobs too (ADR-3486), for sessions whose turn runs, also when the report comes only after the turn the prompt went into,
+beside `HISTORY` transitions of each session (`store._TRANSITIONS`). `delivered` is measured from an undelivered job
+each time: the reset sets it undelivered again outside the timer. The reason of `start` is measured per statement and
+per decision of the sweep (its own test), and so are the statements and the decision of a task with several open pull
+requests (the addendum's own test) and the closing record a pass writes, the enrolment of `hub_leads_pulls` and what a
+hub that leads reads (their own tests)."""
 
 from __future__ import annotations
 
@@ -54,6 +55,23 @@ from tests.platform.hub.quiet import quiet
 JOBS = 100
 JOBS_SEEDED = ("task_mode", "core_repo", "core_pull", "core_pull_task")
 """The tables of schema `hub` `_jobs` fills beside those of `_seed` (`SEEDED`), quieted with them."""
+
+
+HISTORY = 2_001
+"""Transitions of each session with a job whose report comes late (`_late`): 200,100 of the 100 sessions."""
+
+
+def _late(owner: psycopg.Connection[Any]) -> None:
+    """Each session of a job has `HISTORY` transitions, a turn every two seconds: the last but one turn ran when the job
+    was ordered and ended a second later, and the newest one, a platform prompt's, began with the job (`_into_turn`)."""
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reason)"
+        " SELECT s.id, 1000 + n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END, t.at, t.at, 'platform_prompt'"
+        " FROM hub.task_mode tm JOIN hub.session s ON s.task_id = tm.task_id AND s.depth = 0,"
+        " generate_series(1, %(history)s) n, LATERAL (SELECT (tm.driver_state -> 'order' ->> 'at')::timestamptz"
+        " + (n + 2 - %(history)s) * interval '1 second' AS at) t WHERE tm.mode = 'coordinator'",
+        {"history": HISTORY},
+    )
 
 
 def _jobs(ops: Ops) -> None:
@@ -109,13 +127,13 @@ def _others(ops: Ops) -> None:
 
 
 @pytest.mark.timing
-@pytest.mark.parametrize("turn", ["idle", "working"])
+@pytest.mark.parametrize("turn", ["idle", "working", "late report"])
 def test_the_coordinator_jobs_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, turn: str
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
-    if turn == "working":  # only the jobs of a hub that leads reach a running turn
+    if turn != "idle":  # only the jobs of a hub that leads reach a running turn
         ops.desk.execute(
             "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,leads}', 'true')"
             " WHERE mode = 'coordinator'"
@@ -125,12 +143,19 @@ def test_the_coordinator_jobs_stay_below_100_ms(
         led = "SELECT s.id::text FROM hub.session s JOIN hub.task_mode tm ON tm.task_id = s.task_id"
         for (session,) in ops.desk.rows(f"{led} WHERE tm.mode = 'coordinator' AND s.depth = 0"):
             _ended(ops, session, turn, _now(ops))
+    if turn == "late report":
+        _late(owner)
+        for (session,) in ops.desk.rows(
+            "SELECT s.id::text FROM hub.session s JOIN hub.task_mode tm ON tm.task_id = s.task_id"
+            " WHERE tm.mode = 'coordinator' AND s.depth = 0"
+        ):
+            _session(ops, session, "working")
     owner.execute("ANALYZE hub.task_mode")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
     # without it the x86_64 release runners measured `delivered (repeated)` at about 109 ms (staging a97edc83, run
     # 50267049231) where it takes 7 to 8 ms; with autovacuum started at once after the seed (`autovacuum_naptime` 1 s,
     # 4 cores) its vacuum of `hub.session` began as the measurement began
-    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED)))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED, "session_transition")))
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
@@ -191,6 +216,26 @@ def test_the_coordinator_jobs_stay_below_100_ms(
         ),
     }
     _measure(ops, monkeypatch, routes)
+    if turn == "late report":
+        _late_statements(ops, both)
+
+
+def _late_statements(ops: Ops, item: dict[str, Any]) -> None:
+    """The two statements that tell which turn a late report's jobs `item` went into, each below 100 ms by itself."""
+    mids = "SELECT (driver_state -> 'order' ->> 'mid')::boolean FROM hub.task_mode"
+    [(mid,)] = ops.desk.rows(f"{mids} WHERE driver_state -> 'order' ->> 'id' = %s", item["covers"][0])
+    assert mid is True  # the delivery read them: it went into the turn before its own
+
+    def read(statement: Any, rows: int) -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert len(connection.execute(statement, (item["session_id"],)).fetchall()) == rows
+
+    _timed(
+        (
+            ("_TURN (late report)", partial(read, store._TURN, 1), lambda: None),
+            ("_TRANSITIONS (late report)", partial(read, store._TRANSITIONS, 20), lambda: None),
+        )
+    )
 
 
 LINKS = 50_000

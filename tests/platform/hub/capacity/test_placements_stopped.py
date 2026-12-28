@@ -513,6 +513,43 @@ def test_a_resume_of_a_disk_kept_no_longer_ends_it(scene: Moves, why: str) -> No
     assert placements(scene, session) == [(scene.room.id, "cancelled", why)]
 
 
+@pytest.mark.parametrize("named", ["newest", "older"])
+def test_a_repeated_stop_at_the_deadline_ends_the_placement(scene: Moves, named: str) -> None:
+    """The job has not run yet: no answer says `stopped` with a time that passed, whichever attempt the request names.
+    One second earlier the repeated stop changes nothing."""
+    session, placement, until = stopped(scene)
+    assert act(scene, "resume", placement)[0] == "placed"
+    assert act(scene, "stop", placement) == ("stopped", until, None)
+    resumed_at = attempt(scene, placement) if named == "newest" else None
+    online(scene, DAY.total_seconds() - 1)
+    assert late(scene, "stop", placement, resumed_at) == ("stopped", until, None)
+    later(scene, 1)
+    assert late(scene, "stop", placement, resumed_at) == ("cancelled", until, EXPIRED)
+    assert row(scene, placement, "ended_at") == (scene.now(),)
+    assert late(scene, "stop", placement, resumed_at) == ("cancelled", until, EXPIRED)
+    assert placements(scene, session) == [(scene.room.id, "cancelled", EXPIRED)]
+    assert orders(scene) == []
+
+
+@pytest.mark.parametrize("given_up", [False, True], ids=["finishes", "stopped"])
+def test_a_resume_past_the_deadline_finishes_unless_it_is_stopped(scene: Moves, given_up: bool) -> None:
+    """The time runs out while the target starts the disk: a repeated resume and a late stop of an older attempt leave
+    the start alone, and the VM runs; a stop of this attempt leaves no disk to keep."""
+    session, placement, until = stopped(scene)
+    online(scene, DAY.total_seconds() - 10)
+    assert act(scene, "resume", placement)[0] == "placed"
+    later(scene, 10)
+    assert act(scene, "resume", placement) == ("placed", until, None)
+    assert late(scene, "stop", placement, None) == ("placed", until, None)
+    if given_up:
+        assert act(scene, "stop", placement) == ("cancelled", until, EXPIRED)
+        assert placements(scene, session) == [(scene.room.id, "cancelled", EXPIRED)]
+        return
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert act(scene, "stop", placement) == ("stopped", format_time(scene.now() + DAY), None)
+
+
 @pytest.mark.parametrize("gone", list(GONE))
 def test_a_stop_for_a_session_that_ended_keeps_nothing(scene: Moves, gone: str) -> None:
     session, placement = _running(scene)

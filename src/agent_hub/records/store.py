@@ -140,7 +140,6 @@ from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
-from agent_hub.attention.pulls import merged_by
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -1818,13 +1817,13 @@ class Outside:
     """Why the hub does not merge it (`held:<reason>`), None without a hold."""
     built_at: datetime | None = None
 
-    def api(self, *, acting: bool) -> dict[str, Any]:
-        """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"); its
-        `hold` only while the hub merges outside the core repositories (`acting`)."""
+    def api(self, merged_by: str | None) -> dict[str, Any]:
+        """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"), its `hold`
+        with who can merge it (`agent_hub.records.outside_merge.merger_of`); None shows no hold."""
         hold = None
-        if acting and self.hold is not None and self.built_at is not None:
+        if merged_by is not None and self.hold is not None and self.built_at is not None:
             reason = self.hold.partition(":")[2]
-            hold = {"reason": reason, "merged_by": merged_by(self.hold), "at": format_time(self.built_at)}
+            hold = {"reason": reason, "merged_by": merged_by, "at": format_time(self.built_at)}
         return {
             "hold": hold,
             "repo": self.repo,
