@@ -6,6 +6,8 @@
 //   stay and the list says that it is not whole (`failed`).
 // - The hub lists a subscription once its first measurement has an outcome (ADR-1892 section 6d), and one whose record
 //   names no address and for which the hub holds none is in no list (section 6e).
+// - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
+//   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 import { loadSubscriptions, type Subscription } from '../credentials/subscriptions';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 
@@ -19,16 +21,20 @@ export interface Reading<T> {
 export interface OwnManaged {
   /** The own subscriptions, most room first. */
   readonly items: readonly Subscription[];
-  /** Whether `items` are all of them: false while the first read runs and after a failure. */
+  /** Whether `items` are all of them as the last read found them: false while a read runs, the first one or a further
+   *  one, and after a failure. */
   readonly whole: boolean;
   /** Why the list could not be read, null without a failure. */
   readonly failed: string | null;
 }
 
-/** Why a listed subscription of `found` could not be read, null when every one was. A record whose author no log names
- *  yet was read: reading it again does not bring the log. */
-export const unreadCode = (found: OwnManaged): string | null =>
-  found.items.find((item) => item.status === 'unchecked' && item.code !== 'author_not_writer')?.code ?? null;
+/** Whether the read of `item` failed. A record whose author no log names yet was read: reading it again does not bring
+ *  the log. */
+const failedRead = (item: Subscription): boolean =>
+  item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer';
+
+/** Why a listed subscription of `found` could not be read, null when none failed so far. */
+export const unreadCode = (found: OwnManaged): string | null => found.items.find(failedRead)?.code ?? null;
 
 const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined };
 
@@ -39,16 +45,19 @@ export async function loadOwnManaged(
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
-  const whole = shown?.whole === true;
-  let items: readonly Subscription[] = shown?.items ?? [];
+  // a row whose read failed before is read again: its failure is over until the next answer
+  let items: readonly Subscription[] = (shown?.items ?? []).map((item) =>
+    failedRead(item) ? { ...item, code: null } : item,
+  );
+  const part = () => onPart({ items, whole: false, failed: null });
   // the failure of the read before is over
-  if (shown !== null) onPart({ items, whole, failed: null });
+  if (shown !== null) part();
   try {
     items = await loadSubscriptions(
       context,
       (rows) => {
         items = rows;
-        onPart({ items, whole, failed: null });
+        part();
       },
       items,
     );

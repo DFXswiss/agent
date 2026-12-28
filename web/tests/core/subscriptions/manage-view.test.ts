@@ -7,6 +7,7 @@ import {
   MANAGE_STATUSES,
   manageCounts,
   needsLogin,
+  shortList,
   USE_KINDS,
   kindOfUse,
 } from '../../../src/core/subscriptions/manage-view';
@@ -43,6 +44,29 @@ describe('the subscriptions that need attention', () => {
     ];
     expect([...items].sort(attention).map((item) => item.id)).toEqual(['f', 'c', 'e', 'b', 'a', 'd']);
     expect(MANAGE_STATUSES).toEqual(['login_needed', 'not_logged_in', 'unverifiable', 'unchecked', 'logged_in']);
+  });
+});
+
+describe('the short list', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((id) => ({ item: sub(id, 'logged_in') }));
+  const short = (open: string[], room: number) => {
+    const { shown, limit } = shortList(rows, new Set(open), room);
+    return [shown.map((row) => row.item.id).join(''), limit];
+  };
+
+  it('shows the first rows, and one with an open form in place of the last one without', () => {
+    expect(short([], 2)).toEqual(['ab', 2]);
+    expect(short(['a'], 2)).toEqual(['ab', 2]);
+    expect(short(['d'], 2)).toEqual(['ad', 2]);
+    expect(short(['d'], 9)).toEqual(['abcd', 9]);
+    // one that is no longer listed takes no room
+    expect(short(['gone'], 2)).toEqual(['ab', 2]);
+  });
+
+  it('is longer than its room only by open forms', () => {
+    expect(short([], 0)).toEqual(['', 0]);
+    expect(short(['b', 'd'], 0)).toEqual(['bd', 2]);
+    expect(short(['b', 'c', 'd'], 2)).toEqual(['bcd', 3]);
   });
 });
 

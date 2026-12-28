@@ -6,9 +6,8 @@
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
-import { attention } from '../../core/subscriptions/manage-view';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
 import { COPIED_MS } from '../calm/NameWithId';
@@ -23,12 +22,12 @@ import {
   foundOf,
   type Loaded,
   LoadState,
-  type Managed,
   managedKey,
   ManagedRow,
   PRIMARY_LOGIN,
   useAdded,
   useLoaded,
+  useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
@@ -74,13 +73,14 @@ function RotationDue({ org }: { readonly org: string }) {
 function OrgList({
   org,
   allTo,
-  limit,
+  room,
   round,
   onMoved,
 }: {
   readonly org: string;
   readonly allTo: string;
-  readonly limit: number;
+  /** The most rows the list shows here, but never fewer than have an open form. */
+  readonly room: number;
   readonly round: number;
   readonly onMoved: () => void;
 }) {
@@ -89,10 +89,7 @@ function OrgList({
   const [adding, setAdding] = useState(false);
   const found = foundOf(state);
   const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
-  const rows = useMemo(
-    () => [...(found?.items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved })),
-    [found, reload, onMoved],
-  );
+  const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
       {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
@@ -121,14 +118,14 @@ function OrgList({
       {found !== null && found.rotationDue && <RotationDue org={org} />}
       <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && rows.length === 0 && waiting.length === 0 && (
+      {found !== null && count === 0 && waiting.length === 0 && (
         <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
       )}
-      {rows.length > 0 && (
-        <Overview total={rows.length} limit={limit} allTo={allTo} testId="orgmanage.overview">
+      {count > 0 && (
+        <Overview total={count} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (
             <OverviewList
-              items={rows}
+              items={shown}
               limit={limit}
               getKey={managedKey}
               Row={ManagedRow}
@@ -151,7 +148,8 @@ export function OrgManager({
 }: {
   /** The address of the full list of an organization. */
   readonly allTo: (org: string) => string;
-  /** The most rows the list shows here: none leaves "Add a subscription" and the way to the full list. */
+  /** The most rows the list shows here: none leaves "Add a subscription" and the way to the full list, and a card with
+   *  an open form. */
   readonly rows: number;
   /** Raised after a move of an own subscription: the list is read again. */
   readonly round: number;
@@ -190,7 +188,7 @@ export function OrgManager({
         )}
       </div>
       {/* another organization is another list: nothing of the one shown before stays */}
-      {org !== null && <OrgList key={org} org={org} allTo={allTo(org)} limit={rows} round={round} onMoved={onMoved} />}
+      {org !== null && <OrgList key={org} org={org} allTo={allTo(org)} room={rows} round={round} onMoved={onMoved} />}
     </section>
   );
 }

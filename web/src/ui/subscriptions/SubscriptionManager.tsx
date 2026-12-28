@@ -6,12 +6,13 @@
 // (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to the full list
 // `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The list
 // is the one of `loadOwnManaged`, read again after every change and, after a login, until the new subscription is
-// listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. Each row is
-// shown as soon as it is read; until the list is whole, and when it could not be read, the page states no number of it.
-// ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones
-// (`OrgManager`), with the same rows; their full list is the same sub-page with the organization in its address
-// (`?org=`). The page keeps the height of a calm page with both lists: beside that section they show at most
-// `ROWS_TOGETHER` rows together, the own ones first.
+// listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible. A card with an
+// open form keeps its place among the shown rows until the form is closed, whichever rows come before it now
+// (`useShortList`). Each row is shown as soon as it is read; while the list is read, at first and again, and when it
+// could not be read, the page states no number of it. ADR-1882 as amended on 2026-12-25: an active admin of an
+// organization manages its subscriptions below the own ones (`OrgManager`), with the same rows; their full list is the
+// same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
+// lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
 import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
@@ -41,6 +42,7 @@ import {
   sameManaged,
   useAdded,
   useLoaded,
+  useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgManager, useOrgManaged } from './OrgManager';
@@ -49,7 +51,11 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
 /** The user's own subscriptions, each as soon as it is read. */
-function useManaged(): { readonly state: Loaded<OwnManaged>; readonly reload: () => void } {
+function useManaged(): {
+  readonly state: Loaded<OwnManaged>;
+  readonly reload: () => void;
+  readonly ended: boolean;
+} {
   const { app } = useAppEnv();
   const load = useCallback((reading: Reading<OwnManaged>) => loadOwnManaged(app.tasks, reading), [app]);
   return useLoaded<OwnManaged>(load);
@@ -64,7 +70,7 @@ const ROWS_TOGETHER = 7;
 
 export function SubscriptionManager() {
   const { t, locale } = useI18n();
-  const { state, reload } = useManaged();
+  const { state, reload, ended } = useManaged();
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   const parallel = useParallel();
   const own = foundOf(state);
@@ -83,15 +89,12 @@ export function SubscriptionManager() {
     reload();
     setRound((value) => value + 1);
   }, [reload]);
-  // the ones that need attention first
-  const rows = useMemo(
-    () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved: moved })),
-    [items, reload, moved],
-  );
-  const limit = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
+  const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
+  const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
   const whole = own?.whole === true;
-  // what the own list leaves; none while it is not known yet, so no row goes away again
-  const left = state.kind === 'loading' && !whole ? 0 : Math.max(0, limit - rows.length);
+  // what the own list leaves; none during the first read, so no row goes away again. While the list is read again its
+  // rows stay, and so does what they leave
+  const left = ended ? Math.max(0, room - listed) : 0;
   const counts = manageCounts(items ?? []);
   // no number of a list some of which is not read
   const count = (value: number) => (whole ? formatNumber(value, locale) : '–');
@@ -129,20 +132,20 @@ export function SubscriptionManager() {
       )}
       <AddedNote waiting={waiting} testId="submanage" />
       <LoadState state={state} reload={reload} part={own} />
-      {state.kind === 'ready' && whole && rows.length === 0 && waiting.length === 0 && (
+      {state.kind === 'ready' && whole && listed === 0 && waiting.length === 0 && (
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
-      {rows.length > 0 && (
+      {listed > 0 && (
         <Overview
           figures={figures}
-          total={whole ? rows.length : null}
-          more={rows.length > limit}
+          total={whole ? listed : null}
+          more={listed > limit}
           limit={limit}
           allTo="/subscriptions/manage/all"
           testId="submanage.overview"
         >
           <OverviewList
-            items={rows}
+            items={shown}
             limit={limit}
             getKey={managedKey}
             Row={ManagedRow}

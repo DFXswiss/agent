@@ -529,12 +529,13 @@ def _mode_arguments(sub: argparse.ArgumentParser) -> None:
         "--mode",
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default, except"
-        " coordinator while the hub has coordinator_default on (--no-coordinator leaves it out)",
+        " coordinator while the organization's setting names it (`org task-handling`, default_modes;"
+        " --no-coordinator leaves it out)",
     )
     sub.add_argument(
         "--no-coordinator",
         action="store_true",
-        help="leave out the mode coordinator that task create names while the hub has coordinator_default on"
+        help="leave out the mode coordinator that task create names while the organization's default_modes has it"
         " (ADR-1417)",
     )
 
@@ -556,7 +557,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
     chosen = handling.chosen(account, args.handling, handling.STARTED)
     given = automerge.with_auto_merge(modes, args.auto_merge)
     try:
-        named = coordinatordefault.with_coordinator(account, given, args.no_coordinator)
+        named = coordinatordefault.with_coordinator(account, args.wg, given, args.no_coordinator)
         created = tasks.task_create(
             account,
             args.wg,
