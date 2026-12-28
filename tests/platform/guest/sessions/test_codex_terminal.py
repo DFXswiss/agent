@@ -423,6 +423,33 @@ def test_a_line_past_the_guests_bound_is_judged_by_its_reader(monkeypatch: pytes
     assert Tap._owner_of(bytearray(b'{"id":"terminal-' + b"1" * 200)) is None
 
 
+def test_a_line_that_passes_its_bound_in_the_read_that_ends_it_is_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bound holds wherever the reads of the program's output are cut: an answer of exactly the bound is the
+    client's, one byte more is refused, also when its end comes in the same read; the guest's line stays whole."""
+    monkeypatch.setattr(codex_terminal, "MAX_LINE", 40)
+    monkeypatch.setattr(codex_terminal, "MAX_CLIENT_LINE", 80)
+
+    def answer(number: int, size: int) -> bytes:
+        empty = len(line(id=f"terminal-{number}", result={"text": ""})) - 1
+        return line(id=f"terminal-{number}", result={"text": "c" * (size - empty)})
+
+    pipe = Pipe()
+    tap, screen = Tap(pipe), Seen()
+    for number in ("a", "b", "c"):
+        tap.forward(screen, number, "thread/read", {})  # type: ignore[arg-type]
+    fits, over, parted = answer(1, 80), answer(2, 81), answer(3, 81)
+    assert [len(text) - 1 for text in (fits, over, parted)] == [80, 81, 81]
+    guests = line(id=3, result={"text": "g" * 60})
+    pipe.said = [fits, over, parted[:79], parted[79:], guests]
+    assert drained(tap) == guests
+    too_long = {"code": codex_terminal.INVALID_CODE, "message": codex_terminal.ANSWER_TOO_LONG}
+    assert screen.sent == [
+        {"id": "a", "result": json.loads(fits)["result"]},
+        {"id": "b", "error": too_long},
+        {"id": "c", "error": too_long},
+    ]
+
+
 @pytest.mark.parametrize("second", ["opens", "refused", "long"])
 def test_a_conversation_too_long_for_the_terminal_opens_without_its_earlier_turns(
     monkeypatch: pytest.MonkeyPatch, second: str
@@ -827,6 +854,50 @@ def test_a_pane_or_a_socket_that_fails_never_ends_the_work(
     never.close()  # closed before anything was opened
 
 
+def test_a_setup_that_fails_leaves_nothing_behind_and_is_tried_again(
+    tmp_path: Path,
+    terminal_sockets: str,
+    tmux_runner: TmuxRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    refused = [OSError("the client's directory"), OSError("the socket")]
+
+    def chown(_path: str, _uid: int) -> None:
+        if refused:
+            raise refused.pop(0)
+
+    def full(*_args: Any) -> None:
+        raise OSError("no space left")
+
+    found = pane(tmp_path, terminal_sockets, tmux_runner, chown=chown)
+    assert found.open_pane()
+    assert found.ready()  # no conversation yet: nothing is missing
+    found.follow(SECOND_THREAD)
+    home = Path(found.base) / unit.TERMINAL_DIR
+    assert not found.serve(Protocol(), Tap(Pipe()), THREAD)  # type: ignore[arg-type]
+    assert not home.exists()  # a half-made one would be taken as it is
+    assert not found.ready()
+    assert home.exists()
+    assert os.listdir(f"{terminal_sockets}/{SESSION}") == []
+    assert not os.path.exists(found.launch_file)
+    assert found.ready()
+    assert shown(json.loads(Path(found.launch_file).read_text())) == THREAD
+    assert capsys.readouterr().err.count("terminal of a session not served") == 1  # said once, not with every attempt
+    with monkeypatch.context() as patched:
+        patched.setattr(tmux, "write_launch", full)
+        found.follow(SECOND_THREAD)
+        assert not found.ready()
+    assert shown(json.loads(Path(found.launch_file).read_text())) == THREAD
+    assert found.ready()
+    assert shown(json.loads(Path(found.launch_file).read_text())) == SECOND_THREAD
+    found.follow("no thread")
+    assert found.ready()  # the last conversation stays, nothing is tried again
+    found.close()
+    assert found.ready()
+    assert os.listdir(terminal_sockets) == []
+
+
 # -------------------------------------------------------------------------------------------------- the whole session
 
 
@@ -948,6 +1019,81 @@ def test_a_person_begins_a_new_conversation(window: Running, session_paths: sess
     launch = json.loads(Path(session_paths.launch_dir, f"{SESSION}.terminal.json").read_text())
     assert shown(launch) == SECOND_THREAD
     screen.close()
+
+
+@pytest.mark.parametrize("state", ["prompt_delivering", "idle"])
+def test_a_new_conversation_is_reported_at_once_and_not_lost_by_a_suspend(window: Running, state: str) -> None:
+    """The suspend names no conversation: without a record of its own the runner would keep the former one and a wake
+    in another VM would continue that."""
+    screen = window.screen()
+    if state == "idle":
+        assert "result" in screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": "go"}]})
+        wait_for(lambda: state_of(window.context) == "idle")
+    before = len(records(window.context, "session.state"))
+    assert "result" in screen.ask("thread/start", {})
+    window.manager.stop(SESSION, "suspended")
+    screen.close()
+    renewed, suspended = records(window.context, "session.state")[before:]
+    assert (renewed["state"], renewed["claude_session_id"]) == (state, SECOND_THREAD)
+    assert suspended["state"] == "suspended"
+    window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=renewed["claude_session_id"]))
+    assert window.manager.start(SESSION)
+    wait_for(lambda: state_of(window.context) == "prompt_delivering")
+    methods = [item.get("method") for item in window.program.requests]
+    assert "thread/start" in methods
+    assert "thread/resume" not in methods  # neither the former conversation nor one the program kept no file of
+
+
+def test_a_conversation_of_the_start_is_named_by_the_next_state_and_one_a_person_began_at_once(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    enable(manager, Launcher())
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "agent_starting")
+    before = len(records(context, "session.state"))
+    manager._codex_thread(SESSION, THREAD)
+    assert len(records(context, "session.state")) == before
+    manager._codex_thread(SESSION, SECOND_THREAD, renewed=True)
+    [body] = records(context, "session.state")[before:]
+    assert (body["state"], body["claude_session_id"]) == ("agent_starting", SECOND_THREAD)
+
+
+@pytest.mark.parametrize("fails", ["socket", "launch file"])
+def test_a_terminal_that_could_not_be_set_up_is_set_up_again_while_the_session_goes_on(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    session_paths: sessions.Paths,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: str,
+) -> None:
+    """A setup that fails once must not leave a pane that says for ever that the session starts."""
+    monkeypatch.setattr(codex_terminal, "_peer_uid", lambda _connection: 20000)
+    refused = [OSError("no space left")]
+    owner: Any = Endpoint if fails == "socket" else tmux
+    name = "open" if fails == "socket" else "write_launch"
+    real = getattr(owner, name)
+
+    def once(*args: Any) -> None:
+        if refused:
+            raise refused.pop()
+        real(*args)
+
+    monkeypatch.setattr(owner, name, once)
+    enable(manager, Launcher())
+    manager.create(codex_request(initial_prompt=None))
+    assert manager.start(SESSION)
+    wait_for(lambda: state_of(context) == "prompt_delivering")
+    launch = Path(session_paths.launch_dir, f"{SESSION}.terminal.json")
+    wait_for(launch.exists)
+    assert refused == []
+    assert shown(json.loads(launch.read_text())) == THREAD
+    screen = Screen.at(f"{session_paths.terminal_sockets}/{SESSION}/{unit.TERMINAL_SOCKET}")
+    assert screen.ask("thread/resume", {"threadId": THREAD})["result"] == {"thread": {"id": THREAD}}
+    screen.close()
+    assert state_of(context) == "prompt_delivering"
+    manager.stop(SESSION)
 
 
 def test_a_new_conversation_the_program_refuses_ends_the_session(window: Running) -> None:
@@ -1072,9 +1218,10 @@ def test_the_second_program_takes_the_longest_prompt_of_the_platform(window: Run
     [
         ({"main_exit": "killed 9/KILL", "unit_result": "oom-kill"}, "failed", "oom"),
         ({"main_exit": "killed 9/KILL"}, "failed", "agent_exited"),
+        ({"main_exit": "killed 9/KILL"}, "failed", "agent_start_failed"),
         ({"runtime_limit": True}, "suspended", None),
     ],
-    ids=["oom", "killed", "at its limit"],
+    ids=["oom", "killed", "killed within the start window", "at its limit"],
 )
 def test_a_unit_that_ends_under_a_client_is_reported_by_the_worker_not_as_a_person_leaving(
     window: Running, fake_system: FakeSystem, end: dict[str, str | bool], state: str, reason: str | None
@@ -1095,6 +1242,8 @@ def test_a_unit_that_ends_under_a_client_is_reported_by_the_worker_not_as_a_pers
     Path(running.terminal.status_file).write_text("0\n")
     wait_for(lambda: len(fake_system.active_checked) >= 3)
     assert (state_of(window.context), running.left) == ("idle", False)
+    if reason != "agent_start_failed":
+        running.started -= sessions.START_WINDOW_SECONDS
     window.program.close()  # the program's pipes end with its unit
     wait_for(lambda: state_of(window.context) == state)
     last = records(window.context, "session.state")[-1]
@@ -1201,10 +1350,15 @@ def test_a_window_reloads_while_it_waits_for_its_first_prompt(window: Running) -
     screen.close()
 
 
-def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(window: Running) -> None:
+OLDER = "019b1e2a-7c00-7000-8000-0000000000aa"
+"""A conversation the person had left for a new one before the suspend, which the runner had not read yet."""
+
+
+@pytest.mark.parametrize("named", [THREAD, OLDER], ids=["its own", "an older one"])
+def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(window: Running, named: str) -> None:
     window.manager.stop(SESSION, "suspended")
     assert state_of(window.context) == "suspended"
-    window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=THREAD))
+    window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=named))
     assert window.manager.start(SESSION)
     wait_for(lambda: state_of(window.context) == "prompt_delivering")
     methods = [item.get("method") for item in window.program.requests]
@@ -1212,8 +1366,8 @@ def test_a_window_suspended_before_its_first_turn_starts_a_new_conversation(wind
     assert "thread/start" in methods
 
 
-@pytest.mark.parametrize("wake", ["resume", "reload"])
-def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(window: Running, wake: str) -> None:
+@pytest.mark.parametrize("wake", [THREAD, OLDER, None], ids=["resume", "resume names an older one", "reload"])
+def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(window: Running, wake: str | None) -> None:
     """The thread had a turn, but its rollout is gone: it is resumed all the same and the start fails with it, as the
     first program's does. A new conversation in its place would lose the context without a word."""
     screen = window.screen()
@@ -1221,15 +1375,16 @@ def test_a_conversation_with_turns_whose_file_is_missing_is_never_replaced(windo
     wait_for(lambda: state_of(window.context) == "idle")
     screen.close()
     first = window.program
-    if wake == "resume":
+    if wake is not None:
         window.manager.stop(SESSION, "suspended")
-        window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=THREAD))
+        window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=wake))
         assert window.manager.start(SESSION)
     else:
         assert window.manager.reload(SESSION, (), "The tools changed.")
     wait_for(lambda: window.program is not first and len(window.program.requests) >= 3)
     methods = [item.get("method") for item in window.program.requests]
-    assert "thread/resume" in methods
+    [resumed] = [item for item in window.program.requests if item.get("method") == "thread/resume"]
+    assert resumed["params"]["threadId"] == THREAD
     assert "thread/start" not in methods
     window.program.close()  # the program knows no such conversation and answers nothing here
     wait_for(lambda: state_of(window.context) == "failed")
