@@ -3876,7 +3876,7 @@ Otherwise the runner provisions the direct form:
   A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
   What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`, for the first program `gateway.MAX_USAGE_JSON` and `gateway.MAX_SSE_EVENT`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
   Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
-  A failure while such a request is charged or journaled, or its connection closed, ends the answer neither (`gateway.append_record`), and its model-request slot always comes back.
+  A failure while such a request is charged or journaled, or while its connection is closed, does not end the answer either (`gateway.append_record`), and its model-request slot always comes back.
   The central relay reads a run's answer under the same guard, and a run whose meter failed counts as one whose usage is not known.
   An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2), and so is a stream without any event and a JSON answer behind a byte order mark.
   That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
