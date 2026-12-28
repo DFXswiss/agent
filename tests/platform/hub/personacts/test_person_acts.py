@@ -8,14 +8,17 @@ only on github.com."""
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.personacts import rights, store
+from agent_hub.personacts import offers, rights, store
 from agent_hub.workflowruns import store as runs
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
@@ -120,8 +123,58 @@ def test_an_act_nobody_answers_is_shown_unanswered(checkpoints: Checkpoints) -> 
     acts = Acts(checkpoints)
     acts.ordered("close")
     acts.hub.clock.advance(store.ANSWER_WITHIN.total_seconds() + 1)
+    created = acts.desk.rows("SELECT created_at FROM hub.person_act")[0][0]
     [shown] = acts.page()[1]["newest"]
-    assert (shown["state"], shown["outcome"], shown["outcome_at"]) == ("failed", "act_unanswered", None)
+    ended = format_time(created + store.ANSWER_WITHIN)
+    assert (shown["state"], shown["outcome"], shown["outcome_at"]) == ("failed", "act_unanswered", ended)
+    assert acts.audit()[-1] == ("failed", "ended", "close", "[]", "write", "act_unanswered")
+
+
+def test_the_page_shows_what_the_jobs_stored(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the request only selects; until the first pass every act is refused `facts_missing`, a right that
+    became too old counts until the job marked it, and an unchanged answer is not written again."""
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks"])
+    unread = {item["refusal"] for item in acts.page(fresh=False)[1]["acts"]}
+    assert unread == {"facts_missing"}
+    assert acts.shown("merge") == (None, ["checks"])
+    [written] = acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts")
+    conditions_of(checkpoints, ["checks", "text"])
+    stored = {item["act"]: item["conditions"] for item in acts.page(fresh=False)[1]["acts"]}
+    assert stored["merge"] == ["checks"]
+    acts.hub.clock.advance(5)
+    assert acts.shown("merge") == (None, ["checks", "text"])
+    [moved] = acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts")
+    assert moved > written
+    acts.hub.clock.advance(5)
+    acts.page()
+    assert acts.desk.rows("SELECT changed_at FROM hub.core_pull_acts") == [moved]
+    acts.hub.clock.advance(rights.MAX_AGE.total_seconds() + 1)
+    assert acts.page(fresh=False)[1]["right"]["reason"] is None
+    assert acts.page()[1]["right"]["reason"] == "right_unread"
+    # the order is judged from the tables themselves, whatever the page showed
+    assert reason(acts.ask("merge", "checks", "text"))[2] == "right_unread"
+
+
+def test_a_page_that_fails_holds_back_no_other(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    acts = Acts(checkpoints)
+    context = SimpleNamespace(pool=acts.hub.pool, clock=acts.hub.clock, config=acts.hub.config)
+    kept = store.pulls
+
+    def broken(*asked: Any, **named: Any) -> Any:
+        raise ValueError("a pull request that does not read")
+
+    monkeypatch.setattr(store, "pulls", broken)
+    assert offers.run_job(context) == 0
+    monkeypatch.setattr(store, "pulls", kept)
+    assert offers.run_job(context) == 1
+
+    def gone(*asked: Any, **named: Any) -> Any:
+        raise psycopg.OperationalError("the connection is lost")
+
+    monkeypatch.setattr(store, "pulls", gone)
+    with pytest.raises(psycopg.OperationalError):
+        offers.run_job(context)
 
 
 def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -> None:

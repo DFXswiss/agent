@@ -12,6 +12,7 @@
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
 // - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
 //   account's rights. The name proves nothing: the executor confirms it from the record before every write.
+// - `nameAccountOnce`: the same at the start of the app, so the right is known before a page asks for it.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
@@ -343,6 +344,21 @@ export async function nameAccount(context: RequestsContext): Promise<number | nu
   const { body } = await openGithubBody(context, record);
   await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: body.user_id } });
   return body.user_id;
+}
+
+/** The apps that named the account since they started. */
+const named = new WeakSet<object>();
+
+/** Names the account once per running app, so the hub knows the right before the person opens a page that needs it; an
+ *  attempt that failed is repeated with the next call. */
+export async function nameAccountOnce(context: RequestsContext): Promise<void> {
+  if (named.has(context)) return;
+  named.add(context);
+  try {
+    await nameAccount(context);
+  } catch {
+    named.delete(context);
+  }
 }
 
 // --- the runs of the branch ---

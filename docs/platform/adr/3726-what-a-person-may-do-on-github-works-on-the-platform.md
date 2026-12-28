@@ -94,11 +94,14 @@ Read in the source at `d4304cc5`, before any change.
    Once the act is ordered, a check that moves holds it no more; GitHub itself judges what its rules require.
 4. **Every act is audited** as `pr.person_act`: who, which act, the pull request and head, what was passed over, the right and the time it was read, and later the outcome.
 5. **The right is read in the background.**
-   A client names the GitHub account of its person, which it knows from the sealed record.
+   A client names the GitHub account of its person, which it knows from the sealed record, once when the app starts and with every page of a pull request.
    A job reads the collaborators of each kept repository with the App every 120 seconds, never inside a request, and keeps the right of the named accounts.
    The name proves nothing: it decides only what the page offers.
    Before every write the central executor names the account it really opened, and the hub confirms the named one or replaces it and judges the right again.
    GitHub judges the real account at the write.
+   What the pages show of an act - its conditions, what refuses it, the person's right and what came of it - is worked out outside the request and stored (rule [E-101](../KONZEPT.md#e-101)).
+   The job `personacts.offers` does that every five seconds for every kind of person at once, that is for each role GitHub knows, so a page only selects the row of the asking person.
+   An order and the write are still judged from the tables themselves, so a page that is some seconds old lets nothing through.
    Before that write the hub also checks again that the person is still a member of the organization, and for a release that they still write in its workgroup and that the approval, its key and the target still hold, exactly as before a merge of its own.
    A rollout writes nothing on GitHub, so nothing there would judge the account: without a merge grant of `main` it asks for an account the central executor has confirmed.
 6. **A release with open conditions keeps its one button.**

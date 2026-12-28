@@ -300,7 +300,8 @@ export function RequestState({
   const { request } = view.proposal;
   const { state, count, stalled, renews } = gate;
   // the person's own act names everything that holds the release
-  const lock = gate.own === null ? gate.lock : null;
+  // and so does the warning beside the button that releases in spite of the open checks
+  const lock = gate.own === null && !gate.exceptable ? gate.lock : null;
   const byPerson = approval?.ownAct === true;
   const merge = approval?.mergeRequest ?? null;
   const ended = state === 'ordered' && merge !== null && !isLive(merge);

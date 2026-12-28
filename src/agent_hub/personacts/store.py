@@ -103,42 +103,62 @@ _COLUMNS = (
 _FIELDS = tuple(name.strip() for name in _COLUMNS.split(","))
 
 
-def _pull(records: bool) -> str:
-    """The pull request as the hub keeps it, its author, GitHub's word on its merge and the platform's conditions."""
+def _pull(records: bool, *, page: bool = False) -> str:
+    """The pull request as the hub keeps it, its author, GitHub's word on its merge and the platform's conditions; with
+    `page` those of a list of IDs, each after its ID and its repository."""
+    one = " AND p.number = %(number)s"
+    which = "p.id = ANY(%(ids)s)" if page else "r.org_id = %(org)s AND r.full_name = %(repo)s"
     return (
-        "SELECT p.state, p.draft, p.base, p.head, p.head_sha, p.node_id, p.mergeable_current AND"
-        " p.mergeable = 'conflict', g.author_id, CASE WHEN f.head_sha = p.head_sha THEN f.facts -> %(word)s END,"
+        f"SELECT {'p.id, r.full_name, ' if page else ''}p.state, p.draft, p.base, p.head, p.head_sha, p.node_id,"
+        " p.mergeable_current AND p.mergeable = 'conflict', g.author_id,"
+        " CASE WHEN f.head_sha = p.head_sha THEN f.facts -> %(word)s END,"
         " CASE WHEN d.head_sha = p.head_sha THEN d.blockers END, COALESCE(z.frozen, false), "
         + merging.off_at("o", "p.repo_id", "p.number")
         + f", {review_source.held(1, records)} AND p.review1_result = 'no_defect',"
         f" {review_source.held(2, records)} AND p.review2_result = 'no_defect'"
-        " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+        f" FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id{'' if page else one}"
         " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number"
         " AND g.owner = split_part(r.full_name, '/', 1)"
         " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
         " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
         " LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id"
-        " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+        f" WHERE {which} AND r.unlisted_at IS NULL AND r.coordinated"
     )
 
 
 PULL = {records: _pull(records) for records in (False, True)}
 """One pull request, each table by its unique key."""
+PULLS = {records: _pull(records, page=True) for records in (False, True)}
+"""The pull requests of one page of the job `personacts.offers`."""
+_PAGE = (
+    "SELECT p.state, p.draft, p.base, p.head, p.head_sha, p.node_id, a.author_id, a.acts"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.core_pull_acts a ON a.pull_id = p.id"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The pull request as its page shows it, with the offers `personacts.offers` stored."""
 _INSERT = (
     f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:20])}) VALUES ({', '.join(['%s'] * 20)}) RETURNING {_COLUMNS}"
 )
 _NEWEST = (
-    f"SELECT {_COLUMNS} FROM hub.person_act WHERE org_id = %s AND repo = %s AND number = %s"
+    f"SELECT {_COLUMNS}, state FROM hub.person_act WHERE org_id = %s AND repo = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
 _ASKED = f"SELECT {_COLUMNS} FROM hub.person_act WHERE request_id = %s FOR UPDATE"
 _WRITTEN = "UPDATE hub.person_act SET written_at = %s, account_id = %s, role = %s, role_read_at = %s WHERE id = %s"
 _RECORD = (
-    "UPDATE hub.person_act SET outcome = %s, outcome_at = %s WHERE request_id = %s AND outcome IS NULL"
+    "UPDATE hub.person_act SET outcome = %s, outcome_at = %s, state = %s WHERE request_id = %s AND outcome IS NULL"
     f" RETURNING {_COLUMNS}"
 )
-_FINISH = f"UPDATE hub.person_act SET outcome = %s, outcome_at = %s WHERE id = %s RETURNING {_COLUMNS}"
+_FINISH = (
+    f"UPDATE hub.person_act SET outcome = %s, outcome_at = %s, state = '{DONE}' WHERE id = %s RETURNING {_COLUMNS}"
+)
+_UNANSWERED = (
+    f"UPDATE hub.person_act SET outcome = '{UNANSWERED}', outcome_at = created_at + %s, state = 'failed'"
+    " WHERE id IN (SELECT id FROM hub.person_act WHERE outcome IS NULL AND created_at < %s ORDER BY created_at"
+    f" LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING {_COLUMNS}"
+)
 _MOVED = (
     "UPDATE hub.core_pull p SET changed_at = %(at)s FROM hub.core_repo r WHERE r.org_id = %(org)s"
     " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated AND p.repo_id = r.id"
@@ -439,15 +459,12 @@ def create(
     node = None if found is None else found.node_id
     row = insert(connection, scope, asked, right, judged.conditions, request=created.row.id, node_id=node)
     audit(connection, row, "ordered", scope.now)
-    return view(row, scope.now), created.row
+    return view((*row, "waiting")), created.row
 
 
-def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    """The answer form of one act (`api/objects.json#/$defs/person_act`)."""
-    act = dict(zip(_FIELDS, row, strict=True))
-    outcome = act["outcome"]
-    if outcome is None and act["created_at"] + ANSWER_WITHIN < now:
-        outcome = UNANSWERED
+def view(row: tuple[Any, ...]) -> dict[str, Any]:
+    """The answer form of one stored act (`api/objects.json#/$defs/person_act`), its state after its columns."""
+    act = dict(zip((*_FIELDS, "state"), row, strict=True))
     return {
         "id": str(act["id"]),
         "act": act["act"],
@@ -456,8 +473,8 @@ def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
         "passed_over": list(act["passed_over"]),
         "role": act["role"],
         "created_at": format_time(act["created_at"]),
-        "state": "waiting" if outcome is None else "done" if outcome == DONE else "failed",
-        "outcome": outcome,
+        "state": act["state"],
+        "outcome": act["outcome"],
         "outcome_at": None if act["outcome_at"] is None else format_time(act["outcome_at"]),
     }
 
@@ -482,38 +499,61 @@ def release_wg(connection: Connection, scope: Scope) -> UUID | None:
     return cast(UUID, row[0]) if org_rights.can(connection, scope.person, org_rights.WG_WRITE, wg_id=row[0]) else None
 
 
-def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
-    with what holds it, and the newest acts. A merge of a governed release is offered with its approval instead, in
-    the workgroup `release_wg`."""
-    org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
-    found = pull(connection, scope, repo, number)
-    if found is None:
-        raise HubError("not_found")
-    right = rights.of(connection, scope.person, scope.org, repo, scope.now)
+def pulls(connection: Connection, ids: Sequence[UUID], *, records: bool) -> list[tuple[UUID, str, Pull]]:
+    """The pull requests of `ids` in listed repositories, each with its ID and repository."""
+    rows = connection.execute(PULLS[records], {"ids": list(ids), "word": GITHUB_MERGE}).fetchall()
+    return [(row[0], str(row[1]), Pull(*row[2:])) for row in rows]
+
+
+def offers(found: Pull, repo: str) -> list[dict[str, Any]]:
+    """What holds each act on the pull request, for every kind of person (`rights.KINDS`, `AUTHOR` for the author's own
+    account): the stored answer the page selects from. A merge of a governed release is offered with its approval."""
     governed = release_text.governs(repo, found.base)
-    acts = []
+    offered = []
     for act in PULL_ACTS:
         judged = of_pull(found, act)
-        refusal = _refused(right, judged, act, found.author)
+        refusals: dict[str, str | None] = {}
+        for right in rights.KINDS:
+            refusals[right.kind] = _refused(right, judged, act, None)
+            refusals[right.kind + rights.AUTHOR] = _refused(right, judged, act, right.account)
         if act == MERGE and governed:
-            refusal = "release_approval_required"
-        acts.append({"act": act, "refusal": refusal, "conditions": list(judged.conditions)})
+            refusals = dict.fromkeys(refusals, "release_approval_required")
+        offered.append({"act": act, "conditions": list(judged.conditions), "refusals": refusals})
+    return offered
+
+
+def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
+    with what holds it, and the newest acts, all as the jobs stored them (`offers`, KONZEPT E-101); every act is refused
+    `facts_missing` until the first answer of the pull request is stored. A merge of a governed release is offered with
+    its approval instead, in the workgroup `release_wg`."""
+    org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
+    named = {"org": scope.org, "repo": repo, "number": number}
+    found = connection.execute(_PAGE, named).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    state, draft, base, head, head_sha, node_id, author, stored = found
+    right = rights.shown(connection, scope.person, scope.org, repo)
+    kind = right.kind + (rights.AUTHOR if author is not None and author == right.account else "")
+    unread = [{"act": act, "conditions": [], "refusals": {kind: "facts_missing"}} for act in PULL_ACTS]
     rows = connection.execute(_NEWEST, (scope.org, repo, number, SHOWN)).fetchall()
-    place = release_wg(connection, scope) if governed else None
+    place = release_wg(connection, scope) if release_text.governs(repo, base) else None
     return {
         "repo": repo,
         "number": number,
-        "state": found.state,
-        "draft": found.draft,
-        "base": found.base,
-        "head": found.head,
-        "head_sha": found.head_sha,
-        "node_id": found.node_id,
+        "state": state,
+        "draft": draft,
+        "base": base,
+        "head": head,
+        "head_sha": head_sha,
+        "node_id": node_id,
         "right": shown_right(right),
-        "acts": acts,
+        "acts": [
+            {"act": item["act"], "refusal": item["refusals"][kind], "conditions": item["conditions"]}
+            for item in stored or unread
+        ],
         "release_wg": None if place is None else str(place),
-        "newest": [view(row, scope.now) for row in rows],
+        "newest": [view(row) for row in rows],
     }
 
 
@@ -558,7 +598,7 @@ def finish(connection: Connection, act: UUID, now: datetime) -> tuple[Any, ...]:
 
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:
     """The executor's outcome of the request, once; the reader builds the pull request anew."""
-    row = connection.execute(_RECORD, (outcome, now, request)).fetchone()
+    row = connection.execute(_RECORD, (outcome, now, "done" if outcome == DONE else "failed", request)).fetchone()
     if row is None:
         return
     act = dict(zip(_FIELDS, row, strict=True))
@@ -566,3 +606,11 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
         named = {"at": now, "org": act["org_id"], "repo": act["repo"], "number": act["number"]}
         connection.execute(_MOVED, named)
     audit(connection, row, "ended", now)
+
+
+def unanswered(connection: Connection, now: datetime, limit: int) -> int:
+    """End at most `limit` acts whose time to answer passed (`ANSWER_WITHIN`) as `act_unanswered`; how many."""
+    rows = connection.execute(_UNANSWERED, (ANSWER_WITHIN, now - ANSWER_WITHIN, limit)).fetchall()
+    for row in rows:
+        audit(connection, row, "ended", now)
+    return len(rows)

@@ -28,7 +28,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
-from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right
+from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right, worked_out
 from tests.platform.hub.release.support import (
     HEAD,
     NUMBER,
@@ -76,8 +76,10 @@ class Release:
         self.seq, self.signed = self.target.propose(self.text)
         gate.relying(self.hub.config)
 
-    def own(self) -> dict[str, Any]:
-        """What the page offers the writer."""
+    def own(self, *, fresh: bool = True) -> dict[str, Any]:
+        """What the page offers the writer after the next pass of the jobs; without `fresh` as they left it."""
+        if fresh:
+            worked_out(self.hub)
         asked = {"repo": "DFXswiss/agent", "number": NUMBER}
         target = f"/v1/workgroups/{self.checkpoints.scene.wg}/release-overview"
         status, body = error(self.writer.browser.get(target, params=asked))

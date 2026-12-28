@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
-import { ACT_FAILURES } from '../../src/core/personacts/acts';
+import { ACT_FAILURES, nameAccountOnce } from '../../src/core/personacts/acts';
 import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import {
@@ -177,6 +177,23 @@ describe('the section', () => {
     cleanup();
     await act(async () => late!(actsPage()));
     expect(screen.queryByTestId('acts')).toBeNull();
+  });
+
+  it('names the account when the app starts, once, and again only after an attempt that failed', async () => {
+    const t = await taskWorld();
+    await connectAccount(t);
+    const named = () => t.client.of('PUT /v1/me/github-account').length;
+    let fails = true;
+    t.client.on('PUT /v1/me/github-account', () => {
+      if (fails) throw new HubError('unavailable', 503);
+      return {};
+    });
+    await nameAccountOnce(t.context);
+    expect(named()).toBe(1);
+    fails = false;
+    await nameAccountOnce(t.context);
+    await nameAccountOnce(t.context);
+    expect(named()).toBe(2);
   });
 
   it('names the account to the hub once, and leads a person without one to the connection', async () => {

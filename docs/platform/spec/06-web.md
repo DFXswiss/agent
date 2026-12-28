@@ -476,7 +476,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the steps the production target reported of that release, in the order of the rollout or newest first, with search (§5.6b, ADR-796, ADR-1821 section 11); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
-  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`), without search and sort (the exception of C4, §12.3c) (§5.6b, ADR-1821); only while the hub has `merge_requests` on
+  - Screen: the page a release is approved on: every line of the release text with the approval's one button, above it the open checks an admin releases in spite of, and as steps (`?step=`) every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`), without search and sort (the exception of C4, §12.3c) (§5.6b, ADR-1821); only while the hub has `merge_requests` on
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant, or wg:write with the person's own act of ADR-3726)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address

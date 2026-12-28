@@ -14,7 +14,8 @@ grant of the platform and passes its conditions over, each by its name, in the s
   nothing on GitHub. A person with a merge grant of `main` needs no named account for it, everybody else a *confirmed*
   one (`rights`): nothing on GitHub judges this act at a write. The device's gate checks the merge commit itself.
 
-`own` is what the release page offers the asking person, `admit` the same judgement for the approval route, `order`
+`offer` is what the release page offers, stored for every kind of person by the job `personacts.offers` and selected by
+`offered`; `admit` is the same judgement for the approval route, made anew from the tables, `order`
 stores the act and its merge request (origin `release`, `merge_request.person_act`), `held` is asked before the write:
 the same check of the approval the merge executor makes before its own (`release.gate.check_merge`) and the person's
 write access to the workgroup, since only the merge grant is not asked for.
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -43,6 +45,11 @@ METHOD = "merge"
 ON_GITHUB = "merged_on_github"
 """The one condition of a rollout: the platform did not merge the release."""
 UNCONFIRMED = "account_unconfirmed"
+GRANTED = "granted"
+"""The kind of a person with a merge grant of `main`, who needs no account for a rollout (`offer`)."""
+NOBODY, NEVER = UUID(int=0), datetime.min.replace(tzinfo=UTC)
+"""The scope of a pull request read for no person."""
+_OFFER = "SELECT offer FROM hub.release_own WHERE wg_id = %s AND number = %s"
 _MERGED = (
     "SELECT p.state, p.base, p.head, p.head_sha, g.merge_sha, f.head_sha, f.parent_base, f.tree"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -143,9 +150,14 @@ def merged_as(connection: Connection, org: UUID, number: int, release: Release |
     return str(sha), ""
 
 
+def _granted(connection: Connection, scope: Scope, wg: UUID) -> bool:
+    """The person holds a live merge grant of `main`."""
+    return grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now) is not None
+
+
 def _rollout_right(connection: Connection, scope: Scope, wg: UUID, right: rights.Right) -> str | None:
     """Why the person may not order the rollout of a merge made on GitHub, None when they may (module docstring)."""
-    if grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now) is not None:
+    if _granted(connection, scope, wg):
         return None
     return right.refusal(store.NEEDS[store.MERGE]) or (None if right.confirmed else UNCONFIRMED)
 
@@ -155,36 +167,52 @@ def _unready(pull: store.Pull | None) -> bool:
     return pull is not None and pull.draft and pull.node_id is None
 
 
-def own(
-    connection: Connection, scope: Scope, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
+def offer(
+    connection: Connection, org: UUID, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
 ) -> dict[str, Any]:
-    """What the release page offers the asking person (`own` of the overview): the act, what refuses it, and what the
-    person passes over with it."""
-    right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
+    """What the release page offers every kind of person (`rights.KINDS`): the act, what is passed over with it, and one
+    refusal per kind, also with a confirmed account (`rights.CONFIRMED`) and for a rollout with a merge grant of `main`
+    (`GRANTED`). The job `personacts.offers` stores it, and `offered` selects from it."""
+    pull = store.pull(connection, Scope(NOBODY, org, NEVER), REPO, number)
+    node = None if pull is None else pull.node_id
     if shown.open:
-        judged = conditions(connection, scope.org, shown, found)
-        kept = store.pull(connection, scope, REPO, number)
-        unready = judged.refusal is None and _unready(kept)
-        refusal = judged.refusal or ("facts_missing" if unready else right.refusal(judged.needs))
-        return _offer(store.MERGE, refusal, judged.conditions, right, None if kept is None else kept.node_id)
-    sha, reason = merged_as(connection, scope.org, number)
+        judged = conditions(connection, org, shown, found)
+        reason = judged.refusal or ("facts_missing" if _unready(pull) else None)
+        return _offer(store.MERGE, reason, judged.conditions, needs=judged.needs, node=node)
+    sha, unmerged = merged_as(connection, org, number)
     if sha is None:
-        return _offer(store.ROLLOUT, reason, (), right)
-    pull = store.pull(connection, scope, REPO, number)
+        return _offer(store.ROLLOUT, unmerged, ())
     ordered = pull is not None and connection.execute(_ORDERED, (wg, number, pull.head_sha)).fetchone() is not None
-    refusal = "request_ordered" if ordered else _rollout_right(connection, scope, wg, right)
-    return _offer(store.ROLLOUT, refusal, (ON_GITHUB,), right)
+    return _offer(store.ROLLOUT, "request_ordered" if ordered else None, (ON_GITHUB,))
 
 
 def _offer(
-    act: str, refusal: str | None, held: Sequence[str], right: rights.Right, node: str | None = None
+    act: str, reason: str | None, held: Sequence[str], *, needs: str = "write", node: str | None = None
 ) -> dict[str, Any]:
+    refusals: dict[str, str | None] = {GRANTED: reason}
+    for right in rights.KINDS:
+        refusal = reason or right.refusal(needs)
+        refusals[right.kind + rights.CONFIRMED] = refusal
+        refusals[right.kind] = refusal or (UNCONFIRMED if act == store.ROLLOUT else None)
+    return {"act": act, "conditions": list(held), "refusals": refusals, "node_id": node}
+
+
+def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID) -> dict[str, Any]:
+    """`own` of the overview: the stored offer (`offer`, KONZEPT E-101) for the asking person's kind; `facts_missing`
+    until the first one is stored."""
+    right = rights.shown(connection, scope.person, scope.org, REPO)
+    row = connection.execute(_OFFER, (wg, number)).fetchone()
+    stored = {"act": store.MERGE, "conditions": [], "refusals": None, "node_id": None} if row is None else row[0]
+    refusals = stored["refusals"]
+    kind = right.kind + (rights.CONFIRMED if right.confirmed else "")
+    if stored["act"] == store.ROLLOUT and _granted(connection, scope, wg):
+        kind = GRANTED
     return {
-        "act": act,
-        "refusal": refusal,
-        "conditions": list(held),
+        "act": stored["act"],
+        "refusal": "facts_missing" if refusals is None else refusals[kind],
+        "conditions": stored["conditions"],
         "right": store.shown_right(right),
-        "node_id": node,
+        "node_id": stored["node_id"],
     }
 
 

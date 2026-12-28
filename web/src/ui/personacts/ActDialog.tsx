@@ -1,7 +1,8 @@
 // The confirmation of one act of a person on GitHub (ADR-3726): the target with its head, every condition the person
 // passes over, for a merge its method, and one button that says "despite open conditions". The click is the explicit,
-// recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it (`limitOf`). When more is open than the list showed (`conditions_changed`),
-// the dialog shows the present list and asks again; nothing is passed over unseen.
+// recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it (`limitOf`). When
+// more is open than the list showed (`conditions_changed`), the dialog shows the present list and asks again; nothing is
+// passed over unseen.
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';

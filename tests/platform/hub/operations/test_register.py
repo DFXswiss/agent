@@ -470,9 +470,12 @@ CORE_PULL_TABLES = (
     # ADR-3368, KONZEPT E-101 (migration `20261228113748_core_pull_next`): what happens next on an open pull request, as
     # the list shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_next",
+    # ADR-3726, KONZEPT E-101 (migration `20261228164000_person_offers`): what a person may do on a pull request, as its
+    # page shows it, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_acts",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
-BOUND_BY_PULL = frozenset({"core_pull_ignore", "core_pull_next"})
+BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
 CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
