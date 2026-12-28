@@ -168,12 +168,19 @@ The review does not change files.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
 - **Every chart spans its card** ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): every chart of a time series in `web/src` is drawn with the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), never with an own SVG path, polyline, canvas or import of uPlot.
-  At every viewport width it spans the content width of its card or container, at a height that makes its course readable: below 861 px the drawing is 128 px high, 64 px in a compact card, with its value range above and its time range below, both naming the real ends of its scale.
+  At every viewport width it spans the content width of its card or container, at a height that makes its course readable.
+  The shared `Chart`: below 861 px its drawing is 128 px high, 64 px in a compact card, with its value range above and its time range below, both naming the real ends of its scale, and its accessible name holds its names with their values and both ranges;
+  from 861 px its uPlot plot is 200 px high and at least 80 px where a caller gives it a `height`, named by its title with its data table as the accessible alternative.
+  `LineChart` has one form at every width: across the card body less the card's inset of 16 px left and right, 220 px high and 180 px below `md`, at least 180 px where a caller gives it a `height`;
+  its largest value with its unit and 0 stand in a gutter at its left, its first, middle and last x label below it, its accessible name is its title alone, and the table of its figures in a disclosure of the same card is its accessible alternative.
   Below 861 px its container gives it the card's width: a table cell, a grid column or a flex item that shrinks takes a line of its own across the card.
   From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and names what it finds: uPlot or a part of the shared chart imported outside `web/src/ui/charts`, another chart library, a polyline, polygon, `points={…}`, `<rect>` sized from values, `Path2D` or 2D canvas outside the shared charts, and the commands of an SVG path built from values in the forms ADR-3670 point 11 lists.
-  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, or a path built by a helper of another name: the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+  From the parsed tree of each file it also names every `<Chart>` or `<LineChart>` given a lower `height` than above (a number, a constant of the file, an object spread into it or either side of a condition), or standing in an element of the same file with a fixed width or a maximum width below 18 rem in its classes or its style (ADR-3670 point 13);
+  `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant fills the rest of its line and passes.
+  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name, a narrow wrapper in a component of its own or in another file, or a height or width that comes from a prop or a function or is computed (arithmetic, a call):
+  the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
@@ -212,6 +219,7 @@ The review does not change files.
   It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
   The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
+  The entries of [KONZEPT](docs/platform/KONZEPT.md) part B are an exception as well: each keeps its date and, under `Wortlaut`, the words of the decision in their language, as part D point 1 there requires.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
@@ -562,6 +570,10 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Move longer work out of the request path and expose its status through the Agent API.
   Treat any overrun as a priority 1 defect.
   Never conceal it with a timeout, an error response or a raised limit.
+- The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
+  Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  Until the platform is built to this rule, what it still refuses is an open deviation, and no session and no agent goes around such a refusal.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 

@@ -16,6 +16,9 @@ whose guard judges the record tries again (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
+A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
+organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
+refused before anything is sent (`email_required`).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
 
+from agent_platform import subaddresses
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -643,8 +647,19 @@ def _put(
         author=account.actor,
         ts=format_time(datetime.now(UTC)),
     )
+    if kind in subaddresses.KINDS:
+        # no subscription is stored without its address (ADR-1892 section 6e): refused here before anything is sent
+        named = subaddresses.SealedFor(record_id, account.user_id, epoch, key)
+        email = subaddresses.body_address(kind, body)
+        extra.update(subaddresses.address_fields(account, named, email, further=subaddresses.own_orgs(account)))
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
-    answer = account.call("PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra})
+    try:
+        answer = account.call(
+            "PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra}
+        )
+    except PlatformError as error:
+        subaddresses.explain_required(error)
+        raise
     return {"stored": True, "version": answer.get("version")}
 
 

@@ -25,7 +25,7 @@
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
 // - C7 no milliseconds, C8 no raw state word as the whole text of an element, C9 no UUID (full or shortened) in the
 //   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text), except the one full
-//   UUID of a sentence of `C9_ACCEPTED`.
+//   UUID that is the whole text of a place of `C9_ACCEPTED`.
 //
 // A full-list sub-page (C4: the page a person opens on purpose with "show all n") is no landing page: it may be long
 // and list more than 10 items. The guard knows it from the page itself, never from a list of routes: the building
@@ -37,8 +37,8 @@
 // Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
 // every route. The figures of each view go to `test-results/.volume/calm.jsonl`; the allow-list and the verdict over a
 // run are in `calm-allow.ts`.
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { WEB_DIR } from '../fixtures/env.ts';
 import { horizontalOverflow, settled } from '../helpers/layout-checks.ts';
@@ -95,12 +95,19 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/o/:org':
     'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
 };
-/** The sentences that may show one full UUID (C9), each with the decision that accepts it; a key is the start of their
- *  message keys in the catalogs. The exception reaches the whole sentence only (`acceptedSentence`), on every page and
- *  in every element alike: a UUID alone, a shortened one, a second one or one in another text stays a finding. */
+/** Why the title of a subscription may be an ID (C9). */
+const NAMELESS =
+  'ADR-1892 section 6c: a subscription whose address does not open in this browser is named by its record ID';
+/** The places that may show one full UUID (C9), each with the decision that accepts it; a key is the test id of the
+ *  element that shows it. The exception reaches a place only while the UUID is its whole text: a shortened one, a second
+ *  one or one within another text stays a finding, and so does a UUID anywhere else. */
 export const C9_ACCEPTED: Readonly<Record<string, string>> = {
-  'subscriptions.address.missing.':
-    'ADR-1892 section 6c: a subscription without an address is told apart by its ID, which its repair names as well',
+  'subscriptions.account.title': NAMELESS,
+  'subcard.title': NAMELESS,
+  'orgsubs.row.name': NAMELESS,
+  'subusage.row.link': NAMELESS,
+  'subusage.detail.title': NAMELESS,
+  'value.subscription.name.text': NAMELESS,
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
@@ -353,28 +360,13 @@ function read(input: {
   };
 }
 
-/** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
- *  a full UUID in the place of `{id}`, their only value. */
-const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
-  const area = start.split('.')[0]!;
-  return ['en', 'de'].flatMap((locale) => {
-    const file = join(WEB_DIR, 'src/core/i18n/lazy', `${area}.${locale}.json`);
-    return Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>)
-      .filter(([key]) => `${area}.${key}`.startsWith(start))
-      .map(([, sentence]) => {
-        const parts = sentence.split('{id}').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        return new RegExp(`^${parts.join(FULL_UUID)}$`);
-      });
-  });
-});
+/** Whether the place `where` is one of `C9_ACCEPTED` and shows a full UUID and nothing else. */
+const accepted = ({ text, where }: IdText): boolean =>
+  Object.hasOwn(C9_ACCEPTED, where) && new RegExp(`^${FULL_UUID}$`).test(text);
 
-/** Whether `text` is one of the sentences of `C9_ACCEPTED` and nothing else, with its one full UUID as the only one. */
-const acceptedSentence = (text: string): boolean =>
-  text.match(new RegExp(ANY_UUID, 'g'))?.length === 1 && ACCEPTED_SENTENCES.some((sentence) => sentence.test(text));
-
-/** The findings of C9: every text with a UUID but the accepted sentences, at most `SAMPLES` by name. */
+/** The findings of C9: every text with a UUID but the accepted places, at most `SAMPLES` by name. */
 function uuidProblems(texts: readonly IdText[]): string[] {
-  const found = texts.filter(({ text }) => !acceptedSentence(text)).map(({ id, where }) => `"${id}" (${where})`);
+  const found = texts.filter((item) => !accepted(item)).map(({ id, where }) => `"${id}" (${where})`);
   const more = found.length - SAMPLES;
   return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }

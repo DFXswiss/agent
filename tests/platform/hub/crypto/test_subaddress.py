@@ -5,6 +5,8 @@ codes of the module."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from agent_hub.crypto import aead, subaddress
@@ -119,3 +121,28 @@ def test_a_plaintext_not_in_the_sealed_form_is_refused() -> None:
 )
 def test_the_binding_is_checked(org: object, epoch: object, record: object) -> None:
     assert _code(lambda: subaddress.address_aad(org, epoch, record)) == "header_invalid"
+
+
+OWNER = "01930002-0000-7000-8000-000000000005"
+OWNER_VECTOR = (
+    "AAAAAAAAAAAAAAAARafhoNfrFV7RrIJcj-GVeYkNCQ4RNkBnXD5iZ0_MR3Ek4K41X387dLRVcIdnk2gT8BwWleRRsx6R6rj0O6vt"
+    "puwDOiSzomKdg147SzAWbvZvSbq5ue71M-v8vAk4petNvc3t0I0Yn36sKesGbQMLT_s9mrJ92rGqEhaAlgQxi1KsvJLUQKC36GBz"
+    "Mucgg3kTYoJPNifI7rL4vWO-5C1BTUTDM4FyLhhp6RK6OlgHfX8xo1xXTkFtZVl_qL1U0ydFoUcVSxOEUbznD_9KabvmI1MUdQBQ"
+    "tT6C5wyv5Gl6kOitn6Is1uREnxt8ihXxdbBUGmH9-HB5eG7UpvjWjd8VnapPCLt2zNws9KZvN_OrQS-zAJfwBw2-oGvmJucHCwwY"
+    "v_sE8MUY31kSGVGYnRLjt8aXjujaUuCfmJ_8BuhSJPRdbAyv7KqgRhJzxRsFYBlOXJpvFqI3xXty9_H6-JDHS8QJv87OzTbt"
+)
+"""The fixed address of a record for its owner (04-crypto.md section 4.4d): `team@example.com` sealed with `KEY` for
+`OWNER`, epoch 2 and `RECORD` under the zero nonce, the same text in the hub's, the runner's and the web's test."""
+
+
+def test_the_owners_address_is_reproduced_and_opens_nowhere_else() -> None:
+    bound: dict[str, Any] = {"owner_id": OWNER, "epoch": 2, "record_id": RECORD}
+    sealed = subaddress.seal_owner_address(KEY, **bound, email="team@example.com", nonce=NONCE)
+    assert sealed == OWNER_VECTOR
+    assert subaddress.open_owner_address(KEY, **bound, sealed=sealed) == "team@example.com"
+    for wrong in ({"owner_id": RECORD}, {"epoch": 3}, {"record_id": OWNER}):
+        with pytest.raises(CryptoError):
+            subaddress.open_owner_address(KEY, **{**bound, **wrong}, sealed=sealed)
+    # the address for an organization's members is another form: neither opens as the other, whatever the key
+    with pytest.raises(CryptoError):
+        subaddress.open_address(KEY, org_id=OWNER, epoch=2, record_id=RECORD, sealed=sealed)

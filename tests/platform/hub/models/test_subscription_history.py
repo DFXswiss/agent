@@ -26,6 +26,7 @@ from tests.platform.hub.kept import history as kept_history
 from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 
@@ -41,6 +42,7 @@ def _further(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     return record
 
 
@@ -250,6 +252,9 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     for fetched in (old, kept):
         _reading(meter, writer, record, fetched, window("seven_day", 5))
     assert [job.name for job in jobs.JOBS] == [
+        "subscriptions.addresses",
+        "subscriptions.unfinished",
+        "subscriptions.outcomes",
         "subscriptions.prune_history",
         "subscriptions.prune_steps",
         "subscriptions.fill_steps",
@@ -260,7 +265,8 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.prune_rotations",
         "subscriptions.check_newest",
     ]
-    assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
+    [pruning] = [job for job in jobs.JOBS if job.name == "subscriptions.prune_history"]
+    assert pruning.interval_seconds == history.SAMPLE_SECONDS
     # the new samples came more than the retention after the old ones: their steps wait for the job
     # subscriptions.fill_gaps, which writes them from the old samples, so the pruning keeps those until its pass
     assert jobs.prune_history(keys.hub) == 0

@@ -1,7 +1,7 @@
 """`costs value` and `costs value-settings` (ADR-1164 section 7, 03-api.md section 4.11b) against the hub double: the
 feature switch `ai_value` asked first and independent of `cost_monitoring`, the period options and orders passed to the
 hub unchanged, the hub's answer printed as it is with the labels, the display-only USD headline, the member names and
-the subscription labels, the exact money of the settings, and every refusal and malformed answer."""
+the subscription titles, the exact money of the settings, and every refusal and malformed answer."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import aivalue
+from agent_platform import aivalue, subaddresses
 from agent_platform.account import Account
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.ids import uuid7
@@ -94,7 +94,7 @@ def unchanged(shown: dict[str, Any], answer: dict[str, Any]) -> None:
     assert [{k: v for k, v in r.items() if k != "responsible"} for r in shown["tasks"]] == answer["tasks"]
     assert [{k: v for k, v in r.items() if k != "name"} for r in shown["people"]] == answer["people"]
     if "subscriptions" in answer:
-        added = ("label", "owner_name")
+        added = ("title", "owner_name")
         rows = [{k: v for k, v in r.items() if k not in added} for r in shown["subscriptions"]]
         assert rows == answer["subscriptions"]
     else:
@@ -102,6 +102,32 @@ def unchanged(shown: dict[str, Any], answer: dict[str, Any]) -> None:
 
 
 # --- costs value ---
+
+
+@pytest.mark.usefixtures("account")
+@pytest.mark.parametrize("command", ["value", "value-settings"])
+def test_a_subscription_the_own_list_does_not_hold_is_named_by_the_address_of_its_row(
+    tool: Tool, on: HubFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """ADR-1892 section 6d: every subscription shows its address; the hub's sealed form is not printed."""
+    _bob_tool, _bob, org, _wg = reader(tool, on, tmp_path)
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: "seat@example.com")
+    if command == "value":
+        answer = answer_of(org, "subscription-addresses")
+        value_route(on, org, (200, copy.deepcopy(answer)))
+        key = "subscriptions"
+    else:
+        answer = stored_of(org, "assignment-address")
+        stored_route(on, org, (200, copy.deepcopy(answer)))
+        key = "assignments"
+    code, shown = tool.run("costs", command, "--org", org)
+    assert code == 0, shown
+    assert [row["title"] for row in shown[key]][:1] == ["seat@example.com"]
+    assert all("address" not in row for row in shown[key])
+    # one that does not open here is named by its ID
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: None)
+    shown = tool.run("costs", command, "--org", org)[1]
+    assert [row["title"] for row in shown[key]] == [row["subscription_id"] for row in answer[key]]
 
 
 def test_value_prints_the_hub_answer_with_labels_names_and_headline(
@@ -131,7 +157,8 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert [row["name"] for row in shown["people"]] == ["Bob", None]
     assert stranger == shown["people"][1]["user_id"]
     assert [row["responsible"] for row in shown["tasks"]] == ["Bob", None]
-    assert [row["label"] for row in shown["subscriptions"]] == ["shared-0000000a", "shared-0000000b"]
+    # one the reader's own list does not hold is named by its ID (ADR-1892 section 6d)
+    assert [row["title"] for row in shown["subscriptions"]] == [r["subscription_id"] for r in answer["subscriptions"]]
     # the owner named from the member list; the pool's subscription has none
     assert [row["owner_name"] for row in shown["subscriptions"]] == ["Bob", None]
     assert "view_only_not_counted" in shown["assumptions"]
@@ -297,10 +324,10 @@ def test_value_answers_of_another_form_are_invalid(tool: Tool, on: HubFake, acco
     for answer in broken:
         value_route(on, org, (200, answer))
         assert tool.run("costs", "value", "--org", org)[1].get("reason") == "response_invalid", answer
-    # a subscription without an ID gets no label (the tool never makes one up)
+    # a subscription without an ID gets no title (the tool never makes one up)
     value_route(on, org, (200, {**good, "subscriptions": [{"tier": None}]}))
     shown = tool.run("costs", "value", "--org", org)[1]
-    assert shown["subscriptions"] == [{"tier": None, "label": None, "owner_name": None}]
+    assert shown["subscriptions"] == [{"tier": None, "title": None, "owner_name": None}]
 
 
 def test_refusals_of_the_value_route(tool: Tool, on: HubFake, account: User) -> None:
@@ -365,14 +392,15 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
             ],
         }
     ]
-    # the hub's answer as it is, with the names of the member list and the subscription labels
+    # the hub's answer as it is, with the names of the member list and the subscription titles
     assert {k: v for k, v in shown.items() if k not in ("ok", "prices", "assignments")} == {
         k: v for k, v in answer.items() if k not in ("prices", "assignments")
     }
     assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
     assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
     assert shown["assignments"] == [
-        {**answer["assignments"][0], "label": "shared-0000000a", "owner_name": "Bob", "set_by_name": None}
+        {**answer["assignments"][0], "title": answer["assignments"][0]["subscription_id"], "owner_name": "Bob"}
+        | {"set_by_name": None}
     ]
 
 
@@ -399,7 +427,7 @@ def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User,
         assert shown["written"] == answer["written"]
         assert len(shown["prices"]) == len(answer["prices"])
         # an owner who is no active member of the organization or a record that is gone: no owner, no name
-        added = ("label", "owner_name", "set_by_name")
+        added = ("title", "owner_name", "set_by_name")
         assert [{k: v for k, v in r.items() if k not in added} for r in shown["assignments"]] == answer["assignments"]
         assert all(row["owner_name"] is None for row in shown["assignments"])
 
@@ -530,7 +558,7 @@ def test_settings_without_options_read_the_stored_settings(
     assert "/v1/config" in asked[: asked.index(f"/v1/orgs/{org}/costs/value/settings")]
     assert (route.queries, route.bodies, written.bodies) == ([{}], [None], [])
     SCHEMAS.validate("api/org-costs-value-settings.request.json", route.queries[0])
-    # the hub's answer as it is (no `written`), with names and labels as after a write
+    # the hub's answer as it is (no `written`), with names and titles as after a write
     assert "written" not in shown
     assert {k: v for k, v in shown.items() if k not in ("ok", "prices", "assignments")} == {
         k: v for k, v in answer.items() if k not in ("prices", "assignments")
@@ -538,7 +566,8 @@ def test_settings_without_options_read_the_stored_settings(
     assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
     assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
     assert shown["assignments"] == [
-        {**answer["assignments"][0], "label": "shared-0000000a", "owner_name": "Bob", "set_by_name": None}
+        {**answer["assignments"][0], "title": answer["assignments"][0]["subscription_id"], "owner_name": "Bob"}
+        | {"set_by_name": None}
     ]
 
 

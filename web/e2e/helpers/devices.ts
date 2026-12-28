@@ -47,6 +47,7 @@ export const RUNNER_FEATURES = [
   'github.identities',
   'prompt.withdraw',
   'subscriptions',
+  'subscriptions.addresses',
   'task.model',
 ] as const;
 

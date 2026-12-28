@@ -22,6 +22,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item, usage_body
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.kind_cases import KINDS
 
 BUDGET = "2.5"
@@ -129,6 +130,7 @@ class Meter:
             self.hub.clock(),
             self.hub.clock(),
         )
+        seen(self.hub)
 
     def platform_access(self, granted: bool = True) -> None:
         self.execute("UPDATE hub.org SET platform_access = %s WHERE id = %s", granted, self.desk.org)

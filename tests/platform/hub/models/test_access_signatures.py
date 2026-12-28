@@ -75,7 +75,10 @@ def _warm(keys: Keys) -> int:
 def test_the_start_job_checks_every_stored_record_so_no_verdict_checks_again(keys: Keys, checks: list[bytes]) -> None:
     pairs = _records(keys, 5)
     forged = (UUID(_further(keys, keys.bill.scene.reader.id, forged=True)), pairs[0][1])
-    keys.execute("UPDATE hub.credential SET kind = 'github' WHERE id = %s", _further(keys, keys.bill.scene.reader.id))
+    keys.execute(
+        "UPDATE hub.credential SET kind = 'github', address = NULL, address_epoch = NULL WHERE id = %s",
+        _further(keys, keys.bill.scene.reader.id),
+    )
     assert _warm(keys) == 6  # the five, the forged one; the record of another kind is no subscription
     assert len(checks) == 6
     checks.clear()
