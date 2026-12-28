@@ -1554,6 +1554,7 @@ describe("the actions of the organization's subscriptions", () => {
       // which category one counts in is the hub's word
       await router.navigate(`${ALL}?category=view`);
       await waitFor(() => expect(bare()).toHaveLength(0));
+      expect(screen.getByTestId('subscriptions.unfigured.none')).toHaveTextContent('No entry loaded so far');
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
       const search = screen.getByRole('searchbox');
@@ -1561,6 +1562,69 @@ describe("the actions of the organization's subscriptions", () => {
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
       fireEvent.change(search, { target: { value: 'nobody' } });
       expect(await screen.findByTestId('subscriptions.unfigured.none')).toBeVisible();
+    });
+
+    it.each([
+      { state: 'pending', answer: () => ({ order: { id: 'o1' } }) },
+      { state: 'failing', answer: failing },
+    ])('shows new ones of both providers beside the figures while the next are $state', async ({ state, answer }) => {
+      let ready = true;
+      const w = await page({ older: true }, ALL, async (world) => {
+        await world.put(SEAT, body({ name: 'My seat', email: 'seat@example.com' }), { own: true });
+        const figures = world.t.client.routes.get(SUMMARY)!;
+        world.t.client.on(SUMMARY, (sent, target) =>
+          ready ? figures(sent, target.replace(/\?order=.*/, '')) : answer(),
+        );
+        setPhase(world.t.store, 'unlocked');
+      });
+      const shown = () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="subscriptions.account"], [data-testid="subscriptions.unfigured"]',
+          ),
+        ].map((row) => row.dataset.key);
+      await waitFor(() => expect(screen.getAllByTestId('subscriptions.account')).toHaveLength(1));
+      ready = false;
+      await w.put(A, body({ name: 'Another', email: 'another@example.com' }), { own: true });
+      await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
+      w.needs.set(A, NEED);
+      flush(() =>
+        w.t.store.update('notifications', (notifications) => ({
+          ...notifications,
+          rows: {
+            ...notifications.rows,
+            signal: {
+              notification_id: 'signal',
+              kind: 'subscription.attention',
+              created_at: '2099-01-01T00:00:00.000Z',
+            } as never,
+          },
+        })),
+      );
+      // by name among the rows with their figures, which stay
+      await waitFor(() => expect(shown()).toEqual([MINE, A, SEAT]));
+      expect(bare().map((row) => row.dataset.key)).toEqual([MINE, A]);
+      expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent(/^3 entries$/);
+      expect((await plain(MINE)).getByTestId('subscriptions.unfigured.title')).toHaveTextContent('mine@example.com');
+      if (state === 'failing') expect(await screen.findByTestId('subscriptions.load-failed')).toBeVisible();
+      // in an order by figures behind every row that has one
+      await w.router.navigate(`${ALL}?sort=least-free`);
+      await waitFor(() => expect(shown()).toEqual([SEAT, MINE, A]));
+      await w.router.navigate(`${ALL}?sort=state`);
+      await waitFor(() => expect(shown()).toHaveLength(3));
+      await w.router.navigate(`${ALL}?provider=openai`);
+      await waitFor(() => expect(shown()).toEqual([MINE]));
+      // which category a new one counts in and how many wait the hub has not said yet
+      await w.router.navigate(`${ALL}?category=view`);
+      expect(await screen.findByText('No entry loaded so far matches this selection.')).toBeVisible();
+      await w.router.navigate(`${ALL}?waiting=1`);
+      await waitFor(() => expect(shown()).toEqual([A]));
+      expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent('It is not known');
+      await w.router.navigate(ALL);
+      ready = true;
+      if (state === 'failing') fireEvent.click(screen.getByTestId('subscriptions.reload'));
+      await waitFor(() => expect(screen.getAllByTestId('subscriptions.account')).toHaveLength(3));
+      expect(bare()).toHaveLength(0);
     });
 
     it('offers the login of a record without a token', async () => {

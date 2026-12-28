@@ -355,6 +355,28 @@ describe('the lists of the one page with more than ten entries', () => {
     expect(peopleAsked(t)).toEqual(['10']);
   }, 30_000);
 
+  it('leads to the search of each list however short it is, and an old address with a search goes on there', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&state=untold`);
+    const open = await screen.findByTestId('pulls.all.search.open');
+    expect(open).toHaveTextContent('Search pull requests');
+    expect(screen.queryByTestId('pulls.all.overview.show-all')).toBeNull();
+    expect(open).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/all?state=untold&person=all`);
+    expect(screen.getByTestId('pulls.obligations.search.open')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/pulls/obligations?person=all`,
+    );
+    cleanup();
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&state=untold&sort=newest#q=lib`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/all`));
+    const { search, hash } = router.state.location;
+    expect(Object.fromEntries(new URLSearchParams(search))).toEqual({ person: 'all', state: 'untold', sort: 'newest' });
+    expect(hash).toBe('#q=lib');
+    expect(await screen.findByTestId('calm.filter.search')).toHaveValue('lib');
+  });
+
   it('asks for no more than ten persons with every order and filter of the linked list', async () => {
     const t = await taskWorld();
     await many(t, 12);

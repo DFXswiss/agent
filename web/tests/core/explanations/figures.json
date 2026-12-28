@@ -25,6 +25,7 @@
     "attention.assign.hint": "action",
     "attention.credit.hint": "state",
     "attention.overview.elsewhere.empty": "empty",
+    "attention.overview.elsewhere.failed": "error",
     "attention.overview.empty.decision": "empty",
     "attention.overview.empty.done": "empty",
     "attention.overview.empty.merge": "empty",
