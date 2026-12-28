@@ -956,7 +956,7 @@ def test_a_waiting_renewal_never_replaces_a_newer_login_that_was_refused(store_d
         provider.during = meanwhile
         await scene.tick(NOW)
         await passed(scene, 30, SOON)
-        stored = scene.hub.opened(scene.id)
+        stored = scene.hub.opened(scene.id, author="alice")  # `store_login` wrote it, no device since
         assert (version_of(scene), stored["relogin"], "token" in stored) == (3, renewal.RELOGIN, False)
         assert "reason=newer_login" in scene.env.log()
         assert provider.asked == 1
@@ -982,7 +982,7 @@ def test_a_second_conflict_is_decided_as_the_first(store_dsn: str, kind: str, ow
         edited = without_tokens(kind, "logged_out") if then == "logout" else {**marked, "email": "seat@example.com"}
         scene.store_login(edited, 3)
         await passed(scene, 30, SOON)
-        stored = scene.hub.opened(scene.id)
+        stored = scene.hub.opened(scene.id, author="alice" if then == "logout" else None)
         if then == "logout":
             assert (version_of(scene), stored["relogin"], "token" in stored) == (3, "logged_out", False)
         else:
