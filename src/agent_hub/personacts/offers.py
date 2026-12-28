@@ -44,6 +44,7 @@ PAGE = 50
 BACKLOG = 500
 """At most this many pull requests without an answer per pass, the newest first."""
 RELEASES = 50
+"""At most this many ended releases without an answer per pass, the newest first; every live one is in each pass."""
 RECENT = timedelta(days=2)
 """A release text is valid for 24 hours, so nothing changes any more for a release that ended longer ago."""
 OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
@@ -69,14 +70,22 @@ KEEP: LiteralString = (
     " WHERE (k.state, k.head_sha, k.author_id, k.acts)"
     " IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.head_sha, EXCLUDED.author_id, EXCLUDED.acts)"
 )
-DUE: LiteralString = (
+_RELEASE: LiteralString = (
     "SELECT r.org_id, w.wg_id, p.number FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.base = %(base)s AND p.head = %(head)s"
     " JOIN (SELECT DISTINCT t.org_id, t.wg_id FROM hub.deploy_target t WHERE t.retired_at IS NULL) w"
     " ON w.org_id = r.org_id LEFT JOIN hub.release_own o ON o.wg_id = w.wg_id AND o.number = p.number"
     " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND (p.state = 'open' OR p.updated_at >= %(recent)s OR o.wg_id IS NULL)"
-    " ORDER BY p.state = 'open' DESC, p.number DESC, w.wg_id LIMIT %(limit)s"
+)
+LIVE: LiteralString = (
+    f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s)"
+    " ORDER BY p.state = 'open' DESC, p.number DESC, w.wg_id"
+)
+"""The releases an answer may still change for, in every workgroup: never cut, or the ones behind the cut would
+never get theirs."""
+UNANSWERED: LiteralString = (
+    f"{_RELEASE} AND p.state <> 'open' AND p.updated_at < %(recent)s AND o.wg_id IS NULL"
+    " ORDER BY p.number DESC, w.wg_id LIMIT %(limit)s"
 )
 KEEP_RELEASE: LiteralString = (
     "INSERT INTO hub.release_own AS k (wg_id, number, org_id, offer, changed_at) VALUES (%(wg)s, %(number)s, %(org)s,"
@@ -128,7 +137,7 @@ def run_job(context: Any) -> int:
         ids = [row[0] for row in connection.execute(OPEN).fetchall()]
         ids += [row[0] for row in connection.execute(ENDED).fetchall()]
         ids += [row[0] for row in connection.execute(MISSING, (BACKLOG,)).fetchall()]
-        due = connection.execute(DUE, asked).fetchall()
+        due = [row for select in (LIVE, UNANSWERED) for row in connection.execute(select, asked).fetchall()]
     changed = 0
     for start in range(0, len(ids), PAGE):
         changed += _step(context, keep, ids[start : start + PAGE], now, records=records)
