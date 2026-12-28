@@ -1,7 +1,6 @@
-// The task list as the card table of the DFX Work design (the prototype's `PROTO.table` of the Tasks page and of the
-// cards of Home; 06-web.md section 12.3a, "Tables"): one row per task with exactly the prototype's cells - the title,
-// the workgroup (left out on a phone), the person where the caller asks for it (`owner`, Home), the task's state in the
-// five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
+// The task list as the card table of the DFX Work design (the prototype's `PROTO.table` of the Tasks page; 06-web.md
+// section 12.3a, "Tables"): one row per task with exactly the prototype's cells - the title, the workgroup (left out on
+// a phone), the task's state in the five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
 // a control of its own above the row's hit area). Everything else a task row said stands in the preview of the Tasks
 // page (`TaskPreview`) and on the task's page. The title is the link to the task's tab "Details" covering its row; with
 // `onSelect` (the Tasks page) it is a button that shows the task in the preview instead: from 1100 px in the preview
@@ -27,30 +26,17 @@ export interface TaskCardTableProps {
   readonly items: readonly TaskItemData[];
   /** The workgroup column (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
-  /** The person column (the owner of the task; Home's lists). */
-  readonly owner?: boolean;
-  /** The card's frame around the table; without it the table stands in a card of the caller (Home). */
-  readonly card?: boolean;
   /** The one short sentence in place of the rows when there is none. */
   readonly empty?: string;
   /** The task shown in the preview beside the table (its row is marked). */
   readonly selected?: string | null;
   /** A click on a row shows its task in the preview (absent: the title is the link to the task). */
   readonly onSelect?: (task: string) => void;
-  /** The time column as "Since" (Home's "Waiting for you"): since when the task waits, the hub's `since` of its
-   *  attention record (its last activity where it has none), instead of the last activity. */
-  readonly since?: boolean;
   /** From `md` at most 480 px high, the rows scrolling under the head (the kit's capped table, the prototype's
    *  `scroll: true`). */
   readonly capped?: boolean;
-  /** The task's key before its title (`#n`, work management on); absent: shown. Home's cards leave it out. */
-  readonly taskKeys?: boolean;
   readonly testId?: string;
 }
-
-/** The time of a row's time column: the attention record's `since` for "Since", else the last activity. */
-const timeOf = (item: TaskItemData, since: boolean): string =>
-  since && item.attention !== undefined ? item.attention.since : item.row.last_activity_at;
 
 /** The verified title of a row, the text the title column orders by (null for a title not read or not verifiable). */
 const titleText = (item: TaskItemData): string | null => (item.title.status === 'verified' ? item.title.text : null);
@@ -72,7 +58,7 @@ export function TaskCardList({
   maxRows,
   paging,
   ...table
-}: Omit<TaskCardTableProps, 'capped' | 'empty' | 'since' | 'testId'> & {
+}: Omit<TaskCardTableProps, 'capped' | 'empty' | 'testId'> & {
   readonly listId: ListId;
   readonly page: number;
   readonly maxRows: number;
@@ -102,14 +88,10 @@ function CardTable({
   items,
   most,
   showWorkgroup = false,
-  owner = false,
-  card = true,
   empty,
   selected = null,
   onSelect,
-  since = false,
   capped = false,
-  taskKeys = true,
   testId = 'tasks.card-table',
 }: TaskCardTableProps & { readonly most: number }) {
   const { t } = useI18n();
@@ -130,7 +112,7 @@ function CardTable({
             to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
             data-testid="tasks.row.open"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} oneLine withKey={taskKeys} />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
           </Link>
         ) : (
           <button
@@ -144,7 +126,7 @@ function CardTable({
             onClick={() => onSelect(item.row.task_id)}
             data-testid="tasks.row.select"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} oneLine withKey={taskKeys} />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
           </button>
         ),
     };
@@ -158,19 +140,6 @@ function CardTable({
       cell: (item) => (
         <span className="text-gray-700 md:whitespace-nowrap" data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
           {item.workgroup}
-        </span>
-      ),
-    };
-    const person: Column<TaskItemData> = {
-      id: 'owner',
-      // the prototype's word for the column of Home's lists ("Person")
-      header: t('tasks.column.person'),
-      kind: 'extra',
-      sortable: true,
-      sortValue: (item) => item.owner,
-      cell: (item) => (
-        <span className="text-gray-700 md:whitespace-nowrap" data-testid="tasks.row.owner">
-          {item.owner ?? t('tasks.owner.unknown')}
         </span>
       ),
     };
@@ -192,16 +161,16 @@ function CardTable({
     };
     const activity: Column<TaskItemData> = {
       id: 'activity',
-      header: t(since ? 'tasks.column.since' : 'tasks.column.activity'),
+      header: t('tasks.column.activity'),
       kind: 'time',
       sortable: true,
-      // the newest first on the first click, as the design's "Last activity" and "Since": the order by the time itself
-      // starting descending, so the arrow says what the rows show (`firstDirection`)
+      // the newest first on the first click, as the design's "Last activity": the order by the time itself starting
+      // descending, so the arrow says what the rows show (`firstDirection`)
       numeric: true,
-      sortValue: (item) => parseTime(timeOf(item, since)),
+      sortValue: (item) => parseTime(item.row.last_activity_at),
       cell: (item) => (
         <span className="relative z-[1] inline-flex">
-          <TimeLabel at={parseTime(timeOf(item, since))} now={item.now} testId="tasks.row.activity" />
+          <TimeLabel at={parseTime(item.row.last_activity_at)} now={item.now} testId="tasks.row.activity" />
         </span>
       ),
     };
@@ -218,15 +187,8 @@ function CardTable({
           </span>
         ),
     };
-    return [
-      title,
-      ...(showWorkgroup ? [workgroup] : []),
-      ...(owner ? [person] : []),
-      status,
-      ...(figured ? [consumption] : []),
-      activity,
-    ];
-  }, [t, showWorkgroup, owner, onSelect, selected, figured, since, taskKeys]);
+    return [title, ...(showWorkgroup ? [workgroup] : []), status, ...(figured ? [consumption] : []), activity];
+  }, [t, showWorkgroup, onSelect, selected, figured]);
   const sorted = useTableSort(columns, items);
   const rowAttributes = (item: TaskItemData): RowAttributes => ({
     'data-testid': 'tasks.row',
@@ -247,7 +209,7 @@ function CardTable({
       sort={sorted.sort}
       onSort={sorted.onSort}
       rowAttributes={rowAttributes}
-      card={card}
+      card
       capped={capped}
       {...(empty !== undefined && { empty })}
       testId={testId}

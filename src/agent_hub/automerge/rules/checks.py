@@ -148,6 +148,13 @@ def skipped(run: Run) -> bool:
     return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
 
 
+def not_run(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> list[str]:
+    """The required workflows without a run that was not skipped (the hub's own, no copy): a skipped run checked nothing
+    and never passes (`workflows_state`), so only a start brings a result."""
+    worked = {run["path"] for run in runs if not skipped(run)}
+    return [path for path in paths if path not in worked]
+
+
 def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The workflow run with the latest `order` (first listed on a tie); None without a run."""
     found: dict[str, Any] | None = None
@@ -295,8 +302,8 @@ def lifecycle_open(
     statuses: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     """What stands behind the words of `workflows_state` and `required_state`, for a person who has to name it (ADR-1821
-    section 12; the hub's own, no copy): `missing` - each required workflow without any run and each required check
-    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, `read`:
+    section 12; the hub's own, no copy): `missing` - each required workflow that did not run (`not_run`) and each
+    required check without a run or a status -, `running` - each whose deciding run has not completed -, `read`:
     whether the workflow runs read at all (`workflows` None: they did not), and `ran`: every workflow with a run of the
     head that was not only skipped, required or not, so a start leaves it out (`prflow.live`), named only when there is
     one. None when nothing is open."""
@@ -304,13 +311,11 @@ def lifecycle_open(
         return None
     if workflows is None:
         return {"missing": [], "running": [], "read": False}
-    missing, running = [], []
+    missing = not_run(paths, workflows)
+    running: list[str] = []
     for path in paths:
-        own = [run for run in workflows if run["path"] == path]
-        deciding = newest([run for run in own if not skipped(run)] or own)
-        if deciding is None:
-            missing.append(path)
-        elif deciding["status"] != "completed":
+        deciding = newest([run for run in workflows if run["path"] == path and not skipped(run)])
+        if deciding is not None and deciding["status"] != "completed":
             running.append(path)
     found = [str(run["name"]) for run in runs if not placeholder(run)]
     found += [str(status["context"]) for status in statuses]
