@@ -6,6 +6,7 @@ Amended on 2026-12-26: a person also approves with a passkey they sign in with, 
 The request text and the gate's checks come from the two-key deploy gate of DFXServer/server (`docs/architecture/zwei-schluessel-deploy-gate.md`, `infrastructure/deploy-gate/deploy_gate.py`), which this decision follows and never redefines (section 6).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) with an attention record per deploy target and person (section 7).
 Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) for this platform's own production (section 2, "This platform's own production").
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, open for the owner's confirmation): a deploy target belongs to the repository at the level of the organization and is released per workgroup by an admin, no longer created by any member who writes to a workgroup (section 4); the mailbox, the keys and the approval stay as they are.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

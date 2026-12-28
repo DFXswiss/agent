@@ -1,10 +1,11 @@
 # ADR-054: The workgroup repository list is optional
 
 Status: Accepted (2026-11-23)
+Lifted by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, the owner's decision, rule [E-103](../KONZEPT.md#e-103)): an empty list means nothing, no longer every repository; the text below describes the built state until the package RA-05 (amendment at the end).
 
 - [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: no
-- Summary: The workgroup repository list is optional: without one every repository the GitHub connection reaches is allowed (owner's decision, replaces the default of concept §9)
+- Summary: The workgroup repository list is optional: without one every repository the GitHub connection reaches is allowed (owner's decision, replaces the default of concept §9; lifted on 2026-12-28 by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md))
 
 ## Context
 - Concept §9 limits GitHub rights to "the connected account and released repositories".
@@ -52,3 +53,17 @@ Status: Accepted (2026-11-23)
   allowed anything before, so no working setup loses access.
 - Concept §9 ("released repositories") is read as "repositories the connection reaches, optionally narrowed by the
   workgroup"; recorded in `spec-deviations.md`.
+
+## Amendment of 2026-12-28 (ADR-3765)
+
+The owner decided on 2026-12-28 that a member has access only to what was released explicitly (rule [E-103](../KONZEPT.md#e-103)).
+This lifts the owner's decision of 2026-11-23 for repositories.
+
+- A repository is reachable by a workgroup only after an admin of the organization assigned it, and an empty list means nothing.
+- The hub decides, from assignments it holds in the clear; the sealed field `repositories` and the device's check no longer do.
+- An operation on an unassigned repository is held until an admin decides, instead of ending `repo_not_allowed`.
+- Concept §9 ("released repositories") holds as written again.
+- The reading above that admins narrow the list only if they want to is no longer valid.
+
+Nobody loses access by the change itself: at the cutover a workgroup with an empty list is assigned every repository the GitHub connection reaches at that moment, and one with a list exactly that list.
+Until the package RA-05 of the [specification](../repository-access/specification.md) is deployed, the built state is the one of the sections above.

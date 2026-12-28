@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 10 (the rows of the list of every open pull request).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the list shows a member only the pull requests of repositories they reach, and an admin all of them.
 
 - [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

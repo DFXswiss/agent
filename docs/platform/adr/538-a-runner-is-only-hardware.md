@@ -67,6 +67,7 @@ Amended 2026-12-27 (pull request #3401): a token file on a device is no subscrip
 An entry that counts as a subscription always has a mail address, of every kind and from every source; a token file holds only a token and can have none.
 A further subscription of the operator with `use: pool` replaces it and serves as before, released by `org_operator_subscriptions` of the platform log alone (sections 2, 5, 6, 7 and 10).
 Section 5a says what the hub, the runner and the stored data do with the token files that are left.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): before a GitHub operation is handed over and before a GitHub token is minted for it, the hub decides that every repository it names is assigned to the task's workgroup; the central executor gets a token for exactly those repositories, and it decides nothing about them itself.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no

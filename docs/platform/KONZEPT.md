@@ -614,6 +614,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unnötige einschränkung soll nicht existieren“
 - **Bezug:** geht [Idee 26](#k-idee-26) („eingeschränkte Rechte“), [Idee 31](#k-idee-31) („geringere Rechte“),
   [Idee 42](#k-idee-42) und [§9 Punkt 3](#k-9-b3) („freigegebene Repositories“) vor ([A1](#a-1), [A5](#a-5)).
+  **Geändert durch [E-103](#e-103)** (2026-12-28): Für Repositories gilt das nicht mehr; ein Admin der Organisation weist sie jeder Workgroup ausdrücklich zu, und eine leere Liste heisst nichts.
 - **Umsetzung:** gebaut für Repositories – [ADR-054](adr/054-repository-list-optional.md) (KOR-30) – und für die
   Arbeits-VM ohne Befehlsfilter – [ADR-059](adr/059-work-vm-on-request.md) (KOR-29); Inventur, Register mit Prüfung,
   vom Root signierte Schalter und die Betreiber-Abo-Liste im Plattform-Log, keine geschützten Branches als
@@ -892,6 +893,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   funktionieren, egal mit welchen repos er arbeitet“ (Antwort auf die Frage, ob auch mit eigenen Kopien unter dem
   persönlichen GitHub-Konto gearbeitet wird)
 - **Bezug:** ergänzt [§9](#k-9) und [E-05](#e-05).
+  **Geändert durch [E-103](#e-103)** (2026-12-28): Die Anbindung funktioniert weiter mit jedem dieser Repositories; welche davon eine Workgroup nutzt, entscheidet die Zuweisung durch einen Admin der Organisation.
 - **Umsetzung:** gebaut – [ADR-077](adr/077-github-every-repository.md) (KOR-65).
 
 <a id="e-30"></a>
@@ -3946,6 +3948,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
   Amended on 2026-12-23 ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), decision O-2): the hub keeps the facts of every repository whose deliveries it stores in the clear, not only those of the core repositories, and every member of the platform organization the GitHub owner is mapped to reads them.
+  **Changed by [E-103](#e-103)** (2026-12-28): only the members of a workgroup the repository is assigned to, and admins, read them.
   Texts stay outside the mirror until decision O-7, and every capability stays behind its switch.
 
 <a id="e-84"></a>
@@ -4690,6 +4693,70 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
   A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
 
+<a id="e-103"></a>
+
+### E-103 – The platform decides who reaches a repository: only what an admin assigned to a workgroup is reachable
+
+- **Datum:** 2026-12-28
+- **Rule:**
+  1. **A rights management of its own.**
+     Whether a person or a task reaches a repository through the platform is decided by the platform alone, never derived from GitHub: not from collaborators, not from teams, not from the reach of an installation of the GitHub App.
+  2. **Only what is released explicitly.**
+     A new repository is reachable by the admins of the organization only.
+     Everybody else reaches exactly what was released explicitly, and nobody reaches the contents of another repository by a detour.
+     A member can ask for access.
+  3. **The GitHub App belongs to the organization, not to a workgroup.**
+     The organization holds the connection; its admins see new repositories first, assign them and decide requests.
+     Below it are the workgroups, each with its members and its assigned repositories; who is not a member sees neither the repositories nor the tasks.
+  4. **The assignment.**
+     The workgroup is the group of people, and a repository is assigned to every workgroup whose people need it, also to several.
+     Every assignment is explicit and made by an admin of the organization.
+     A user asks for a repository for their own workgroup, not for admission to another one.
+     A task may touch several repositories as long as all of them are assigned to its workgroup.
+  5. **The rollout restores today's state.**
+     Every repository a workgroup has or uses today it has afterwards too, and nobody is interrupted.
+     The rule applies to every repository that appears afterwards.
+- **What follows:**
+  - An empty list means nothing, no longer everything.
+  - The hub holds the assignments in the clear and enforces them before every access, on every path and for every GitHub identity, the App of the organization and a person's own account alike.
+    A check on a device is a second line only.
+  - A task that needs a repository that is not assigned waits; the hub asks the admins for its workgroup, and the task goes on by itself after the assignment.
+  - An admin sees every repository with its workgroups and people, every workgroup with its repositories, and on every admission of a person what that person gains.
+    An admin is never locked out: they can make a missing assignment in one step.
+  - Every page and every read route shows a repository and what the platform knows about it only to members of a workgroup it is assigned to and to admins; a count follows the same bound.
+  - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
+- **What stays with the workgroup:** its members and keys, tasks and their contents, the session VM, the releases of sensitive access (production data, logs, mailboxes, vault, host bridge, support), whiteboard, milestones, reports and costs.
+  They belong to the people, not to a repository.
+  Many small workgroups cost more: each has its own session VM, and a Mac is booked per workgroup ([E-86](#e-86)).
+- **Open for the owner's confirmation** (decided by the coordinating agent, not by the owner; the reasons are in [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) section 9):
+  - **Public repositories:** reading the public content needs no assignment, because anybody can read it without the platform; every write, and everything the platform knows about the repository, needs one.
+  - **Deploy targets:** a target belongs to the repository at the level of the organization, with an explicit release per workgroup that may roll out, because an assignment must not by itself allow a rollout.
+  - **Contents that exist already:** what a workgroup holds in its histories stays readable for its members, because it cannot be taken back.
+  - **The default workgroup:** it reaches exactly what is assigned to it, and at the cutover what it reaches today, because a special reach would be a second rule beside the assignment.
+    Every member of the organization belongs to it ([§8 Punkt 3](#k-8-b3)), so what is assigned to it is open to the whole organization.
+  - **Further organizations:** records, assignments and requests belong to one organization each, private organizations included, and nothing widens across organizations, because that would be a decision of its own.
+- **What the rebuild cannot undo:** contents a member could read until the cutover may be in task messages, whiteboards, checkpoints, reports or copies outside the platform; taking an assignment away ends new access and takes nothing back.
+  Because the rollout restores today's state, a repository with sensitive content that a large workgroup reaches today stays open to it until an admin takes it out.
+  Rights a person has at GitHub itself stay there.
+- **Wortlaut:** Anweisungen des Auftraggebers vom 2026-12-28: „agent muss eigene rechteverwaltung besitzen die unabhängig von github ist“.
+  „neue repos zuerst nur für admins, nutzer haben nur auf das zugriff was ihnen explizit freigegen wird, nutzer sollen um zugriffsrecht bitten können“.
+  „niemals darf es passieren dass ein mitarbeiter der nicht explizit für dieses repo freigegeben worden ist über umwege dann doch zugriff auf die inhalte von diesem repo bekommt“.
+  „die github app gehört in die dfx orga, nicht auf den workspace gekoppelt“ (mit „workspace“ ist die heutige Workgroup gemeint, vom Auftraggeber bestätigt).
+  Punkt 4 hat der Auftraggeber Satz für Satz bestätigt.
+  Zur Einführung, anstelle seines früheren „bei null beginnen“: „beim rollout muss einfach direkt die aktuelle ist situation wiederhergestellt werden, so dass alles repos die heute im dfx workgroup sind bzw benutzt werden es nachher auch wieder sind“.
+- **Bezug:** Changes [E-11](#e-11) for repositories: a repository is released explicitly, and its decision of 2026-11-23 in [ADR-054](adr/054-repository-list-optional.md) is lifted; for everything else E-11 stays.
+  Makes [§9 Punkt 3](#k-9-b3) („freigegebene Repositories“) hold as written.
+  Changes [E-29](#e-29): the connection still works with every repository the account reaches, and the assignment decides which of them a workgroup uses.
+  Extends [§8](#k-8): beside the right in a workgroup stands the repository assigned to it; the rights themselves stay.
+  Changes who reads in [E-83](#e-83), in its amendment of 2026-12-23 and in [the rule on the records of a pull request](#regel-pull-request-records): no longer every member, but the members of a workgroup the repository is assigned to, and admins.
+  Changes [A17](#a-17) (the own list of protected branches belongs to the repository) and [A22](#a-22) (repository suggestions of a captured task stay within the reach).
+  Narrows [E-60](#e-60) and [E-88](#e-88) in one point: the hub merges and coordinates for a workgroup only in repositories assigned to it.
+  Keeps [E-64](#e-64) and [E-72](#e-72): they say which identity acts, and this rule says where.
+  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads prepared data), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
+  Keeps [E-102](#e-102): an admin can make every assignment at once, so nothing GitHub allows the owner is refused for good.
+- **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-10 of [repository-access/specification.md](repository-access/specification.md).
+  What is built today stands under [Offene Abweichungen](#d-offen).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -4726,6 +4793,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
+  **Geändert durch [E-103](#e-103)** (2026-12-28): Die Einträge zu einem Pull Request sehen nur noch Mitglieder einer Workgroup, der das Repository zugewiesen ist, und Admins der Organisation.
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
   - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
@@ -4837,6 +4905,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Repositories, und eine Workgroup kann freiwillig eine eigene Liste setzen ([E-11](#e-11),
   [Idee 42](#k-idee-42)).
   Überschrieben wird weiterhin nichts ([A2](#a-2) bleibt).
+  **Geändert durch [E-103](#e-103)** (2026-12-28): Die eigene Liste gehört zum Repository, nicht mehr zur Workgroup.
 <a id="a-18"></a>
 - **A18 – Blockierter Versuch:** Jede abgelehnte Aktion, die eine Session beantragt oder ein Hook abfängt, wird
   protokolliert ([§10 Punkt 8](#k-10-b8)).
@@ -4877,6 +4946,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Organization, beim Erfassen anlegbar.
   GitHub-Organisation und Repository kommen aus den verbundenen GitHub-Zugängen
   ([E-29](#e-29)) und sind optional.
+  **Geändert durch [E-103](#e-103)** (2026-12-28): Vorgeschlagen werden nur Repositories, die der Workgroup des Tasks zugewiesen sind.
   Die Dringlichkeit hat vier Stufen: niedrig, normal (voreingestellt), hoch,
   dringend.
   Ein laufender Agenten-Task steht auf inProgress, ein geschlossener auf completed.
@@ -5035,6 +5105,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
+- Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
+  - Gebauter Stand heute (`develop` 09c2b48): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
+    Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
+    Geschützte Branches, Merge-Kriterien und die übrigen Regeln eines Repositorys liegen je Workgroup, und ein Deploy-Ziel gehört einer Workgroup.
+    Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
+  - Schließt: die Pakete RA-01 bis RA-10 von [repository-access/specification.md](repository-access/specification.md); ab RA-05 setzt der Hub die Zuweisung bei Zugriffen durch, mit RA-07 folgen die Lese-Routen
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

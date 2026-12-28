@@ -1902,6 +1902,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss, the bypass of a check as an administrator included; the platform is never stricter than GitHub for carrying out merges and comparable actions.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Priority 1 owner rules"); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-103
+  - Ref: [E-103](../KONZEPT.md#e-103)
+  - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub enforces it on every path and for every GitHub identity, new repositories are for admins only, members can ask for access, and the rollout restores today's state.
+  - Status: offen
+  - Where: [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-repository.md); the packages RA-01 to RA-10 in [repository-access/specification.md](../repository-access/specification.md)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

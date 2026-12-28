@@ -11,6 +11,7 @@ The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`
 Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except - where the hub cannot write for the organization - a runner of version 7 or later without `ready.hub`.
 Amended by ADR-1932 (#2104): a runner below 7 or of an unknown version gets no `ready` order.
 Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the switch and the merge account of auto-merge and the criteria it applies belong to the repository, no longer to the workgroup, and auto-merge takes only pull requests of repositories assigned to the link's workgroup; the setting per task and per pull request stays.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)

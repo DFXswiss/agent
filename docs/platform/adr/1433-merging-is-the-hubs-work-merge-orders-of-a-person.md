@@ -6,6 +6,7 @@ Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordinati
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): an admin's hosted orchestrator sets and ends a merge order for its admin; every other session still never does.
 Superseded in part by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): "sessions never merge" and the refusal of every session's `github.merge` (check H3d) are withdrawn; a session's `github.merge` is the hub's merge request of its task owner, and the hub's executor alone merges.
 The merge orders, and that only a person sets them, stay as decided here.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge order names person, repository and base and belongs to the repository, no longer to a workgroup; it covers only repositories the person reaches.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)

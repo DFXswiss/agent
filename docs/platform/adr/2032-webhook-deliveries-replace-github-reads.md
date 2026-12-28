@@ -4,6 +4,7 @@ Status: Proposed (2026-12-22); the decision of step 2 of rule [E-94](../KONZEPT.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the work packages of section 9.
 Amended on 2026-12-23: the open decisions O-2 and O-3 of section 10 are decided, both yes as recommended; the other open decisions stay open.
 Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md), without a comparison phase (sections 3.7 and 9).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): decision O-2 keeps that the facts lie in the clear for every repository; readable they are by the members of a workgroup the repository is assigned to and by admins, no longer by every member of the mapped organization.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
