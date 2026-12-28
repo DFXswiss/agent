@@ -712,15 +712,16 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) meets the requirement of ADR-1191 section 7 in part: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
-Missing for the whole requirement: a workflow that runs it in CI on a dedicated runner, the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
-A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
-A listed call never decides the verdict: every run measures it with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
-The reason: its violations are rare stalls of single statements, and under the earlier rule "a listed call that holds fails" the same head was red in one run and green in the next.
-The verdict holds for the machine the run was on: on head 8286b60 run 1 ran every statement slower (the 30 reads of context objects of V1's slowest request 84.3 ms in all, against 7.4 ms in run 2) and failed four unlisted calls, and run 2 passed.
-So a red run names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; a red run means the code only on a dedicated machine.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over 100 ms.
+No test of it fails for a time over a bound ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)): a request, a statement or a step of a job over its bound is reported at the end of the output (`tests/platform/hub/volume/overrun.py`) and in the JSON reports (`AGENT_HUB_VOLUME_REPORT`, `AGENT_HUB_V39_REPORT`), and the measurement of the response times alone judges the rule of 100 ms.
+What still fails it is a check of what the software does: a wrong answer, a scene or a declared state that is not as built, a row of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself.
+It does not measure the other routes (it measures 10 of the inventory's 519 route rows), cold cells with an empty page cache, or the tables its scene leaves empty.
+A call that is not in its list of known violations (`KNOWN_OVER`) is named at the end of the output with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
+Every run measures a listed call with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
+The figures hold for the machine the run was on: on head 8286b60 run 1 ran every statement slower (the 30 reads of context objects of V1's slowest request 84.3 ms in all, against 7.4 ms in run 2) and showed four unlisted calls over, and run 2 none.
+So an overrun in the report names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; an overrun means the code only on a dedicated machine.
 A call is listed when `docs/platform/hub-call-inventory.md` names it a violation and a run of the test, on the path the call's row measures, showed it over; some went over only on a machine that was slow overall, and the inventory says for each what is not known (the code or the machine).
-Which calls are listed, and so which ones the strict verdict judges, is in `KNOWN_OVER` and the inventory.
+Which calls are listed is in `KNOWN_OVER` and the inventory.
 Every call reads a scene that is production-like for the tables the copy fills, the workgroup and the devices, by the table in the test's module docstring of what each call writes and reads, and at which scope; the tables the scene leaves empty are listed per call with the kind of read in `scene.py`, and the inventory's entries name them.
 A call writes only objects of its own unless its reads need the production-like workgroup; such a call (today `POST /v1/tasks`) is measured last, which the test asserts.
 Before each measured request every device is online and the objects the reading calls read are asserted as built (one shared order, of the session starts' page, is restored first).
@@ -733,7 +734,7 @@ It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON report
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
 Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
-What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
+What it is not: a hosted runner is shared with other work, so an overrun in its report names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
 
 ## Heavy test suites (manual start only)
