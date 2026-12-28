@@ -389,11 +389,13 @@ class PromptRegistry:
         answer_by: float | None = None,
         delivering: bool = False,
         prompt_id: str | None = None,
+        stage: Callable[[str | None], None] | None = None,
     ) -> tuple[bool, str | None]:
         """The decision on a submitted prompt (module docstring). ``prompt_id``: a registered prompt the guest itself
         submits (the piped programs' worker, ``agent_guest.sessions``) is taken only as exactly that unused row, never
         as typed text: a row that is gone - withdrawn, refused or accepted, its outcome journaled then - is not
-        accepted and nothing more is journaled."""
+        accepted and nothing more is journaled. ``stage`` gets the sender line of exactly the row that is accepted
+        (None for typed text) inside the transaction, so what it keeps is there before the acceptance is."""
         now = self.journal.clock.now()
         at = iso_ms(now)
         with self.journal.transaction() as db:
@@ -427,6 +429,9 @@ class PromptRegistry:
                 body = prompt_record("prompt_refused", refused, at, attempt, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
                 return False, None
+            speaker = self._opened(session_id, row[1])
+            if stage is not None:
+                stage(speaker)
             db.execute(
                 "UPDATE prompt_registry SET used_at = ? WHERE session_id = ? AND prompt_id = ?",
                 (at, session_id, row[0]),
@@ -439,17 +444,7 @@ class PromptRegistry:
                 body = prompt_record("prompt_refused", gone, at, held, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
             self.state.save_session(replace(session, state="working"), db)
-            return True, self._opened(session_id, row[1])
-
-    def speaker(self, session_id: str, prompt_id: str) -> str | None:
-        """The sender line of the unused registration ``prompt_id``, as ``decide`` returns it with the acceptance; None
-        without one and for a row that is gone. Decides and journals nothing."""
-        with self.journal.transaction() as db:
-            row = db.execute(
-                "SELECT speaker FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
-                (session_id, prompt_id),
-            ).fetchone()
-            return None if row is None else self._opened(session_id, row[0])
+            return True, speaker
 
     def _opened(self, session_id: str, speaker: str | None) -> str | None:
         """A stored sender line in clear (``journalseal``)."""
