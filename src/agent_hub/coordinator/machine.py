@@ -1987,7 +1987,8 @@ def _awaiting(
     of an earlier review (`_awaits_carry`, `_awaits_reviewed`), or the model of an unread Review 2 (`_unread_long`),
     after which the machine still waits for that run's own job (`_review`) or for what holds its first one
     (`_held_until`). Only a hub that leads names the reason, and only there an unread Review 2 has an end
-    (`State.endless`)."""
+    (`State.endless`). A carried Review 1 that started no light checks ends each of them (`_reviews_of`): the head gets
+    its own."""
     since, first = cast(datetime, state.since), reviews[1]
     ends = [since + CARRY_WAIT] if _awaits_carry(facts, state, run, now) else []
     if _awaits_reviewed(facts, state, reviews, now):
@@ -2002,18 +2003,31 @@ def _awaiting(
         ends.append(_run_until(facts, began))
     elif not (run == 2 and _light_open(facts, state, reviews)):  # else the wait for the light checks comes next
         ends.extend(_held_until(facts, state, run, now))
-    if facts.leads:
-        return _waiting(state, (reason, None, ()), max(ends))
-    kept = _waiting(state, (state.wait_reason, state.wait_code, state.wait_read), None if unread else max(ends))
-    return replace(kept, endless=unread)
+    until = max(ends) if facts.leads or not unread else None
+    if first is not None and first.carried_from is not None and not facts.light_ran:
+        own = max([first.at + LIGHT_WAIT, *_held_until(facts, state, 1, now)])
+        until = own if until is None else min(until, own)
+    why: Why = (reason, None, ()) if facts.leads else (state.wait_reason, state.wait_code, state.wait_read)
+    return replace(_waiting(state, why, until), endless=until is None)
 
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
-    """Until when `_first_review` holds the first job of run `run` for a review that runs already or for the author. An
-    unknown merge state may hold it after that: a new wait with its own reason and end (`_merge_unknown`)."""
+    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state whose wait began already
+    (`_merge_unknown`; one that begins later is a new wait with its own reason and end), then for a review that runs
+    already or for the author - but not where the conflict job takes the place of the review."""
+    ends: list[datetime] = []
+    if facts.mergeable == UNKNOWN and not _merge_open(facts):
+        conflicts = facts.fix_open or facts.merge_last is not None  # as `_merge_unknown` decides
+        if state.merge_since is not None and (conflicts or state.order is None):
+            ends.append(state.merge_since + (FIX_WAIT if facts.fix_open else MERGE_WAIT))
+        if conflicts:
+            return ends
     since = cast(datetime, state.since)
-    ends = [since + REVIEW_WAIT] if _review_running(facts, state, now) else []
-    return [*ends, since + AUTHOR_WAIT] if run == 1 and _authored(facts, state, now) else ends
+    if _review_running(facts, state, now):
+        ends.append(since + REVIEW_WAIT)
+    if run == 1 and _authored(facts, state, now):
+        ends.append(since + AUTHOR_WAIT)
+    return ends
 
 
 def _unread_long(state: State, now: datetime) -> bool:

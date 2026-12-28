@@ -853,6 +853,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
     first = cases.delivered(cases.step(replace(led, records=True), State()))
     second_review = cases.delivered(cases.step(replace(led, review1=cases.clean(1)), State()))
     rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
+    pending = cases.facts(review1=cases.clean(1), records=True, ci="pending", wait=("checks_pending", None, ()))
+    checks = cases.step(pending, State())
     asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
     reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
     return {
@@ -944,6 +946,46 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             "carry_pending",
             at + machine.AUTHOR_WAIT,
         ),
+        "earlier review before the conflict job": (
+            replace(
+                replace(reviewed, review1=cases.clean(1, at + 10 * minute), mergeable="unknown", merge_last="conflict"),
+                helpers_read=True,
+                reviewing_since=at + 5 * minute,
+                helper_busy_since=at + 5 * minute,
+            ),
+            replace(first, merge_since=at),
+            11 * minute,
+            "carry_pending",
+            at + 10 * minute + machine.CARRY_WAIT,
+        ),
+        "earlier review before the end of an unknown merge state": (
+            replace(reviewed, review1=cases.clean(1, at), mergeable="unknown", merge_last="conflict"),
+            replace(first, merge_since=at),
+            5 * minute,
+            "carry_pending",
+            at + machine.MERGE_WAIT,
+        ),
+        "unread review beside a carried one": (
+            replace(led, carriable=frozenset({1}), review2_unread=True),
+            cases.observed(cases.judged(1)),
+            1 * minute,
+            "review2_unread",
+            at + machine.LIGHT_WAIT,
+        ),
+        "unread review beside a carried one without the hub's lead": (
+            cases.facts(carriable=frozenset({1}), review2_unread=True),
+            cases.observed(cases.judged(1)),
+            1 * minute,
+            None,
+            at + machine.LIGHT_WAIT,
+        ),
+        "earlier review after an open turn without the hub's lead": (
+            replace(reviewed, leads=False, review1=cases.clean(1), ci="success"),
+            cases.step(cases.facts(turn_ended=False), checks),
+            1 * minute,
+            "turn_open",
+            at + machine.CARRY_WAIT,
+        ),
     }
 
 
@@ -959,7 +1001,7 @@ def test_the_end_of_a_wait_is_when_the_machine_acts(name: str) -> None:
     assert State.of(kept.json(at)) == kept
     assert cases.step(found, kept, seen) == kept  # no pass writes it anew
     for live in (None, Live(nextstep.OPERATION, OP, at)):
-        if live is None and reason == "turn_open":
+        if live is None and not found.turn_ended:
             continue  # without the turn it waits for nothing
         assert derive(pull, kept.json(at), live, at).until == end
     given = None if kept.order is None else kept.order.id
@@ -985,13 +1027,13 @@ def test_an_unread_review_without_the_hub_s_lead_has_no_end() -> None:
     assert (read.step, read.endless) == ("review_2", False)
 
 
-@pytest.mark.parametrize("reason", [machine.CHECKS_PENDING, machine.RERUN_PENDING])
+@pytest.mark.parametrize("reason", [machine.CHECKS_PENDING, machine.CHECKS_HELD, machine.RERUN_PENDING])
 def test_an_unread_review_has_no_end_whatever_the_wait_before_was(reason: str) -> None:
     """The machine itself: without the hub's lead the wait keeps the reason of the one before. Red before: the field
     named the end of that one (Review 1 of #3836)."""
     first, minute = cases.facts(review1=cases.clean(1), records=True), timedelta(minutes=1)
-    if reason == machine.CHECKS_PENDING:
-        before = cases.step(replace(first, ci="pending", wait=(reason, None, ())), State())
+    if reason != machine.RERUN_PENDING:
+        before = cases.step(replace(first, ci="pending", wait=(reason, None, ()), rows_open=True), State())
     else:
         red = replace(first, ci="failure", rerun=((5, 1),))
         before = cases.step(red, cases.delivered(cases.step(red, State())), minute)
