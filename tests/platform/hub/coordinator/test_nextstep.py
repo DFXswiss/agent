@@ -852,7 +852,7 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
     reviewed = replace(led, review1=cases.clean(1, at + 9 * minute), records=True, reviewed_unread=True)
     first = cases.delivered(cases.step(replace(led, records=True), State()))
     second_review = cases.delivered(cases.step(replace(led, review1=cases.clean(1)), State()))
-    rerun =cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
+    rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
     asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
     reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
     return {
