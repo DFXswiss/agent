@@ -252,6 +252,10 @@ const ALWAYS: When = new Map();
 /** An alternative that stands under no condition. */
 const sure = <T extends Value>(value: T): Alt<T> => ({ value, when: ALWAYS });
 
+/** The same value under no condition: what leaves the function whose conditions it gathered, whose names mean
+ *  something else outside. */
+const loose = ({ value }: Alt): Alt => sure(value);
+
 /** What the reading of the values around one chart shares: the steps it may still take, and the values of each constant
  *  read so far (as a value and as classes). */
 interface Budget {
@@ -360,12 +364,14 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
     const known = classes ? budget.classes : budget.values;
     const found = known.get(init) ?? next(init);
     known.set(init, found);
-    return found;
+    // a constant of another function than the one it is read in keeps none of its conditions
+    const here = ts.findAncestor(init, ts.isFunctionLike) === ts.findAncestor(plain, ts.isFunctionLike);
+    return here ? found : found.map(loose);
   }
   // an arrow function or function expression where a class is asked for, as a constant (`className={look(name)}`) or
-  // written in place: what its returns may give
+  // written in place: what its returns may give, without the conditions inside it
   if (classes && (ts.isArrowFunction(plain) || ts.isFunctionExpression(plain)))
-    return either(...returns(plain).map(next));
+    return either(...returns(plain).map(next)).map(loose);
   if (ts.isTemplateExpression(plain)) {
     const spans = plain.templateSpans.flatMap((span) => [texts(next(span.expression)), [sure(span.literal.text)]]);
     return joined([[sure(plain.head.text)], ...spans], '');
@@ -535,6 +541,8 @@ function callerOffences(path: string, text: string): string[] {
           return read();
         } catch (error) {
           if (!(error instanceof Unjudged)) throw error;
+          // a used-up budget is reported once per chart: the first read past it leaves -1 steps, every later one less
+          if (budget.steps < -1) return [];
           found.add(`${path}:${line}: <${name}> ${what} the guard cannot judge: write it plainer`);
           return [];
         }
@@ -677,9 +685,18 @@ describe('every chart spans its card (ADR-3670)', () => {
         'a fixed width (w-32)',
       ],
       ["<div className={cn('flex', (() => 'w-32')())}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // a condition inside a function is not the caller's condition of the same name
+      [
+        "const look = (open: boolean) => (open ? 'w-0' : 'w-full');\n<div className={cn(look(!open), open && 'flex-1')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
       // an index into, or a property of, a constant object of the file: each of its values, for a literal key that one
       [
         "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={cn('flex', W[size])}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['sm']}><Chart id=\"t\" /></div>",
         'a fixed width (w-32)',
       ],
       ['const SIZES = { compact: 40, wide: 200 };\n<Chart id="t" height={SIZES[size]} />', 'height of 40 px'],
@@ -739,6 +756,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       "<div className={cn(!open ? 'w-full' : 'w-0', open && 'flex-1')}><Chart id=\"t\" /></div>",
       "<div className={cn({ 'h-32': tall, 'max-w-3xl': wide })}><Chart id=\"t\" {...props} /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
+      "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
       // a computed key is not read as the name of its variable (left to the review)
       '<div style={{ [width]: 120 }}><Chart id="t" {...props} /></div>',
       'function A() { const H = 200; return <Chart id="a" height={H} />; }\nconst H = 40;',
