@@ -437,6 +437,7 @@ What this decision says of Claude Code holds for the second program too, where t
    The new unit gets only the rest of the session's runtime limit, so a restart never extends it.
    A turn that ran is continued: a prompt the program had recorded in its conversation is not run again, one it had not recorded is run again.
    The program records a prompt before its first step on it, so a restart loses no prompt and runs none twice.
+   The session's first prompt is kept until it is accepted or refused, and a prompt that runs again keeps the line that names its sender.
    Where the record cannot be read, the prompt runs again, because a lost instruction would go unnoticed.
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.

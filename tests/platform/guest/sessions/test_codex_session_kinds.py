@@ -25,7 +25,7 @@ from agent_guest import contexts, files, harness, orchestrator, relay, sessions
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
-from agent_guest.prompts import PromptRegistry
+from agent_guest.prompts import PromptRegistry, withdraw
 from agent_guest.sandbox import unit
 from agent_guest.state import Session
 from tests.platform.guest.orchestrator.conftest import PAIRING_ID, FakeTool
@@ -1137,6 +1137,114 @@ def test_a_start_goes_on_after_a_restart_and_its_prompt_runs_once(
     wait_for(lambda: state_of(context) == "idle")
     assert turns(launcher) == ["Summarise the repository."]
     assert "failed" not in state_records(context)
+
+
+def hold_after(manager: sessions.SessionManager, monkeypatch: pytest.MonkeyPatch, taken: int) -> threading.Event:
+    """The worker takes its prompt number ``taken`` from the queue and does nothing with it until it is told to stop."""
+    held, count = threading.Event(), iter(range(1, taken + 2))
+
+    def listed(_session_id: str, running: Any, _process: Any) -> bool:
+        if next(count) < taken:
+            return True
+        held.set()
+        running.stop.wait(5)
+        return False
+
+    monkeypatch.setattr(manager, "_orchestrator_listed", listed)
+    return held
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_a_restart_between_taking_and_accepting_the_first_prompt_loses_nothing(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, behind: bool
+) -> None:
+    """The worker holds the initial prompt, alone or ``behind`` one that came during the start and ran before it (the
+    session is no longer starting then): the next worker runs it, once."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    held = hold_after(manager, monkeypatch, 2 if behind else 1)
+    listed, gate = manager._piped_tools, threading.Event()
+    monkeypatch.setattr(manager, "_piped_tools", lambda *args: gate.wait(5) and listed(*args))
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    if behind:
+        register(context, (FOLLOW_UP, "Early."))
+        assert manager.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    gate.set()
+    assert held.wait(5)
+    assert state_of(context) == ("idle" if behind else "agent_starting")
+    prompt_file = Path(manager._deferred_file(SESSION))
+    assert prompt_file.is_file()
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: len(records(context, "session.output")) == (2 if behind else 1))
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == ["Summarise the repository."]
+    assert state_records(context).count("prompt_accepted") == (2 if behind else 1)
+    assert "failed" not in state_records(context)
+    assert not prompt_file.exists()
+
+
+def test_a_launch_records_the_first_prompt_the_worker_before_had_taken(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reload starts the next worker while the initial prompt is with neither: a restart still finds it."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    held = hold_after(manager, monkeypatch, 1)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    assert held.wait(5)
+    recorded = manager._meta(SESSION)["run"]
+    assert SESSION not in manager._deferred
+    manager._remember_piped(SESSION, manager._codex[SESSION].start, recorded["since"])
+    kept = manager._deferred_file_read(SESSION)
+    assert kept is not None
+    assert manager._meta(SESSION)["run"]["deferred_prompt_id"] == recorded["deferred_prompt_id"] == kept[0]
+
+
+def test_a_refused_first_prompt_is_not_kept_for_a_restart(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+
+    def withdrawn(session_id: str, _running: Any, _process: Any) -> bool:
+        kept = manager._deferred_file_read(session_id)
+        assert kept is not None
+        with context.journal.transaction() as db:
+            assert withdraw(db, session_id, kept[0])
+        return True
+
+    monkeypatch.setattr(manager, "_orchestrator_listed", withdrawn)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: not Path(manager._deferred_file(SESSION)).exists())
+    assert turns(launcher) == []
+    assert "prompt_accepted" not in state_records(context)
+
+
+def test_a_prompt_that_runs_again_after_a_restart_keeps_its_sender_line(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The restart comes right after the acceptance, before the worker wrote the turn file a second time."""
+    launcher = started(manager, context)
+    running, held = manager._codex[SESSION], threading.Event()
+
+    def accepted(*_args: Any) -> None:
+        held.set()
+        running.stop.wait(5)
+
+    monkeypatch.setattr(manager, "_codex_run", accepted)
+    line = "agent.example instruction from: a person"
+    PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, " Build it.\n", line)
+    assert manager.submit_codex(SESSION, FOLLOW_UP, " Build it.\n") is True
+    assert held.wait(5)
+    assert state_of(context) == "working"
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == [f"Build it.\n\n{line}"]
 
 
 def hold_the_turn(

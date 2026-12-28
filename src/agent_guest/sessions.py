@@ -1499,7 +1499,8 @@ class SessionManager:
             running.terminal.serve(protocol, tap, str(opened.thread_id))
         if running.interrupted is not None:
             self._codex_run(session_id, protocol, f"again-{secrets.token_hex(16)}", running.interrupted)
-        initial = self.deferred_prompt(session_id)
+        with self._lock:
+            initial = self._deferred.pop(session_id, None)  # its file stays until the prompt is decided (`_codex_turn`)
         if initial is None:
             self._codex_ready(session_id, running.start)
         else:
@@ -1710,14 +1711,19 @@ class SessionManager:
                 else:
                     typed.done(None)
                 return
+            registry = PromptRegistry(self.context.journal, self.context.state)
             if isinstance(protocol, CodexStdioSession):
-                self._turn_file_write(session_id, text, None)  # before the acceptance: an accepted text is never lost
+                # before the acceptance, with its sender line: an accepted text is never lost and never without it
+                sender = registry.speaker(session_id, prompt_id) if typed is None else None
+                self._turn_file_write(session_id, _with_sender(text, sender), None)
             try:
                 # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
-                registry = PromptRegistry(self.context.journal, self.context.state)
                 accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id if typed is None else None)
             except StateError:
                 accepted, speaker = False, None
+            kept = self._deferred_file_read(session_id)
+            if kept is not None and kept[0] == prompt_id:
+                Path(self._deferred_file(session_id)).unlink(missing_ok=True)  # decided: no later process runs it
         if not accepted:
             Path(self._turn_file(session_id)).unlink(missing_ok=True)
             if typed is not None:
@@ -1726,9 +1732,7 @@ class SessionManager:
         submitted = normalise(text)
         # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
-        if speaker is not None:
-            submitted = f"{submitted}\n\n{speaker}"
-        submitted = self._with_notice(session_id, submitted, running)
+        submitted = self._with_notice(session_id, _with_sender(text, speaker), running)
         self._codex_run(session_id, protocol, prompt_id, submitted, typed)
 
     def _codex_run(
@@ -2452,7 +2456,9 @@ class SessionManager:
     def _remember_piped(self, session_id: str, start: _Start, since: float) -> None:
         """``_remember_run`` of the second program: its pipes end with the control process, so a restarted one needs
         what starts the unit again (``KEPT_START``) and ``since`` when the run counts against its runtime limit."""
-        deferred, meta = self._deferred.get(session_id), self._meta(session_id)
+        # one the replaced worker had taken and nobody decided yet is only in its file (`_codex_turn`)
+        deferred = self._deferred.get(session_id) or self._deferred_file_read(session_id)
+        meta = self._meta(session_id)
         meta["run"] = {
             "started_at": self.context.journal.clock.now(),
             "deferred_prompt_id": None if deferred is None else deferred[0],
@@ -2502,8 +2508,9 @@ class SessionManager:
         return f"{self.paths.session_dir(session_id)}/{DEFERRED_FILE}"
 
     def _deferred_file_write(self, session_id: str, prompt: tuple[str, str]) -> None:
-        """The deferred initial prompt until it is handed out (root 0600 in the root-owned session directory, which the
-        session's user cannot list: encrypted with the session's folder, ADR-776 section 4)."""
+        """The deferred initial prompt until it is handed out, for a piped program until it is accepted or refused
+        (``_codex_turn``); root 0600 in the root-owned session directory, which the session's user cannot list:
+        encrypted with the session's folder, ADR-776 section 4."""
         descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".prompt-")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump({"prompt_id": prompt[0], "text": prompt[1]}, handle, ensure_ascii=False)
@@ -2582,7 +2589,8 @@ class SessionManager:
         """(Under the lock.) Stand in for the worker that the former control process had for a session of the second
         program: it takes the prompts until the next one is there. None when its start was not recorded, and after a
         boot of the VM, which leaves no harness file below ``/run``: the session ends then as the first program's, whose
-        pane is gone."""
+        pane is gone. An initial prompt that was neither accepted nor refused is delivered again, also when another
+        prompt ran before it."""
         run = self._meta(session.id).get("run")
         run = run if isinstance(run, dict) else {}
         kept, since = run.get("start"), run.get("since")
@@ -2592,7 +2600,7 @@ class SessionManager:
             return None
         if not os.path.isfile(self.paths.harness_file(session.id)):
             return None
-        prompt = self._deferred_file_read(session.id) if session.state == "agent_starting" else None
+        prompt = self._deferred_file_read(session.id)
         if prompt is not None and prompt[0] == run.get("deferred_prompt_id"):
             self._deferred[session.id] = prompt
         else:
@@ -3156,6 +3164,12 @@ def _encodable(text: str) -> bool:
 
 def _token_sha256(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _with_sender(text: str, speaker: str | None) -> str:
+    """A prompt's text as a piped program gets it: normalised, with its sender line (ADR-083 section 1) behind it."""
+    submitted = normalise(text)
+    return submitted if speaker is None else f"{submitted}\n\n{speaker}"
 
 
 def _with_state(session: Session, state: str) -> Session:
