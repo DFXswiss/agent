@@ -50,9 +50,10 @@ after the hub confirmed the end of the placement, or once the last time the hub 
   VM that ran, and a list that says `running`, clear it. While the hub stays unreachable after a restart, every such
   disk stays.
 - A VM in a slot the device lost without retiring it is only out of reach (`WorkVms._left_to_the_hub`): it stays as it
-  is, is asked about like every other one, and a resume of it is refused. With the hub's word, or once the time passed,
-  its row is `deleting`, and the disk goes with the next daemon that has the slot, or with the slot when
-  `workvm install` retires it.
+  is, is asked about like every other one, and a resume of it is refused. With the hub's word, or for a `stopped` row
+  once the time passed, its row is `deleting`, and the disk goes with the next daemon that has the slot, or with the
+  slot when `workvm install` retires it. A row left `stopping`, because its VM ran at the restart, goes by no time
+  (`WorkVms.idle_pass` reads only `stopped` ones): it waits for the hub's word.
 - A disk that is physically gone, because Lima no longer has the instance or its slot was retired, is reported `ended`.
 
 **A failure of this device** before it sent `started` is reported `refused`, whatever the step (the hub takes it for a

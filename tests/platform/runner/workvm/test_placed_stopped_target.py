@@ -308,6 +308,7 @@ def test_a_list_from_before_the_stop_changes_nothing(world: World) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
         reports.script["ending"] = ["stopped"]  # the hub's answer decides, not the list
+        target.report_seconds = 60.0  # no renewal hears `stopped` before the question is asked
         await told(target, order("running"))
         assert reports.life() == [*SERVED, ("ending", "restart")]
         assert (target.kept, target.over) == ({PLACEMENT}, {})
@@ -558,6 +559,38 @@ def test_a_resume_with_a_later_time_that_fails_keeps_the_disk_until_then(world: 
         assert await vms.idle_pass() == []
         world.now += timedelta(seconds=1)
         assert await vms.idle_pass() == [vm.id]
+
+    world.run(body)
+
+
+def test_a_kept_disk_is_no_room_a_start_takes_back(world: World) -> None:
+    """The heartbeat's figure leaves it out, and it does not hold back the agent pool, which the hub ordered to yield:
+    no start could drop it. Once its time is over it is the start's own room again."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        _target, vm = await stopped(vms, reports)
+        end = reports.kept_until
+        assert end is not None
+        assert vm.disk_gib
+        world.disk_free_gib = 200
+        claimed: list[str] = []
+
+        async def finish() -> None:
+            """The claimed VM is deleted."""
+
+        async def claim() -> Any:
+            claimed.append("vm-pool")
+            return finish
+
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim)
+        assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == 0
+        assert await vms._yield_agent_pool([], 16, 1, 0)
+        assert claimed == ["vm-pool"]
+        world.now = end
+        assert (await vms.disk_figures())["workvm_disk_reclaim_mib"] == vm.disk_gib * 1024
+        assert not await vms._yield_agent_pool([], 16, 1, 0)
+        assert claimed == ["vm-pool"]
 
     world.run(body)
 

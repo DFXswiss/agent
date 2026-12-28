@@ -11,11 +11,13 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
 - The target deletes a kept disk only after the hub confirmed the end of the placement, or once the last `kept_until` it heard is over.
   Neither its own keep time, nor a lack of disk room, nor the end of the task on the device, nor the loss of a slot that was not retired deletes one before.
   After a restart of its runner no stored time counts before the first list, so while the hub stays unreachable then the disk stays.
+- `workvm_disk_reclaim_mib` of the heartbeat leaves out the disks kept that way, because no start takes them back.
 - A desired state without the section `work_placements` ends no placement on the target; an empty list ends all, as before.
 - **Deploy order: the hub first, then the runners.**
-  - A new runner at a hub of before: `ending` is refused with 400, so the disk stays until the lease ran out and the placement is listed no more; an answer `stopped` names no time, so the next list does.
+  - A new runner at a hub of before: `ending` is refused with 400, so after a restart the disk stays until the lease ran out and the placement is listed no more; an answer `stopped` names no time, so the next list does.
+    A VM that stood idle for the device's whole keep time is still served, so its lease goes on: its disk stays until the source stops or releases it, its session or task ends, or the hub is updated, and the device asks again with every report interval.
   - A hub of this change with a runner of before: the runner ignores `kept_until`, never sends `ending` and reports `ended` after it deleted the disk, which the hub accepts as before; the two gaps this change closes stay open on that device until its runner is updated.
   - A runner rolled back and updated again: the older one resumes a disk without clearing `kept_until`, so the newer one lets no such time count before it followed a list.
   - The switch `work_vm_anywhere` goes on only after both run everywhere.
-- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3644.json`, kind `rule`): there is no new order to a runner.
+- **The runner version rises by two, `MINIMUM` does not** (`runner_raises/PR-3644.json` and, for the disk figure, `runner_raises/PR-3683.json`, both of the kind `rule`): there is no new order to a runner.
 - `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), NULL for every row that exists; the hub's tables stay as they are.

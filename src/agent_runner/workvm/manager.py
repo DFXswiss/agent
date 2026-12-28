@@ -3110,13 +3110,18 @@ class WorkVms:
         holds and that Lima did not delete stays stopped (`_delete_parked`), and one a call started again meanwhile
         stays as well, so the request waits for the next wake instead of asking Lima again at once. None goes while the
         network boundary does not hold: its session cannot fetch its files then (`delete`, `claim`)."""
-        rows = await records.live(self.deps.db, "stopped")
-        stopped = [vm for vm in rows if not self.resuming[vm.id] and not self._kept_for_hub(vm)]
+        stopped = [vm for vm in await self._reclaimable() if not self.resuming[vm.id]]
         if not stopped:
             return False
         oldest = next((vm for vm in stopped if self._saved(vm)), stopped[0])
         await self.delete(oldest, reason="idle", claim="disk")
         return not await self._still_usable(oldest.id)
+
+    async def _reclaimable(self) -> list[WorkVm]:
+        """The stopped work VMs whose disk a start may take back, the oldest first: none whose disk is kept for a
+        placement (`_kept_for_hub`), so none of those is counted as room either (`disk_figures`,
+        `_yield_agent_pool`)."""
+        return [vm for vm in await records.live(self.deps.db, "stopped") if not self._kept_for_hub(vm)]
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
         """Whether a new VM of `cpus` cores would start now as `kind` (`start_refusal` names nothing against it)."""
@@ -3701,11 +3706,10 @@ class WorkVms:
         (`Deps.claim_agent_pool`, only unassigned ones) until the start's disk fits or none is left; the caller holds
         `slot_lock` and books its row in the same hold, so no refill takes the disk meanwhile, and runs the deletions
         collected in `yielded` after it left the lock. Whether the disk fits now. While the start's own reclaimable disk
-        is there - a ready work VM pool entry or a stopped work VM, which `attempt` drops next - no agent pool VM goes:
-        the reserve yields only when it alone blocks the start."""
+        is there - a ready work VM pool entry or a stopped work VM (`_reclaimable`), which `attempt` drops next - no
+        agent pool VM goes: the reserve yields only when it alone blocks the start."""
         if not await self.volume_away() and (
-            any(entry.state == "ready" for entry in await records.pool(self.deps.db))
-            or await records.live(self.deps.db, "stopped")
+            any(entry.state == "ready" for entry in await records.pool(self.deps.db)) or await self._reclaimable()
         ):
             return False
         while (finish := await self.deps.claim_agent_pool()) is not None:
@@ -3729,9 +3733,9 @@ class WorkVms:
         contracts/changes/DISK-MEASURED.md, #1855): the free space per volume, what the disks there may still take
         (display only; `Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the
         runner's wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes
-        back by itself (the ready pool entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the
-        current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space
-        is not known: the hub then judges the device as a runner before these figures."""
+        back by itself (the ready pool entries and the stopped work VMs, `_reclaimable`), and `workvm_disk_base_mib`,
+        the disk of the current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while
+        the free space is not known: the hub then judges the device as a runner before these figures."""
         # the time first, then the measurement: every row it reads is at least as new as this time, so the hub counts
         # every grant and VM after it (less a margin) as not held yet (`diskroom.RESERVED_SQL`, review 2 of #1855)
         measured_s = int(self.deps.now().timestamp())
@@ -3744,7 +3748,7 @@ class WorkVms:
         ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
         # each ready entry with the disk its clone really got (#1858), as `records.disk_in_use` books it
         pooled = sum(self.pool_gib if entry.disk_gib is None else int(entry.disk_gib) for entry in ready)
-        stopped = sum(vm.disk_gib or 0 for vm in await records.live(self.deps.db, "stopped"))
+        stopped = sum(vm.disk_gib or 0 for vm in await self._reclaimable())
         return {
             **found.heartbeat(),
             "disk_measured_s": measured_s,

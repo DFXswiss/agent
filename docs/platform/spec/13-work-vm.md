@@ -1915,7 +1915,8 @@ Example, two parts and their combination:
     A restart that finds a VM that ran, and a list that says `running`, clear the time.
     While the hub stays unreachable after a restart, every kept disk stays, also one whose time is over.
   - A VM in a slot the device lost without retiring it (§6.1) is out of reach, not gone: the restart and the guard of the boundary leave its row and its disk, the hub is asked as for every other one, and a resume is `refused`.
-    The hub's word, or `kept_until`, ends it as every other one: its row is `deleting` then, and the disk goes with the next runner that has the slot, or with the slot once `workvm install` retires it.
+    The hub's word ends it, and `kept_until` as well while its row is `stopped`: its row is `deleting` then, and the disk goes with the next runner that has the slot, or with the slot once `workvm install` retires it.
+    A VM that ran at the restart is left `stopping`, because its end is not confirmed; no time ends that row, only the hub's word does.
   - A disk that is physically gone (Lima no longer has the instance, or its slot was retired) is reported `ended`.
 - What the hub holds, what the target does with the disk, and who decides:
   - `placed`, `accepted` without `kept_until`: no VM ran for the session; the target's failure ends it (`refused`), and what a former daemon left goes once the hub answered `ending` with this state.
@@ -1924,7 +1925,7 @@ Example, two parts and their combination:
   - `placed`, `accepted` with `kept_until`: a resume, the disk as for `stopped`; the target never ends it for its age while it works on the order.
   - `ended`, `cancelled`, `lost`, `refused`, or not listed: the disk goes.
 - The places that may delete a disk on the target all follow the rule (`WorkVms._kept_for_hub`):
-  - the idle pass, for its age, and a start that needs disk room (`WorkVms._drop_one_stopped`), both again when the VM is marked `deleting`;
+  - the idle pass, for its age, and a start that needs disk room (`WorkVms._drop_one_stopped`), both again when the VM is marked `deleting`; a disk kept so is no room a start takes back in the device's disk figures either;
   - the end of a placement and the pass over VMs without an owner (`PlacedTarget._close`, `_clear`), after the hub's word;
   - the reconciliation after a restart, which only stops the VM, and the first start that finds a VM of a former daemon (`_left`, `_anew`), after the answer to `ending`;
   - the end of the task on this device, which leaves the VM to its placement (`WorkVms.close_task`); the session has no row here.

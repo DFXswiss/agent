@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner counts the kept disk of a placed work VM as room a start takes back, though no start may delete it"}
