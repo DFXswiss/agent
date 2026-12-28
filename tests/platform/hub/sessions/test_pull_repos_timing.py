@@ -21,6 +21,7 @@ bounds. The test of every run (ADR-3753) reads the same answer and the same plan
 from __future__ import annotations
 
 import json
+import sys
 import time
 from types import SimpleNamespace
 from typing import Any, cast
@@ -143,15 +144,25 @@ def _named(
     assert len(found) == len({1 + (n * 37) % listed for n in range(1, pulls + 1)}), len(found)
     assert resting, "no session at rest named its repositories"
     assert all(1 <= len(repos) <= pull_repos.MAX_REPOS for repos in found.values())
-    assert not any(
-        node.get("Node Type") == "Seq Scan" and node.get("Relation Name") == "core_pull" for node in _nodes(plan)
-    ), plan
+    # only the index of the open pull requests with a task: never the ended ones, never a walk without its condition
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == "core_pull"]
+    assert [node.get("Index Name") for node in scans] == ["core_pull_open_responsible"], plan
+    assert "(responsible_task IS NOT NULL)" in scans[0].get("Index Cond", ""), plan
     return seconds
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_the_pull_repos_name_the_open_pull_requests_of_the_listed_sessions_and_read_them_by_an_index(
-    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any]
+    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _named(world, migrated_db, owner, FEW_PULLS, listed=FEW_LISTED, runs=1)
 
 
