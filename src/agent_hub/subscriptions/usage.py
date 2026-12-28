@@ -190,14 +190,16 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
+    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user' AND c.owner_id = u.owner_id,"
+    " c.kind, c.owner_id = u.owner_id"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
-"""The subscriptions of other owners the caller used. `primary` is true for a person's own subscription of either
-program and false for every other one, also one an organization holds: the clients name a subscription of the workspace
-by its ID (ADR-703 section 6)."""
+"""The subscriptions of other owners the caller used, each with its owner at the use, which a transfer keeps
+(`orgowned.MIRRORS`), and whether that owner holds it now. `primary` is true for a person's own subscription of either
+program, while the owner at the use holds it, and false for every other one, also one an organization holds or held at
+the use: the clients name a subscription of the workspace by its ID (ADR-703 section 6)."""
 MAX_ANSWER = MAX_SUBSCRIPTIONS * len(KINDS) + SHARED_ANSWER + 1000
 """The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS` of each program), the
 workspace's up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the
@@ -495,7 +497,6 @@ def answer(
     latest = fixed.until if fixed is not None else now
     # the subscriptions of the caller's workspace (ADR-896) that somebody used: everybody of its workspace organizations
     usable = usable_by(connection, caller, platform)
-    listed: set[UUID] = set()
     if usable:
         bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
         listed = {row[0] for row in connection.execute(USED, bounds).fetchall()}
@@ -505,7 +506,15 @@ def answer(
             if shared.id in listed
         ]
     foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
-    wanted += [Wanted(record, owner, primary, kind) for record, owner, primary, kind in foreign if record not in listed]
+    # each record once, since an entry holds the whole use of its record. The rows of a transferred one keep its former
+    # owners: one listed above is left out, and of several owners the one that holds it now is named, else the first.
+    known = {item.record for item in wanted}
+    others: dict[UUID, Wanted] = {}
+    for record, owner, primary, kind, holds in foreign:
+        if record not in known and (holds or record not in others):
+            others.pop(record, None)  # so that the entries stay in the order of their owners
+            others[record] = Wanted(record, owner, primary, kind)
+    wanted += others.values()
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]
     if fixed is not None:

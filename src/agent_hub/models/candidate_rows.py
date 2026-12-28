@@ -470,7 +470,7 @@ def _held_rows(
         if not hmac.compare_digest(mac, bytes(row_mac)):
             continue
         kind, primary = row[-6:-4]
-        release = Release(record, owner, named if is_named else (), pooled if is_pooled else (), kind, primary)
+        release = Release(record, owner, kind, named if is_named else (), pooled if is_pooled else (), primary)
         _text, unreadable, fetched_at, device = row[-4:]
         reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
         held[record] = (release, verdict, reading)
@@ -585,11 +585,13 @@ def admin_read(
     named: dict[UUID, set[str]] = {}
     pooled: dict[UUID, set[str]] = {}
     owners: dict[UUID, UUID] = {}
+    kinds: dict[UUID, str] = {}
     verdicts: dict[UUID, str] = {}
     readings: dict[UUID, dict[str, Any]] = {}
     for prepared in lists:
         for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True):
             owners.setdefault(release.id, release.owner)
+            kinds.setdefault(release.id, release.kind)
             verdicts.setdefault(release.id, verdict)
             named.setdefault(release.id, set()).update(release.named)
             pooled.setdefault(release.id, set()).update(release.pooled)
@@ -600,7 +602,8 @@ def admin_read(
         mine = [release.id for release in own.releases]
         return Prepared(own.releases, own.verdicts, own.readings, _needs(connection, mine))
     releases = [
-        Release(record, owners[record], tuple(sorted(named[record])), tuple(sorted(pooled[record]))) for record in ids
+        Release(record, owners[record], kinds[record], tuple(sorted(named[record])), tuple(sorted(pooled[record])))
+        for record in ids
     ]
     return Prepared(
         releases,

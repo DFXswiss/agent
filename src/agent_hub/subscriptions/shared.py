@@ -165,10 +165,11 @@ class Release:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of the record (`KINDS`), named by whoever builds one: only a session of its program may be
+    served by it."""
     named: tuple[str, ...]
     pooled: tuple[str, ...]
-    kind: str = FIRST_PROGRAM[0]
-    """The subscription kind of the record (`KINDS`): only a session of its program may be served by it."""
     primary: bool = False
     """The record is its organization's primary one, which every device opens (`Shared.opened`)."""
 
@@ -244,7 +245,7 @@ def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformSta
         operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
         pooled = tuple(granted) if operator else ()
         if named or pooled:
-            found.append(Release(record, owner, tuple(sorted(named)), pooled, str(kind), bool(primary)))
+            found.append(Release(record, owner, str(kind), tuple(sorted(named)), pooled, bool(primary)))
     return found
 
 
