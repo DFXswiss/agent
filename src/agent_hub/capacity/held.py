@@ -133,8 +133,9 @@ def held_back(
     holds the need says that the figures are being measured again (`AGAIN`), unless the caller can never hold the disk
     (`NEVER_HERE`). `anywhere`: a work VM placed on any device (`ANYWHERE`), whose `disk` wait says nothing of the
     caller's measurement. `elsewhere`: the judgement found room for the start on another device (`starts`, "Room
-    elsewhere"), so the sentence ends with `ELSEWHERE`. `capacity` None: the judgement read no figures of the caller (a placed start that waits its
-    `turn`, or a caller that is no candidate of its workgroup), so every figure of the caller is null."""
+    elsewhere"), so the sentence ends with `ELSEWHERE`. `capacity` None: the judgement read no figures of the caller (a
+    placed start that waits its `turn`, or a caller that is no candidate of its workgroup), so every figure of the
+    caller is null."""
     figures: Mapping[str, int] = {} if capacity is None else capacity.optional
     clone = disk_mib if capacity is None else disk.clone_mib(capacity, disk_mib)
     disk_need = disk.start_mib(clone)  # as `disk.judge` weighs it
