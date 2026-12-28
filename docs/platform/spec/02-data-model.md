@@ -2590,12 +2590,12 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `person_act` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: `id` PK, `request_id` uuid UNIQUE NULL (the `device_request` of kind `github.person_act`; null exactly for `rollout`), `org_id`, `person_id`, `account_id` bigint NULL (the GitHub account the act is judged for),
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
-    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
+    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
     `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout`),
     `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`) and `outcome_at` (both or neither);
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC)
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
-    A request that has a `written_at` gets no second permission; the outcome is set once; never deleted (E-66), every update kept in `row_history`
+    A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL; index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).

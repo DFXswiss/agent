@@ -136,7 +136,8 @@ _SPACE = re.compile(r"\s+")
 PERMIT: ContextVar[frozenset[str]] = ContextVar("github_ready_permit", default=frozenset())
 """The pull requests the running block may take out of draft (module docstring, "The permit")."""
 TO_READY = (
-    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft number"
+    " repository { nameWithOwner } } } }"
 )
 """The one text a person's own act marks a pull request ready with (`person_ready`)."""
 _PERSON: ContextVar[str | None] = ContextVar("github_person_ready", default=None)
