@@ -584,6 +584,52 @@ def test_the_values_of_production_are_in_form_and_over_the_bound() -> None:
     assert [name for name, row in rows.items() if row.measured_at is None or times.within(row)] == []
 
 
+AT_VOLUME = "2026-12-27T10:00:00.000Z"
+"""When the volume scenes measured their value in the tests of `volume-values.csv`."""
+VALUES = "endpoint,duration_ms,measured_at\n"
+
+
+def test_a_slow_value_of_the_volume_scenes_is_kept_like_one_of_production(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The measuring run of develop measures on a small database; only a change that touches the endpoint, or a new
+    measurement at volume, replaces such a row."""
+    path = tmp_path / "response-times.csv"
+    row = f"GET /v1/me,250.0,{AT_VOLUME},\n"
+    path.write_text(HEADER + row, encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(VALUES, encoding="utf-8")
+    path.with_name(times.VOLUME_VALUES).write_text(f"{VALUES}GET /v1/me,250.0,{AT_VOLUME}\n", encoding="utf-8")
+    night = io.StringIO(line("2026-12-28T01:00:00Z", "GET", "/v1/me", "5.0"))
+    assert times.main(["--file", str(path), "--keep-production"], stdin=night) == 0
+    assert path.read_text(encoding="utf-8") == HEADER + row
+    assert capsys.readouterr().out == "volume value kept: GET /v1/me: 250.0 ms, test VM 5.0 ms\n"
+    touched = io.StringIO(line("2026-12-28T09:00:00Z", "GET", "/v1/me", "5.0"))
+    assert times.main(["--file", str(path)], stdin=touched) == 0
+    assert path.read_text(encoding="utf-8") == HEADER + "GET /v1/me,5.0,2026-12-28T09:00:00.000Z,\n"
+
+
+def test_a_measuring_run_of_the_volume_scenes_keeps_its_values_over_the_bound(tmp_path: Path) -> None:
+    """Its own value enters the row unless production's is slower, and only the scenes change `volume-values.csv`."""
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,337.3,{REAL},\n", encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(f"{VALUES}GET /v1/me,337.3,{REAL}\n", encoding="utf-8")
+    volume = path.with_name(times.VOLUME_VALUES)
+    volume.write_text(f"{VALUES}GET /v1/a,150.0,{AT_VOLUME}\n\nGET /v1/me,500.0,{AT_VOLUME}\n", encoding="utf-8")
+    at = "2026-12-28T09:00:00Z"
+    lines = [line(at, "GET", "/v1/me", "7.0"), line(at, "GET", "/v1/me", "120.0"), line(at, "GET", "/v1/a", "3.0")]
+    times.update(path, lines, {"GET /v1/a", "GET /v1/me"}, keep=True, volume=True)
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,3.0,{at[:-1]}.000Z,\n\nGET /v1/me,337.3,{REAL},\n"
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,120.0,{at[:-1]}.000Z\n"
+    times.update(path, [line(at, "GET", "/v1/me", "120.0")], {"GET /v1/me"}, keep=True)
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,120.0,{at[:-1]}.000Z\n"
+
+
+def test_the_values_of_the_volume_scenes_are_in_form_and_over_the_bound() -> None:
+    """Read by the script itself; one within the bound would keep nothing."""
+    rows = times.volume_values(times.FILE)
+    assert [name for name, row in rows.items() if row.measured_at is None or times.within(row)] == []
+
+
 def test_a_file_from_before_the_last_column_keeps_every_other_line(tmp_path: Path) -> None:
     old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,460.9,{AT}\n"
     _, text, path = run(tmp_path, old)

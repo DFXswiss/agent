@@ -23,12 +23,15 @@ This page says what a row means where the row alone does not tell it; a note hol
 - Its rows are measured at a volume like production's for the tables the scenes fill; every request a scene sends counts, those of its seed included, and a production value over 100 ms stays unless the scene was slower.
 - A statement over 100 ms runs inside its request, so the request's row is over the bound as well.
 - A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
+  That holds for a step of `workitems.follow` over 100 ms whose statements each stayed within it too (`Steps.over`, pinned by `tests/platform/hub/volume/test_measured_whole.py`).
+- A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run changes that file.
+- `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production, so a later measurement on a small database never replaces it and the row turns too old instead, which is due again at volume.
 - Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 
 ## A slow value of production stays
 
 [production-values.csv](production-values.csv) holds the values over 100 ms that were measured in production.
-A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are.
+A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
 While the row is ignored it holds no release back, however old it is; when the ignore ends, it counts again.
 
 ## A single fast request of 2026-12-27 proves nothing

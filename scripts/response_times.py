@@ -64,6 +64,12 @@ them stays as it is, also its `ignored_until`, unless the test VM was slower tha
 such a slower value too, ignored or not, until a value no slower than production's is entered without this option.
 Standard output names each kept row with both values. The counts stay as they are.
 
+A small database is no proof against a volume like production's either: `volume-values.csv` beside the file holds the
+values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
+`volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way.
+Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and takes out
+each one it measured within it, so only a measurement at volume, or one without this option, ends the protection.
+
     python3 scripts/response_times.py --resolve
 
 resolves the conflict markers a merge left in the file: each endpoint gets its newer measurement of the two sides, and
@@ -110,6 +116,8 @@ FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 """The response-time file of the repository."""
 PRODUCTION = "production-values.csv"
 """The file beside it with production's values over the bound, in the same form without the last column."""
+VOLUME_VALUES = "volume-values.csv"
+"""The file beside it with the values over the bound of the volume scenes, in the form of `PRODUCTION`."""
 COUNTS = "request-counts.csv"
 """The file beside it with the requests of each endpoint's last fed log of more than one; there once a log was fed."""
 COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
@@ -801,23 +809,55 @@ def store_counts(path: Path, held: Mapping[str, Count], counts: Mapping[str, Cou
         put(path.with_name(COUNTS), counts_text(counts.values()))
 
 
+def volume_values(path: Path) -> dict[str, Row]:
+    """The values of `VOLUME_VALUES` beside the response-time file `path`, none when it is missing."""
+    file = path.with_name(VOLUME_VALUES)
+    return read(file.read_text(encoding="utf-8")) if file.exists() else {}
+
+
+def slower(one: Mapping[str, Row], other: Mapping[str, Row]) -> dict[str, Row]:
+    """Both sets of values, the slower one of an endpoint that has two."""
+    both = dict(one)
+    for name, row in other.items():
+        if name not in both or float(row.duration_ms) > float(both[name].duration_ms):
+            both[name] = row
+    return both
+
+
+def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
+    """Put the values over the bound of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
+    take out those it measured within it; unchanged values write nothing."""
+    held = volume_values(path)
+    values = {name: row for name, row in held.items() if name not in measured}
+    values |= {name: row._replace(ignored_until="") for name, row in measured.items() if not within(row)}
+    if values != held:
+        put(path.with_name(VOLUME_VALUES), text_of(sorted(values.values(), key=order), every=False))
+
+
 def update(
-    path: Path, lines: Iterable[str], routes: Iterable[str], *, keep: bool = False
+    path: Path, lines: Iterable[str], routes: Iterable[str], *, keep: bool = False, volume: bool = False
 ) -> tuple[int, int, int, list[str], list[str]]:
     """Merge the measurements of `routes` in the log `lines` (`fed`) into the file at `path` (created when missing) and
     its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
     skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
-    the bound. With `keep` the values of production stay and are named (`production_kept`), and so do the counts; a
-    missing `PRODUCTION` is an error then, never no value."""
+    the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`),
+    and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
+    are those of a measuring run of the volume scenes: only production's values stay, and `VOLUME_VALUES` takes the
+    measured ones (`store_volume`)."""
     found, counts, skipped = fed(lines)
     wanted = set(routes)
     with alone(path):
         held, before = held_in(path), counts_beside(path)
         if keep:
             production = read(path.with_name(PRODUCTION).read_text(encoding="utf-8"))
-            for name in production_kept(held, found, production):
+            protected = production if volume else slower(production, volume_values(path))
+            measured = {name: row for name, row in found.items() if name in wanted}
+            for name in production_kept(held, found, protected):
                 tested = found.pop(name).duration_ms
-                print(f"production value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
+                where = "production" if protected[name] is production.get(name) else "volume"
+                print(f"{where} value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
+            if volume:
+                store_volume(path, measured)
         else:
             logs = {name: count for name, count in counts.items() if name in wanted and count.requests > 1}
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})

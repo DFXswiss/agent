@@ -31,13 +31,15 @@ measures at a volume like production's (ADR-1191 section 6, ADR-3753): it runs t
 without a path) as one measuring run (`-m volume`, the recorder loaded) on a PostgreSQL server of its own, and enters
 every route they answered with success with the slowest of its requests, never the newest alone (`response_times.py`,
 `update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
-Being a measuring run, a scene fails for every statement over 100 ms, of a request or of a job
-(`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step of a job or lock hold
-that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then ends with 1 and names
-each of them, after the rows were entered. Standard output ends with the line of each route's slowest request, which
-`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run. A scene builds
-millions of rows: run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test
-marked `volume`).
+Each value over the bound goes into `volume-values.csv` beside the list, and each route measured within it leaves
+that file, so the small database of a later single measurement never replaces a slow row of the scenes
+(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
+of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
+of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
+ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
+slowest request, which `python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file
+of the run (without `volume-values.csv`, which only the run's own checkout writes). A scene builds millions of rows:
+run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
 from __future__ import annotations
@@ -300,7 +302,7 @@ def measure_volume(scenes: Sequence[str], file: Path) -> int:
         lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     if not lines:
         raise Unmeasured(f"the scenes answered no request with success (pytest ended with {code})")
-    replaced, added, skipped, foreign, over = times.update(file, lines, times.endpoints(), keep=True)
+    replaced, added, skipped, foreign, over = times.update(file, lines, times.endpoints(), keep=True, volume=True)
     print(f"{file}: {replaced} rows replaced, {added} added, {skipped} hub.request lines skipped", file=sys.stderr)
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)

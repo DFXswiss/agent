@@ -853,17 +853,18 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], code: int
 ) -> None:
     """One measuring run of the scenes; a scene that failed (an overrun is judged there) ends the run with 1, after the
-    rows were entered, and a production value over the bound stays unless the scene was slower."""
+    rows were entered, a production value over the bound stays unless the scene was slower, a value over the bound
+    goes into `volume-values.csv`, and a request of no route is left out and named."""
     file = tmp_path / "times.csv"
     file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\nGET /c,300.0,{OLD}\n", "utf-8")
-    production = f"endpoint,duration_ms,measured_at\nGET /c,300.0,{OLD}\n"
-    file.with_name(measure.times.PRODUCTION).write_text(production, "utf-8")
+    values = "endpoint,duration_ms,measured_at\n"
+    file.with_name(measure.times.PRODUCTION).write_text(f"{values}GET /c,300.0,{OLD}\n", "utf-8")
     ran: list[tuple[list[str], tuple[str, ...]]] = []
-    slow, fast = request(OLD, "/a", "120.0"), request(NEW, "/b", "1.0")
+    slow, fast, gone = request(OLD, "/a", "120.0"), request(NEW, "/b", "1.0"), request(NEW, "/gone", "2.0")
 
     def run_test(test: list[str], postgres: str, log: Path, options: tuple[str, ...] = ()) -> int:
         ran.append((test, options))
-        lines = [request(OLD, "/a", "7.5"), slow, request(NEW, "/a", "7.5"), fast, request(NEW, "/c", "9.0")]
+        lines = [request(OLD, "/a", "7.5"), slow, request(NEW, "/a", "7.5"), fast, request(NEW, "/c", "9.0"), gone]
         log.write_text("\n".join(lines) + "\n", "utf-8")
         return code
 
@@ -875,9 +876,39 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     assert file.read_text("utf-8") == f"{HEADER}GET /a,120.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,300.0,{OLD},\n"
     said = capsys.readouterr()
     kept = "production value kept: GET /c: 300.0 ms, test VM 9.0 ms"
-    assert said.out == f"{kept}\n{slow}\n{fast}\n{request(NEW, '/c', '9.0')}\n"
+    assert said.out == f"{kept}\n{slow}\n{fast}\n{request(NEW, '/c', '9.0')}\n{gone}\n"
     assert "over 100 ms: GET /a: 1 of 3 requests, the slowest 120.0 ms" in said.err
+    assert "left out, no route of the hub: GET /gone" in said.err
     assert ("the scenes failed (pytest ended with 1)" in said.err) == bool(code)
+    volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
+    assert volume == f"{values}GET /a,120.0,{NEW}\n"
+
+
+def test_the_scenes_run_as_one_pytest_of_the_tests_marked_volume_with_the_recorder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command `--volume` builds: the recorder, `-m volume -n 0`, then every scene as its own argument; one test of
+    a single endpoint stays one argument, also with a space in its ID."""
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        seen.append((command, env))
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    log = tmp_path / "log"
+    scenes = [f"{measure.VOLUME}/test_boards_at_volume.py", f"{measure.VOLUME}/test_task_counts_at_volume.py"]
+    assert measure.run_test(scenes, "postgresql://x", log, measure.VOLUME_OPTIONS) == 3
+    single = f"{measure.CALLS}test_the_call_is_answered[GET /a]"
+    assert measure.run_test(single, "postgresql://x", log) == 3
+    (volume, env), (alone, _) = seen
+    start = [sys.executable, "-m", "pytest", "-c", "tests/platform/pytest.ini", "--confcutdir=tests/platform", "-q"]
+    recorder = ["-p", "no:cacheprovider", "-p", measure.RECORDER]
+    assert volume == [*start, *recorder, "-m", "volume", "-n", "0", *scenes]
+    assert alone == [*start, *recorder, single]
+    assert (env[measure.POSTGRES], env["AGENT_RESPONSE_TIMES_LOG"]) == ("postgresql://x", str(log))
 
 
 def test_the_volume_scenes_are_named_and_nothing_else_is_one(
