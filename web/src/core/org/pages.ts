@@ -22,8 +22,13 @@ export const LIMIT_MAX = 200;
 
 /** The entries a list on a page that shows anything else as well asks for: ten, with the hub's total beside them. */
 export const PREVIEW = 10;
-/** The bound of the hub's count of a list: a total above it only says that there are more. */
-const TOTAL_MAX = 10_000;
+
+/** The hub counts the entries of a list exactly up to here; one more says "more than" that. */
+export const COUNTED_MAX = 10_000;
+
+/** The hub's number of the entries of a list, null when it names none; above `COUNTED_MAX` it says "more than" that. */
+export const countedTotal = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 
 /** One page of a list. */
 export interface ListPage<T> {
@@ -49,8 +54,8 @@ export interface HubPage {
 /** The total of a page as `ListPage` carries it: nothing for an answer without one, and for one past the bound of the
  *  hub's count (10 001 means "more than 10 000"), which is no number of the list. */
 export function pageTotal(body: Readonly<Record<string, unknown>>): { readonly total?: number } {
-  const { total } = body;
-  return typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 && total <= TOTAL_MAX ? { total } : {};
+  const total = countedTotal(body.total);
+  return total !== null && total <= COUNTED_MAX ? { total } : {};
 }
 
 type Client = Pick<SignedClient, 'request'>;
@@ -71,7 +76,7 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). `filters` are the list's own parameters; an old hub refuses them like the paging and
+ * whole list (module comment). `more` are the list's own parameters; an old hub refuses them like the paging and
  * answers without them, so the caller checks what it filters by. The caller checks the items (`unavailable` for a body
  * without the array).
  */
@@ -81,10 +86,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
-  filters: Readonly<Record<string, string>> = {},
+  more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams(filters);
+    const params = new URLSearchParams(more);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {

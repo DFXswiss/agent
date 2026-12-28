@@ -279,6 +279,34 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
     assert response.headers["content-type"] == "text/html; charset=utf-8"
 
 
+def test_the_list_pages_of_a_task_a_whiteboard_entry_and_the_muted_users_are_answered() -> None:
+    # each shows every entry of a list another page shows ten of (06-web.md section 12.3c C3)
+    task = "/o/{org}/t/{task}"
+    assert {
+        f"{task}/links",
+        f"{task}/fields",
+        f"{task}/labels",
+        f"{task}/queue",
+        f"{task}/operations",
+        f"{task}/sessions",
+        f"{task}/sessions/{{session}}/record",
+        f"{task}/charges",
+        f"{task}/charges/people",
+        f"{task}/consumption/sessions",
+        f"{task}/consumption/machines",
+        f"{task}/sessions/{{session}}/files",
+        f"{task}/operations/{{operation}}/result",
+        f"{task}/people",
+        f"{task}/history",
+        f"{task}/whiteboard",
+        f"{task}/whiteboard/{{entry}}/history",
+    } <= set(SPA_ROUTES)
+    assert {"/o/{org}/whiteboard/{entry}/history", "/o/{org}/w/{wg}/whiteboard/{entry}/history"} <= set(SPA_ROUTES)
+    assert "/community/mutes" in SPA_ROUTES
+    support = "/support/{org}/{wg}/{task}"
+    assert {f"{support}/sessions/{{session}}/files", f"{support}/operations/{{operation}}/result"} <= set(SPA_ROUTES)
+
+
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring, "Who used how much" and the
     # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
@@ -328,8 +356,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
     # and the workgroups one item of the agent vault may be used in (06-web.md section 8.5); and the repositories of a
     # GitHub owner with how much each ignores (ADR-3234); and the list pages of the administration, the account and the
-    # settings (06-web.md section 12.3c)
-    assert len(SPA_ROUTES) == 188
+    # settings (06-web.md section 12.3c); and the list pages of a task, of the versions of a whiteboard entry and of the
+    # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
+    # released task that its conversation in the support area leads to (ADR-096)
+    assert len(SPA_ROUTES) == 210
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",

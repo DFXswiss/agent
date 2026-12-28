@@ -1,107 +1,141 @@
-// Tab "People" of a task (the DFX Work design, the prototype's `pages/task.js` `peopleTab`): the people who take part in
-// the task, from what the page holds already - who created it (the signed author of its title, `useOwner`), its
-// person (the ticket's assignee) and who started its sessions (each session's `triggered_by`, ADR-083) - one row per
-// person with their name and their roles. It counts nothing of its own, neither sessions per person nor the people
-// (rule E-58: the hub sends no such figure, and it lists at most 100 sessions of a task, so the store may hold only
-// some of them). The tab reads nothing of its own: the task row and its sessions
-// are in the store (the task page loads them), the names come from the member directory (`usePeople`, "you" for
-// oneself). The consumption per person is the tab "Costs" (rule E-61).
-import { useMemo } from 'react';
-import { taskAssignee } from '../../../core/tasks/tickets';
-import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+// Tab "People" of a task (the DFX Work design, the prototype's `pages/task.js` `peopleTab`): the people who take part
+// in the task - who created it, its person (the ticket's assignee) and who started its sessions (each session's
+// `triggered_by`, ADR-083) - one row per person with their name and their roles. The hub answers the list with the
+// number of the people (`core/tasks/task-people.ts`); nothing is counted here, neither sessions per person nor the
+// people (rule E-58). The tab reads and shows the first ten; "Show all {n}" leads to their list page
+// (`screens/task/PeopleScreen.tsx`), which shows the same rows. The names come from the member directory (`usePeople`,
+// "you" for oneself). The consumption per person is the tab "Costs" (rule E-61).
+import { useCallback, useState } from 'react';
+import { COUNTED_MAX, type ListPage } from '../../../core/org/pages';
+import { loadTaskPeople, type TaskPerson } from '../../../core/tasks/task-people';
+import { Card } from '../../calm/Card';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import type { TaskTabProps } from '../../registries/task-tabs';
-import { useOwner } from '../../screens/tasks/hooks';
+import { type PagedList, usePagedList } from '../../screens/members/usePagedList';
+import { FailedRead } from '../../screens/task/work/TaskOfPage';
 import { useAppEnv } from '../../shell/context';
 import { usePeople } from '../people';
-import { selectTaskSessions } from '../sessions/SessionsTab';
 
-/** The roles a person has in a task, in the order they are named. */
-type Role = 'owner' | 'person' | 'starter';
-const ROLES: readonly Role[] = ['owner', 'person', 'starter'];
+const COLUMNS = 'grid min-w-0 grid-cols-1 gap-x-4 gap-y-1 md:grid-cols-2';
 
-/** One person of the task with their roles. */
-export interface Participant {
-  readonly user: string;
-  readonly roles: ReadonlySet<Role>;
+/** One row: the person as the hub names them, and their name. */
+export interface PersonItem {
+  readonly person: TaskPerson;
+  readonly name: string;
 }
 
-/** The people of a task (module comment), the owner first, then the person, then the starters, each by user ID. */
-export function participants(
-  owner: string | null,
-  person: string | null,
-  starters: readonly (string | null | undefined)[],
-): Participant[] {
-  const found = new Map<string, Set<Role>>();
-  const add = (user: string, role: Role) => found.set(user, (found.get(user) ?? new Set<Role>()).add(role));
-  if (owner !== null) add(owner, 'owner');
-  if (person !== null) add(person, 'person');
-  for (const user of starters) if (typeof user === 'string') add(user, 'starter');
-  const rank = (roles: ReadonlySet<Role>) => ROLES.findIndex((role) => roles.has(role));
-  return [...found.entries()]
-    .map(([user, roles]) => ({ user, roles }))
-    .sort((a, b) => rank(a.roles) - rank(b.roles) || (a.user < b.user ? -1 : 1));
+export const personId = (person: TaskPerson): string => person.user;
+export const personItemKey = (item: PersonItem): string => item.person.user;
+export const personItemAttributes = (item: PersonItem): RowAttributes => ({
+  'data-testid': 'task.people.row',
+  'data-user': item.person.user,
+});
+
+/** The people of the task in pages of `limit`, read again when its person changed, a session came or the live channel
+ *  is back; `item` is the row of a person. */
+export function useTaskPeople(org: string, task: string, limit: number) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { me, name } = usePeople(org);
+  const [total, setTotal] = useState<number | null>(null);
+  const [round, setRound] = useState(0);
+  const again = useCallback(() => setRound((value) => value + 1), []);
+  const live = useStore((state) => {
+    const sessions = Object.values(state.tasks.sessions).filter((entry) => entry.row.task_id === task);
+    return `${state.operations.round} ${state.tasks.tasks[task]?.assignee_id ?? ''} ${sessions.length}`;
+  }, app.store);
+  const read = useCallback(
+    async (before: string | null): Promise<ListPage<TaskPerson>> => {
+      const page = await loadTaskPeople(app.tasks, task, limit, before);
+      setTotal(page.total);
+      return { rows: [...page.people], nextBefore: page.next, truncated: false };
+    },
+    [app, task, limit],
+  );
+  const list = usePagedList(read, personId, `${live} ${round}`);
+  const item = (person: TaskPerson): PersonItem => ({
+    person,
+    name: person.user === me ? t('task.chat.author.you') : name(person.user),
+  });
+  return { list, total, item, again };
+}
+
+export function PeopleHead() {
+  const { t } = useI18n();
+  return (
+    <div className={`${COLUMNS} text-xs font-medium text-gray-600`} aria-hidden="true">
+      <span>{t('task.people.col.name')}</span>
+      <span className="hidden md:block">{t('task.people.col.role')}</span>
+    </div>
+  );
+}
+
+export function PersonRow({ item }: RowProps<PersonItem>) {
+  const { t } = useI18n();
+  return (
+    <div className={`${COLUMNS} items-baseline text-sm`}>
+      <span className="min-w-0 break-words font-semibold text-gray-900" data-testid="task.people.name">
+        {item.name}
+      </span>
+      <span data-testid="task.people.role">
+        {item.person.roles.map((role) => t(`task.people.role.${role}`)).join(', ')}
+      </span>
+    </div>
+  );
+}
+
+/** Instead of the rows: the failed first read, the loading, or that nobody takes part. */
+export function NoPeople(props: { readonly list: PagedList<TaskPerson>; readonly again: () => void }) {
+  const { t } = useI18n();
+  const { list, again } = props;
+  if (list.rows === null && list.code !== null)
+    return <FailedRead textKey="task.people.failed" code={list.code} retry={again} testId="task.people.failed" />;
+  return (
+    <p className="text-sm text-gray-600" data-testid={list.rows === null ? 'task.people.loading' : 'task.people.empty'}>
+      {t(list.rows === null ? 'task.people.loading' : 'task.people.empty')}
+    </p>
+  );
 }
 
 export function PeopleTab({ orgId, taskId }: TaskTabProps) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
-  // the tab is shown for a loaded task only (`TaskView`)
-  const row = useStore((state) => state.tasks.tasks[taskId]!, app.store);
-  const owner = useOwner(row);
-  const own = useStore(
-    useMemo(() => selectTaskSessions(taskId), [taskId]),
-    app.store,
-  );
-  const { me, name } = usePeople(orgId);
-  const rows = useMemo(
-    () =>
-      participants(
-        owner,
-        taskAssignee(row),
-        Object.values(own.sessions).map((entry) => entry.row.triggered_by),
-      ),
-    [owner, row, own.sessions],
-  );
-  const shown = (user: string) => (user === me ? t('task.chat.author.you') : name(user));
-  const columns: readonly Column<Participant>[] = [
-    {
-      id: 'name',
-      header: t('task.people.col.name'),
-      kind: 'title',
-      cell: (item) => (
-        <span className="font-semibold text-gray-900" data-testid="task.people.name">
-          {shown(item.user)}
-        </span>
-      ),
-    },
-    {
-      id: 'role',
-      header: t('task.people.col.role'),
-      kind: 'extra',
-      cell: (item) => (
-        <span className="font-normal" data-testid="task.people.role">
-          {ROLES.filter((role) => item.roles.has(role))
-            .map((role) => t(`task.people.role.${role}`))
-            .join(', ')}
-        </span>
-      ),
-    },
-  ];
+  const { list, total, item, again } = useTaskPeople(orgId, taskId, OVERVIEW_LIMIT);
+  const rows = list.rows ?? [];
   return (
-    <ResponsiveTable
-      label={t('task.people.label')}
-      title={t('task.tab.people')}
-      card
-      columns={columns}
-      rows={rows}
-      getKey={(item) => item.user}
-      limit={rows.length}
-      capped
-      rowAttributes={(item) => ({ 'data-testid': 'task.people.row', 'data-user': item.user })}
-      empty={t('task.people.empty')}
-      testId="task.people"
-    />
+    <Card title={t('task.tab.people')} titleId={`${orgId}-people`} testId="task.people.card">
+      <div className="flex flex-col gap-2 px-4 pb-4">
+        {rows.length === 0 ? (
+          <NoPeople list={list} again={again} />
+        ) : (
+          <>
+            {list.code !== null && (
+              <FailedRead textKey="task.people.failed" code={list.code} retry={again} testId="task.people.failed" />
+            )}
+            <Overview
+              total={total}
+              bound={COUNTED_MAX}
+              more={list.more}
+              limit={OVERVIEW_LIMIT}
+              allTo={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/people`}
+              testId="task.people"
+            >
+              <PeopleHead />
+              <OverviewList<PersonItem>
+                items={rows.map(item)}
+                getKey={personItemKey}
+                Row={PersonRow}
+                rowAttributes={personItemAttributes}
+                label={t('task.people.label')}
+                framed={false}
+                testId="task.people"
+              />
+            </Overview>
+          </>
+        )}
+      </div>
+    </Card>
   );
 }

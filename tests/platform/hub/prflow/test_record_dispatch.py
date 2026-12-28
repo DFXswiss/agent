@@ -2,15 +2,19 @@
 switch `records_decide`; `agent_hub.prflow.plan.record_dispatch`), without a database: the dispatch of the light checks
 a clean Review 1 record starts is the one the planner's own transitions plan for a clean Review 1, with its key and
 detail, and none where the planner would plan none - also while the assessment holds the pull request or its light
-checks are not `missing`."""
+checks are not `missing`. A pass that plans on the kept facts gets the question `ci_lost` the same way."""
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.prflow import jobs, start, store, unled
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
 from tests.platform.hub.prflow.test_plan import FULL, HEAD, NOW, OLD, REPO, assessment, view
@@ -40,6 +44,35 @@ def test_a_clean_review_1_record_dispatches_what_the_planner_plans() -> None:
         intent_key(REPO, 7, HEAD, "ci_dispatch", "cycle1records"),
         {"cycle": "1", "records": "true"},
     )
+
+
+@pytest.mark.parametrize("cycle", [0, 1])
+def test_the_question_follows_the_last_lost_start_without_fresh_facts(
+    monkeypatch: pytest.MonkeyPatch, cycle: int
+) -> None:
+    """A pull request no task leads whose facts are never built again: what its passes add on the kept ones. Red before:
+    after `TRIES` lost starts they added nothing, and without a review record `overdue` asks nothing either."""
+    pull = store.Pull(UUID(int=1), UUID(int=2), REPO, None, view(cycle=cycle), light_seen=False, unled=True)
+    kept = replace(BEFORE, review1="clean")
+    monkeypatch.setattr(start, "on_kept", lambda _connection, given: (given, kept))
+    monkeypatch.setattr(start, "overdue", lambda *_args: None)
+    connection = SimpleNamespace(transaction=nullcontext)
+
+    def added(done: Done) -> list[planner.Intent]:
+        return jobs._start(connection, pull, FULL, None, planned=(), done=done, now=NOW)
+
+    done = Done(records=True)
+    for _ in range(planner.TRIES):
+        [lost] = added(done)
+        assert planner.hub_starts(lost)
+        done = replace(done, keys=done.keys | {lost.key}, lost=done.lost | {lost.key})
+    [question] = added(done)
+    assert (question.kind, question.detail) == ("ask", {"reason": "ci_lost", "cycle": str(cycle)})
+    assert unled.kept([question]) == (question,)
+    # the same question as on fresh facts, so whichever pass comes first, it is recorded once
+    fresh = assessment(light="missing", review2="missing")
+    assert question in plan(pull.view, fresh, FULL, done, now=NOW, budget=10).intents
+    assert added(replace(done, keys=done.keys | {question.key})) == []
 
 
 def test_off_the_planner_plans_the_start_exactly_as_before() -> None:

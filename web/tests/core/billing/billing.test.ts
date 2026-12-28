@@ -7,6 +7,7 @@ import {
   loadBillingPage,
   loadOrgBilling,
   loadTaskChargesPage,
+  loadTaskChargesPeople,
   orgBilling,
   people,
   customerPrices,
@@ -206,10 +207,11 @@ describe('loaders', () => {
 
   it('reads the charges of a task page by page, the total from the newest page', async () => {
     const t = await credWorld();
+    const counts = { people: PEOPLE, people_total: 12, total: 101 };
     t.client.on('GET /v1/tasks/t%2F1/charges', (_body, target) =>
       String(target).includes('before=')
         ? { sessions: [{ session_id: 's1', ...totals }], next_before: null }
-        : { sessions: [{ session_id: 's2', ...totals }, 'x'], total_micro_usd: 9, next_before: 'c1', people: PEOPLE },
+        : { sessions: [{ session_id: 's2', ...totals }, 'x'], total_micro_usd: 9, next_before: 'c1', ...counts },
     );
     const newest = await loadTaskChargesPage(t.context, 't/1', null);
     expect(newest).toMatchObject({
@@ -217,6 +219,8 @@ describe('loaders', () => {
       nextBefore: 'c1',
       truncated: false,
       totalMicroUsd: 9,
+      total: 101,
+      peopleTotal: 12,
     });
     // the consumption per person of the whole task comes with the newest page (ADR-083)
     expect(newest.people?.map((row) => row.userId)).toEqual(['u-1', null]);
@@ -226,8 +230,8 @@ describe('loaders', () => {
       totalMicroUsd: null,
     });
     expect(t.client.of('GET /v1/tasks/t%2F1/charges').map((call) => call.target)).toEqual([
-      '/v1/tasks/t%2F1/charges?limit=100',
-      '/v1/tasks/t%2F1/charges?before=c1&limit=100',
+      '/v1/tasks/t%2F1/charges?people=10&limit=100',
+      '/v1/tasks/t%2F1/charges?people=10&before=c1&limit=100',
     ]);
   });
 
@@ -248,8 +252,40 @@ describe('loaders', () => {
       nextBefore: null,
       truncated: false,
       totalMicroUsd: null,
+      total: null,
       people: null,
+      peopleTotal: null,
     });
+  });
+
+  it('keeps the number that says "more than the hub counts", and none for what is no number', async () => {
+    const t = await credWorld();
+    const answer = { sessions: [], total_micro_usd: 1, next_before: null };
+    for (const [total, named] of [
+      [10_000, 10_000],
+      [10_001, 10_001],
+      [-1, null],
+      ['7', null],
+    ]) {
+      t.client.on('GET /v1/tasks/t1/charges', () => ({ ...answer, total, people_total: total }));
+      expect(await loadTaskChargesPage(t.context, 't1', null)).toMatchObject({ total: named, peopleTotal: named });
+    }
+  });
+
+  it('reads the consumption per person of a task page by page', async () => {
+    const t = await credWorld();
+    const route = 'GET /v1/tasks/t%2F1/charges/people';
+    t.client.on(route, () => ({ people: PEOPLE, next_before: 'c1', total: 102 }));
+    const page = await loadTaskChargesPeople(t.context, 't/1', null);
+    expect(page.rows.map((row) => row.userId)).toEqual(['u-1', null]);
+    expect(page).toMatchObject({ nextBefore: 'c1', truncated: false });
+    await loadTaskChargesPeople(t.context, 't/1', 'c1');
+    expect(t.client.of(route).map((call) => call.target)).toEqual([
+      '/v1/tasks/t%2F1/charges/people?limit=100',
+      '/v1/tasks/t%2F1/charges/people?before=c1&limit=100',
+    ]);
+    t.client.on(route, () => ({ people: null }));
+    await expect(loadTaskChargesPeople(t.context, 't/1', null)).rejects.toBeInstanceOf(HubError);
   });
 });
 

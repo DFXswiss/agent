@@ -148,10 +148,10 @@ test('shows a subagent the hub starts as a child with its purpose and chat', asy
     { state: 'succeeded' },
   );
   expect(grand.child_session_id).toBeTruthy();
-  // the session tree, depth ≤ 2
+  // the sessions of the task, the newest first
   await page.getByTestId('task.tabs.sessions').click();
   await expect(page.getByTestId('sessions.node')).toHaveCount(3);
-  // the Children tab of the main session shows the subtree with the purposes
+  // the Children tab of the main session shows the ones it started itself with their purposes
   await page
     .locator(`[data-testid="sessions.node"][data-session="${main.session_id}"]`)
     .getByTestId('sessions.link')
@@ -159,10 +159,9 @@ test('shows a subagent the hub starts as a child with its purpose and chat', asy
     .click();
   await page.getByTestId('session.tabs.children').click();
   const children = page.getByTestId('session.child');
-  await expect(children).toHaveCount(2);
-  await expect(children.first().getByTestId('children.purpose').first()).toHaveText('Purpose: Review the pull request');
-  await expect(children.nth(1)).toHaveAttribute('data-depth', '2');
-  await expect(children.nth(1).getByTestId('children.purpose')).toHaveText('Purpose: Check the tests');
+  await expect(children).toHaveCount(1);
+  await expect(children.getByTestId('children.purpose')).toHaveText('Purpose: Review the pull request');
+  await expect(children.getByTestId('session.child.started')).toHaveAttribute('data-count', '1');
   await children.first().getByTestId('session.child.link').first().click();
   await expect(page).toHaveURL(new RegExp(`/s/${child}$`));
   await expect(page.getByTestId('session.title')).toContainText('Subagent 1');

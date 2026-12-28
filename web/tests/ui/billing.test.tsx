@@ -511,24 +511,28 @@ describe('task costs', () => {
     expect(await screen.findByTestId('charges.load-failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('reads the sessions page by page, newest first, and loads more on request', async () => {
+  it('reads and shows the ten newest sessions alone, with one link to the list of all', async () => {
     const t = await credWorld();
-    t.client.on('GET /v1/tasks/task-1/charges', (_body, target) => {
-      const before = new URL(String(target), 'http://hub.invalid').searchParams.get('before');
-      if (before === null) return { sessions: [], total_micro_usd: 900, next_before: 'c1' };
-      if (before === 'c1') return { sessions: [session('s3000000'), session('s2000000')], next_before: 'c2' };
-      return { sessions: [session('s1000000')], next_before: null };
-    });
+    const ten = Array.from({ length: 10 }, (_, n) => session(`s${n}000000`));
+    t.client.on('GET /v1/tasks/task-1/charges', () => ({ sessions: ten, total_micro_usd: 900, next_before: 'c1' }));
     mount(t, [{ path: '/', element: <ChargesTab orgId={t.org} taskId="task-1" /> }], '/');
-    // an empty newest page with older ones: "Load more" without a row
-    await screen.findByTestId('charges.sessions.older');
-    readOn('charges.sessions');
     expect(await screen.findByTestId('charges.total')).toHaveTextContent('Total $0.0009');
-    expect(screen.getByTestId('charges.sessions')).toHaveTextContent('Session s3000000');
+    expect(screen.getAllByTestId('charges.sessions.item')).toHaveLength(10);
+    // the hub does not name the number of the sessions: the link names none
+    const all = screen.getByTestId('charges.sessions.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/task-1/charges`);
+    expect(t.client.of('GET /v1/tasks/task-1/charges').map((call) => call.target)).toEqual([
+      '/v1/tasks/task-1/charges?people=10&limit=10',
+    ]);
+  });
+
+  it('links to the list when the newest page holds no session but older ones exist', async () => {
+    const t = await credWorld();
+    t.client.on('GET /v1/tasks/task-1/charges', () => ({ sessions: [], total_micro_usd: 900, next_before: 'c1' }));
+    mount(t, [{ path: '/', element: <ChargesTab orgId={t.org} taskId="task-1" /> }], '/');
+    expect(await screen.findByTestId('charges.sessions.overview.show-all')).toBeVisible();
     expect(screen.queryByTestId('charges.empty')).toBeNull();
-    readOn('charges.sessions');
-    expect(await screen.findByText(/Session s1000000/)).toBeVisible();
-    expect(screen.queryByTestId('charges.sessions.older')).toBeNull();
   });
 
   it('says when a hub without paging cut the list', async () => {

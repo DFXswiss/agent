@@ -5,6 +5,8 @@ export const LIST_IDS = [
   'session.chat',
   'chat.files',
   'task.operations',
+  // what one operation of a task answered with: its issues, pull requests or comments
+  'operation.result',
   'task.sessions',
   'task.audit',
   'whiteboard.entries',
@@ -77,6 +79,7 @@ export const LIST_IDS = [
   // section 6.3)
   'monitoring.runners',
   'task.charges',
+  'task.charges.people',
   // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
   'task.children',
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
@@ -110,8 +113,11 @@ export const LIST_IDS = [
   'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
+  'task.consumption.sessions',
   'task.queue',
+  'browser.record',
   'community.messages',
+  'community.mutes',
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
@@ -142,8 +148,13 @@ export const LIST_IDS = [
   'deploy.keys',
   // the history of a task (ADR-455 section 1)
   'task.history',
+  'task.people',
   // the links of a task (ADR-455 section 4, at most 1000)
   'task.links',
+  // the custom fields of a task (ADR-455 section 2, at most 50 of its topic and the values of earlier ones)
+  'task.custom-fields',
+  // the labels of a task (ADR-455 section 3, at most 20)
+  'task.labels',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
   'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup

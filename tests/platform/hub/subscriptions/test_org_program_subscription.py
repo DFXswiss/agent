@@ -29,9 +29,11 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import orgowned as transfers
+from agent_hub.subscriptions import verdict
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -352,6 +354,75 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", True, 3)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_every_way_to_write_an_organizations_subscription_leaves_a_record_that_verifies(desk: Any, kind: str) -> None:
+    """Each path that stores an organization's record of either program stores the signature it checked with the whole
+    header and ciphertext: the move from a person, the renewal of the elected device, the rotation of the
+    organization's key and a new login on a device. So the access decision never finds a stored record it cannot verify
+    while its writer is one of the organization - also after a restart of the hub, which keeps no check and no log."""
+    studio = Studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    program = kind == KIND
+    _first_key(studio)
+    program_device(desk, device)
+    _online(studio, device)
+    record_id = uuid7()
+
+    def sealed(version: int, author: Any, epoch: int = 1) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            kind,
+            record_id=record_id,
+            version=version,
+            epoch=epoch,
+            author=author,
+            key=studio.org_key(epoch),
+            body=PROGRAM_LOGIN,
+        )
+
+    def device_write(record: Json, expected: int, request_id: str | None = None) -> Any:
+        if program:
+            extra: Json = {"renewal": True} if request_id is None else {"request_id": request_id}
+            return _store(studio, record, expected, **extra)
+        body = {"owner_id": studio.org, "record": record, "expected_version": expected}
+        if request_id is not None:
+            body["request_id"] = request_id
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+
+    def verifies(version: int) -> None:
+        verdict._SIGNED.clear()
+        verdict._NAMED.clear()
+        logs.ORG_LOGS.clear()
+        assert _owner(studio, record_id) == [(studio.org, "org", program, version)]
+        with studio.hub.pool.connection() as connection:
+            platform = logs.platform_state(connection, studio.hub.config.platform_root_key)
+            found = verdict.of_records(connection, [(UUID(record_id), UUID(studio.org))], platform, kinds=(kind,))
+        assert found == {UUID(record_id): verdict.VERIFIED}
+
+    own = studio.desk.record(admin, kind, record_id=record_id, body=PROGRAM_LOGIN)
+    url = f"/v1/me/credentials/{KIND}" if program else f"/v1/subscriptions/{record_id}"
+    assert admin.browser.put(url, json={"record": own, "expected_version": 0}).status_code == 200
+    moved = _item(studio, admin, _job(studio, admin, "to_org", record_id), sealed(2, admin), 1)
+    assert moved.status_code == 200, moved.text
+    verifies(2)
+    renewed = device_write(sealed(3, device), 2)
+    assert renewed.status_code == 200, renewed.text
+    verifies(3)
+    rotated = _key_epoch(studio, 2, [device, studio.scene.other_device, admin], [sealed(4, admin, 2)])
+    assert rotated.status_code == 200, rotated.text
+    verifies(4)
+    if program:
+        request_id = _login(studio, admin)
+    else:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+        request_id = str(envelope["header"]["id"])
+    logged_in = device_write(sealed(5, device, 2), 4, request_id)
+    assert logged_in.status_code == 200, logged_in.text
+    verifies(5)
 
 
 def _summary(person: Any) -> dict[str, dict[str, Any]]:
