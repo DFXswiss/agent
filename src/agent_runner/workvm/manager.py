@@ -95,7 +95,7 @@
   RAM back and starts again with its disk on the next call or request. A stopped VM is deleted once it stood
   `decisions.idle.workvm_keep_stopped_s` (default 86400, reason `idle`); a VM whose deletion failed is deleted again,
   and own `wvm-` instances without a row (left by a failed deletion) are swept. The disk of a placement of the hub goes
-  only by the hub's word, by its age as well (`_kept_for_hub`).
+  only by the hub's word, by its age as well (`_kept_for_hub`), and whoever deletes it (`_disk_goes`).
 - **slot pass** (`slot_pass`, every minute): the rows that hold a slot are compared with the instances Lima lists and
   with the sessions of this device: a VM whose instance is gone, a start nobody finishes, a VM that is no longer
   running and a VM whose sessions all ended give their slot back, so no slot stays held.
@@ -1614,7 +1614,7 @@ class WorkVms:
         their disks at any moment, so none goes by its age or for its room (`_kept_for_hub`)."""
         self.placed_judged = False
         """This daemon followed a list of the hub's placements (`PlacedTarget.follow`). Until then no time in a row
-        counts (`_kept_for_hub`): a runner of before the column `kept_until` may have run since and left an old one."""
+        counts (`_disk_goes`): a runner of before the column `kept_until` may have run since and left an old one."""
         self.closing: set[asyncio.Task[None]] = set()
         """The closes of hub tickets their start did not wait for to the end (`_end_ticket`), kept until they end."""
         self.placed_browsers: set[str] = set()
@@ -1854,7 +1854,8 @@ class WorkVms:
     async def instance_held(self, step: str, vm: WorkVm, evidence: Evidence) -> str | None:
         """Why the deletion of `vm` is held (`instance_gone`, which logs it), None when its instance is gone: `volume`
         when `volume_gone` holds it (that logs its own cause), else the logged cause - one of `NOT_THE_VOLUME`, or
-        that of `volume_left_since`."""
+        that of `volume_left_since`. A gone instance of a placement is noted in its row, which lets the row go
+        (`_disk_goes`)."""
         subject = f"workvm_id={vm.id}"
         if not evidence.looked:
             evidence.slots.add(vm.slot)
@@ -1870,6 +1871,8 @@ class WorkVms:
         elif vm.lima_name in names:
             cause = "instance_present"
         else:
+            if vm.placement is not None:
+                await records.prove(self.deps.db, vm.placement, records.GONE)
             return None
         self.deps.log(f"runner.workvm deletion_held step={step} {subject} cause={cause}")
         return cause
@@ -4087,8 +4090,11 @@ class WorkVms:
         stopped again, its keep time renewed or a call waits for its start. The guard renews it without this lock, so
         the mark itself asks for the same stop (`_mark_stopped`), nothing is awaited between that look and
         `parked_deleting`, and a round of the guard that ran during the look may have renewed it after the store read
-        it."""
+        it. None as well when the disk is one of a placement and the guard keeps it (`_disk_goes`)."""
         async with self.slot_lock:
+            if claim is None and not self._disk_goes(vm):
+                self._disk_held(vm, reason)
+                return None
             if vm.state == "stopped":
                 held = vm.slot in await records.vm_slots(self.deps.db)  # taken only under this lock
                 guard = (self.guarding, self.guard_rounds)
@@ -4108,7 +4114,11 @@ class WorkVms:
                     return False
                 if claim:
                     return await self._mark_stopped(vm, reason, claim)
-            await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+            if vm.placement is None:
+                await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+            elif not await records.claim_placed(self.deps.db, vm, reason):  # its proof went since it was read
+                self._disk_held(vm, reason)
+                return None
             return True
 
     async def _mark_stopped(self, vm: WorkVm, reason: str, claim: Literal["age", "disk"]) -> bool | None:
@@ -4138,17 +4148,36 @@ class WorkVms:
         """Whether a round of the network guard runs, or ran since `before` (`guarding` and `guard_rounds` then)."""
         return self.guarding or before != (False, self.guard_rounds)
 
-    def _kept_for_hub(self, vm: WorkVm) -> bool:
-        """Whether only the hub may end the disk of the VM now (13-work-vm.md section 12.2d): it is the disk of a
-        placement here, and the last time the hub named for it is not over, the hub named none that holds
-        (`WorkVm.kept_until`), the target works on the placement now (`placed_deciding`), or this daemon followed no
-        list of the hub yet (`placed_judged`). No figure of this device shortens it, neither its own keep time nor its
-        room."""
-        if vm.placement is None:
-            return False
-        if not self.placed_judged or vm.placement in self.placed_deciding:
+    def _disk_goes(self, vm: WorkVm) -> bool:
+        """The one guard of every deletion of a row with a placement (13-work-vm.md section 12.2d), asked before the row
+        is marked (`_mark_deleting`) and again before its instance is deleted (`_remove`). Whoever deletes needs to know
+        nothing of the rule: the guard goes by the row alone and is closed unless the row holds a proof. A read or a
+        write that failed, and whatever is not known, leaves none, so the disk stays and the next list asks again.
+
+        - `disk_proof`: the hub ended the placement, no `started` was sent for the VM, or its instance is gone.
+        - `kept_until`: the last time the hub named is over. It is empty from before `started` is sent until the hub
+          names the time of a stop after it (`records.named`), so no start without an answer goes by an older one. It
+          counts neither before this daemon followed a list (`placed_judged`) nor while the target works on the
+          placement (`placed_deciding`).
+        - The row is `deleting` already: the guard let it go before, and the sweep only repeats the deletion.
+        - The slot was retired (`_retired`): the disk is no longer this device's."""
+        if vm.placement is None or vm.state in ("deleting", "deleted") or vm.disk_proof is not None:
             return True
-        return vm.kept_until is None or self.deps.now() < vm.kept_until
+        if self._retired(vm):
+            return True
+        if not self.placed_judged or vm.placement in self.placed_deciding:
+            return False
+        return vm.kept_until is not None and self.deps.now() >= vm.kept_until
+
+    def _disk_held(self, vm: WorkVm, reason: str) -> None:
+        self.deps.log(f"runner.workvm disk_held workvm_id={vm.id} reason={reason}")
+
+    def _kept_for_hub(self, vm: WorkVm) -> bool:
+        """Whether neither its age nor a lack of room may take the disk of the VM now: the guard keeps it
+        (`_disk_goes`), or its placement is just starting for the first time. No figure of this device shortens it,
+        neither its own keep time nor its room."""
+        starts = vm.disk_proof == records.UNSTARTED and vm.placement in self.placed_deciding
+        return starts or not self._disk_goes(vm)
 
     def _left_to_the_hub(self, vm: WorkVm) -> bool:
         """The VM of a placement lies in a slot this daemon cannot act as (`_beyond`), and which was not retired: its
@@ -4202,7 +4231,14 @@ class WorkVms:
         slot stay counted, `slot_unavailable`) until a daemon that has its slot again deletes it. A VM on another
         device ends with its placement (`placed_source`), and its call key goes with the row's deletion. A run that
         was not settled ends with the VM and keeps why (`by`: the releasing session). Every deletion is one log line
-        (`runner.workvm deleted ...`), the runner's only record of it besides the row: no event names it."""
+        (`runner.workvm deleted ...`), the runner's only record of it besides the row: no event names it. The disk of a
+        placement here goes only when the guard lets it go by the row as it is now (`_disk_goes`); else False, and the
+        row stays as it is."""
+        if vm.placement is not None:
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or not self._disk_goes(current):
+                self._disk_held(vm, reason)
+                return False
         if vm.remote_placement is not None:
             if self.deps.placed is None or not await self.deps.placed.end(vm, reason):
                 await records.update(self.deps.db, vm.id, state=kept, delete_reason=_kept_reason(kept, reason))
@@ -6467,14 +6503,16 @@ class WorkVms:
     def _placed_stop(self, vm: WorkVm) -> dict[str, Any]:
         """What a restart writes into the row of a placed VM (`_adopt`, `_out_of_reach`), nothing for any other: the
         time of its stop, and for one that ran the same time as its last use. One without a stop ran since the hub last
-        named a time for its disk, so that time is over: a runner of before `kept_until` clears none at a resume."""
+        named a time for its disk, so that time is over: a runner of before `kept_until` clears none at a resume. That
+        no `started` was sent is known to the former daemon only: one of before `disk_proof` may have sent it since."""
         if vm.scope != PLACED_SCOPE:
             return {}
+        proof = {"disk_proof": None} if vm.disk_proof == records.UNSTARTED else {}
         if vm.stopped_at is not None:
-            return {"stopped_at": vm.stopped_at}
+            return {"stopped_at": vm.stopped_at, **proof}
         now = self.deps.now()
         ran = {"last_used_at": now} if vm.state == "running" else {}
-        return {"stopped_at": now, "kept_until": None, **ran}
+        return {"stopped_at": now, "kept_until": None, **proof, **ran}
 
     async def _instances(self, slot: int, lima: Lima) -> tuple[list[Instance] | None, LimaError | None]:
         """The slot's instances, or None (logged) when they cannot be listed, so one broken slot never stops the

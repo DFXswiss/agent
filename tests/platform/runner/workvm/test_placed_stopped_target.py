@@ -26,7 +26,7 @@ from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World
-from .test_placed_vm import AWAY, OTHER, Reports, carrier, nothing_left, order, over, started, until, world
+from .test_placed_vm import AWAY, OTHER, Reports, carrier, lost, nothing_left, order, over, started, until, world
 from .test_remote_calls_stream import ORG, PLACEMENT
 
 __all__ = ["world"]
@@ -80,6 +80,13 @@ def at_the_hub(**script: Sequence[str | Exception]) -> Reports:
 
 
 async def restarted(world: World, former: PlacedTarget, reports: Reports) -> PlacedTarget:
+    """`next_daemon` of a device on which a VM of a placement was left."""
+    target = await next_daemon(world, former, reports)
+    assert target.workvms.placed_left
+    return target
+
+
+async def next_daemon(world: World, former: PlacedTarget, reports: Reports) -> PlacedTarget:
     """The daemon of `former` ends, none of its placements and no renewal of their leases goes on, and a new one took
     its work VMs up."""
     renewals = [
@@ -93,7 +100,6 @@ async def restarted(world: World, former: PlacedTarget, reports: Reports) -> Pla
     await asyncio.gather(*left, return_exceptions=True)
     fresh = WorkVms(world.deps(former.workvms.deps.db))
     await fresh.reconcile()
-    assert fresh.placed_left
     return carrier(fresh, reports)
 
 
@@ -253,7 +259,7 @@ def test_a_lost_disk_is_reported_for_the_newest_attempt_as_well(world: World) ->
     async def body(vms: WorkVms) -> None:
         reports = Reports(ended=["stopped"])
         target, vm = await stopped(vms, reports)
-        assert await vms.delete(vm, reason="idle")
+        await lost(vms)
         await told(target, kept())
         assert target.over == {}
         await told(target, kept("placed", FIRST))
@@ -293,7 +299,7 @@ def test_a_disk_that_is_gone_ends_the_placement(world: World, state: str) -> Non
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target, vm = await stopped(vms, reports)
-        assert await vms.delete(vm, reason="idle")
+        await lost(vms)
         await told(target, kept(state))
         assert reports.life()[2:] == [("ended", "disk_gone")]
         assert target.kept == set()

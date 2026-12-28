@@ -1910,6 +1910,7 @@ Example, two parts and their combination:
   - `ending` asks for the end of a VM the target can serve no more; the hub decides it under the lock a stop and a resume of the source take, so whichever comes first holds and the other one finds it.
   - Every order of a kept disk and every answer `stopped` names `kept_until`; the target stores it with the VM (`runner.workvm.kept_until`) before it acts on the answer, and only a later one replaces it.
   - While the hub may count the VM as running no time holds: the row has none from before `started` is sent until the hub names the next one, so no failed resume renews or shortens a time.
+    An order `placed` or `accepted` may be older than a `started` whose answer was lost, so it brings no time back for that attempt (`runner.workvm.started_attempt`): only the hub's `stopped` for the attempt, or an attempt after it, does.
   - Without the hub's word the disk stays: a device that never reaches the hub again keeps a disk for which it heard no time.
   - After a restart no stored time counts before the new runner followed its first list, because a runner of before the column may have run meanwhile, resumed the disk and left the old time in the row.
     A restart that finds a VM that ran, and a list that says `running`, clear the time.
@@ -1924,7 +1925,10 @@ Example, two parts and their combination:
   - `stopped`: the disk stays until `kept_until`; the hub ends it with that time or before, the target alone only from that time on.
   - `placed`, `accepted` with `kept_until`: a resume, the disk as for `stopped`; the target never ends it for its age while it works on the order.
   - `ended`, `cancelled`, `lost`, `refused`, or not listed: the disk goes.
-- The places that may delete a disk on the target all follow the rule (`WorkVms._kept_for_hub`):
+- One guard holds the rule for every deletion of a row with a placement (`WorkVms._disk_goes`), asked before the row is marked `deleting` and again before its instance is deleted.
+  It is closed unless the row itself holds a proof: `disk_proof` (`ended`, `unstarted` or `gone`), or a `kept_until` that is over.
+  What could not be read or stored leaves no proof, so the disk stays, the log says `disk_held`, and the next list asks again.
+- The places that may ask for the deletion:
   - the idle pass, for its age, and a start that needs disk room (`WorkVms._drop_one_stopped`), both again when the VM is marked `deleting`; a disk kept so is no room a start takes back in the device's disk figures either;
   - the end of a placement and the pass over VMs without an owner (`PlacedTarget._close`, `_clear`), after the hub's word;
   - the reconciliation after a restart, which only stops the VM, and the first start that finds a VM of a former daemon (`_left`, `_anew`), after the answer to `ending`;

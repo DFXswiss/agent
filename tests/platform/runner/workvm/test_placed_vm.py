@@ -175,6 +175,14 @@ async def over(target: PlacedTarget) -> None:
         await target.clearing
 
 
+async def lost(vms: WorkVms, reason: str = "idle") -> None:
+    """The instance of the placement's VM is gone, and its row with it."""
+    await records.prove(vms.deps.db, PLACEMENT, records.GONE)
+    vm = await records.at_placement(vms.deps.db, PLACEMENT)
+    assert vm is not None
+    assert await vms.delete(vm, reason=reason)
+
+
 async def version(shell: remote.RemoteShell) -> int | None:
     return jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
 
@@ -831,7 +839,7 @@ def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None
         shell = source_shell(link)
         relay = await shell.spawn(AGENT)
         await echoed(relay)
-        assert await vms.delete(vm, reason="vm_lost")
+        await lost(vms, reason="vm_lost")
         await over(target)
         assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
         await shell.close()

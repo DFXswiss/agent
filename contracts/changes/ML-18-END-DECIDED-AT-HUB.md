@@ -11,6 +11,9 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
 - The target deletes a kept disk only after the hub confirmed the end of the placement, or once the last `kept_until` it heard is over.
   Neither its own keep time, nor a lack of disk room, nor the end of the task on the device, nor the loss of a slot that was not retired deletes one before.
   After a restart of its runner no stored time counts before the first list, so while the hub stays unreachable then the disk stays.
+- The target stores why a disk may go, and one guard asks for that proof before every deletion: the hub ended the placement, no `started` was sent for the VM, its instance is gone, or the last `kept_until` is over.
+  A word of the hub that could not be stored, or a lookup that failed, leaves the disk for the next list.
+- An order `placed` or `accepted` that names the attempt of the last `started`, or an older one, brings no `kept_until` back: it may be from before a start whose answer was lost.
 - `workvm_disk_reclaim_mib` of the heartbeat leaves out the disks kept that way, because no start takes them back.
 - A desired state without the section `work_placements` ends no placement on the target; an empty list ends all, as before.
 - **Deploy order: the hub first, then the runners.**
@@ -18,6 +21,7 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
     A VM that stood idle for the device's whole keep time is still served, so its lease goes on: its disk stays until the source stops or releases it, its session or task ends, or the hub is updated, and the device asks again with every report interval.
   - A hub of this change with a runner of before: the runner ignores `kept_until`, never sends `ending` and reports `ended` after it deleted the disk, which the hub accepts as before; the two gaps this change closes stay open on that device until its runner is updated.
   - A runner rolled back and updated again: the older one resumes a disk without clearing `kept_until`, so the newer one lets no such time count before it followed a list.
+    It does not know `disk_proof` either: a restart of the newer one forgets `unstarted`, and `ended` and `gone` stay true.
   - The switch `work_vm_anywhere` goes on only after both run everywhere.
-- **The runner version rises by two, `MINIMUM` does not** (`runner_raises/PR-3644.json` and, for the disk figure, `runner_raises/PR-3683.json`, both of the kind `rule`): there is no new order to a runner.
-- `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), NULL for every row that exists; the hub's tables stay as they are.
+- **The runner version rises by two, `MINIMUM` does not** (`runner_raises/PR-3644.json` and, for the disk figure and the guard, `runner_raises/PR-3683.json`, both of the kind `rule`): there is no new order to a runner.
+- `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), and `disk_proof` and `started_attempt` (runner migration `20261228101500_workvm_disk_proof`), NULL for every row that exists; the hub's tables stay as they are.
