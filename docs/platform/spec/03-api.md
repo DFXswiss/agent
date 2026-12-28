@@ -790,7 +790,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
     Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
-    Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head) or `duplicate` (a member's start of the head is open), each audited `pr.ci_start` with result `denied`.
+    Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate` (a member's start of the head is open), each audited `pr.ci_start` with result `denied`.
     `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).

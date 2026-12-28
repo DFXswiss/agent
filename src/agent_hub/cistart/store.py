@@ -15,7 +15,8 @@ records show (ADR-1137, no GitHub read) and answers at once:
 - the pull request is open (`409 conflict` `not_open`), `head_sha` is its head (`not_the_head`, the code of the
   comment command's `ci.order_dropped`), the head's Review 1 counts no defect (`review1_missing`, the code of the
   review rule; while the switch `records_decide` is on only from its review record, while it is off only from its
-  comment, `review_source.held`), and no member's start of the head is open (`duplicate`).
+  comment, `review_source.held`; the head of a release gets no Review 1 and needs none, `RELEASE`), and no member's
+  start of the head is open (`duplicate`).
 
 Each of these refusals after the rights check is audited `pr.ci_start` with result `denied` and the reason
 (`Refused`, appended by the route in a transaction of its own, `audit_refusal`); a stored start is audited `requested`.
@@ -116,19 +117,31 @@ CURRENT = (
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
 )
 """Only a start whose head is the head of the open pull request (the device's read)."""
+RELEASE = (
+    "coalesce(p.release AND (p.head, p.base) IN (('develop', 'staging'), ('staging', 'main'))"
+    " AND f.facts ->> 'fork' IS DISTINCT FROM 'true'"
+    " AND (f.facts ->> 'fork' = 'false' OR o.head_sha = p.head_sha), false)"
+)
+"""Whether the pull request is a release of the repository's own branches, `develop` -> `staging` or `staging` ->
+`main`: its head counts as reviewed (ADR-1929 point 4, as in `agent_runner.ci.controller`). The branch is proven as
+`release.review_page` proves it: the facts say it is no fork's, or the repository's own branch stands at the head."""
 PULL = {
     records: "SELECT p.state, p.head_sha, p.review1_result, p.review1_head_sha, EXISTS (SELECT 1"
     " FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id"
     " AND ct.number = p.number AND t.wg_id = %(wg)s), "
     + review_source.held(1, records)
+    + f", {RELEASE}"
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
     for records in (False, True)
 }
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137), as `merging.requests.PULL`
 reads them, with the head's Review 1 and whether a review row of the source the switch `records_decide` names holds it
-(`review_source.held`: a review record while on, a comment while off): no row for a repository of another
-organization, one the hub reads only for the overview (`coordinated` false) or an unknown number."""
+(`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`): no row
+for a repository of another organization, one the hub reads only for the overview (`coordinated` false) or an unknown
+number."""
 OPEN_HEAD = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
     " AND created_at > %s AND actor_id IS NOT NULL LIMIT 1"
@@ -202,6 +215,8 @@ class Pull:
     review1_held: bool = False
     """Whether a review row of the head of the source the switch `records_decide` names holds the Review 1 of the
     columns (`review_source.held`); the columns of the other source are history and count for nothing."""
+    release: bool = False
+    """Whether it is a release of the repository's own branches, whose head needs no Review 1 (`RELEASE`)."""
 
 
 class Refused(HubError):
@@ -222,7 +237,7 @@ def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int,
     row = connection.execute(PULL[records], {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     if row is None:
         return None
-    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]))
+    return Pull(str(row[0]), str(row[1]), row[2], row[3], bool(row[4]), bool(row[5]), bool(row[6]))
 
 
 def state_of(row: tuple[Any, ...], now: datetime) -> str:
@@ -353,7 +368,7 @@ def create(
     if found.head_sha != head_sha:
         raise refuse("not_the_head")
     held = found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == head_sha
-    if not held:
+    if not (held or found.release):
         raise refuse("review1_missing")
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
