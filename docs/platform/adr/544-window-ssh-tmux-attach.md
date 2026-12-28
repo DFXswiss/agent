@@ -426,6 +426,7 @@ What this decision says of Claude Code holds for the second program too, where t
    The client starts when a person attaches, and it starts again only after it ended with an error while somebody is attached.
    A session nobody attached to therefore holds no client.
    After each failure in a row the pause before the next start doubles, from 2 up to 32 seconds, and the pane says when it starts again and that the session goes on.
+   When the guest cannot make the client's socket or launch file (a full disk), it tries again after a growing pause while the session goes on.
    A client the person left ends the session, as leaving the first program in its pane does: `agent_start_failed` within the first 10 seconds, `agent_exited` later, with systemd's account of the unit.
    An end of the program itself without a reason of its unit is judged by the same 10 seconds on every program.
    systemd stops the client together with the session's unit and reports that end like a person's leaving, so the guest counts it as one only while the unit and its program still run.
@@ -440,9 +441,11 @@ What this decision says of Claude Code holds for the second program too, where t
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
    A wake in the same VM continues the conversation the guest recorded last, also when the request names an older one.
+   The guest reports a new conversation at once with the session's current state, so a wake in another VM knows it as well.
 5. **Which devices.**
    The guest change `SECOND-PROGRAM-TERMINAL` brings the terminal, and the runner feature `program.sessions` says that a runner heeds it.
    The hub places a window of the second program only on a device with that feature and names the change in the device state (`guest_change`).
+   The runner starts and resumes such a window only in a VM whose guest holds the change; without one the session fails `combination_unavailable`.
    An attach to a session whose guest lacks the change ends `no_terminal`.
 6. **A conversation of any length.**
    An answer to the client is at most 16 MiB.

@@ -675,7 +675,7 @@ class _CodexRunning:
     left_after: float | None = None
     """Seconds after the launch at which the person had left the terminal (``_terminal_left``)."""
     unopened: int = 0
-    """How often in a row the pane could not be opened, at most ``PANE_DOUBLINGS`` (``_terminal_pass``)."""
+    """How often in a row the pane could not be opened or served, at most ``PANE_DOUBLINGS`` (``_terminal_pass``)."""
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     begin: threading.Event = field(default_factory=threading.Event)
@@ -1386,7 +1386,8 @@ class SessionManager:
 
     def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
         """One look at the pane of a session of the second program: a client the person left ends the session as the
-        first program's does, a pane that vanished (its tmux server ended) is opened again.
+        first program's does, a pane that vanished (its tmux server ended) is opened again, and a socket or a launch
+        file that could not be made is tried again (``SessionTerminal.ready``), after a growing pause both.
 
         systemd stops the client together with the session's unit and its ``systemd-run`` then answers 0 as well. So
         the client counts as left only while that unit and its program run, on two looks in a row: a unit that is being
@@ -1412,7 +1413,7 @@ class SessionManager:
             ending.start()
             return None
         pause = max(self.tmux_check, self.watch_interval)
-        if self._pane_alive(terminal.name) or terminal.left() or terminal.open_pane():
+        if (self._pane_alive(terminal.name) or terminal.left() or terminal.open_pane()) and terminal.ready():
             running.unopened = 0
             return pause
         running.unopened = min(running.unopened + 1, PANE_DOUBLINGS)
@@ -1494,6 +1495,7 @@ class SessionManager:
         if not self._piped_tools(session_id, running):
             return not running.stop.is_set()
         if running.terminal is not None and tap is not None and isinstance(protocol, CodexStdioSession):
+            # one that cannot be served now is tried again with the looks at its pane (`_terminal_pass`)
             running.terminal.serve(protocol, tap, str(opened.thread_id))
         if running.interrupted is not None:
             self._codex_run(session_id, protocol, f"again-{secrets.token_hex(16)}", running.interrupted)
@@ -1577,7 +1579,7 @@ class SessionManager:
         opened = protocol.renew()
         if opened.failure is not None or opened.thread_id is None:
             raise OSError("no new conversation")
-        self._codex_thread(session_id, opened.thread_id)
+        self._codex_thread(session_id, opened.thread_id, renewed=True)
         if running.terminal is not None:
             running.terminal.follow(opened.thread_id)
         typed.done(protocol.opened)
@@ -1638,10 +1640,13 @@ class SessionManager:
                 return False
         return True
 
-    def _codex_thread(self, session_id: str, thread_id: str | None) -> None:
+    def _codex_thread(self, session_id: str, thread_id: str | None, *, renewed: bool = False) -> None:
         """Record the thread the second program answered as the session's conversation (``claude_session_id``): the
         checkpoint exports its rollout (``contexts``), a resume continues it, and the next ``session.state`` names it
-        (``_codex_ready``, ``_codex_idle``) as the first program's states name its conversation. A thread ID that is
+        (``_codex_ready``, ``_codex_idle``) as the first program's states name its conversation. A session that is past
+        its start, and one whose person began the conversation (``renewed``), journals its current state again with the
+        ID in the same transaction (decisions/GST-05.md no. 8, as ``transcript.tui_up``): the next state may be
+        ``suspended``, which names none, and the runner would go on with the former conversation. A thread ID that is
         no UUID - the form every conversation ID of the platform has (``guest/objects.json``) - is not recorded: such a
         session runs, but has nothing a checkpoint could save."""
         if thread_id is None or not contexts.CONVERSATION_ID_RE.fullmatch(thread_id):
@@ -1651,8 +1656,12 @@ class SessionManager:
             if session is None or session.claude_session_id == thread_id:
                 return
             self._codex_unused(session_id, thread_id)  # a new thread: a resumed one is the session's already
+            session = replace(session, claude_session_id=thread_id)
             with self.context.journal.transaction() as db:
-                self.context.state.save_session(replace(session, claude_session_id=thread_id), db)
+                self.context.state.save_session(session, db)
+                if session.state in RUNNING_STATES and (renewed or session.state != "agent_starting"):
+                    body = self._codex_state_body(session, session.state)
+                    self.context.journal.insert(db, "session.state", body, session_id)
 
     def _codex_state_body(self, session: Session, state: str) -> dict[str, Any]:
         """The ``session.state`` body of a transition of a piped program: the thread the second program runs on."""
