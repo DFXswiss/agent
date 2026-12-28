@@ -398,6 +398,8 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
   device_id:uuid record_version:number
 subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
+renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
@@ -678,6 +680,7 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
+  refused:codes
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
@@ -868,7 +871,7 @@ merge_operation: corepulls | operation_id:uuid wg_id:uuid task_id:uuid actor_id:
 merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number base:clear head_sha:code
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
-  updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear
+  updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -996,6 +999,12 @@ release_request: deploys | id:uuid request_id:code org_id:uuid wg_id:uuid number
   merge_request_id:uuid created_by:uuid created_at:time updated_at:time
 release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid merge_request_id:uuid person_id:uuid
   device_id:uuid outcome:code outcome_at:time written_at:time writes:number created_at:time
+person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
+  number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
+  passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
+  outcome_at:time
+github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
+github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code

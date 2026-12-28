@@ -461,6 +461,7 @@ The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
+A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) is the browser's alone as well: `POST /v1/orgs/{org}/person-acts` and `PUT /v1/me/github-account` are refused to every agent, and so is the device request `github.person_act`.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -470,7 +471,7 @@ A `confirmed` agent may only claim.
 Included,
 among everything else: tasks and prompts, closing tasks, session control, the live stream, whiteboards and
 notifications, every membership-log entry type (also `role`, `remove`, `rotate`, admin invitations), `CK` rotation,
-credentials of every kind, every device request, platform invitations (for inviters), monitoring, audit, usage,
+credentials of every kind, every other device request, platform invitations (for inviters), monitoring, audit, usage,
 passkey removal, identity bundles, the recovery code, listing and revoking agents (also itself), session end.
 
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
@@ -804,6 +805,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;
     before any job `transfer --domain` compares each match, for both providers, with the organization's subscriptions of its provider and with the matches before it: one of the same account stays (`same_account_as`), as does one that does not open (`unverifiable`) or whose access token is renewed within 45 minutes (`renewal_due` with `retry_after`), and the others move;
     the dry run names this in its entries, the answer or a failure of the job in `left_out` (the entry with its `reason`: `same_account`, `unverifiable` or `renewal_due`), and each of them names in `not_compared` the organization's subscriptions of these providers that were not compared;
+    a job takes 200 subscriptions of both providers together, so more matches of `transfer --domain` move in several jobs one after another: the answer names every job in `transfers` (`transfer` is the first), `moved` and `items` hold those of all, and a failure names its job in `transfer_id` and the IDs of the ones before it in `transfers`; the same command moves the rest;
     `transfer --id` compares it in the same way for either program: one of an account the organization already holds is refused before any job (`same_account` with the other's `subscription_id`; the dry run names it in `same_account_as`);
     `transfer --id` moves exactly one own subscription, of either program, with its sealed use and its mirror, and `--back --id` one of the organization's that the caller moved there with any client; another one is `hub_refused` with `not_moved_by_you` (ADR-1882, amendment of 2026-12-25);
     `transfer --program` moves the caller's own subscription login of the second program (its one primary `openai_subscription` record) to the organization by the same job, the same record sealed again, never two copies (ADR-1882 as amended on 2026-12-23);

@@ -1,0 +1,262 @@
+"""Device request `github.person_act` (ADR-3726): one act of a person on GitHub through that person's own connected
+account - a merge, Ready, an approval, a close, a reopening, a re-run or a start of a workflow -, as they may do it on
+github.com, also past the platform's own conditions.
+
+Only the central executor carries it out (rule E-62): every other device answers `failed` `forbidden` before it reads
+anything (`central.role.current`), with no outcome.
+
+The body (`contracts/requests/github.person_act.request.json`) names the act with its head pinned. The executor trusts
+neither the hub nor the body alone and writes only when every check holds, in this order:
+
+1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
+2. the body has the form of its act (`_formed`); the merge of a release of DFXswiss/agent carries the approval of the
+   release text, which verifies as in `release_review` and names exactly this pull request and head, and no other act
+   carries one (`_governed`);
+3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
+   operator's account (`credentials.acting.opened_for_approval`);
+4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names
+   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed. A
+   draft it names to mark ready must be the `node_id` the person signed, which only a merge and Ready carry.
+
+Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
+request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
+so nobody gains one. There is no read before it and none after it (rule E-93). GitHub pins the head of a merge and an
+approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when
+GitHub refuses its merge.
+
+**One write.** The hub gives one permission per request and never a second one, so a lost answer (`act_unclear`) is
+never followed by a blind repeat: the hub's own facts show what came of it.
+
+The answer is `{step: "done", outcome, login?}`; the outcome also goes to the hub as a plain code beside the sealed
+answer: `done`; `act_not_connected`; `act_no_access` (GitHub gives the account no right); `act_refused` (GitHub refused
+it, for example a check it requires); `act_stale` (the pull request or its conditions moved); `act_invalid`;
+`act_unclear`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from agent_runner.central import role
+from agent_runner.credentials import acting
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.github import ops, ready_shapes, release_review, release_text
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.requests.service import Flow
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+KIND = "github.person_act"
+DONE = "done"
+NOT_CONNECTED = "act_not_connected"
+NO_ACCESS = "act_no_access"
+REFUSED = "act_refused"
+STALE = "act_stale"
+INVALID = "act_invalid"
+UNCLEAR = "act_unclear"
+OUTCOMES = frozenset({DONE, NOT_CONNECTED, NO_ACCESS, REFUSED, STALE, INVALID, UNCLEAR})
+KINDS = {
+    "unauthorized": NOT_CONNECTED,
+    "forbidden": NO_ACCESS,
+    "not_found": NO_ACCESS,
+    "conflict": STALE,
+    **dict.fromkeys(release_review.UNCLEAR, UNCLEAR),
+}
+"""The outcome of GitHub's refusal by its kind (`GitHubError.kind`); every other one is `act_refused`."""
+RULE_HOLDS = frozenset({405})
+"""GitHub answers a merge one of its rules holds with `405`: a refusal, though the client has no kind for it."""
+REASONS = {
+    "written": UNCLEAR,
+    "account_unknown": NO_ACCESS,
+    "right_unread": NO_ACCESS,
+    "right_missing": NO_ACCESS,
+    "rights_lost": NO_ACCESS,
+}
+"""The outcome of an act the hub ended, by its reason; every other one is `act_stale`."""
+FIELDS = ("act", "repo", "number", "base", "head_sha", "method", "run_id", "workflow", "branch")
+"""The act as the body and the hub's answer name it."""
+PULL = frozenset({"number", "base", "head_sha"})
+NEEDS: dict[str, frozenset[str]] = {
+    "merge": PULL | {"method"},
+    "ready": PULL,
+    "approve": PULL,
+    "close": PULL,
+    "reopen": PULL,
+    "rerun": frozenset({"run_id"}),
+    "dispatch": frozenset({"workflow", "branch"}),
+}
+"""The fields each act names besides `act` and `repo`; every other one is null."""
+FORMS = {
+    "repo": re.compile(r"[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}"),
+    "base": re.compile(r"[A-Za-z0-9._/-]{1,255}"),
+    "head_sha": re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"),
+    "method": re.compile(r"merge|squash|rebase"),
+    "workflow": re.compile(r"[A-Za-z0-9._-]{1,95}\.ya?ml"),
+    "branch": re.compile(r"[A-Za-z0-9._/-]{1,255}"),
+}
+NODE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
+READIES = frozenset({"merge", "ready"})
+"""The acts that may mark a draft ready, so the only ones whose body names a node ID."""
+WRITE_S = 60.0
+"""The longest the write takes, the opening of the person's record and the Ready before a merge included."""
+
+
+class Ended(Exception):
+    """The request ends without a confirmed act, with this outcome."""
+
+    def __init__(self, outcome: str) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
+def _well(name: str, value: object) -> bool:
+    form = FORMS.get(name)
+    if form is None:
+        return type(value) is int and value > 0
+    return isinstance(value, str) and form.fullmatch(value) is not None
+
+
+def _formed(body: dict[str, Any]) -> dict[str, Any]:
+    """The act of the body (check 2 of the module docstring); `act_invalid` for anything else."""
+    needs = NEEDS.get(str(body.get("act")))
+    if needs is None or set(body) != {*FIELDS, "node_id", "approval"}:
+        raise Ended(INVALID)
+    node = body["node_id"]
+    if node is None:
+        misses = body["act"] == "ready"
+    else:
+        misses = body["act"] not in READIES or not isinstance(node, str) or NODE.fullmatch(node) is None
+    if misses:
+        raise Ended(INVALID)
+    named = needs | {"repo"}
+    if not all(_well(name, body[name]) if name in named else body[name] is None for name in FIELDS[1:]):
+        raise Ended(INVALID)
+    return {name: body[name] for name in FIELDS}
+
+
+def _governed(flow: Flow, act: dict[str, Any]) -> None:
+    """The approval of the body: due for the merge of a release of DFXswiss/agent, and for that alone."""
+    approval = flow.body["approval"]
+    release_merge = act["act"] == "merge" and (act["repo"], act["base"]) == (
+        release_text.REPO.lower(),
+        release_text.BASE,
+    )
+    if not release_merge:
+        if approval is not None:
+            raise Ended(INVALID)
+        return
+    if not isinstance(approval, dict):
+        raise Ended(INVALID)
+    now = datetime.fromtimestamp(flow.service.sync.wall(), UTC)
+    try:
+        release = release_review.approved(approval, str(flow.context.config.hub_url), now)
+    except release_review.Ended:
+        raise Ended(INVALID) from None
+    if (release.pull, release.head, "merge") != (act["number"], act["head_sha"], act["method"]):
+        raise Ended(INVALID)
+
+
+async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
+    """The hub's one permission (check 4): the node ID of a draft to mark ready first, None without one."""
+    path = f"/v1/device/requests/{flow.id}/person-act"
+    answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
+    if answer.get("state") != "write":
+        reason = str(answer.get("reason"))
+        flow.service.line(f"person_act request_id={flow.id} ended={reason}")
+        raise Ended(REASONS.get(reason, STALE))
+    node = answer.get("node_id")
+    if answer.get("act") != act or node not in (None, flow.body["node_id"]):
+        raise Ended(INVALID)
+    return None if node is None else str(node)
+
+
+async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
+    """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked."""
+    with ready_shapes.person_ready(node):
+        answer = await github.graphql(ready_shapes.TO_READY, {"id": node})
+    found: Any = answer
+    for name in ("markPullRequestReadyForReview", "pullRequest"):
+        found = found.get(name) if isinstance(found, dict) else None
+    repository = found.get("repository") if isinstance(found, dict) else None
+    owner = repository.get("nameWithOwner") if isinstance(repository, dict) else None
+    if owner is None or str(owner).lower() != act["repo"] or found.get("number") != act["number"]:
+        raise Ended(UNCLEAR)
+
+
+async def _merge(github: GitHubClient, act: dict[str, Any]) -> None:
+    answer = await github.request(
+        "PUT",
+        f"/repos/{act['repo']}/pulls/{act['number']}/merge",
+        body={"sha": act["head_sha"], "merge_method": act["method"]},
+    )
+    if not isinstance(answer.data, dict) or answer.data.get("merged") is not True:
+        raise Ended(UNCLEAR)
+
+
+async def _write(github: GitHubClient, act: dict[str, Any], node: str | None) -> None:
+    """The act at GitHub (module docstring)."""
+    name, repo = act["act"], f"/repos/{act['repo']}"
+    pull = f"{repo}/pulls/{act['number']}"
+    if name == "ready" and node is None:
+        raise Ended(INVALID)
+    if node is not None:
+        await _ready(github, act, node)
+    if name == "merge":
+        await _merge(github, act)
+    elif name == "approve":
+        await github.request("POST", f"{pull}/reviews", body={"event": "APPROVE", "commit_id": act["head_sha"]})
+    elif name in ("close", "reopen"):
+        await github.request("PATCH", pull, body={"state": "closed" if name == "close" else "open"})
+    elif name == "rerun":
+        await github.request("POST", f"{repo}/actions/runs/{act['run_id']}/rerun")
+    elif name == "dispatch":
+        await github.request(
+            "POST", f"{repo}/actions/workflows/{act['workflow']}/dispatches", body={"ref": act["branch"]}
+        )
+
+
+async def _acted(flow: Flow) -> str | None:
+    """Every check and the act; the login that wrote it (None when the record names none), `Ended` otherwise."""
+    if not flow.person:
+        raise Ended(INVALID)
+    act = _formed(flow.body)
+    _governed(flow, act)
+    try:
+        async with (
+            asyncio.timeout(WRITE_S),
+            acting.opened_for_approval(flow.context, flow.user) as body,
+            ops.client_of(flow.context, body, flow.user) as github,
+        ):
+            if github.account is None:
+                raise Ended(NOT_CONNECTED)
+            node = await _ask(flow, github.account, act)
+            await _write(github, act, node)
+            return github.login
+    except (CredentialUnavailable, ops.NotConnected):
+        raise Ended(NOT_CONNECTED) from None
+    except HubRefusal:
+        raise Ended(INVALID) from None
+    except (HubTransportError, TimeoutError):
+        raise Ended(UNCLEAR) from None
+    except GitHubError as error:
+        flow.service.line(f"person_act request_id={flow.id} error={error.kind} status={error.status}")
+        raise Ended(REFUSED if error.status in RULE_HOLDS else KINDS.get(error.kind, REFUSED)) from None
+
+
+async def act(flow: Flow) -> None:
+    """The handler of `github.person_act` (module docstring)."""
+    if not role.current(flow.context):
+        flow.service.line(f"person_act request_id={flow.id} refused=not_central")
+        await flow.respond({"step": "failed", "code": "forbidden"}, final=True)
+        return
+    try:
+        login = await _acted(flow)
+    except Ended as ended:
+        flow.service.line(f"person_act request_id={flow.id} outcome={ended.outcome}")
+        await flow.respond({"step": "done", "outcome": ended.outcome}, final=True, outcome=ended.outcome)
+        return
+    flow.service.line(f"person_act request_id={flow.id} outcome={DONE}")
+    named = {} if login is None else {"login": login}
+    await flow.respond({"step": "done", "outcome": DONE, **named}, final=True, outcome=DONE)

@@ -50,11 +50,13 @@ ones wait for. It is kept in memory, since exactly one hub process runs per data
 1. The start of the light checks (`prflow.dispatch`) and Ready (`prflow.ready`) never wait for room. They are booked all
    the same, below zero if need be, and every other write waits until that is made up for.
 2. The other kinds of this job but the status, those that start checks first.
-3. The entry of the light checks (`prflow.ci_status`), which leaves `ENTRY_KEEP` requests of room to them.
+3. The entry of the light checks (`prflow.ci_status`), which leaves `ENTRY_KEEP` requests of room to them. Among the
+   entries the results go first, then the runs that go, then the waits (`cistatus`, "Writing").
 4. The explanation (`status`), which leaves `STATUS_KEEP`, so also room for the entries.
 
-A write that finds no room keeps no record and waits. After a rate limit or a failure before anything was sent the pass
-ends, and nothing but the first two is sent for `HOLD`.
+A write that finds no room waits and keeps no record, but for a note of an entry of the light checks (`cistatus`,
+"Writing"). After a rate limit or a failure before anything was sent the pass ends, and nothing but the first two is
+sent for `HOLD`; of two such holds the later end counts.
 
 A `status` is sent only while its text is the newest planned one of its head (`NEWEST`, in whatever mode); an older one
 is `stale` and costs no request. The newest one then takes its turn (`_SUCCESSOR`), so a head waits from the first
@@ -162,6 +164,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -169,6 +172,7 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
 from agent_hub.ghmirror import ci as mirror_ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
+from agent_hub.mergepolicy import inputs
 
 from . import measured, runs, store, unled
 from .assessors import Assessor
@@ -346,6 +350,12 @@ LINEAR = (
 )
 """Since when the base only moved by pushes that were not forced (`agent_hub.pulls.handoff.LINEAR`), and whether the
 reader keeps another head than the newest delivered push left; no row for a branch that is not listed."""
+LIFECYCLE = (
+    f"SELECT f.facts -> '{inputs.KEY}' -> 'config' -> 'lifecycle', f.facts -> '{checks.LIFECYCLE_OPEN}'"
+    " FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+)
+"""What the trusted lifecycle requires and what of it is still open, by the kept facts of exactly the head (`_ran`): the
+primary key of `hub.core_pull_facts`."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
@@ -383,7 +393,7 @@ class Write:
     reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
     `unproven` why an approval or a cancellation left a run out (`runs.Selection`), `workflows` the light workflows
-    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`)."""
+    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`)."""
 
     repo: str
     number: int
@@ -657,8 +667,9 @@ class Pace:
         self._until: datetime | None = None
 
     def hold(self, until: datetime) -> None:
-        """No room before `until` (`HOLD`)."""
-        self._until = until
+        """No room before `until` (`HOLD`), nor before the end of a hold another job set that ends later."""
+        with self._lock:
+            self._until = until if self._until is None else max(self._until, until)
 
     def room(self, now: datetime, keep: int = 0) -> bool:
         with self._lock:
@@ -759,13 +770,38 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
     return DEFERRED if found is None else replace(write, begun=runs.begun(found, write.workflows, since))
 
 
-def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
+def _ran(connection: Any, write: Write, repo_id: UUID, labels: Sequence[str]) -> tuple[str, ...]:
+    """The files of the required workflows that have a run of the head by the kept facts of exactly it, whatever their
+    age (`checks.LIFECYCLE_OPEN`): a marked start of the workflows still missing leaves them out, so none runs twice.
+    None while the facts name no missing workflow of the trusted lifecycle: then nothing says what ran, and the start
+    sends every workflow."""
+    row = connection.execute(LIFECYCLE, (repo_id, write.number, write.head_sha)).fetchone()
+    lifecycle, still_open = (None, None) if row is None else row
+    if not isinstance(lifecycle, Mapping) or not isinstance(still_open, Mapping) or still_open.get("read") is not True:
+        return ()
+    try:
+        required, _names = checks.required_lifecycle({"lifecycle": lifecycle}, write.base, frozenset(labels))
+    except (KeyError, TypeError):  # a kept configuration out of form is unread
+        return ()
+    missing = set(still_open.get("missing") or ())
+    if missing.isdisjoint(required):
+        return ()
+    return tuple(path.rsplit("/", 1)[-1] for path in required if path not in missing)
+
+
+def _filled(
+    connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool, labels: Sequence[str] = ()
+) -> Write | str:
     """The write with everything its request names, from kept data only (module docstring, step 1); `DEFERRED` while
     something is missing or not current, `HELD` with a reason while the hub knows no light workflow. A marked start is
-    `prflow.dispatch`'s, which names its workflows itself. A write that names runs or starts workflows after an attempt
+    `prflow.dispatch`'s, which names its workflows itself, but those that ran already (`_ran`); the second start after a
+    time limit runs all of them again. A write that names runs or starts workflows after an attempt
     that may have arrived (`TRIED`) waits until the mirror knows what that attempt did (`runs.closed`)."""
-    if write.kind == "status" or write.detail.get(RECORDS) == "true":
+    if write.kind == "status":
         return write
+    if write.detail.get(RECORDS) == "true":
+        again = restarts(write.kind, write.detail)
+        return write if again else replace(write, begun=_ran(connection, write, repo_id, labels))
     if write.kind in LIGHT_KINDS:
         write = replace(write, workflows=_light_files(connection, write, repo_id))
         if not write.workflows:
@@ -859,7 +895,7 @@ def _revalidated(
         org=pull.org_id,
         base=view.base,
     )
-    return _filled(connection, write, cast(UUID, repo_id), now, mirror=mirror)
+    return _filled(connection, write, cast(UUID, repo_id), now, mirror=mirror, labels=view.labels)
 
 
 def _claim(

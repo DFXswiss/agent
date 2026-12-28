@@ -511,6 +511,46 @@ def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
     assert _told(_of((0, "review_1", {"job": "review_1", "head": OTHER, "number": 7}))) == []
 
 
+SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[float, ...], ...], int | None]] = {
+    # rows, links, and whose the job of the last row is; None: nobody knows it
+    "the newest one had the head": ([(5, "review_1", JOB)], ((7, -90), (8, -80)), 8),
+    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), 7),
+    "another task could drive the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80, -70)), None),
+    "the newest one was handed back": (
+        [(4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
+        ((7, -90), (8, -80)),
+        None,
+    ),
+    "a number says it": ([(5, "review_1", {**JOB, "number": 7})], ((7, -90), (8, -80)), 7),
+    # the newest one of the task, which had another head: one of the two others had this one's
+    "neither is the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80), (9, -70)), None),
+}
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_whose_a_row_is_that_names_a_shared_head_is_the_same_for_each_that_had_it(name: str) -> None:
+    """Before, each pull request with the head took the job and the wait after it for its own."""
+    rows, links, owner = SHARED[name]
+    kept = [Row(NOW + at * MINUTE, step, **more) for at, step, more in rows]
+    linked = [(int(n), NOW + at * MINUTE, NOW + o[0] * MINUTE if o else None) for n, at, *o in links]
+    job = ("review_1", HEAD, NOW + 5 * MINUTE)
+    for number, other in ((7, 8), (8, 7)):
+        drive = Drive.of(kept, number, (HEAD,), linked, beside={HEAD: {other}})
+        own = () if owner != number else (job,)
+        assert (drive.jobs, drive.unclear) == (own, (job,) if owner is None else ())
+        last = drive.at(NOW + 5 * MINUTE)
+        assert (last is not None and last.step == "review_1") is (owner == number)
+        assert (last is not None and last.step == UNREAD) is (owner is None)
+        gave = parity_waits.gave([drive], "review_1", HEAD, NOW, NOW + 9 * MINUTE)
+        assert gave is (None if owner is None else owner == number)
+
+
+def test_a_job_no_session_got_yet_is_told_once() -> None:
+    drive = _of((5, "review_1", JOB), (9, "review_1", {**JOB, "reason": "undelivered"}), (12, "review_1", JOB))
+    assert drive.jobs == tuple(("review_1", HEAD, NOW + at * MINUTE) for at in (5, 12))
+    assert drive.unclear == ()
+
+
 BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})
 
 

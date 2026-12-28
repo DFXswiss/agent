@@ -6,6 +6,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   the registration ceremony; the recovery itself is audited when that registration finishes, `auth.recovery finish`),
   and `POST /v1/vnc/{request}/passes` (a pass to one screen, valid for one minute and one use; its use is audited as
   `vnc.connect` and `vnc.close`, ADR-106 section 3a);
+* it takes a short-lived claim: `POST /v1/device/renewal-claims`, a device's word before it renews a subscription login
+  at the provider, good for 15 minutes and asked for about once per renewal (ADR-092 section 2); the renewal itself is a
+  new version of the record and writes `credential.put`;
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
   quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
@@ -28,13 +31,17 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   trace, ADR-100 amendment of 2026-12-12), and
   `POST /v1/device/requests/{id}/release-review` (the central executor's question whether it may write the GitHub
   approval of a release, asked every few seconds while it waits; a permission is kept in `hub.release_review`, its
-  own record with every change in `hub.row_history`, and its outcome comes with the response, ADR-1821 section 7);
+  own record with every change in `hub.row_history`, and its outcome comes with the response, ADR-1821 section 7),
+  and `POST /v1/device/requests/{id}/person-act` (the same question before an act of a person on GitHub; the permission
+  is kept in `hub.person_act`, and the order and the outcome write `pr.person_act`, ADR-3726);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
   `PUT /v1/community/read`, KOR-26), and the read time of direct messages (`PUT /v1/direct-messages/read`, ADR-1050;
   a send writes its own `direct_message.send` row); the posts, deletions, keys and moderation write their own
   `community.*` rows; the
   laptop bridge's long poll (`POST /v1/me/host/poll`, ADR-904 stage S4a), which marks the bridge seen about every 20
-  seconds while it runs - a request it takes writes its own `host.use` row;
+  seconds while it runs - a request it takes writes its own `host.use` row; and the number of the caller's own GitHub
+  account (`PUT /v1/me/github-account`, ADR-3726), kept in `hub.github_account` with every change in
+  `hub.row_history`;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
@@ -108,6 +115,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/vnc/{request}/passes"),
         ("POST", "/v1/device/outbox"),
+        ("POST", "/v1/device/renewal-claims"),
         ("POST", "/v1/device/work-start"),
         ("POST", "/v1/device/launcher/report"),
         ("POST", "/v1/device/work-placements/report"),
@@ -130,6 +138,8 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/device/requests/{id}/release-review"),
+        ("POST", "/v1/device/requests/{id}/person-act"),
+        ("PUT", "/v1/me/github-account"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),

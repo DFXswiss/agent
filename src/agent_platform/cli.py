@@ -728,7 +728,7 @@ def _credential_commands(tree: Tree) -> None:
         credentials,
         "set-api-key",
         writing(cmd_set_api_key),
-        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
+        "store an API key (stdin): Anthropic's, or with --family openai OpenAI's",
         example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
         words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
     )
@@ -736,13 +736,13 @@ def _credential_commands(tree: Tree) -> None:
         "--family",
         choices=sorted(API_KEY_KINDS),
         default="claude",
-        help="the provider family of the key: claude (default) or openai, the second agent program's",
+        help="the provider family of the key: claude (Anthropic, default) or openai (OpenAI)",
     )
     sub = tree.add(
         credentials,
         "set-subscription",
         writing(cmd_set_program_subscription),
-        "store the token of the second agent program's subscription login (stdin)",
+        "store the token of your ChatGPT subscription login (stdin)",
         example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
         words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
     )

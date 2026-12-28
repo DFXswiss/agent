@@ -384,6 +384,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   On a platform device the hub refuses the runner the item
   (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
   that device places it (ADR-538 section 6).
+  In a VM on another device (§8) it places the item only when its own verified logs prove that device an own device of the same organization; else the call is `forbidden` before the hub is asked and nothing is opened (`WorkVms.credentials_allowed`, [ADR-101](../adr/101-agent-vault.md) section S1c).
 - `ssh_keys` (ADR-904 decision 9, stage S1d, [ADR-101](../adr/101-agent-vault.md) section S1d): 1–4 distinct items of
   kind `ssh_key` under the same release (`agent-platform vault vm`).
   The command gets `SSH_AUTH_SOCK`, an agent socket
@@ -413,7 +414,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   forwarded and nothing runs.
   The socket ends with the job on every path; its audit says `ended` when
   the job ended and `stopped` when the VM or the device went.
-  As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
+  As for `vault`, on a platform device the hub refuses the runner the item (rule E-62), and a VM on another device gets a key only when that device is a proven own device of the same organization.
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`.
   `output` is UTF-8 (invalid bytes and
@@ -1407,6 +1408,7 @@ machine-id at first boot (cloud-init new instance-id).
   Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
   `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
   The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, and the jobs are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
+  The target ends that seal and reads the calls, so vault items and SSH keys go only to a target that is an own device of the organization (§3, rule E-62).
   The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
   A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
   What stops a VM of this device (idle, a paused session, no credit) stops a placed one as well: the hub is told `stop`, the target keeps the disk for its keep time, and the row is `stopped`.
@@ -1896,6 +1898,9 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
+- The hub gives a device whose runner is below version 141 or unknown no placed work VM, neither a new one nor a resumed one, because such a runner may delete a disk the hub still keeps (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+  The sessions of such a device start their work VMs on it as with the switch off.
+  A device that falls below it keeps the placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.

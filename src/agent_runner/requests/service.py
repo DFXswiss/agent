@@ -124,12 +124,14 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "process.profile": ("vm", "target"),
     "terminal.attach": "window",
     "github.release_review": "text",
+    "github.person_act": ("act", "repo", "number", "run_id", "workflow", "branch"),
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
 `process.profile` takes the process it profiles, so captures of different targets run side by side (ADR-465); a
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
-releases never replace each other (ADR-1821)."""
+releases never replace each other (ADR-1821); a `github.person_act` its act and what it acts on, so two acts of one
+person run side by side (ADR-3726)."""
 
 
 def expiry(kind: str) -> float:
@@ -318,7 +320,7 @@ class Flow:
     ) -> None:
         """Send one response (to the root, or to a follow-up of this flow); `final` ends the flow's chain. `outcome`
         goes to the hub as a plain code beside the sealed response (only a `github.release_review`, ADR-1821 section
-        7)."""
+        7, and a `github.person_act`, ADR-3726)."""
         target = to.request if to is not None else self.request
         await self.service.respond(target, body, final=final, outcome=outcome)
         if final:

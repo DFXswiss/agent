@@ -222,12 +222,12 @@ def pointers(program: object, family: object, kind: object, prefix: str = "") ->
 
 def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | None) -> bool:
     """`model` may be the model of `combination` (module docstring): none always; a family of the first program a
-    model its catalog allows for the access kind; a family of a further program a model of its table
-    (`programs.allows`)."""
+    model its catalog allows for the access kind; a family of a further program a model of its table that the access
+    kind runs (`programs.allows` with the kind) - the same rule per access kind for both."""
     if model is None:
         return True
     if combination.further:
-        return programs.allows(combination.family, model)
+        return programs.allows(combination.family, model, combination.kind)
     return model in catalog.allowed.get(combination.kind, ())
 
 

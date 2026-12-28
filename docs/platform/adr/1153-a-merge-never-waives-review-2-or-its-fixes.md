@@ -12,6 +12,7 @@ Amended on 2026-12-27 (decision of the owner): a merge blocker any review record
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -282,3 +283,12 @@ Decision of the owner of 2026-12-27.
   `agent-hub evaluation self-merge` counts a blocker recorded before the merge of its head as `open_blockers` and exits 1.
 - **No feature switch.**
   This fixes the enforcement of an existing rule.
+
+## Amendment (2026-12-28): a person's own merge
+
+[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) lets a person merge in the browser through their own GitHub account, as they could on GitHub's page.
+
+- A missing review, a recorded merge blocker and a light check that failed, runs or is missing are conditions the person names; they no longer hold this one merge.
+- The rule itself stays: such a merge waives neither Review 2 nor a fix.
+  It counts as a merge outside the platform's own conditions, so the obligation of decision 4 opens for it as for a merge on GitHub's page.
+- Every merge of the hub, of auto-merge and of a session keeps every condition above, "holds every merge" of 2026-12-27 included.

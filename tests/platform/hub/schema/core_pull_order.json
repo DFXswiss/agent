@@ -11,7 +11,8 @@
     ["ordered_at", "timestamp with time zone"],
     ["delivered_at", "timestamp with time zone"],
     ["delivered_by", "uuid"],
-    ["review2_model", "text"]
+    ["review2_model", "text"],
+    ["refused", "ARRAY"]
   ],
   "indexes": [
     "(repo_id, number, head_sha, kind) WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
@@ -26,7 +27,9 @@
     "columns": [
       "the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the hub's orders",
       "the model a notice names for a new Review 2 (ADR-1882 decision 8, migration",
-      "20261221221500_core_pull_order_review2): a model number, no personal data"
+      "20261221221500_core_pull_order_review2): a model number, no personal data",
+      "the marks of the refused rows the head had (ADR-1517 section 9, migration",
+      "20261228154800_core_pull_order_refused): parts of hashes, no name and no personal data"
     ],
     "plaintext_allowed": [
       "the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the",

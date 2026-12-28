@@ -1219,7 +1219,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
         "] Ada wrote:\nFix the login bug\n",  # the name also for the reader (the owner's rule for the window: no "You")
-        "] Claude:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
+        "] Agent:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
         "]   Read a.py\n",
         "]   Edit b.py - FAILED: no such file\n",
         "]   file delete b.py\n",

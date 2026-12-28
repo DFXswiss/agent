@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
@@ -22,6 +22,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _limit, _session, org_further
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import each_kind
 
 UNREADABLE = "UPDATE hub.subscription_quota SET unreadable = true, windows = NULL WHERE credential_id = %s"
 """A reading the device could not take (an unreadable reading has no windows)."""
@@ -284,16 +285,52 @@ def test_a_subscription_no_list_shows_yet_is_in_no_figure(keys: Keys, hidden: st
 
 
 def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
-    """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
-    to no session yet (`Release.orderable`): neither is a row of the organization's figure."""
+    """A subscription of the second program whose use names nobody serves nobody, and one a member released, by name or
+    through the operator's pool, is a row of the organization's figure once a device opens it (`Release.needs`), with
+    `devices` only through one that does - of the pool alone a platform device."""
     scene = keys.bill.scene
     kind = "openai_subscription"
     primary = org_further(keys, scene.admin, 30, kind, primary=True)
-    lent = _further(keys, scene.writer.id, 5)
-    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
-    assert {row.key for row in _rows(keys, None)} == {primary}
+    lent = _further(keys, scene.writer.id, 5, kind=kind)
+    pooled = _further(keys, scene.writer.id, 5, orgs=[], pool=True, kind=kind)
+    platform = _platform(keys, operators=(scene.writer.id,), granted=True)
+
+    def on(device: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, [UUID(device)])}
+
+    assert {row.key for row in _rows(keys, platform)} == {primary} == on(keys.device.id)
+    announced = "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s"
+    keys.execute(announced, PROGRAM_PERSONAL, keys.device.id)
+    assert {row.key for row in _rows(keys, platform)} == {primary, lent, pooled}
+    assert on(keys.device.id) == {primary, lent}
+    keys.bill.platform(keys.device)
+    assert on(keys.device.id) == {primary, lent, pooled}
+    assert {row.key for row in _rows(keys, None)} == {primary, lent}
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
-    assert _rows(keys, None) == []
+    assert {row.key for row in _rows(keys, None)} == {lent}
+
+
+@each_kind()
+def test_the_figure_of_some_devices_counts_the_operators_pool_only_with_a_platform_device(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """`org_rows` with `devices`, for either program: the pool alone serves no session on another device, a use that
+    names the organization as well does."""
+    owner = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_PERSONAL)
+    pooled = _further(keys, owner, 5, orgs=[], pool=True, kind=subscription_kind)
+    named = _further(keys, owner, 5, pool=True, kind=subscription_kind)
+    platform = _platform(keys, operators=(owner,), granted=True)
+
+    def on(*devices: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            asked = [UUID(device) for device in devices]
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, asked)}
+
+    assert on(keys.device.id, keys.issuer.id) == {named}
+    keys.bill.platform(keys.issuer)
+    assert (on(keys.device.id), on(keys.device.id, keys.issuer.id)) == ({named}, {named, pooled})
 
 
 @pytest.mark.parametrize("family_key", [False, True])

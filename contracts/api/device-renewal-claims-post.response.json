@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-claims-post.response.json",
+  "title": "POST /v1/device/renewal-claims response",
+  "description": "Body of a successful response to POST /v1/device/renewal-claims (03-api.md section 6.1): claimed true - this device may ask the provider for the renewal, and no other device gets the claim for 15 minutes; false - it is not the device the hub elects for the owner, the record is gone or has another version, or another device holds the claim, and the device asks the provider for nothing.",
+  "type": "object",
+  "properties": {
+    "claimed": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "claimed"
+  ],
+  "additionalProperties": false
+}

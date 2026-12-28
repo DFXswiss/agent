@@ -43,6 +43,7 @@ it, and why.
   When an instruction says draft only or no merge and the hub would merge it by itself, only a person's opt-out holds
   it.
   No session can set that hold: set the pull request back to draft right away and say so in your last answer.
+- On the pull request's page a person may merge past open conditions with their own GitHub account; you may not.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
   Once both reviews of the head hold, your work on it is done.

@@ -1,6 +1,8 @@
 // The one control of a subscription's login in the section "Credentials" (06-web.md section 8.2), the same for both
 // providers: "Connect subscription" without a login, "Connect again" with one, "Log in again" once the stored one ended.
+import type { Summary } from '../../../../core/credentials/records';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
+import type { SubscriptionKind } from '../../../../core/subscriptions/kinds';
 
 export interface LoginState {
   /** A verified login is stored. */
@@ -9,18 +11,24 @@ export interface LoginState {
   readonly ended: boolean;
 }
 
+/** The summary of a subscription's login, of either provider. */
+export type LoginSummary = Extract<Summary, { readonly origin: unknown }>;
+
+/** The login's token has expired at `now` (Unix ms). */
+export const loginExpired = ({ expiresAt }: LoginSummary, now: number): boolean =>
+  expiresAt !== null && Date.parse(expiresAt) <= now;
+
+/** The login has ended: its token has expired, or its record says why it needs a login. */
+export const loginEnded = (summary: LoginSummary, now: number): boolean =>
+  summary.relogin !== null || loginExpired(summary, now);
+
 /** The state of the own login of `kind` at `now` (Unix ms). */
-export function loginState(
-  entries: readonly CredentialEntry[],
-  kind: 'claude_subscription' | 'openai_subscription',
-  now: number,
-): LoginState {
+export function loginState(entries: readonly CredentialEntry[], kind: SubscriptionKind, now: number): LoginState {
   return {
     stored: entries.some((entry) => entry.kind === kind && entry.status === 'verified'),
-    ended: entries.some(({ summary }) => {
-      if (summary?.kind !== 'claude_subscription' && summary?.kind !== 'openai_subscription') return false;
-      return summary.kind === kind && summary.expiresAt !== null && Date.parse(summary.expiresAt) <= now;
-    }),
+    ended: entries.some(
+      ({ summary }) => summary !== null && 'origin' in summary && summary.kind === kind && loginEnded(summary, now),
+    ),
   };
 }
 

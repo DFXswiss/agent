@@ -24,6 +24,7 @@ from agent_hub import cli as hub_cli
 from agent_hub.agents import combinations
 from agent_hub.billing import credit
 from agent_hub.deploy import sshsig
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.features import FEATURES, MULTI_AGENT, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
@@ -42,6 +43,7 @@ from tests.platform.hub.release.support import NUMBER, path, scene_release, sign
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
 from tests.platform.hub.scheduler.test_reach import (
     by_default,
+    features,
     needs_login,
     own_record,
     program_record,
@@ -325,20 +327,27 @@ def test_an_own_subscription_that_needs_a_login_is_no_access_for_the_canary(
 
 
 @BOTH
-def test_the_operators_subscriptions_are_an_access_of_the_first_program_only(
+def test_the_operators_subscriptions_are_an_access_of_either_program(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
 ) -> None:
-    """A subscription in the operator's pool is one while the platform log grants the organization the pool and its
-    owner is an operator. Red before the follow-up of #3401: the grant alone, with nothing in the pool, was one."""
+    """A subscription in the operator's pool is one while the platform log grants the organization the pool, its owner
+    is an operator and a platform device is there; one of the second program also needs that its runner opens it. Red
+    before the follow-up of #3401: the grant alone, with nothing in the pool, was one; before the one of #3378 the
+    second program's pool was none."""
     desk = checkpoints.outbox.desk
     scene_release(checkpoints)
-    by_default(desk, _walk(program, family, "subscription"))
+    walk = _walk(program, family, "subscription")
+    by_default(desk, walk)
     operator = desk.scene.admin.id
     granted: list[Any] = [granting(desk.org, operator)]
     monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
     assert _says(checkpoints)["model_access"] is False  # granted, but the pool is empty
-    pooled(desk, operator)
-    assert _says(checkpoints)["model_access"] is (program == combinations.CLAUDE_CODE)
+    pooled(desk, operator, walk)
+    assert _says(checkpoints)["model_access"] is False  # the decision reads the pool on a platform device alone
+    desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", desk.scene.device.id)
+    assert _says(checkpoints)["model_access"] is (walk.program is None)  # no runner opens the second program's yet
+    features(desk, PROGRAM_PERSONAL, desk.scene.device.id)
+    assert _says(checkpoints)["model_access"] is True
     for state in (None, granting(new_id(), operator), granting(desk.org)):  # no platform log, no grant, no operator
         granted[0] = state
         assert _says(checkpoints)["model_access"] is False

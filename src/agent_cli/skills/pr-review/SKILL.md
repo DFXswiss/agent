@@ -143,9 +143,11 @@ the general pull request quality rules of A38
 ([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
 declared deviations, complete tests of every function the change adds or
 changes, real tests instead of fake tests, a self-contained pull request,
-every bug found reported, a feature switched by one line, and
+every bug found reported, a feature switched by one line,
 `docs/ci-runner-budget.md` updated with every change of the automatic jobs or
-their measured figures.
+their measured figures, and `docs/ci-workflows.md` updated with every workflow
+or platform check added, removed or renamed and every change of what starts
+one, its runtimes measured or `—`, never estimated.
 A violation is a finding.
 The title and text of the pull request, as they stand on GitHub at the reviewed
 head, are part of the change: a title or text that breaks the repository's

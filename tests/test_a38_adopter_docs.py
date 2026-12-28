@@ -1,5 +1,6 @@
 """Adopter checklist in docs/a38.md — no Agent runtime import."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ def test_adopter_guide_is_the_checklist_not_a_second_engine() -> None:
         ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
         "docs/ci-runner-budget.md",
+        "docs/ci-workflows.md",
     ):
         assert f"\n- Path: `{path}`\n" in text
     assert "examples/a38-guard.yml" in text
@@ -43,20 +45,47 @@ def test_adopter_guide_is_the_checklist_not_a_second_engine() -> None:
     assert "a38-guard.md#attribution-patterns" in text
 
 
-def test_the_runner_budget_file_is_a_minimum_requirement_wherever_the_adopter_reads_the_rules() -> None:
-    """ADR-3413: a quality rule asks for the file, the budget rule names it beside the 10 minutes, and every list of the
-    files an adopter keeps holds it."""
+def _quality_rules() -> dict[int, str]:
+    """The numbered rules of docs/a38.md, "Pull request quality rules", by their number."""
+    chapter = _a38_md().split("\n## Pull request quality rules\n", 1)[1].split("\n### ", 1)[0]
+    parts = re.split(r"^(\d+)\. ", chapter, flags=re.MULTILINE)[1:]
+    return {int(number): text for number, text in zip(parts[::2], parts[1::2], strict=True)}
+
+
+def test_the_quality_rules_are_numbered_one_to_eight() -> None:
+    assert list(_quality_rules()) == list(range(1, 9))
+
+
+def test_the_workflow_table_rule_says_what_the_file_holds() -> None:
+    """ADR-3816: one table, every workflow file and platform check, the starts per branch, and no estimate."""
+    rule = _quality_rules()[8]
+    assert "is one table and nothing else" in rule
+    assert "Every workflow file is linked in exactly one row" in rule
+    assert "every platform check of `.agent/ci.json`" in rule
+    assert "adds, removes or renames a workflow or a platform check, or changes what starts one" in rule
+    assert "or `—`, never an estimate" in rule
+    assert "](ci-workflows.md)" in rule
+
+
+@pytest.mark.parametrize(
+    ("number", "name"), [(7, "`docs/ci-runner-budget.md`"), (8, "`docs/ci-workflows.md`")], ids=["budget", "workflows"]
+)
+def test_a_required_ci_file_is_named_wherever_the_adopter_reads_the_rules(number: int, name: str) -> None:
+    """ADR-3413 and ADR-3816: a quality rule asks for the file, the chapter on the checks names it beside the 10
+    minutes, and every list of the files an adopter keeps holds it."""
     root = Path(__file__).resolve().parents[1]
-    name = "`docs/ci-runner-budget.md`"
+    assert (root / name.strip("`")).is_file()
     chapters = {part.split("\n", 1)[0]: part for part in _a38_md().split("\n## ")}
-    rules = chapters["Pull request quality rules"].split("\n### ", 1)[0]
-    rule = rules.split("\n7. ", 1)[1]
+    rule = _quality_rules()[number]
     assert name in rule
     assert "has an open deviation" in rule
     assert "updates the file in the same pull request" in rule
     budget = chapters["Start and budget of the checks"]
     assert "at most 10 runner minutes together" in budget
     assert name in budget
+    assert f"rule {number} " in budget
+    step = chapters["Adopting A38 in a repository"].split("\n7. ", 1)[1].split("\n8. ", 1)[0]
+    assert f"Add {name}" in step
     [owned] = [line for line in _a38_md().splitlines() if line.startswith("An adopting repository owns only")]
     assert name in owned
     guard_md = (root / "docs" / "a38-guard.md").read_text(encoding="utf-8")

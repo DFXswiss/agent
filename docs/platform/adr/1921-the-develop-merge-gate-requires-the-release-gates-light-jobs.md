@@ -12,6 +12,8 @@ Amended on 2026-12-27 by the owner's order ([amendment](#amendment-of-2026-12-27
 Point 6 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
 The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): the "merge by hand" of the amendment of 2026-12-27 works on the platform too.
+A person merges there through their own GitHub account, light checks that are red or missing are a condition they name, and the hub's own merges keep needing them green.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

@@ -67,10 +67,12 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
      Of any other task the hub checks only that it is open, not that it repairs this row.
    - A refusal counts as a failed check of the head, also while `heavy test rows` is not green: nothing merges it, no heavy run is ordered for it, and the coordinator gives it back to its session.
      It is no light check: the light checks are judged without it, and their start after a clean Review 1 goes out as for any other head ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md), points 1 and 9).
-   - The hub says so at once (amended on 2026-12-28, #3780).
-     The entry `agent/light-checks` on the pull request names the row and the reason in every state ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)).
-     The task gets a notice with every row, its reason and the repair as soon as its session's turn has ended ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), section 9).
-     A task in the working mode `coordinator` gets it with its next job instead.
+   - The hub says so at once (amended on 2026-12-28, #3780 and #3801).
+     The entry `agent/light-checks` on the pull request names the first row, its reason and how many more there are, in every state ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+     The task gets a notice as soon as its session's turn has ended ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), section 9).
+     It names at most ten rows with their reasons, the number of the rest, and the repair.
+     A task in the working mode `coordinator` gets the same text with its job `fix_checks` instead ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
+     A row refused only later, or then for another reason, is told as quickly: with a further notice, or a further job.
      Before, the entry said that the start is due, and the session waited for a merge the hub refused.
      The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
    - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.

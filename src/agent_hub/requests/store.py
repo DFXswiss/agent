@@ -117,6 +117,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
+from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import (
     PROGRAM_PERSONAL,
@@ -153,14 +154,21 @@ RELEASE_REVIEW = "github.release_review"
 """The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
 peer_outdated` otherwise)."""
+PERSON_ACT = "github.person_act"
+"""An act of a person on GitHub through their own connected account (ADR-3726). Stored only for a valid central executor
+(`CENTRAL_ONLY`) that announced `github.person_act` (`409 peer_outdated` otherwise)."""
+PERSON_ACT_ONLY = frozenset({PERSON_ACT})
+"""The kind `POST /v1/device-requests` never takes either: only the act stores its request, in its own transaction
+(`agent_hub.personacts.store.create` and the release approval)."""
 APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
 """The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
 approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW})
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW, PERSON_ACT})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
 that never go through a runner device (`agent_hub.model_credentials.store`), and the GitHub approval of a release
-(`RELEASE_REVIEW`, ADR-1821 section 7), which no runner device submits. Since the second program's login is
+(`RELEASE_REVIEW`, ADR-1821 section 7) and an act of a person on GitHub (`PERSON_ACT`, ADR-3726), which no runner
+device submits. Since the second program's login is
 `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
 creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
@@ -678,16 +686,20 @@ def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: U
         raise program_full(PROGRAM_SUBSCRIPTION)
 
 
+ANNOUNCED = {RELEASE_REVIEW: RELEASE_REVIEW_FEATURE, PERSON_ACT: PERSON_ACT_FEATURE}
+"""The kinds a central executor takes only once it announced the feature (ADR-1821 section 7, ADR-3726)."""
+
+
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
-    `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
-    section 7). A login of a subscription needs `subscriptions.addresses`: its record is stored only with the address of
-    its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
+    `slot`. A `github.release_review` and a `github.person_act` need their feature announced, also by a central
+    executor (`ANNOUNCED`). A login of a subscription needs `subscriptions.addresses`: its record is stored only with
+    the address of its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
-    if kind == RELEASE_REVIEW:
-        outdated = outdated_devices(connection, [str(device_id)], RELEASE_REVIEW_FEATURE)
+    if kind in ANNOUNCED:
+        outdated = outdated_devices(connection, [str(device_id)], ANNOUNCED[kind])
         if outdated:
             raise HubError("peer_outdated", detail={"devices": outdated})
     if kind == PROGRAM_LOGIN:
@@ -988,13 +1000,13 @@ def post_picture(
     return stored is not None
 
 
-def asked_review(
-    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+def asked_write(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, kind: str, root_key: bytes = b""
 ) -> RequestRow:
-    """The active `github.release_review` the central executor asks about, locked, so no answer of the request and no
-    second question runs beside it (`agent_hub.release.review.ask`)."""
+    """The active request of `kind` the central executor asks about before it writes, locked, so no answer of the
+    request and no second question runs beside it (`agent_hub.release.review.ask`, `agent_hub.personacts.store.ask`)."""
     row = _addressed(connection, device_id, request_id, root_key)
-    if row.kind != RELEASE_REVIEW or not row.active(now):
+    if row.kind != kind or not row.active(now):
         raise HubError("forbidden")
     return row
 

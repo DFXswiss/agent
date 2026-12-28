@@ -36,7 +36,7 @@ import { useRefusal } from './refusal';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { OrgName } from './UseEditor';
-import { type MailboxWrite, useWrites } from './writes';
+import { type MailboxWrite, useListReload, useWrites } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
@@ -45,7 +45,8 @@ type OrgState = { readonly kind: 'ready'; readonly found: Loaded } | { readonly 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
 type Open = { readonly key: string; readonly what: 'login' | 'mailbox'; readonly round: number } | null;
 
-/** The answers of the organizations, read when shown and again on `reload` (one read per organization). */
+/** The answers of the organizations, read when shown and again on `reload` and after a write (one read per
+ *  organization). */
 function useOrgAnswers(orgs: readonly string[]): {
   readonly states: ReadonlyMap<string, OrgState>;
   readonly reload: () => void;
@@ -54,6 +55,7 @@ function useOrgAnswers(orgs: readonly string[]): {
   const [round, setRound] = useState(0);
   const [states, setStates] = useState<ReadonlyMap<string, OrgState>>(new Map());
   const reload = useCallback(() => setRound((value) => value + 1), []);
+  useListReload(orgs, reload);
   useEffect(() => {
     let current = true;
     for (const org of orgs) {
@@ -86,7 +88,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   const { titleById, failureLine, needText } = useTexts();
   const reason = useReason();
   const refusal = useRefusal();
-  const { writes, failures, changed } = useWrites(row.key, row.org, onChanged);
+  const { writes, failures } = useWrites(row.key, row.org);
   // the mailbox writes that failed after their form was closed, until the next one is started
   const late = failures.filter(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
@@ -152,7 +154,8 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           input={{
             program: row.provider,
             subscriptionId: row.key,
-            ...(!row.byId && { plain: true }),
+            // the plain login keeps no name, note or mailbox that an own save may have stored since the list was read
+            ...(!row.byId && writes.settled() && { plain: true }),
             mode: row.mailbox !== null ? 'automatic' : 'manual',
             ...(row.mailbox !== null && { ownMailbox: true }),
           }}
@@ -168,7 +171,6 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           org={row.org}
           program={row.provider}
           writes={writes}
-          onChanged={changed}
           onClose={toggleMailbox}
         />
       )}

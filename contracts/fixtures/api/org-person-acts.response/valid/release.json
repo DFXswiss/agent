@@ -1,0 +1,89 @@
+{
+  "repo": "dfxswiss/agent",
+  "number": 3700,
+  "state": "open",
+  "draft": false,
+  "base": "main",
+  "head": "staging",
+  "head_sha": "2222222222222222222222222222222222222222",
+  "node_id": "PR_kwDOexample41",
+  "right": {
+    "account_id": 101,
+    "role": "write",
+    "read_at": "2026-12-28T12:30:00.000Z",
+    "reason": null
+  },
+  "acts": [
+    {
+      "act": "merge",
+      "refusal": "release_approval_required",
+      "conditions": [
+        "checks"
+      ]
+    },
+    {
+      "act": "ready",
+      "refusal": "not_draft",
+      "conditions": []
+    },
+    {
+      "act": "approve",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "close",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "reopen",
+      "refusal": "not_closed",
+      "conditions": []
+    }
+  ],
+  "release_wg": "01930002-0000-7000-8000-000000000002",
+  "newest": [
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "rollout",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "merged_on_github"
+      ],
+      "role": null,
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "done",
+      "outcome": "done",
+      "outcome_at": "2026-12-28T12:30:04.000Z"
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "merge",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "passed_over": [
+        "draft",
+        "checks"
+      ],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "failed",
+      "outcome": "act_unanswered",
+      "outcome_at": null
+    },
+    {
+      "id": "01930051-0000-7000-8000-000000000051",
+      "act": "rerun",
+      "person_id": "0193000a-0000-7000-8000-00000000000a",
+      "head_sha": null,
+      "passed_over": [],
+      "role": "write",
+      "created_at": "2026-12-28T12:30:00.000Z",
+      "state": "waiting",
+      "outcome": null,
+      "outcome_at": null
+    }
+  ]
+}

@@ -12,23 +12,23 @@
 //   it names the records it was not compared with (`NotCompared`).
 // - A subscription whose first measurement has no outcome yet (ADR-1892 section 6d) and one without an address (section
 //   6e, `entryFrom`) is in no list.
-// - `renameManaged`, `noteManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's
-//   of either provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
+// - `labelManaged`, `mailboxManaged` and `logoutManaged` change an own subscription and an organization's of either
+//   provider alike (`changeSubscription` of `credentials/subscriptions.ts`).
 import { orgKeys } from '../credentials/orgkeys';
 import {
   changeSubscription,
   emailOf,
   entryFrom,
+  type Labels,
+  labelSubscription,
   listedProvider,
   loggedOut,
   logoutSubscription,
   type Mailbox,
   type Meta,
-  noteSubscription,
   openSubscription,
   type Program,
   removeSubscription,
-  renameSubscription,
   REVOKE_URL,
   setSubscriptionMailbox,
   type Subscription,
@@ -37,6 +37,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
+import { programAccount } from './addresses';
 import { orgList, sealedRecords } from './onelist';
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
@@ -49,8 +50,9 @@ export const revokeUrl = (provider: Program): string => (provider === 'openai' ?
 /** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
 const namesAccount = (provider: Program): boolean => provider === 'openai';
 
-/** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
- *  the first provider names no account and its token no address, so its stored address alone tells. */
+/** What tells two logins of one provider apart: the address in lower case and the account the login names, for a pasted
+ *  token the one the token names (`programAccount`). A login of the first provider names no account and its token no
+ *  address, so its stored address alone tells. */
 export interface ProgramAccount {
   readonly email: string | null;
   readonly account: string | null;
@@ -60,7 +62,7 @@ export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
     email: emailOf(provider, found)?.toLowerCase() ?? null,
-    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
+    account: namesAccount(provider) ? programAccount(found) : null,
   };
 }
 
@@ -115,8 +117,9 @@ export function orgRows(body: Record<string, unknown>): OrgRow[] {
   );
 }
 
-/** The organization's subscriptions of both providers as its admin manages them (module comment). */
-export async function loadOrgManaged(context: RequestsContext, org: string): Promise<OrgManaged> {
+/** The organization's subscriptions of both providers as its admin manages them (module comment); `readAt`: when this
+ *  read was started (`Subscription.readAt`). */
+export async function loadOrgManaged(context: RequestsContext, org: string, readAt?: number): Promise<OrgManaged> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || typeof body.rotation_due !== 'boolean')
     throw new HubError('unavailable', 200);
@@ -141,7 +144,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       const own = emailOf(provider, opened);
       if (own !== null) accounts.push({ provider, title: accountTitle(own, item.name), account });
     }
-    items.push({ ...item, owned: { org, sameAs } });
+    items.push({ ...item, owned: { org, sameAs }, ...(readAt !== undefined && { readAt }) });
   }
   return { org, items, rotationDue: body.rotation_due };
 }
@@ -151,12 +154,9 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
 /** A subscription of the page: an own one, or one of an organization (`owned`), of either provider. */
 export type Managed = Pick<Subscription, 'id' | 'owned'>;
 
-export const renameManaged = (context: RequestsContext, item: Managed, name: string): Promise<void> =>
-  renameSubscription(context, item.id, name, item.owned?.org);
-
-/** Sets the note, or removes it for an empty text. */
-export const noteManaged = (context: RequestsContext, item: Managed, note: string): Promise<void> =>
-  noteSubscription(context, item.id, note, item.owned?.org);
+/** Writes the name, the note (removed for an empty text) or both at once. */
+export const labelManaged = (context: RequestsContext, item: Managed, labels: Partial<Labels>): Promise<void> =>
+  labelSubscription(context, item.id, labels, item.owned?.org);
 
 /** Sets the own mailbox, or removes it (`null`). */
 export function mailboxManaged(context: RequestsContext, item: Managed, mailbox: Mailbox | null): Promise<void> {

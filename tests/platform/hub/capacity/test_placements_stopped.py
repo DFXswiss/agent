@@ -17,7 +17,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.runner_version import MINIMUM
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.workplace import jobs, routes, store
 from agent_hub.workplace.store import (
@@ -41,6 +40,7 @@ from tests.platform.hub.capacity.test_work_start_placed import (
     STATE,
     placements,
     poll,
+    runs,
     scene,
     switched_off,
     switches,
@@ -259,12 +259,24 @@ def test_a_target_that_is_not_online_is_answered_at_once(scene: Moves) -> None:
     assert act(scene, "resume", placement) == ("placed", until, None)
 
 
-@pytest.mark.parametrize("why", ["below the minimum", "unknown version", "work.placed withdrawn"])
+@pytest.mark.parametrize("version", [140, None])
+def test_a_disk_on_an_old_runner_is_resumed_after_the_update(scene: Moves, version: int | None) -> None:
+    """The target's runner was rolled back below the version that keeps such disks: the placement stays listed as
+    `stopped`, so the disk is kept, and a resume begins only once the runner is of version 141."""
+    _session, placement, until = stopped(scene)
+    runs(scene, scene.room, version)
+    assert act(scene, "resume", placement) == ("stopped", until, TARGET_OUTDATED)
+    assert orders(scene) == [(placement, "stopped", until)]
+    runs(scene, scene.room, 141)
+    assert act(scene, "resume", placement) == ("placed", until, None)
+
+
+@pytest.mark.parametrize("why", ["old runner", "unknown version", "work.placed withdrawn"])
 def test_a_target_that_may_get_no_work_vm_is_answered_at_once(scene: Moves, why: str) -> None:
     """The same conditions as for a new placement: no wait for a target that would not start the disk."""
     session, placement, until = stopped(scene)
     change = "runner_version = %s"
-    value: str | int | None = MINIMUM - 1 if why == "below the minimum" else None
+    value: str | int | None = 140 if why == "old runner" else None
     if why == "work.placed withdrawn":
         change, value = "features = array_remove(features, %s)", "work.placed"
     scene.desk.execute(f"UPDATE hub.device SET {change} WHERE id = %s", value, scene.room.id)
