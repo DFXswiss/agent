@@ -40,10 +40,10 @@ used it in the span, also one the caller held at the use and gave away since, wi
 `total` null. An entry of another owner's subscription names the owner of the use the caller sees in its span
 (`HOLDERS`). `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
-organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold; the flag
-means the same for both programs, `FOREIGN`). All of it is read in one snapshot (`answer`).
+organization's member list and title every subscription by its e-mail address or the reason there is none, never by
+its owner, ADR-1892 section 6c; its `primary` flag alone tells them a further one of another owner, also one that
+`shared` of `GET /v1/me/subscriptions` does not hold, ADR-703 section 6; the flag means the same for both programs,
+`FOREIGN`). All of it is read in one snapshot (`answer`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the

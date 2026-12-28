@@ -64,7 +64,9 @@ The user decided (2026-12-03):
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3).
-   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.)
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.
+   This holds for a `claude_subscription` and an `openai_subscription` alike: the rule is one for the records of both providers (ADR-1882, amendment of 2026-12-27, `shared.released_in`), and one without a mirror is not listed.
+   The mirror of an `openai_subscription` is written by the database when the record becomes the organization's (triggers `credential_org_use_insert` and `credential_org_use_move`), that of a `claude_subscription` from the use a client or the login seals into it.)
    The hub knows only the mirror.
    (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is

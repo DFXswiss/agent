@@ -117,7 +117,7 @@ The shared rows of `GET /v1/me/subscriptions` and the served entries of `GET /v1
 `GET /v1/me/subscriptions` reads its `own_addresses` in the same three after the caller's organizations (`own_addresses`), beside the two of its shared rows.
 The write is one insert, a login one insert of cleared rows.
 `PUT /v1/device/credentials/{owner}/{kind}` (a login with `request_id` of a subscription kind) is changed by #2312 the same way: a login one insert of cleared rows.
-`tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the hub for both lists and the write, and per single call for the statements the session's answer (200 served entries) and the login add; the time at the client is reported only.
+`tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the hub for both lists and the write, and per single call for the statements the session's answer (1000 served entries, `SERVED_MAX`, of 200 records) and the login add; the time at the client is reported only.
 #2312 ran no measurement of its own: `test.run` refuses this public repository, and the person running the task does not allow test runs in a work VM.
 So the figures come from the timing job of `platform-runner`, which a person starts, and the new route stays `not measured` until then.
 #2355 changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/me/credentials/{kind}` (ADR-1892 section 6c, findings 1 and 3 of the second review of #2312).
