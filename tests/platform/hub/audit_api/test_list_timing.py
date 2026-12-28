@@ -7,8 +7,9 @@ days. The newest 3 percent belong to one other organization, a tenth of the rest
 the measured one, so a read that walks the whole audit passes the others first. Its actions are dense (ten of them),
 rare (`session.skills`, three rows in 40,000 of the oldest third), old (`org.merge_freeze`, only among the oldest 2
 percent) or absent. Half of its rows are written by the sessions of `TASKS` tasks, one after the other, on behalf of 40
-people. One row in 5,000 waited for its place in the chain and keeps its old `at` (`agent_hub.audit.readwait`). The
-organization's scope holds `EVENTS` events, one in 5,000 of them a `settings.skills`; one task has a title.
+people; a tenth is people's own actions on these tasks. One row in 5,000 waited for its place in the chain and keeps its
+old `at` (`agent_hub.audit.readwait`). The organization's scope holds `EVENTS` events, one in 5,000 of them a
+`settings.skills`; one task has a title.
 
 **Requests** (`CASES`): each case is read page by page until `limit` rows are held or the list ends, `RUNS` times and
 at most `PAGES` pages each: what the four commands ask for, each filter alone, combinations that match nothing, old and
@@ -48,6 +49,10 @@ ROWS, PRODUCTION_ROWS = 2_000_000, 12_500_000
 PRODUCTION = os.environ.get("AGENT_HUB_AUDIT_TIMING_VOLUME") == "production"
 TASKS, EVENTS = 2_000, 200_000
 RUNS, PAGES = 5, 12
+FOLDED = 1_000_000
+"""The audit rows one statement counts after the seed."""
+COUNTS = ("hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count", "hub.audit_count_cursor")
+"""The tables of the counts, filled after the seed as well: autovacuum is through with them before the first request."""
 SKILLS = "settings.skills"
 ENDLESS = {"from": "1970-01-01T00:00:00.000Z", "to": "2999-12-31T00:00:00.000Z"}
 """A window far longer than the audit: only the days of the organization's rows are looked at."""
@@ -78,7 +83,7 @@ SELECT head.seq + i, date_trunc('milliseconds', %(now)s - (%(count)s - i
   'ok', coalesce({_id("0b0b", _OTHER)}, %(org)s::uuid),
   CASE WHEN {_OTHER} IS NOT NULL OR i %% 10 = 8 THEN NULL WHEN i %% 10 < 5 AND i / 700 %% 2 = 0 OR i %% 10 = 7
     THEN %(shown)s ELSE %(hidden)s END::uuid,
-  CASE WHEN i %% 10 < 5 THEN {_TASK} END, CASE WHEN i %% 10 < 5 THEN {_SESSION} END, 'task', 'x',
+  CASE WHEN i %% 10 < 6 THEN {_TASK} END, CASE WHEN i %% 10 < 5 THEN {_SESSION} END, 'task', 'x',
   CASE WHEN i %% 10 < 5 THEN {_id("0001", "(i / 700) %% 40")} END, '{{"method": "GET", "route": "/v1/orgs"}}'::jsonb,
   CASE WHEN i = 1 THEN head.hash ELSE encode(sha256(convert_to((head.seq + i - 1)::text, 'UTF8')), 'hex') END,
   encode(sha256(convert_to((head.seq + i)::text, 'UTF8')), 'hex')
@@ -153,7 +158,8 @@ class Volume:
             assert size is not None
             print(f"index {name}: built in {took:.1f} s, {size[0] / 1024 / 1024:.0f} MiB")
         began = time.perf_counter()
-        owner.execute("SELECT hub.audit_count_fold(2147483647)")
+        while owner.execute("SELECT hub.audit_count_fold(%s) = %s", (FOLDED, FOLDED)).fetchone() == (True,):
+            pass  # in parts as the hub's job: the sort of all rows at once needs gigabytes of the disk
         print(f"counts: folded in {time.perf_counter() - began:.0f} s")
 
 
@@ -312,7 +318,7 @@ class Bench:
 def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
     volume: Volume, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    quiet(migrated_db, "hub.audit", "hub.event", "hub.task", "hub.session")
+    quiet(migrated_db, "hub.audit", *COUNTS, "hub.event", "hub.task", "hub.session")
     bench, watch = Bench(volume, monkeypatch), volume.watch
     timing.TIMINGS.snapshot(interval=True)  # the figures of the statements count from here
     timing.TIMINGS.written()
