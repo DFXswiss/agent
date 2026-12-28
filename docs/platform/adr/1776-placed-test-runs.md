@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1, V4 to V8 and V10 stay open (section 9).
 Amended on 2026-12-27 by the owner's instruction ([amendment](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more)): the violations V1, V7, V23 and V66 are no condition any more for switching `placed_test_runs` on in `stg` or `prd`; the physical acceptance run stays one.
+Amended on 2026-12-28 ([amendment](#amendment-of-2026-12-28-the-hub-knows-the-vault-items-of-a-run)): the hub knows which vault items a run names, places such a run on own devices of the organization only and answers its target for them.
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -181,3 +182,23 @@ Decision:
    No value and no entry is written without such a run, and no limit, test or timeout is changed for it.
 
 This amendment switches nothing on.
+
+## Amendment of 2026-12-28: the hub knows the vault items of a run
+
+Section 5 lets the target open the vault items of a run through the platform's per-task release.
+As built, the hub answered an item only to the session's own device (`agent_hub.contexts.store.own_session`), so a run with items on another device ended `error` with `vault_refused`.
+
+Decision:
+
+1. The source names the IDs of the run's items, never a value, with its ticket (`vault` of `POST /v1/device/work-start`), as it names the model access (ADR-2970): the hub cannot read the sealed parameters of the operation.
+   The first ticket binds them to the operation (`hub.work_start.vault_items`).
+2. The hub places a run with items on own devices of the task's organization only.
+   A platform device never opens a credential (rule [E-62](../KONZEPT.md#e-62), [ADR-538](538-a-runner-is-only-hardware.md) sections 4 and 6), so it is no eligible target; that is a boundary of eligibility as [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1 names them, not a binding to the session's device.
+3. The hub answers the target of the attempt like the session's device, with the tools of a test run, while the attempt is `running`, its lease holds and its operation is open, for exactly the items of the ticket (`agent_hub.runplace.store.opens_item`).
+   The target asks only after the hub's one `go`, so an attempt that was only placed or accepted gets nothing, and neither does an ended or replaced one.
+   The owner's release, its time, the policy, the kinds and the key of the collection are judged as before, and the use is audited as `vault.use` with the target as the device.
+
+Rejected: keeping such a run on the session's device, because rule E-92 allows no such binding; and sealing the opened value into the order, because by section 5 no credential travels.
+
+Deploy order: the hub first.
+A source of before this change names no items, so the hub places its runs as before and their items stay refused on another device.

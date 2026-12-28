@@ -4,7 +4,7 @@
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
         python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [<mode>]]
 
-`<mode>` is `start`, `requests`, `behind`, `writes`, `profile` or `together` (below).
+`<mode>` is `start`, `requests`, `behind`, `writes`, `profile`, `together`, `orders` or `load` (below).
 
 90 days of 40 people on 40 subscriptions of the caller, beside 200 of another member the caller may use, which every
 fetch checks again; `sessions` at a time: 10 give 259,200 five-minute rows per
@@ -33,7 +33,10 @@ pushes, the withdrawal and the deletion), with `behind` it measures the state af
 that left hours or late rows alone, with `writes` it measures these alone, with `profile` what the time of an
 answer over 90 days consists of, and with `together` how long a reader of the summary waits for its figures alone and
 beside readers of the hours, whose orders the same thread makes. `together` also runs on a hub that makes the hours in
-the request, for the comparison.
+the request, for the comparison. With `orders` (PR-3672) it measures, after the first pass, the first request of an
+order and its fetch apart for both routes of the hours and the summary over 1 and 5 hours, 24 hours, 7, 30 and 90 days
+(`orders_apart`). With `load` (PR-3672) it measures, after the first pass, what of a request of these routes is not
+in the database while pages of several users read them at once, alone and beside threads that only compute (`load`).
 """
 
 # ruff: noqa: PLC0415
@@ -58,11 +61,15 @@ def client(port: int) -> None:
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec, utils
 
-    given = json.load(sys.stdin)
+    given = json.loads(sys.stdin.readline())
     readers, pauses = given["readers"], given["pauses"]
     private = serialization.load_pem_private_key(given["private"].encode(), None)
     answers: list[list[tuple[str, int, bytes, float, int]]] = [[] for _ in readers]
     gate = threading.Barrier(len(readers))
+    # `apart` (`orders_apart`): every reader sends its first request, then all wait until the measuring process has
+    # taken the hub's figures of these alone, and then they fetch the figures of their orders
+    apart = bool(given.get("apart"))
+    half, go = threading.Barrier(len(readers) + 1), threading.Event()
     failed: list[tuple[int, BaseException]] = []
 
     def text(raw: bytes) -> str:
@@ -93,6 +100,9 @@ def client(port: int) -> None:
                 body = answer.read()
                 # an answer without figures is short; a long one is not parsed here, which would cost the hub's core
                 order = json.loads(body).get("order") if len(body) < 1000 else None
+                if apart and turn == 0:
+                    half.wait()
+                    go.wait()
                 if order is None:
                     break
                 time.sleep(pauses[min(turn, len(pauses) - 1)])
@@ -107,10 +117,19 @@ def client(port: int) -> None:
         except BaseException as error:
             failed.append((number, error))
             gate.abort()  # nobody waits for a reader that does not come
+            half.abort()
 
     threads = [threading.Thread(target=reader, args=(number,)) for number in range(len(readers))]
     for thread in threads:
         thread.start()
+    if apart:
+        try:
+            half.wait()
+            print("firsts", flush=True)
+            sys.stdin.readline()
+        except threading.BrokenBarrierError:
+            pass
+        go.set()
     for thread in threads:
         thread.join()
     if failed:  # the first one is the cause: the others only found the gate broken
@@ -131,6 +150,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["client"]:
 import gc  # noqa: E402
 import importlib  # noqa: E402
 import inspect  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 import subprocess  # noqa: E402
 from collections import Counter  # noqa: E402
@@ -159,7 +179,7 @@ from agent_hub.db.pool import open_served_pool, transaction  # noqa: E402
 from agent_hub.http import limits, timing  # noqa: E402
 from agent_hub.jobs import check_jobs  # noqa: E402
 from agent_hub.registry import JOBS, concat_sequences  # noqa: E402
-from agent_hub.subscriptions import hours, jobs, tokens, usagedays  # noqa: E402
+from agent_hub.subscriptions import history, hours, jobs, tokens, usagedays  # noqa: E402
 from agent_hub.subscriptions.outbox import slot_of  # noqa: E402
 from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite  # noqa: E402
 from tests.platform.hub.quiet import quiet  # noqa: E402
@@ -735,6 +755,285 @@ def together(bench: Bench) -> None:
                 bench.row(f"one reader of the summary, {word}", route, "90 d", 1 if route == SUMMARY else readers, case)
 
 
+FLUSHING = "thread subscription_orders.flush"
+"""The owner of the statements of the orders' flushing thread (`agent_hub.subscriptions.orders._confirm_off`)."""
+RANGES = {
+    "1 h": timedelta(hours=1),
+    "5 h": timedelta(hours=5),
+    "24 h": timedelta(days=1),
+    "7 d": timedelta(days=7),
+    "30 d": timedelta(days=30),
+    "90 d": timedelta(days=90),
+}
+"""The ranges of the page's charts (`orders_apart`)."""
+
+
+class Made:
+    """When each order of this process was placed, taken by the thread and made (`agent_hub.subscriptions.orders`)."""
+
+    def __init__(self) -> None:
+        from agent_hub.subscriptions import orders
+
+        self.placed: list[float] = []
+        self.taken: list[tuple[float, float]] = []
+        place, make = orders.place, orders._make
+
+        def placed(*args: Any, **kwargs: Any) -> Any:
+            self.placed.append(time.perf_counter())
+            return place(*args, **kwargs)
+
+        def made(order: Any, work: Any) -> None:
+            begun = time.perf_counter()
+            make(order, work)
+            self.taken.append((begun, time.perf_counter()))
+
+        orders.place, orders._make = placed, made
+
+    def clear(self) -> None:
+        self.placed.clear()
+        self.taken.clear()
+
+    def figures(self) -> tuple[float, float]:
+        """From the first order placed since `clear` until the thread took the last one, and the longest work (ms)."""
+        if not self.placed or not self.taken:
+            return 0.0, 0.0
+        waited = max(begun for begun, _ended in self.taken) - min(self.placed)
+        return waited * 1000, max(ended - begun for begun, ended in self.taken) * 1000
+
+
+def orders_apart(bench: Bench) -> None:
+    """PR-3672: per route and range the slowest single first request (it leaves the order and names no figure) and the
+    slowest single fetch with `order`, apart, each with the slowest statement of its requests, and the slowest statement
+    of the orders' work, with one reader and with ten at once. Then how long the last order waited for the thread from
+    the first request on, how long the thread made the longest one, and how long a reader waited until it had the
+    figures, from its first request on."""
+    made = Made()
+    limits.PER_MINUTE["session"] = 10_000_000
+    say("| route | range | readers | first request ms / its statement ms | fetch ms / its statement ms |")
+    say("|  | slowest statement of the work ms | last wait for the thread / longest work ms | ms until the figures |")
+
+    def target(route: str, span: str, reader: int) -> str:
+        since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
+        until = format_time(bench.clock())
+        if route == SUMMARY:
+            # the steps of the course as the page asks for them, at most `history.MAX_POINTS`
+            bucket = history.SAMPLE_SECONDS
+            step = str(-(-(int(RANGES[span].total_seconds()) // 360) // bucket) * bucket)
+            return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'step': step})}"
+        return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'minute': '0'})}"
+
+    def slowest(snapshot: timing.Snapshot, owner: str) -> tuple[float, float]:
+        found = [kept for kept in snapshot.routes if f"{kept.method} {kept.route}" == owner]
+        statements = [kept.largest for kept in snapshot.statements if kept.owner == owner]
+        return max((kept.largest for kept in found), default=0.0) * 1000, max(statements, default=0.0) * 1000
+
+    def work_of(snapshot: timing.Snapshot, owner: str) -> float:
+        return max((kept.largest for kept in snapshot.statements if kept.owner == owner), default=0.0) * 1000
+
+    command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
+    flushing: dict[str, tuple[int, float]] = {}
+    for route, (owner, work_owner) in OWNERS.items():
+        for span in RANGES:
+            for count in (1, 10):
+                readers = [[target(route, span, reader)] for reader in range(count)]
+                given = {**bench.signer, "time": signing.format_time(int(bench.clock().timestamp()))}
+                given |= {"pauses": PAUSES, "readers": readers, "apart": True}
+                made.clear()
+                timing.TIMINGS = firsts = timing.Timings()
+                client_ = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                assert client_.stdin is not None and client_.stdout is not None
+                client_.stdin.write(json.dumps(given) + "\n")
+                client_.stdin.flush()
+                if client_.stdout.readline().strip() != "firsts":
+                    sys.exit(f"{route} {span}: the client ended before its first requests")
+                first_snapshot = bench.samples(firsts, Counter({route: count}))
+                timing.TIMINGS = fetches = timing.Timings()
+                client_.stdin.write("go\n")
+                client_.stdin.flush()
+                out, _ = client_.communicate()
+                if client_.returncode != 0:
+                    sys.exit(f"{route} {span}: the client failed")
+                answers = json.loads(out)
+                if len(answers) != count or any(item[1] != 200 for item in answers):
+                    sys.exit(f"{route} {span}: answers {[(item[0], item[1]) for item in answers][:3]}")
+                fetch_snapshot = bench.samples(fetches, Counter({route: sum(item[5] - 1 for item in answers)}))
+                first, fetch = slowest(first_snapshot, owner), slowest(fetch_snapshot, owner)
+                work = max(work_of(first_snapshot, work_owner), work_of(fetch_snapshot, work_owner))
+                waited, longest = made.figures()
+                figures = max(item[4] for item in answers)
+                over = " OVER" if max(*first, *fetch, work) > 100 else ""
+                say(
+                    f"| {route} | {span} | {count} | {first[0]:.1f} / {first[1]:.1f} | {fetch[0]:.1f} / {fetch[1]:.1f}"
+                    f" | {work:.1f} | {waited:.0f} / {longest:.0f} | {figures:.0f} |{over}"
+                )
+                for kept in (*first_snapshot.statements, *fetch_snapshot.statements):
+                    if kept.owner == FLUSHING:
+                        text, (number, largest) = kept.shape.text, flushing.get(kept.shape.text, (0, 0.0))
+                        flushing[text] = (number + kept.count, max(largest, kept.largest * 1000))
+    # the statements of the orders' flushing thread (PR-3672), outside every request: each within the bound, but for
+    # its commit, which waits for the disk
+    for text, (number, largest) in sorted(flushing.items()):
+        over = " OVER" if largest > 100 else ""
+        say(f"flushing thread: {number} x `{' '.join(text.split())[:90]}` at most {largest:.1f} ms{over}")
+
+
+LOOPS: list[Any] = []
+"""The event loop of the served hub, taken when its watch starts (`main`), for the probe of its lag (`load`)."""
+PAGES = (1, 5, 10)
+"""Pages of "My subscriptions" open at once (`load`): each reads the summary and both charts of the hours."""
+BUSY = (0, 2)
+"""Threads of the hub's process that only compute (`load`): the stand-in of the other work of a busy hub."""
+CONTROL = "/v1/me"
+"""A route of the same pages outside the orders (`load`): what it shows of the load is not the orders' doing."""
+
+
+class Lines(logging.Handler):
+    """The lines `hub.request` and `hub.slow` of the hub's measure (`agent_hub.http.timing`), as they are logged."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.found: list[tuple[str, tuple[Any, ...]]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if isinstance(record.msg, str) and record.msg.startswith(("hub.request ", "hub.slow ")):
+            self.found.append((record.msg.split()[0], tuple(record.args or ())))
+
+
+class Lag(threading.Thread):
+    """Asks the hub's event loop for an answer every 2 ms and keeps how long each took: the time a request's step waits
+    for the loop."""
+
+    def __init__(self, loop: Any) -> None:
+        super().__init__(daemon=True)
+        self.loop, self.stop, self.waits = loop, threading.Event(), [0.0]
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            answered, asked = threading.Event(), time.perf_counter()
+
+            def answer(asked: float = asked, answered: threading.Event = answered) -> None:
+                self.waits.append((time.perf_counter() - asked) * 1000)
+                answered.set()
+
+            self.loop.call_soon_threadsafe(answer)
+            answered.wait(5)
+            time.sleep(0.002)
+
+
+def computing(stop: threading.Event) -> None:
+    """Pure computation until `stop`: it takes the interpreter as the work of other requests does."""
+    total = 0
+    while not stop.is_set():
+        for number in range(2_000):
+            total += number * number
+
+
+def load(bench: Bench) -> None:
+    """PR-3672, the requests of the hours and the summary over 100 ms although their statements are not: `pages` pages
+    of "My subscriptions" at once, each with a reader of the summary and of both charts that reads every range twice as
+    the web does, and one reader of `CONTROL` one request after the other; alone and beside `BUSY` threads that only
+    compute. Per route from the hub's lines: the requests and those over 100 ms, the slowest with its time in the
+    database, and of the requests over 30 ms the longest waits for a connection and for a worker thread and the longest
+    rest (the request's own work in the interpreter and its waits for the loop and the interpreter); then the longest
+    lag of the loop, the longest work of the orders' thread and how long the last order waited for it."""
+    made = Made()
+    limits.PER_MINUTE["session"] = 10_000_000
+    log = logging.getLogger(timing.LOGGER)
+    lines, level, propagate = Lines(), log.level, log.propagate
+    log.addHandler(lines)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    timing.configure(slow_seconds=0.03)
+    paths = {**bench.paths, "control": CONTROL}
+    owners = {name: request for name, (request, _work) in OWNERS.items()} | {"control": f"GET {CONTROL}"}
+
+    def target(route: str, span: str, reader: int) -> str:
+        since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
+        until = format_time(bench.clock())
+        if route == SUMMARY:
+            bucket = history.SAMPLE_SECONDS
+            step = str(-(-(int(RANGES[span].total_seconds()) // 360) // bucket) * bucket)
+            return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'step': step})}"
+        return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'minute': '0'})}"
+
+    say("| pages | computing threads | route | requests | over 100 ms | slowest ms / its db ms |")
+    say("|  | of those over 30 ms: longest wait for a connection / for a thread / longest rest ms |")
+    command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
+    try:
+        for pages in PAGES:
+            for busy in BUSY:
+                readers = [
+                    [target(route, span, page * 3 + number) for span in (*RANGES, *RANGES)]
+                    for page in range(pages)
+                    for number, route in enumerate(OWNERS)
+                ]
+                readers.append([CONTROL] * 40 * pages)
+                given = {**bench.signer, "time": signing.format_time(int(bench.clock().timestamp()))}
+                given |= {"pauses": PAUSES, "readers": readers}
+                stop = threading.Event()
+                helpers = [Helper(computing, stop) for _ in range(busy)]
+                lag = Lag(LOOPS[-1])
+                made.clear()
+                lines.found.clear()
+                for helper in (*helpers, lag):
+                    helper.start()
+                try:
+                    done = subprocess.run(command, input=json.dumps(given), stdout=subprocess.PIPE, text=True)
+                finally:
+                    stop.set()
+                    lag.stop.set()
+                    for helper in helpers:
+                        helper.join()
+                    lag.join()
+                if done.returncode != 0:
+                    sys.exit(f"{pages} pages, {busy} computing: the client failed")
+                answers = json.loads(done.stdout)
+                if any(item[1] != 200 for item in answers):
+                    sys.exit(f"{pages} pages: answers {[(item[0], item[1]) for item in answers if item[1] != 200][:3]}")
+                asked: Counter[str] = Counter()
+                for item in answers:
+                    asked[next(name for name, known in paths.items() if item[0].split("?")[0] == known)] += item[5]
+                until = time.monotonic() + 5
+                while True:
+                    counted = Counter(
+                        name
+                        for kind, args in list(lines.found)
+                        if kind == "hub.request"
+                        for name, owner in owners.items()
+                        if f"{args[0]} {args[1]}" == owner
+                    )
+                    if counted == asked:
+                        break
+                    if time.monotonic() > until:
+                        sys.exit(f"requests sent {dict(asked)}, logged {dict(counted)}")
+                    time.sleep(0.01)
+                for name, owner in owners.items():
+                    of_route = [(kind, args) for kind, args in lines.found if f"{args[0]} {args[1]}" == owner]
+                    requests = [args for kind, args in of_route if kind == "hub.request"]
+                    slow = [args for kind, args in of_route if kind == "hub.slow"]
+                    slowest = max(requests, key=lambda args: args[4])
+                    over = sum(1 for args in requests if args[4] > 100)
+                    pool = max((args[7] for args in slow), default=0.0)
+                    thread = max((args[8] for args in slow), default=0.0)
+                    rest = max((args[4] - args[5] - args[7] - args[8] for args in slow), default=0.0)
+                    mark = " OVER" if over else ""
+                    say(
+                        f"| {pages} | {busy} | {name} | {len(requests)} | {over} | {slowest[4]:.1f} / {slowest[7]:.1f}"
+                        f" | {pool:.1f} / {thread:.1f} / {rest:.1f} |{mark}"
+                    )
+                waited, longest = made.figures()
+                say(
+                    f"| {pages} | {busy} | loop lag longest / over 10 ms / probes | {max(lag.waits):.1f}"
+                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: last wait"
+                    f" {waited:.0f} ms, longest work {longest:.0f} ms |"
+                )
+    finally:
+        timing.configure(slow_seconds=timing.DEFAULT_SLOW_SECONDS)
+        log.removeHandler(lines)
+        log.setLevel(level)
+        log.propagate = propagate
+
+
 def writes(bench: Bench) -> None:
     """The slowest write (one transaction) of 400 per case, without and with the triggers."""
     database = bench.database
@@ -948,6 +1247,14 @@ def main() -> None:
     from tests.platform.hub.conftest import admin_params
 
     admin_params()
+    from agent_hub import cli
+
+    class Watch(cli.LoadWatch):
+        def __init__(self, loop: Any, **given: Any) -> None:
+            LOOPS.append(loop)
+            super().__init__(loop, **given)
+
+    patch.setattr(cli, "LoadWatch", Watch)
     pool = open_served_pool(parse_connection_string(fixtures.get("migrated_db").writer_url))
     fixtures.made["hub_pool"] = pool
     before = sys.getswitchinterval()
@@ -966,7 +1273,7 @@ def main() -> None:
             jobs.DAY_START_SECONDS = whole
             bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
-            if only not in ("requests", "behind", "profile", "together"):
+            if only not in ("requests", "behind", "profile", "together", "load"):
                 migration(bench)
             gc.collect()
             gc.freeze()
@@ -992,6 +1299,11 @@ def main() -> None:
                 return
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
+            if only in ("orders", "load"):
+                fill(bench)
+                quiet(bench.database, *OLD, *NEW)
+                (orders_apart if only == "orders" else load)(bench)
+                return
             if only == "behind":
                 fill(bench)
                 quiet(bench.database, *OLD, *NEW)

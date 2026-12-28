@@ -53,5 +53,6 @@ Status: Accepted (2026-12-27), on the owner's order of that day that a finished 
 ## Alternatives considered
 
 - **`merge=union` in `.gitattributes`**: GitHub does not use it for its merge ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
-- **Reviews that survive such a conflict**: the pull request would stay unmergeable on GitHub until it has a new head, and the owner's rule names only a pure base merge and a conflict in a CSV file.
+- **Reviews that survive such a conflict**: the pull request would stay unmergeable on GitHub until it has a new head, and the owner's rule then named only a pure base merge and a conflict in a CSV file.
+  Since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) it names a conflict in a Markdown file and a commit of only CSV files too; the first reason stays.
 - **A blank line or a marker between additions**: both sides still insert at the same place, so git still sees a conflict.

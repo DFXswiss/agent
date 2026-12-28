@@ -441,7 +441,8 @@ describe('My subscriptions: the overview', () => {
     across(t, requests, orgs);
     const good = t.client.routes.get(SUMMARY)!;
     t.client.on(SUMMARY, () => {
-      throw new HubError('unavailable', 503);
+      // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+      throw new HubError('unavailable', 200);
     });
     return () => t.client.on(SUMMARY, good);
   };
@@ -679,7 +680,8 @@ describe('My subscriptions: the overview', () => {
       const held = new Promise<void>((done) => (release = done));
       t.client.on(SUMMARY, async (body: unknown, target: string) => {
         await held;
-        if (fails) throw new HubError('unavailable', 503);
+        // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+        if (fails) throw new HubError('unavailable', 200);
         return older(body, target);
       });
       await minute();
@@ -968,7 +970,8 @@ describe('All subscriptions: the rows of the list', () => {
     await act(() => new Promise<void>((done) => setTimeout(done, 50)));
   };
   const unavailable = () => {
-    throw new HubError('unavailable', 503);
+    // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+    throw new HubError('unavailable', 200);
   };
   const UNKNOWN = 'It is not known right now whether a subscription is waiting for your login or check.';
 
@@ -1418,11 +1421,11 @@ describe('My subscriptions: a subscription of the second provider', () => {
   );
 
   it.each([
-    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
-    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
+    { provider: 'claude', kind: KIND },
+    { provider: 'openai', kind: 'openai_subscription' as const },
   ])(
     'logs a further subscription of $provider in on the list, from its row and from its notification',
-    async ({ provider, kind, flow }) => {
+    async ({ provider, kind }) => {
       const t = await world();
       t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
       const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
@@ -1439,7 +1442,7 @@ describe('My subscriptions: a subscription of the second provider', () => {
       const { router } = mount(t, PAGES, '/subscriptions/all');
       await listed();
       fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
-      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
+      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId('sublogin.flow');
       expect(await running()).toBeVisible();
       // never "Model access", whose login fills the primary record
       expect(address(router)).toBe('/subscriptions/all');

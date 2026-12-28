@@ -8,12 +8,12 @@ import {
   AUTOMATION_FAILED,
   checkProgress,
   loginProgress,
-  programLoginProgress,
   sendCode,
   startCheck,
   startLogin,
   startProgramLogin,
 } from '../../../src/core/credentials/login';
+import { startPrimaryProgramLogin } from '../../../src/core/credentials/subscriptions';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';
@@ -23,6 +23,23 @@ function accept(t: CredWorld) {
     const id = (body as { envelope: { header: { id: string } } }).envelope.header.id;
     return { request_id: id, state: 'pending' };
   });
+}
+
+/** The world's device, online, with a runner that announced `features`. */
+function announce(t: CredWorld, features: string[]) {
+  t.client.on('GET /v1/me/devices', () => ({
+    devices: [
+      {
+        device_id: t.device.id,
+        kind: 'platform',
+        org_id: t.org,
+        wg_ids: [t.wg],
+        online: true,
+        last_seen_at: null,
+        features,
+      },
+    ],
+  }));
 }
 
 async function opened(t: CredWorld, index: number) {
@@ -59,18 +76,29 @@ describe('requests', () => {
     expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
   });
 
-  it('sends the checks of the API key, the subscription and the mailbox', async () => {
+  it.each(['anthropic_api_key', 'claude_subscription', 'openai_subscription', 'mailbox'] as const)(
+    'sends the check of %s',
+    async (kind) => {
+      const t = await credWorld();
+      accept(t);
+      announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options']);
+      await startCheck(t.context, t.device.id, kind);
+      const sent = await opened(t, 0);
+      expect(sent.header).toMatchObject({ kind: kind === 'mailbox' ? 'mailbox.check' : 'credential.check' });
+      expect(sent.body).toEqual(kind === 'mailbox' ? {} : { kind });
+    },
+  );
+
+  it('sends the check of the second program’s subscription to no device whose runner does not know it', async () => {
     const t = await credWorld();
     accept(t);
-    await startCheck(t.context, t.device.id, 'anthropic_api_key');
-    await startCheck(t.context, t.device.id, 'claude_subscription');
-    await startCheck(t.context, t.device.id, 'mailbox');
-    expect(await opened(t, 0)).toMatchObject({
-      header: { kind: 'credential.check' },
-      body: { kind: 'anthropic_api_key' },
+    announce(t, ['login.program']);
+    await expect(startCheck(t.context, t.device.id, 'openai_subscription')).rejects.toMatchObject({
+      code: 'no_device_available',
     });
-    expect((await opened(t, 1)).body).toEqual({ kind: 'claude_subscription' });
-    expect(await opened(t, 2)).toMatchObject({ header: { kind: 'mailbox.check' }, body: {} });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+    await startCheck(t.context, t.device.id, 'claude_subscription');
+    expect((await opened(t, 0)).body).toEqual({ kind: 'claude_subscription' });
   });
 });
 
@@ -151,7 +179,7 @@ describe('the second agent program’s login', () => {
     await startProgramLogin(t.context, t.device.id, { org: t.org });
     await startProgramLogin(t.context, t.device.id, { org: t.org, subscriptionId: id });
     const labels = { name: 'Second', note: 'for reviews' };
-    await startProgramLogin(t.context, t.device.id, { org: t.org, subscriptionId: id, ...labels });
+    await startProgramLogin(t.context, t.device.id, { org: t.org, subscriptionId: id, record: labels });
     const base = { kind: 'openai_subscription', owner: t.org };
     expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
       base,
@@ -166,6 +194,27 @@ describe('the second agent program’s login', () => {
     ]);
   });
 
+  it('runs the primary login by hand on every device, and by itself only on one that takes the options', async () => {
+    const t = await credWorld();
+    accept(t);
+    announce(t, ['login.program']);
+    await startPrimaryProgramLogin(t.context, t.device.id, 'manual');
+    await expect(startPrimaryProgramLogin(t.context, t.device.id, 'automatic')).rejects.toMatchObject({
+      code: 'no_device_available',
+    });
+    announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options']);
+    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
+    announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options', 'vnc']);
+    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
+    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+    const automatic = { kind: 'openai_subscription', mode: 'automatic', extended: true };
+    expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
+      { kind: 'openai_subscription' },
+      automatic,
+      { ...automatic, vnc: true },
+    ]);
+  });
+
   it("names the user's own further record without an owner", async () => {
     const t = await credWorld();
     accept(t);
@@ -177,25 +226,27 @@ describe('the second agent program’s login', () => {
   });
 
   it('reads waiting, the address with or without a code, done, failures and hub ends', () => {
+    const progress = (found: RequestView) => loginProgress(found, null);
+    const address = { step: 'authorize', automationFailed: false, reason: null };
     const url = 'https://auth.example.com/codex/device';
-    expect(programLoginProgress(view('pending', []))).toEqual({ step: 'waiting' });
+    expect(progress(view('pending', []))).toEqual({ step: 'waiting' });
     const coded = ok(1, { step: 'authorize', url, user_code: 'ABCD-1234' });
-    expect(programLoginProgress(view('delivered', [coded]))).toEqual({ step: 'authorize', url, userCode: 'ABCD-1234' });
+    expect(progress(view('delivered', [coded]))).toEqual({ ...address, url, userCode: 'ABCD-1234' });
     const plain = ok(1, { step: 'authorize', url });
-    expect(programLoginProgress(view('delivered', [plain]))).toEqual({ step: 'authorize', url, userCode: null });
-    expect(programLoginProgress(view('answered', [coded, ok(2, { step: 'done' }, true)]))).toEqual({ step: 'done' });
-    const failed = ok(2, { step: 'failed', code: 'login_cli_failed' }, true);
-    expect(programLoginProgress(view('answered', [coded, failed]))).toEqual({
-      step: 'failed',
-      code: 'login_cli_failed',
+    expect(progress(view('delivered', [plain]))).toEqual({ ...address, url });
+    expect(progress(view('answered', [coded, ok(2, { step: 'done' }, true)]))).toEqual({
+      step: 'done',
+      email: null,
     });
+    const failed = ok(2, { step: 'failed', code: 'login_cli_failed' }, true);
+    expect(progress(view('answered', [coded, failed]))).toEqual({ step: 'failed', code: 'login_cli_failed' });
     // a hub state that ended the request without a final answer wins over a shown address
-    expect(programLoginProgress(view('expired', [coded]))).toEqual({ step: 'failed', code: 'timeout' });
-    expect(programLoginProgress(view('failed', []))).toEqual({ step: 'failed', code: 'request_failed' });
+    expect(progress(view('expired', [coded]))).toEqual({ step: 'failed', code: 'timeout' });
+    expect(progress(view('failed', []))).toEqual({ step: 'failed', code: 'request_failed' });
     // an unverifiable response counts as none
     const forged: OpenedResponse = { seq: 2, status: 'unverifiable', code: 'signature_invalid' };
-    expect(programLoginProgress(view('delivered', [plain, forged]))).toMatchObject({ step: 'authorize' });
-    expect(programLoginProgress(view('delivered', [forged]))).toEqual({ step: 'waiting' });
+    expect(progress(view('delivered', [plain, forged]))).toMatchObject({ step: 'authorize' });
+    expect(progress(view('delivered', [forged]))).toEqual({ step: 'waiting' });
   });
 });
 
