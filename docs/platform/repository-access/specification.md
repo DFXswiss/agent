@@ -982,12 +982,15 @@ The groups in short; the numbers in brackets are the notes below the table:
 | the other reads of a device (6) | device right | RA-06: the session's workgroup; without a session the workgroups of the device |
 | `/v1/device/github-events` | platform devices, sealed | the same devices, with the filter Device |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
-| task lists, boards, attention, milestones, main agents and their counts | as today | filter Task and Count; a milestone's state and figures are those of the reach (section 2.17) |
+| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
+| `PUT /v1/workgroups/{wg}/merge-constraints` | `wg:write` | no filter; decides nothing from RA-05 on, removed by RA-10 |
+| writes of a to-do, `POST /v1/tasks/{task}/todos` and below it `/done`, `/drop`, `/reopen` | `task:write` | the task's workgroup; without the assignment `404` as for an unknown pull request |
+| task lists, boards, backlog, session starts, attention, milestones, main agents and their counts (8) | as today | filter Task and Count; a milestone's state and figures are those of the reach (section 2.17) |
 | audit: `/v1/orgs/{org}/audit`, `/v1/me/audit`, `/device/workgroups/{wg}/audit` | as today | a row that names a repository out of reach is left out; an old row without `repository_id` as in section 2.14 |
 | notifications, mail, web push, Telegram bridge | recipient's kind | the decision at the time of sending, for each recipient; the text is built after it |
 | the suggestions for a task's repository (ADR-107) | the connected accounts and the list | the assignments of the task's workgroup; free input stays |
 | search, reports, exports, support views | as today | the same filter in their statement |
-| `/v1/platform/…` about GitHub (hooks, quota, capacity, mirror) | platform operators | stays for operators; without repository names for a non-admin of the organization |
+| `/v1/platform/…` about GitHub and images, reads and writes (9) | platform operators, or the platform root | right as today; without repository names for a non-admin of the organization |
 
 1. `/v1/orgs/{org}/pulls`, and below it `/summary`, `/changes`, `/open-counts`, `/open-list`, `/open-all`, `/open-history` and `/auto-fix`.
 2. Repositories, tests and endpoints are filtered over the reach, and the counts are its stored figures.
@@ -997,6 +1000,12 @@ The groups in short; the numbers in brackets are the notes below the table:
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.
 6. Below `/v1/device`: `/core-repos`, `/core-pulls/…` without `operation`, `/core-reviews/…`, `/core-local-ci/…`, `/pr-watch`, `/pr-links/…`, `/ci-starts`, `/fix-orders`, `/notices`, `/state`, `/tasks/…` and `/workgroups/{wg}/…`.
+7. `POST /v1/workgroups/{wg}/pr-links` and `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`.
+   The second also needs the decision for `write` before it changes the setting of the pull request (section 5.2); switching auto-merge off stays allowed without the assignment, because it opens nothing.
+8. Among them `GET /v1/orgs/{org}/boards/{board}/backlog`, `/backlog/tasks` below it, and `GET /v1/orgs/{org}/session-starts`.
+   Their rows hold a number of pull requests and reasons, which follow the reach of the task's workgroup.
+9. The reads of hooks, quota, capacity, mirror, build rules and images, and three writes: `POST /v1/platform/github-owners/{owner}/confirm`, `POST /v1/platform/github-hooks` and `POST /v1/platform/image-builds`.
+   The writes name an owner or a commit of the platform's own images and need no filter; RA-07 changes only when the confirmation answers `409` (section 5.7).
 
 Three exits need more than a filter:
 
@@ -1504,7 +1513,7 @@ Deployed before RA-05.
 - **Modules:**
   - executors and readers: `merging/`, `automerge/`, `autofix/`, `coordinator/`, `cistart/`, `workflowruns/`, `release/`, `contexts/`, `openpulls/`, `github_access.py` (clients for a workgroup's order);
   - the other reads of a device: `contexts/`, `cistart/`, `autofix/`, `notices/`, `device/`, `analysis/`;
-  - writes whose answer tells that something exists: `workflowruns/`, `merging/`, `cistart/`, `contexts/`, `tasks/` (a new task, outcomes of a device), `orchestration/`, `measuring/`, `requests/`.
+  - writes whose answer tells that something exists or shows a pull request: `workflowruns/`, `merging/`, `automerge/`, `release/`, `cistart/`, `contexts/`, `tasks/` (a new task, outcomes of a device), `orchestration/`, `measuring/`, `requests/`.
 - **Tables:** the columns of section 2.14, `hub.repository_pull_merge` with the trigger on `hub.pr_link_pull`; no more writes to `hub.repo_watch`.
 - **Routes and rights:** the changed routes of section 8.2; grants and orders by repository.
 - **Command line and web:** grants and orders move to the page of the repository.
@@ -1527,7 +1536,7 @@ Deployed before RA-05.
 - **Modules:**
   - `repoaccess/filtered.py`, the register of the filters, and `repoaccess/figures.py`, the job of section 2.17;
   - pull requests and what hangs on them: `pulls/`, `prflow/`, `records/`, `autofix/`, `automerge/`, `merging/`, `release/`, `measuring/`, `workflowruns/`, `contexts/`, `orchestration/`;
-  - tasks and what counts them: `tasks/`, `attention/`, `boards/`, `milestones/`, `mainagents/`, `dates/`, `automation/`, `glance/`, `modes/`;
+  - tasks and what counts them: `tasks/`, `sessions/` (session starts), `workplan/` (backlog), `attention/`, `boards/`, `milestones/`, `mainagents/`, `dates/`, `automation/`, `glance/`, `modes/`;
   - the operator's routes and `github-events`: `platform/`, `webhooks/`, `deliveryledger/`, `github_budgets/`, `central/`, `images/`;
   - the mapping of an owner (section 5.7): `ghmirror/`;
   - other ways out: `audit/`, `reports/`, `notifications/`, `telegram/`, `outbox/`, `stream/`, `backup/`.
