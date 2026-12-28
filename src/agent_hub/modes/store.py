@@ -22,7 +22,7 @@ switch `hub_leads_pulls` is on, the hub's enrolment (`coordinator.enrol`, way `h
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -236,27 +236,29 @@ def keep_hub_driver(
     state: dict[str, Any],
     *,
     now: datetime,
-    delivered: tuple[UUID, Mapping[str, str | int]] | None = None,
+    delivered: tuple[UUID, Sequence[Mapping[str, str | int]]] | None = None,
 ) -> None:
     """Keep the driver state of a mode the hub runs itself (ADR-1417 section 2: `coordinator`) on the mode's row, which
-    the caller holds `FOR UPDATE` while the mode is on. `delivered`: a device's report of a job it handed, audited
-    `task.mode_driver {mode, **detail}` by that device (the detail: the step of the job's pull request and, for one
-    besides the task's newest, its `number`). The hub's own rows of a decision (a new step, job or reason) are written
-    by the decision itself, after this write and last in its transaction (`agent_hub.coordinator.store.step`)."""
+    the caller holds `FOR UPDATE` while the mode is on. `delivered`: a device's report of the jobs it handed in one
+    prompt, each audited `task.mode_driver {mode, **detail}` by that device (the detail: the step of the job's pull
+    request and, for one besides the task's newest, its `number`). The hub's own rows of a decision (a new step, job
+    or reason) are written by the decision itself, after this write and last in its transaction
+    (`agent_hub.coordinator.store.step`)."""
     connection.execute(
         "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = %s", (Jsonb(state), task.id, name)
     )
     if delivered is not None:
-        device, detail = delivered
-        audit(
-            connection,
-            Actor("device", device),
-            "task.mode_driver",
-            task,
-            now,
-            detail={"mode": name, **detail},
-            device_id=device,
-        )
+        device, details = delivered
+        for detail in details:
+            audit(
+                connection,
+                Actor("device", device),
+                "task.mode_driver",
+                task,
+                now,
+                detail={"mode": name, **detail},
+                device_id=device,
+            )
 
 
 def devices_of(connection: Connection, task_id: UUID) -> list[UUID]:
