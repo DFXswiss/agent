@@ -344,7 +344,7 @@ const geometry = { client: 200 };
 const tops = new WeakMap<Element, number>();
 const heights = new Map<string, number>();
 const isBox = (node: HTMLElement) => node.dataset.testid === 'task.terminal.protocol';
-const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-key]')];
+const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('li[data-key]')];
 const heightOf = (item: HTMLElement) => heights.get(item.dataset.key!) ?? LINE;
 const contentHeight = (node: Element) => itemsOf(node).reduce((sum, item) => sum + heightOf(item), LINE);
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
@@ -616,6 +616,45 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     change(LINE / 2);
     expect(topOf(protocol, 'Line 6')).toBe(next);
     expect(protocol.scrollTop).toBe(300 - LINE / 2);
+  });
+
+  it('takes no link of a task key for a line, and no content built late for a change of the line', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    // the same task key, a link with a `data-key` (`KeyText`), in a line above the view and in the one over its top edge
+    for (const [text, top] of [
+      ['Line 0', -200],
+      ['Line 5', 10],
+    ] as const) {
+      const link = document.createElement('a');
+      link.textContent = 'PAY-9';
+      link.dataset.key = 'PAY-9';
+      Object.defineProperty(link, 'getBoundingClientRect', { value: () => ({ top, bottom: top + 10 }) as DOMRect });
+      within(protocol).getByText(text).append(link);
+    }
+    await settle();
+    const line = within(protocol).getByText('Line 5').closest<HTMLElement>('li[data-key]')!;
+    // the line over the top edge still shows its placeholder (`Near`)
+    const placeholder = document.createElement('p');
+    placeholder.dataset.testid = 'list.placeholder';
+    line.append(placeholder);
+    await settle();
+    scrollTo(protocol, 300);
+    expect(line.getBoundingClientRect().top).toBeLessThan(0);
+    const next = topOf(protocol, 'Line 6');
+    expect(next).toBeGreaterThan(0);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    // its content takes the place of the placeholder and is higher
+    heights.set(line.dataset.key!, LINE * 3);
+    placeholder.replaceWith(document.createElement('p'));
+    await settle();
+    expect(topOf(protocol, 'Line 6')).toBe(next);
+    expect(protocol.scrollTop).toBe(300 + LINE * 2);
   });
 
   it('keeps the lines in view when older ones come in below a header that is wholly in view', async () => {

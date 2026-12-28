@@ -36,7 +36,10 @@ interface Anchor extends Place {
   readonly over: Place | null;
 }
 
-const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>('[data-key]')];
+/** A row of the list: a task key inside a line is a link with a `data-key` of its own (`KeyText`), and no line. */
+const ROW = 'li[data-key]';
+
+const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>(ROW)];
 
 /** The first line that begins in the visible part of `node`, with its distance from the top edge: a line that begins
  *  above that edge may still get its real height, which moves every line below it. Without one, the line that fills the
@@ -70,10 +73,15 @@ function changed(anchor: Anchor | null, targets: readonly (Node | null)[]): Anch
   const { over } = anchor;
   const inside = targets.some((target) => {
     const element = target instanceof Element ? target : target?.parentElement;
-    return element?.closest<HTMLElement>('[data-key]')?.dataset.key === over.key;
+    return element?.closest<HTMLElement>(ROW)?.dataset.key === over.key;
   });
   return inside ? { ...over, over: null } : anchor;
 }
+
+/** Whether a change of the document is the content of a line that takes the place of its placeholder as the line comes
+ *  near the view (`Near`): the line is drawn late, it does not change itself. */
+const drawnLate = (record: MutationRecord): boolean =>
+  [...record.removedNodes].some((node) => node instanceof HTMLElement && node.dataset.testid === 'list.placeholder');
 
 /** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown): the
  *  line below the header once older lines came in between the two. */
@@ -151,8 +159,11 @@ export function useFollowEnd(): {
     node.addEventListener('scroll', onScroll, { passive: true });
     node.addEventListener('click', onClick, { capture: true });
     const changes = new MutationObserver((records) => {
-      const targets = records.map((record) => record.target);
-      anchor.current = changed(anchor.current, targets);
+      const own = records.filter((record) => !drawnLate(record));
+      anchor.current = changed(
+        anchor.current,
+        own.map((record) => record.target),
+      );
       pin();
     });
     changes.observe(node, { childList: true, subtree: true, characterData: true });
