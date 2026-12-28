@@ -187,7 +187,7 @@ def test_an_organization_counts_only_while_the_owner_is_an_active_member(meter: 
         named: ({"pool": False, "orgs": [org]}, reader.id),
         both: ({"pool": True, "orgs": [org]}, reader.id),
     }
-    # the owner left the organization: its name in the mirror counts no more, and with it the owner's name goes
+    # the owner left the organization: its name in the mirror counts no more, and with it the owner's ID goes
     # (ADR-754: only an organization both are active members of shows the owner)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
@@ -379,8 +379,8 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
     assert row["tasks_truncated"] is False
-    # an organization share names its owner by ID (ADR-754): the caller's client shows the member name of that
-    # organization; nothing else about the owner (no name, no address, no device)
+    # an organization share names its owner by ID (ADR-754) and nothing else about the owner (no name, no plain
+    # address, no device); the caller's client names the row by its sealed address (ADR-1892 section 6c)
     assert row["owner_id"] == reader.id
     assert not {"name", "email", "device_id", "note"} & set(row)
 

@@ -59,9 +59,9 @@ Asked which way to go, the owner decided on
    first, then every other organization of the caller and every one a shared subscription is usable through
    (`personName`, `nameOrgs` of the page); the hub sends user IDs, never names (ADR-073: names are sealed with the
    organization's key); the caller reads them in that organization anyway.
-   The owner's naming of the subscription itself stays that of ADR-754
-   (an organization share by its owner's member name on "My subscriptions", the pool without owner; "Who used how
-   much" by ID behind the copy control): the sealed name, address and note of a record stay its owner's. The usage
+   The subscription itself is named as [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c decides:
+   by its e-mail address sealed for the reader's organization, never by its owner's member name, its ID behind the
+   copy control; the sealed name and note of a record stay its owner's. The usage
    answer carries, as it always did for another owner's subscription the caller used, the record's `owner_id`; the
    clients show no owner for a further record there (ADR-703 section 6), so the pool stays without owner on the page.
 4. **Outside the workspace nothing changes.**

@@ -41,11 +41,10 @@ measure only). The token is created on the device and never printed here.
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
   above (null from an older hub), `label` (`shared-` and
-  the last eight characters of its ID), `owner_id` and `owner` (an organization share: its owner's ID and the member
-  name the organization's verified names give, `Account.names`; null while the organization names the owner nowhere
-  or its names cannot be read, which leaves the rest of the list as it is;
-  the pool: both null; never an address or the subscription's own name), `use` (`pool`, the user's organizations it
-  is shared with), the
+  the last eight characters of its ID), `title` (its e-mail address, opened from the hub's `address` of the row, else
+  why there is none, `subaddresses.named`, ADR-1892 section 6c), `owner_id` (an organization share: its owner's ID;
+  the pool: null; never the owner's member name or the subscription's own name), `use` (`pool`, the user's
+  organizations it is shared with), the
   last reading as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the
   user's requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their
   sessions on it in the running week); every one the user's sessions may use, never cut (ADR-788 section 2 l). Nothing
@@ -767,9 +766,9 @@ def _shared_groups(
     addresses: dict[str, object] | None = None,
 ) -> list[dict[str, Any]]:
     """`shared` of `list` (module docstring): one group per organization (`shared_org`), ordered by organization ID,
-    with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
-    subscription once, most room first, an organization share with its owner's member name of that organization
-    (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
+    with its verified name `org` (`Account.names`; null without one or while its names cannot be read, `_org_names`),
+    then the operator's pool (`org_id` and `org` null); each subscription once, most room first, with its `title` and
+    its owner's ID, never the owner's member name (`_shared_entry`).
     Without `named` no names and no addresses are read (`org` null, no `title`): for the callers that use the entries
     only; `addresses` then receives the hub's `address` of each row by its ID, for the caller to open."""
     names: dict[str, Names | None] = {}

@@ -2756,8 +2756,8 @@ measured until your user switches it on with `subscriptions use` (organizations 
 pool of DFX); nobody else's session uses it otherwise.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
-operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
-member name in that organization).
+operator's pool last; each carries `title`, its e-mail address or the reason there is none, and one another member
+shared with an organization also its owner's ID (`owner_id`), never the owner's member name.
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.

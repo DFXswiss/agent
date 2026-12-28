@@ -949,6 +949,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
+  Die Clients benennen jedes geteilte Abo mit seiner E-Mail-Adresse, nie mit dem Mitgliedsnamen des Besitzers; der Hub nennt den Besitzer nur mit seiner ID ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6c).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   Seit dem 2026-12-16 nur bei einer vollständigen Messung: der Hub wählt nach dem Produkt aus 5-Stunden-Fenster und Woche, und eine Messung ohne eines der beiden Fenster zählt als ungemessen (ADR-818, Ergänzung).
