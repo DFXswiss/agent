@@ -2,9 +2,9 @@
 
 - `GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): `store.of_page`, what the caller may do on the pull
   request with their own account, what each act passes over, and the newest acts.
-- `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed; the
-  person's local agent and the hosted orchestrator only ask for the act (`agents.scope.ORCHESTRATOR_EXCEPTIONS`): the
-  person confirms exactly it, and the request comes from that confirmation (`stepconfirm.gate.envelope_of`). An agent
+- `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed;
+  the person's local agent and the hosted orchestrator only ask for the act (`agents.scope.ORCHESTRATOR_EXCEPTIONS`):
+  the person confirms exactly it, and the request comes from that confirmation (`stepconfirm.gate.envelope_of`). An agent
   without one is refused `403 forbidden` `human_only`, a session always.
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`.

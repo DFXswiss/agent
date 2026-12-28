@@ -1,0 +1,13 @@
+{
+  "act": "rerun",
+  "repo": "dfxswiss/services",
+  "number": null,
+  "base": null,
+  "head_sha": null,
+  "method": null,
+  "run_id": 77,
+  "workflow": null,
+  "branch": null,
+  "failed_only": true,
+  "approval": null
+}

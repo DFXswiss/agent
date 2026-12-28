@@ -11,9 +11,9 @@ neither the hub nor the body alone and writes only when every check holds, in th
 1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
    What an agent of the person asked for the person confirmed in their browser, which sealed and signed this request
    (`agent_hub.stepconfirm.gate.ACT`), so this check knows no exception for an agent;
-2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge of a release of DFXswiss/agent carries the approval of the
-   release text, which verifies as in `release_review` and names exactly this pull request and head, and no other act
-   carries one (`_governed`);
+2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
+   of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
+   `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
 3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
    operator's account (`credentials.acting.opened_for_approval`);
 4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names

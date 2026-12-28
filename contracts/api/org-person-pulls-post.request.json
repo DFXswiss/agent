@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-person-pulls-post.request.json",
+  "title": "POST /v1/orgs/{org}/person-pulls request",
+  "description": "Body of POST /v1/orgs/{org}/person-pulls (ADR-3726): a pull request of a repository the hub does not keep, which the hub then reads in the background for the caller's own acts; naming it again asks for a new read. Nothing is read for a repository the hub keeps. At most 100 wait per person (429 rate_limited); an agent acting as a session is refused mode_needs_instruction.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "repo",
+    "number"
+  ],
+  "additionalProperties": false
+}

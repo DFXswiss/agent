@@ -1,0 +1,48 @@
+{
+  "columns": [
+    ["person_id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["asked_at", "timestamp with time zone"],
+    ["read_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["account_id", "bigint"],
+    ["role", "text"],
+    ["state", "text"],
+    ["draft", "boolean"],
+    ["base", "text"],
+    ["head", "text"],
+    ["head_sha", "text"],
+    ["node_id", "text"],
+    ["conflict", "boolean"],
+    ["word", "text"],
+    ["author_id", "bigint"]
+  ],
+  "closed": [
+    ["outcome", ["read", "unknown", "unread"]],
+    ["role", ["none", "read", "triage", "write", "maintain", "admin"]],
+    ["state", ["open", "closed", "merged"]]
+  ],
+  "primary_key": ["person_id", "org_id", "repo", "number"],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a pull request a person named outside the kept repositories, as the hub read it for them (ADR-3726, migration",
+      "20261228164500_person_acts_any_repository)"
+    ],
+    "primary_key": [
+      "ADR-3726"
+    ],
+    "plaintext_allowed": [
+      "the repository the person named, in the clear like the pull requests of `pull_record_pull` outside the core",
+      "repositories - a name, never a file or a text of the repository"
+    ],
+    "writer": [
+      "asked for by the person, overwritten by the job personacts.pulls, never deleted (E-66)"
+    ]
+  }
+}

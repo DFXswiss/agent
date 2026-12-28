@@ -30,8 +30,8 @@ PATH = "/v1/me/step-confirmations"
 
 
 class ConfirmRequest(Strict):
-    """`{assertion, request?}`: a passkey assertion over the challenge of a `POST /v1/me/recovery/begin` ceremony, and for
-    an act of the person on GitHub the device request the person's browser sealed for it (`gate.ACT`)."""
+    """`{assertion, request?}`: a passkey assertion over the challenge of a `POST /v1/me/recovery/begin` ceremony, and
+    for an act of the person on GitHub the device request the person's browser sealed for it (`gate.ACT`)."""
 
     assertion: RecoveryAssertion
     request: dict[str, Any] | None = None

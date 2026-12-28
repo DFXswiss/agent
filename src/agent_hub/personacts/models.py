@@ -29,6 +29,9 @@ FIELDS = {
 """The fields of each act; every other one is absent."""
 OPTIONAL = {"rerun": frozenset({"failed_only"})}
 """The fields an act may name besides; the re-run of the failed jobs alone."""
+ASKED_CHARS = 8192
+"""The characters of all conditions of an act an agent asks for: a person reads them before they confirm, and the list
+of open confirmations stays small. The conditions of a pull request are short codes."""
 COMMON = frozenset({"act", "repo", "passed_over", "request"})
 
 
@@ -69,7 +72,10 @@ def asked(body: bytes) -> dict[str, Any]:
         raise HubError("request_invalid") from None
     if found.request is not None:
         raise HubError("request_invalid", detail={"pointers": ["/request"]})
-    return {**found.model_dump(exclude={"request"}), "repo": found.repo.lower(), "failed_only": found.failed_only is True}
+    if sum(map(len, found.passed_over)) > ASKED_CHARS:
+        raise HubError("request_invalid", detail={"pointers": ["/passed_over"]})
+    shown = found.model_dump(exclude={"request"})
+    return {**shown, "repo": found.repo.lower(), "failed_only": found.failed_only is True}
 
 
 class PullBody(BaseModel):

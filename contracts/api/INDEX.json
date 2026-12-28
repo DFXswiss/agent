@@ -11522,6 +11522,25 @@
       "owner": "ADR-3726"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/person-pulls",
+      "name": "org-person-pulls-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-person-pulls-post.request.json",
+      "response": "api/org-person-pulls-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3726"
+    },
+    {
       "method": "PUT",
       "path": "/v1/me/github-account",
       "name": "me-github-account-put",

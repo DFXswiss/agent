@@ -22,7 +22,8 @@
     ["created_at", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"],
     ["outcome", "text"],
-    ["outcome_at", "timestamp with time zone"]
+    ["outcome_at", "timestamp with time zone"],
+    ["failed_only", "boolean"]
   ],
   "closed": [
     ["act", ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"]],
@@ -37,10 +38,12 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts)"
+      "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts)",
+      "failed_only: a re-run of the failed jobs alone (migration 20261228164500_person_acts_any_repository)"
     ],
     "plaintext_allowed": [
-      "the core repository and the branch an act names, which the hub keeps in the clear (ADR-1137) - names, never a file",
+      "the repository and the branch an act names, in the clear for a core repository (ADR-1137) and for one the person",
+      "named themselves (ADR-3726, migration 20261228164500_person_acts_any_repository) - names, never a file",
       "or a text of the repository"
     ],
     "writer": [

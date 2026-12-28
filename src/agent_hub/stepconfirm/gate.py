@@ -29,10 +29,10 @@ An account without an active passkey has no person's authenticator: the gate kee
 The hosted orchestrator exists only for an account with a passkey (its pairing is confirmed by the person's browser
 session, `agents.hosted` "No extra gesture", and the last passkey of an account cannot be removed, `last_passkey`).
 
-One step carries more than the consent: an act of the person on GitHub (`ACT`, ADR-3726), whose request only the person's
-own identity may sign. Its confirmation holds the act in plain words (`act`, `personacts.models.asked`), which the person
-sees in place of the decisive fields; the person's browser seals and signs the device request for exactly that act and
-sends it with the confirmation (`person.confirm`), and the route takes it from the used confirmation
+One step carries more than the consent: an act of the person on GitHub (`ACT`, ADR-3726), whose request only the
+person's own identity may sign. Its confirmation holds the act in plain words (`act`, `personacts.models.asked`), which
+the person sees in place of the decisive fields. The person's browser seals and signs the device request for exactly
+that act and sends it with the confirmation (`person.confirm`), and the route takes it from the used confirmation
 (`envelope_of`). So the agent never holds a request it could send for another act, and the central executor's check of
 the person's signature stays as it is. Without a confirmation there is no envelope, so the route refuses an agent of an
 account without a passkey, and every agent while the feature is off.

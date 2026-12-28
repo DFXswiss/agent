@@ -115,8 +115,8 @@ def registration(found: object, *, workgroup_key: bytes, epoch: int) -> dict[str
 REFUSED_SENTENCES: Mapping[str, str] = {
     "not_own": "The pull request is not one of this task's own pull requests; it stays a draft.",
     "not_coordinated": (
-        "The hub keeps no facts of this repository's pull requests, so it marks none of them ready for a session. A person"
-        " does it with their own GitHub account: on the pull request's page at agent.dfx.swiss, or with"
+        "The hub keeps no facts of this repository's pull requests, so it marks none of them ready for a session. A"
+        " person does it with their own GitHub account: on the pull request's page at agent.dfx.swiss, or with"
         " `agent-platform pr ready <owner/name#number>`. Wait for nobody: finish the rest of your work."
     ),
     "not_open": "The pull request is not open.",

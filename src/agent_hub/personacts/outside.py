@@ -16,8 +16,8 @@ GitHub connection reaches, a person names the pull request, and the hub reads it
 
 An act pins the base and the head of this read, and GitHub judges the write. The platform has no condition of its own
 there but the organization's merge freeze; what GitHub's rules hold is named as a warning the person confirms, and so
-is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. `main`, `master` and `staging` are no target of
-a merge there (`RELEASE_BASES`): the hub cannot tell what a release of such a repository needs.
+is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. `main`, `master` and `staging` are no target
+of a merge there (`RELEASE_BASES`): the hub cannot tell what a release of such a repository needs.
 """
 
 from __future__ import annotations

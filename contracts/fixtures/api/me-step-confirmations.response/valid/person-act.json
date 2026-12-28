@@ -1,0 +1,31 @@
+{
+  "confirmations": [
+    {
+      "confirmation_id": "0193d5c4-8f00-7000-8000-000000000001",
+      "agent_id": "0193d5c4-8f00-7000-8000-000000000002",
+      "method": "POST",
+      "route": "/v1/orgs/{org}/person-acts",
+      "target": "/v1/orgs/0193d5c4-8f00-7000-8000-000000000003/person-acts",
+      "created_at": "2026-12-19T17:00:00.000Z",
+      "expires_at": "2026-12-19T17:05:00.000Z",
+      "fields": {},
+      "act": {
+        "act": "merge",
+        "repo": "dfxswiss/example",
+        "number": 41,
+        "base": "develop",
+        "head_sha": "2222222222222222222222222222222222222222",
+        "method": "squash",
+        "run_id": null,
+        "workflow": null,
+        "branch": null,
+        "failed_only": false,
+        "passed_over": [
+          "draft",
+          "github_blocked"
+        ]
+      }
+    }
+  ],
+  "cut": false
+}

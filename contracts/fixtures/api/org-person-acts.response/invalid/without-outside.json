@@ -1,0 +1,47 @@
+{
+  "repo": "dfxswiss/example",
+  "number": 41,
+  "state": "open",
+  "draft": true,
+  "base": "develop",
+  "head": "feature/example",
+  "head_sha": "2222222222222222222222222222222222222222",
+  "right": {
+    "account_id": 101,
+    "role": "admin",
+    "read_at": "2026-12-28T12:30:00.000Z",
+    "reason": null
+  },
+  "acts": [
+    {
+      "act": "merge",
+      "refusal": null,
+      "conditions": [
+        "draft",
+        "github_unread"
+      ]
+    },
+    {
+      "act": "ready",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "approve",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "close",
+      "refusal": null,
+      "conditions": []
+    },
+    {
+      "act": "reopen",
+      "refusal": "not_closed",
+      "conditions": []
+    }
+  ],
+  "release_wg": null,
+  "newest": []
+}

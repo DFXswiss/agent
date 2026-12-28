@@ -126,6 +126,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "failed_only": {
+              "const": true
             }
           },
           "required": [
@@ -139,7 +142,8 @@
             "workflow",
             "branch"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "failed_only true stands only in a rerun of the failed jobs alone, and is absent in every other act"
         },
         {
           "type": "null"

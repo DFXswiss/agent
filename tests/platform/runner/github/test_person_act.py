@@ -184,6 +184,21 @@ def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, pat
     assert asked == [{"account_id": 101}]
 
 
+def test_a_rerun_of_the_failed_jobs_alone(store_dsn: str) -> None:
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    assert run(store_dsn, github, sealed(act), write(act))[1] == "done"
+    assert github.calls == [("POST", f"/repos/{REPO}/actions/runs/99/rerun-failed-jobs", None)]
+
+
+@pytest.mark.parametrize("hub", [act_of("rerun"), {**act_of("rerun"), "failed_only": False}])
+def test_the_failed_jobs_alone_are_what_the_hub_judged_too(store_dsn: str, hub: Json) -> None:
+    """The person signed the failed jobs; a hub that names the whole run gets nothing written, and so vice versa."""
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    ends(run(store_dsn, github, sealed(act), write(hub)), "act_invalid")
+    ends(run(store_dsn, github, sealed(act_of("rerun")), write(act)), "act_invalid")
+    assert github.calls == []
+
+
 READY_CALL = ("POST", "/graphql", {"query": ready_shapes.TO_READY, "variables": {"id": NODE}})
 
 
@@ -231,6 +246,8 @@ def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
         pytest.param({**sealed(act_of("merge")), "act": "delete"}, id="another act"),
         pytest.param(act_of("merge"), id="no approval field"),
         pytest.param({**sealed(act_of("merge")), "force": True}, id="a further field"),
+        pytest.param({**sealed(act_of("merge")), "failed_only": True}, id="failed jobs of a merge"),
+        pytest.param({**sealed(act_of("rerun")), "failed_only": False}, id="failed_only that is not true"),
         pytest.param(sealed(act_of("merge", method=None)), id="a field missing"),
         pytest.param(sealed(act_of("merge", run_id=1)), id="a field of another act"),
         pytest.param(sealed(act_of("merge", number=0)), id="no number"),
