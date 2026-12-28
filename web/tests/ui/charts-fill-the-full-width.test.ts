@@ -13,18 +13,21 @@
 // a prop that takes it), in an element of the same file that puts it beside other content:
 //
 // - a grid of more than one column: `grid-cols-<n>` with n > 1, `grid-cols-[…]` with more than one track (also
-//   `repeat(auto-fit, …)`, and `repeat(<n>, …)` counting n times the tracks of its list), `grid-cols-subgrid`, `grid-flow-col`, `auto-cols-…`, the style `gridTemplateColumns` with
-//   more than one track - whatever the element between them spans (`col-span-full`, a span over every column), since a
+//   `repeat(auto-fit, …)`, and `repeat(<n>, …)` counting n times the tracks of its list), `grid-cols-subgrid`,
+//   `grid-flow-col`, `auto-cols-…`, the style `gridTemplateColumns` with more than one track - whatever the element between them spans (`col-span-full`, a span over every column), since a
 //   span exempts nothing;
 // - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`, the style `columnCount`, `columnWidth` or
 //   `columns`;
 // - a row: `flex-row` or `flex-row-reverse`, or `flex` or `inline-flex` without a `flex-col` of no variant or of the
 //   same variant (`inline-flex flex-col` is a column), once the row holds the chart beside a sibling (an element, text,
 //   or an expression - one that renders JSX or a plain one such as `{note}` -, but a comment, white space, `null`,
-//   `undefined` or a boolean) or holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that
+//   `undefined` or a boolean), holds it repeated by a callback (`map`), or holds it in a child that renders several
+//   boxes in one branch of its conditions (`{show && <><Chart /><Chart /></>}`; charts in exclusive branches,
+//   `{a ? <Chart /> : <Chart />}`, are one box); a child of a wrapping row (`flex-wrap`) that
 //   takes the whole line (`basis-full`, `w-full`) is no part of the row, as long as the row wraps at every width (a
 //   `flex-nowrap` of any variant voids that) and the child keeps the whole line at every width (a width, basis or flex
-//   size of any variant that is not the full width, such as `md:w-auto`, `md:basis-0` or `md:flex-1`, voids it);
+//   size of any variant that is not the full width, such as `md:w-auto`, `md:basis-0` or `md:flex-1`, voids it, while
+//   `w-[100%]`, `basis-[100%]`, `basis-auto`, `grow`, `flex-auto` and `flex-initial` keep it on its line);
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
@@ -47,8 +50,10 @@
 //   left to the review.
 //
 // Every class is read with or without a variant (`lg:grid-cols-2` fails as `grid-cols-2` does), from the strings of
-// `className` or `class`, also in a template, a condition or a constant string of the same file. Each offending
-// element is named once per kind, however many charts it holds.
+// `className` or `class`, also in a template, a condition or a constant string of the same file. Each alternative of
+// a condition (`open ? 'flex flex-col' : 'flex'`, also inside a template) is read on its own: the element is a row if
+// any alternative makes it one, and a grid of several columns or columns if any alternative gives it them. Each
+// offending element is named once per kind, however many charts it holds.
 //
 // The rows of the chat timeline render their items through the chat-item registry (another file): an item that can
 // show a chart declares it (`ChatItem.charts`) and its row is never indented, also a subagent's (`Timeline.tsx`,
@@ -57,11 +62,21 @@
 // The maximum width of the page's own content column, which ADR-3757 point 6.6 allows, stands in the page's file, not
 // in a file that renders a chart; such a file is not read (it holds no `<Chart>`), so it needs no exception here.
 //
-// It leaves to the review: a wrapper in another file (a page that puts a
-// chart component of another file into a grid, as the costs overview did), a class that comes from a prop, a function
-// or another file, a width computed in `calc(…)` or a style from a variable, a column that comes from CSS outside the
-// classes, and whether a chart in a dialog or drawer fills the dialog's content width. The shared charts
-// themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
+// What it cannot decide from the parsed tree of one file is left to the review, and these are its documented limits:
+// - a wrapper in another file (a page that puts a chart component of another file into a grid, as the costs overview
+//   did), and a chart component imported under another name (the second test names such an import);
+// - a class that comes from a prop (`className={props.className}`), from a function or a call (`cn(…)`, `clsx(…)`, a
+//   helper that returns classes; its strings are read, but its alternatives are pooled, not told apart), from a
+//   property of an object (`styles.wide`), from an element of an array or a map, or from another file;
+// - a class string computed at run time (joined, sliced or built from variables that are no constant of the file),
+//   a width computed in `calc(…)`, and a style from a variable or a spread of an object that is no constant of the
+//   file;
+// - more than 32 alternatives of one class expression, which are pooled into one;
+// - a layout that comes from CSS outside the classes (a stylesheet, a `<style>` element, a CSS module, a selector of
+//   a parent such as `[&>*]:…` beyond the column count it names);
+// - whether a chart in a dialog or drawer fills the dialog's content width, and whether horizontal padding is the own
+//   padding of a container that spans the full width.
+// The shared charts themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
 //
 // A fixed basis is read on every element around the chart, in a row and in a column alike, although in a flex column
 // it sets a height; such a basis around a chart is still left out.
@@ -219,6 +234,47 @@ function strings(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, dept
   return found;
 }
 
+/** The most alternatives a class expression is split into; beyond it they are pooled into one. */
+const ALTERNATIVES = 32;
+
+/** Alternatives beyond `ALTERNATIVES` pooled into one. */
+const capped = (texts: string[]): string[] => (texts.length > ALTERNATIVES ? [texts.join(' ')] : texts);
+
+/** The class strings an expression may give a `className`, one per alternative of its conditions: both sides of a
+ *  condition, `cond && 'x'` as nothing or `x`, `a || b` and `a ?? b` as either, a template as every combination of
+ *  the alternatives of its parts, a constant string of the file followed; anything else (a call, an element of an
+ *  array) is one alternative of all its strings (`strings`). */
+function alternatives(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth = 0): string[] {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+  if (ts.isExpression(node) && unwrap(node) !== node) return alternatives(unwrap(node), consts, depth);
+  if (depth >= DEPTH) return [strings(node, consts, depth).join(' ')];
+  if (ts.isConditionalExpression(node))
+    return capped([
+      ...alternatives(node.whenTrue, consts, depth + 1),
+      ...alternatives(node.whenFalse, consts, depth + 1),
+    ]);
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
+      return capped(['', ...alternatives(node.right, consts, depth + 1)]);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+      return capped([...alternatives(node.left, consts, depth + 1), ...alternatives(node.right, consts, depth + 1)]);
+  }
+  if (ts.isTemplateExpression(node)) {
+    let texts = [node.head.text];
+    for (const span of node.templateSpans) {
+      const options = alternatives(span.expression, consts, depth + 1);
+      texts = capped(texts.flatMap((text) => options.map((option) => `${text}${option}${span.literal.text}`)));
+    }
+    return texts;
+  }
+  if (ts.isIdentifier(node)) {
+    const init = consts.get(node.text);
+    return init === undefined ? [''] : alternatives(init, consts, depth + 1);
+  }
+  return [strings(node, consts, depth).join(' ')];
+}
+
 /** One class of an element: its variant (`lg:`, `md:hover:`, empty without one) and its utility without `!`. */
 interface Token {
   readonly name: string;
@@ -226,11 +282,25 @@ interface Token {
   readonly base: string;
 }
 
-/** The classes of an element, from its `className` and `class`. */
+/** The classes of an element per alternative of its `className` and `class` (`alternatives`). */
+function tokenSets(element: ts.JsxOpeningLikeElement, consts: ReadonlyMap<string, ts.Expression>): Token[][] {
+  let texts = [''];
+  for (const value of [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]) {
+    const options = alternatives(value, consts);
+    texts = capped(texts.flatMap((text) => options.map((option) => `${text} ${option}`)));
+  }
+  return texts.map(classesOf);
+}
+
+/** The classes of an element, every alternative pooled: what any alternative gives it. */
 function tokens(element: ts.JsxOpeningLikeElement, consts: ReadonlyMap<string, ts.Expression>): Token[] {
-  return [...attribute(element, 'className', consts), ...attribute(element, 'class', consts)]
-    .flatMap((value) => strings(value, consts))
-    .flatMap((text) => text.split(/\s+/))
+  return tokenSets(element, consts).flat();
+}
+
+/** The classes of one class string. */
+function classesOf(text: string): Token[] {
+  return text
+    .split(/\s+/)
     .filter((name) => name !== '')
     .map((name) => {
       // the variant ends at the last colon outside brackets (`lg:grid-cols-[repeat(2,minmax(0,1fr))]`)
@@ -421,10 +491,29 @@ const UNSTRETCHED = (base: string): boolean =>
  *  left to the review. */
 const INDENT = /^(?:(ml|mr|ms|me)-(?!0$)|(m|mx)-(?!0$|auto$)|space-x-(?!0$|reverse$))/;
 
+/** The classes that give a row's child the whole line of a wrapping row: the full width or the full basis. */
+const FULL_LINE = /^(?:w-full|w-\[100%\]|basis-full|basis-\[100%\])$/;
+
 /** A width, basis or flex size of a row's child that is not the full width (`w-auto`, `w-1/2`, `basis-0`, `flex-1`,
- *  `grow`): with it the child may share a line of a wrapping row. `w-full`, `basis-full`, `grow-0`, `flex-none` and
- *  the classes of the child's own layout (`flex-col`, `flex-wrap`) leave it on its line. */
-const NOT_FULL_LINE = /^(?:w-(?!full$)\S+|basis-(?!full$)\S+|flex-(?:1|auto|initial|\[.+\])|grow(?:-(?!0$)\S+)?)$/;
+ *  `flex-[…]`): with it the child may share a line of a wrapping row. The full width or basis (`FULL_LINE`),
+ *  `basis-auto`, and the sizes that keep the basis of its width (`grow`, `shrink`, `flex-auto`, `flex-initial`,
+ *  `flex-none`), and the classes of the child's own layout (`flex-col`, `flex-wrap`) leave it on its line. */
+const NOT_FULL_LINE = /^(?:w-(?!full$|\[100%\]$)\S+|basis-(?!full$|auto$|\[100%\]$)\S+|flex-(?:1|\[.+\]))$/;
+
+/** The most boxes one child of a row may render in one branch of its conditions: a fragment counts its children, a
+ *  condition its larger branch (`a ? <Chart /> : <Chart />` is one box, `show && <><Chart /><Chart /></>` two). */
+function boxes(node: ts.Expression): number {
+  const value = unwrap(node);
+  if (ts.isConditionalExpression(value)) return Math.max(boxes(value.whenTrue), boxes(value.whenFalse));
+  if (ts.isBinaryExpression(value)) {
+    const operator = value.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return boxes(value.right);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
+      return Math.max(boxes(value.left), boxes(value.right));
+  }
+  if (ts.isJsxFragment(value)) return flatChildren(value.children).filter(content).length;
+  return 1;
+}
 
 /** The style properties of a horizontal margin (point 6.8), of several columns (points 6.1 and 6.2) and of a maximum
  *  width (point 6.6). */
@@ -448,32 +537,45 @@ function placeOffences(
   consts: ReadonlyMap<string, ts.Expression>,
 ): { readonly kind: Kind; readonly what: string }[] {
   const found: { kind: Kind; what: string }[] = [];
-  const classes = tokens(outer, consts);
+  // every alternative of a conditional class on its own: the element is a row if any alternative makes it one; the
+  // other kinds read what any alternative gives it (the alternatives pooled)
+  const sets = tokenSets(outer, consts);
+  const classes = sets.flat();
   const columns = classes.find((token) => columnsOf(token.base) !== null);
   if (columns !== undefined) found.push({ kind: 'columns', what: `${columnsOf(columns.base)!} (${columns.name})` });
-  const row = rowOf(classes);
+  const rows = sets.filter((set) => rowOf(set) !== null);
+  const row = rows.length === 0 ? null : rowOf(rows[0]!);
   if (row !== null) {
     const element = ts.isJsxElement(outer.parent) ? outer.parent : null;
     const siblings =
       element === null || child === null
         ? []
         : flatChildren(element.children).filter((other) => other !== child && content(other));
+    // the chart's own child renders several boxes in one branch of its conditions (`show && <><Chart /><Chart /></>`)
+    const crowded =
+      child !== null && ts.isJsxExpression(child) && child.expression !== undefined && boxes(child.expression) > 1;
     // a child that takes the whole line of a wrapping row is no part of the row, as long as the row wraps at every
-    // width (a `flex-nowrap` of any variant ends the wrapping from that variant on) and the child keeps the whole line
-    // at every width: a width, basis or flex size of any variant that is not the full width (`md:w-auto`,
-    // `md:basis-0`, `md:flex-1`, `md:grow`) lets it share a line from that variant on
-    const wraps =
-      classes.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
-      !classes.some((token) => token.base === 'flex-nowrap');
+    // width in every alternative that makes it a row (a `flex-nowrap` of any variant ends the wrapping from that
+    // variant on) and the child keeps the whole line at every width in every alternative: a width, basis or flex size
+    // of any variant that is not the full width (`md:w-auto`, `md:basis-0`, `md:flex-1`) lets it share a line
+    const wraps = rows.every(
+      (set) =>
+        set.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
+        !set.some((token) => token.base === 'flex-nowrap'),
+    );
     const own =
       child !== null && (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child))
-        ? tokens(ts.isJsxElement(child) ? child.openingElement : child, consts)
+        ? tokenSets(ts.isJsxElement(child) ? child.openingElement : child, consts)
         : [];
     const ownLine =
       wraps &&
-      own.some((token) => token.variant === '' && (token.base === 'basis-full' || token.base === 'w-full')) &&
-      !own.some((token) => NOT_FULL_LINE.test(token.base));
-    if (!ownLine && (siblings.length > 0 || repeated))
+      own.length > 0 &&
+      own.every(
+        (set) =>
+          set.some((token) => token.variant === '' && FULL_LINE.test(token.base)) &&
+          !set.some((token) => NOT_FULL_LINE.test(token.base)),
+      );
+    if (!ownLine && (siblings.length > 0 || repeated || crowded))
       found.push({ kind: 'row', what: `a row beside other content (${row})` });
   }
   const tag = ts.isIdentifier(outer.tagName) ? outer.tagName.text : '';
@@ -793,6 +895,24 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="flex flex-wrap md:flex-nowrap gap-4"><div className="w-full min-w-0"><Chart id="a" {...props} /></div><div className="w-full min-w-0"><Chart id="b" {...props} /></div></div>',
         'a row beside other content (flex)',
       ],
+      // each alternative of a conditional class on its own: a row in one of them, a grid of two columns in a template
+      [
+        '<div className={open ? \'flex flex-col\' : \'flex\'}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<div className={`gap-4 ${wide ? \'grid grid-cols-2\' : \'grid\'}`}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+        'a grid of several columns (grid-cols-2)',
+      ],
+      // two charts in one branch of a child of a row: a fragment behind a condition
+      [
+        '<div className="flex gap-2">{show && <><Chart id="a" {...props} /><Chart id="b" {...props} /></>}</div>',
+        'a row beside other content (flex)',
+      ],
+      [
+        '<div className="flex gap-2">{a ? <><Chart id="a" {...props} /><Chart id="b" {...props} /></> : null}</div>',
+        'a row beside other content (flex)',
+      ],
       // a child of a wrapping row that leaves the whole line from a breakpoint
       [
         '<div className="flex flex-wrap gap-4"><div className="w-full md:w-auto md:flex-1"><Chart id="a" {...props} /></div><p>text</p></div>',
@@ -848,6 +968,11 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="grid grid-cols-[minmax(0,1fr)]"><Chart id="a" {...props} /><p>text</p></div>',
       '<div className="grid grid-cols-[repeat(1,minmax(0,1fr))]"><Chart id="a" {...props} /></div>',
       "<div style={{ display: 'grid', gridTemplateColumns: 'repeat(1, minmax(0, 1fr))' }}><Chart id=\"a\" {...props} /></div>",
+      // a conditional class whose every alternative is a column; charts in exclusive branches of a row's child
+      '<div className={open ? \'flex flex-col\' : \'flex flex-col gap-2\'}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
+      '<div className="flex gap-2">{a ? <Chart id="a" {...props} /> : <Chart id="b" {...props} />}</div>',
+      // a full-width child of a wrapping row that grows, or keeps the basis of its width, at a variant
+      '<div className="flex flex-wrap gap-4"><div className="w-full grow md:flex-auto lg:flex-initial md:w-[100%] lg:basis-[100%]"><Chart id="a" {...props} /></div><p>text</p></div>',
       // a child of a wrapping row that keeps the whole line at every width
       '<div className="flex flex-wrap gap-4"><div className="w-full md:w-full"><Chart id="a" {...props} /></div><p>text</p></div>',
       '<div className="flex flex-wrap gap-4"><div className="basis-full lg:basis-full"><Chart id="a" {...props} /></div><p>text</p></div>',
