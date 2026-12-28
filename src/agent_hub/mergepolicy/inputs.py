@@ -11,10 +11,11 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
   `config_invalid`), so a kept `config` is always the trusted one of the build.
 - `release_gate`: the state on the head of every check a release into the base needs (`gate_state`;
   `assess.RELEASE_GATE_STATES`), which closes ADR-1658 D-6: the release gates the hub ships (`DECLARED_GATES`, such as
-  `release gate` of `main`) and every context the rulesets of the base require (`required_contexts`). The declaration
-  is the trusted source: a ruleset that does not name a declared gate - removed, disabled or never set - never makes
-  it `none` (Review 2 of #1688 at d71606b). Null when the rules of the base (every page of them) or the checks of the
-  head did not read completely.
+  `release gate` of `main`), the one the organization's setting names for the base (`agent_hub.automerge.mergerules`,
+  `release_gate`) and every context the rulesets of the base require (`required_contexts`). The declaration and the
+  setting are the trusted sources: a ruleset that does not name such a gate - removed, disabled or never set - never
+  makes it `none` (Review 2 of #1688 at d71606b). Null when the rules of the base (every page of them) or the checks
+  of the head did not read completely.
 
 Paths, names of people and texts are not kept, only branch names, workflow paths of the trusted file and words (E-67).
 A failure of the budget (`rules.read.HOLDING`) is raised like every other read of the build.
@@ -22,7 +23,7 @@ A failure of the budget (`rules.read.HOLDING`) is raised like every other read o
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -49,10 +50,13 @@ DECLARED_GATES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("dfxswiss/app", "main"): ("release gate",),
     ("dfxswiss/wallet-api", "main"): ("release gate",),
 }
-"""The release gates of the mandate's repositories, by repository (lower case) and base: the overall commit status of
-each repository's own release gate workflow (`platform-release-gate.yml` of agent, `release-gate-main.yml` of app and
-wallet-api; ADR-1065, CONTRIBUTING.md "Merge"). A repository or base not named has no gate of its own (ADR-1658
-inventory: front-api, packages, docs and the private repositories have none on `main`)."""
+"""The release gates of the first repositories with one, by repository (lower case) and base: the overall commit status
+of each repository's own release gate workflow (`platform-release-gate.yml` of agent, `release-gate-main.yml` of app and
+wallet-api; ADR-1065, CONTRIBUTING.md "Merge"). It takes no further one: which other repository's releases wait for
+their gate is the organization's setting (`agent_hub.automerge.mergerules`, `release_gate`; ADR-1153, amendments of
+2026-12-26 and 2026-12-27), today that of packages."""
+GATE_STATUS = "release gate"
+"""The overall commit status of a release gate, which a base with the setting `release_gate` waits for."""
 
 
 def enabled(switches: Switches | None) -> bool:
@@ -114,9 +118,10 @@ def _worst(states: set[str]) -> str:
     return next(state for state in WORST_FIRST if state in states)
 
 
-def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]]) -> str:
+def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]], gate: bool) -> str:
     """The state of one required context on the head: the worse of the newest check run of that name and its newest
-    status (the combined status lists the newest per context first); `missing` without either."""
+    status (the combined status lists the newest per context first); `missing` without either, and for a release gate
+    (`gate`) without its status."""
     found: set[str] = set()
     named = [run for run in runs if run.get("name") == context]
     if named:
@@ -129,17 +134,24 @@ def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Map
     if status is not None:
         state = status.get("state")
         found.add("success" if state == "success" else ("pending" if state == "pending" else "failure"))
+    elif gate:
+        found.add("missing")
     return _worst(found) if found else "missing"
 
 
 def gate_state(
-    contexts: Sequence[str], runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]]
+    contexts: Sequence[str],
+    runs: Sequence[Mapping[str, Any]],
+    statuses: Sequence[Mapping[str, Any]],
+    *,
+    gates: Collection[str] = (),
 ) -> str:
     """The state of the required contexts on the head (`assess.RELEASE_GATE_STATES`): `none` without one, else the
-    worst of `failure`, `missing`, `pending`, `success`."""
+    worst of `failure`, `missing`, `pending`, `success`. `gates` are the release gates among them: each is a commit
+    status of its repository's gate workflow, so a check run of the same name never stands in for it."""
     if not contexts:
         return "none"
-    return _worst({_one(context, runs, statuses) for context in contexts})
+    return _worst({_one(context, runs, statuses, context in gates) for context in contexts})
 
 
 def declared(repo: str, base_ref: str) -> tuple[str, ...]:
@@ -152,15 +164,16 @@ def _swallow(error: GitHubAppError) -> None:
         raise error
 
 
-async def release_gate(read: Any, repo: str, base_ref: str, head: str) -> str | None:
-    """The state on `head` of the declared gates of `base_ref` and of every check its rulesets require (module
-    docstring); None when an answer does not read."""
+async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated: Collection[str] = ()) -> str | None:
+    """The state on `head` of the declared gates of `base_ref`, of the gate of a base the setting names (`gated`) and of
+    every check its rulesets require (module docstring); None when an answer does not read."""
     from agent_hub.automerge.hubfacts import check_lists  # noqa: PLC0415 - hubfacts imports this module
 
     try:
         # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
         rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
-        contexts = tuple(sorted({*declared(repo, base_ref), *required_contexts(rules)}))
+        gates = {*declared(repo, base_ref), *((GATE_STATUS,) if base_ref in gated else ())}
+        contexts = tuple(sorted({*gates, *required_contexts(rules)}))
     except GitHubAppError as error:
         _swallow(error)
         return None
@@ -169,11 +182,12 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str) -> str | 
     if not contexts:
         return "none"
     lists = await check_lists(read, repo, head)
-    return None if lists is None else gate_state(contexts, *lists)
+    return None if lists is None else gate_state(contexts, *lists, gates=gates)
 
 
-async def with_inputs(read: Any, repo: str, built: Built) -> Built:
-    """`built` with the inputs of the merge assessment under `KEY` (module docstring)."""
+async def with_inputs(read: Any, repo: str, built: Built, *, gated: Collection[str] = ()) -> Built:
+    """`built` with the inputs of the merge assessment under `KEY` (module docstring); `gated` the bases of the
+    repository whose releases wait for their gate by the organization's setting."""
     default: object = None
     try:
         answer = await read.get(f"/repos/{repo}")
@@ -188,5 +202,5 @@ async def with_inputs(read: Any, repo: str, built: Built) -> Built:
             _swallow(error)
         except ValueError:
             config = None
-    gate = await release_gate(read, repo, built.base_ref, built.head_sha)
+    gate = await release_gate(read, repo, built.base_ref, built.head_sha, gated=gated)
     return replace(built, facts={**built.facts, KEY: {"config": config, "release_gate": gate}})

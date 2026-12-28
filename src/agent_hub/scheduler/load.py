@@ -307,6 +307,35 @@ def load_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     }
 
 
+PCT_MILLI = FREE_FULL_MILLI // 100
+"""Thousandths per percent."""
+
+
+def use_pct(free_milli: int) -> int:
+    """The use of a device as a whole percent from its free figure in thousandths (ADR-3035): 100 less the free figure,
+    rounded up, so no rounding calls a device less loaded than its figure says (the free figure itself is rounded down,
+    `agent_hub.scheduler.core.free_share`)."""
+    return -(-(FREE_FULL_MILLI - free_milli) // PCT_MILLI)
+
+
+def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
+    """`load_use` of a device row of `GET /v1/platform/fleet` (contracts/changes/FLEET-STATE.md, ADR-3035): the one
+    load figure of the device, `pct` = 100 less the free figure of its newest stored measurement (`use_pct`), so the use
+    of the resource that binds the free figure - CPU, memory or the room of a new VM on the disk (`binding`) -, with the
+    time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
+    `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
+    reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
+        return None
+    return {
+        "pct": use_pct(found.free.milli),
+        "binding": found.free.binding,
+        "measured_at": format_time(found.measured_at),
+        "fresh": found.fresh(now),
+    }
+
+
 @dataclass(frozen=True)
 class Pin:
     """A chosen device and optionally one of its VMs."""
@@ -661,18 +690,18 @@ def with_reach(
     now: datetime,
 ) -> list[Candidate]:
     """The candidates for a new session of `owner` (of `task`, None before the task is stored): when the session may
-    run on a subscription, a device that opens none of the subscriptions it may run on counts with `reaches` False
-    (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
-    scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
-    device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
-    Unchanged without an owner and for a single candidate (there is nothing to choose).
+    run on a subscription, of either agent program, a device that opens none of the subscriptions it may run on counts
+    with `reaches` False (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only
+    while a candidate the scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the
+    session never waits for a device that may never come (it may wait for room on the devices that open one, which
+    `usable` does not judge). Unchanged without an owner and for a single candidate (there is nothing to choose).
 
-    A session of an admin's private organization is judged by device as its decision is (`_reached`,
-    `reach.admin_subscriptions`, ADR-1907): a device of the private organization only, on which the decision would find
-    none of the admin organizations' subscriptions, is not taken while a usable candidate that serves them opens one.
-    When no usable candidate opens one, the candidates stay as they are, as for every session: the session is placed as
-    before and its decision there may find no access (`combination_unavailable` or `model_access_unavailable`) - the
-    placement waits for no device that may never come, and the start failure names the reason."""
+    A session of an admin's private organization is judged by device as its decision is (`_reached`, ADR-1907): a
+    device of the private organization only, on which the decision would find none of the admin organizations'
+    subscriptions, is not taken while a usable candidate that serves them opens one. When no usable candidate opens
+    one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
+    may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
+    that may never come, and the start failure names the reason."""
     subscriptions = _reached(connection, found, wg_id, owner, task)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
@@ -683,36 +712,31 @@ def _reached(
     wg_id: UUID | str,
     owner: UUID | str | None,
     task: UUID | str | None,
+    *,
+    session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
-    owner, for a single candidate, or for a session whose access needs no subscription (`reach.Walk.first`).
+    owner, for a single candidate, or for a session whose access needs no subscription (`reach.Walk.reaches`).
+    `session`: the stored session that is placed, whose own combination holds before its task's (`reach.walked`).
 
     While the switch `admin_private_accesses` of the hub's configuration is on (`settings.access`, as the decision
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
-    decision is (`reach.admin_subscriptions`, ADR-1907): then a session pinned to the second program's subscription
-    (`reach.Walk.further`) is judged as well. While the rule serves no organization on any usable candidate, or the
-    organization is not private, a session of the first program is judged by its organization's reach
-    (`reach.subscriptions`) and a session pinned to the second program's subscription is not judged (None); while the
-    switch is off the statements are the ones before (`ORG_OF`)."""
+    decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
+    alone is read (`ORG_OF`)."""
     if owner is None or len(found) < 2:
         return None
-    walk = reach.walked(connection, task, owner)
-    first = walk.first()
-    if first is None and walk.further() is None:
+    walk = reach.walked(connection, task, owner, session)
+    if not walk.reaches():
         return None
     known = settings.access()
+    private = False
     if known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES):
         [(org, private)] = connection.execute(PRIVATE_ORG_OF, (wg_id,)).fetchall()
-        devices = [item.device_id for item in found if usable(item)]
-        judged = reach.admin_subscriptions(connection, org, owner, devices, walk) if private else None
-        if judged is not None or first is None:
-            return judged
-    elif first is None:
-        return None
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
-    return reach.subscriptions(connection, org, owner, auto=first == reach.AUTO)
+    devices = [item.device_id for item in found if usable(item)]
+    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private))
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -743,6 +767,7 @@ def choose_reaching(
     now: datetime,
     preferred: str | None = None,
     avoid: str | None = None,
+    session: UUID | str | None = None,
 ) -> Decision:
     """The placement of a new session (`agent_hub.scheduler.core.choose`) with point 2a judged as `with_reach` judges
     it, but only where it can change the choice: the device chosen without it is asked alone whether it opens a
@@ -751,11 +776,12 @@ def choose_reaching(
     (review 1 of #1992 at 7b2fefb2: the judgment of every candidate in every placement made `POST /v1/tasks` about 10 ms
     slower at the volume of `tests/platform/hub/scheduler/test_placement_routes_timing.py`). The chosen device opens a
     subscription whenever a usable candidate does, as over `with_reach`'s candidates; only the turn among equal devices
-    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them."""
+    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them. `session`: the stored session
+    that is placed, judged by its own combination when it has one (`_reached`)."""
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)

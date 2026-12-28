@@ -227,6 +227,11 @@ history keeps what a new request or a clearing replaces on the row itself."""
 SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
 """The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
 replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
+SESSION_REASON = ("state_reason",)
+"""Why a session is in its state (20261227221201_session_history_state_reason): why a child waits without a device is
+replaced by the next judgement and cleared by its placement (`sessions/child_retry.py` `keep_reason`, `place`) without a
+transition or an audit row, so only the history keeps it."""
+SESSION_WATCHED = SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM + SESSION_REASON
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -391,6 +396,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_current_name": (Kept(ORG, ("org_id",)),),
         # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
+        # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
+        "pull_person_wait": (Kept(ORG, ("pull_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -506,20 +513,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
-        # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
+        # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
+        # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="UPDATE",
                 changed=True,
             ),
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="DELETE",
                 suffix="history_delete",
             ),
@@ -1305,6 +1312,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "fleet_device_step": (
+            "3c",
+            "the sums of a device's load measurements per chart step, replaced only by their recomputation; the"
+            " measurements are in the append-only device_load (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
+        "fleet_platform_step": (
+            "3c",
+            "the load and the work of the platform per chart step, replaced only by their recomputation; the device"
+            " steps are in fleet_device_step, the rollups in metric_rollup and metric_rollup_removed"
+            " (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
         "subscription_step": (
             "3c",
             "the figure of a record's newest sample of an owner at the end of each step, as the previous hub code"
@@ -1471,6 +1489,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
             " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
             " row",
+        ),
+        "fleet_step_cursor": (
+            "cursor",
+            "one row, the cursor of the pass of the fleet's steps and its back-fill, seeded by its migration and moved"
+            " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
+            " seeded row and the hub computes the steps again",
         ),
         "subscription_step_fill": (
             "cursor",

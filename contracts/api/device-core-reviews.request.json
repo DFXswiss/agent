@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-reviews.request.json",
   "title": "GET /v1/device/core-reviews/{owner}/{name}/{head} request",
-  "description": "query parameters: number, the pull request whose review facts of the head are asked for (optional; without it the hub answers for the one pull request of the repository whose current head is head); follows, 1 asks for review2_follows of the answer as well (ADR-1153, amendment of 2026-12-26; a hub of limits.api 16 or newer takes it, an older one refuses it)",
+  "description": "query parameters: number, the pull request whose review facts of the head are asked for (optional; without it the hub answers for the one pull request of the repository whose current head is head); follows, 1 asks for review2_follows of the answer as well (ADR-1153, amendment of 2026-12-26; a hub of limits.api 16 or newer takes it, an older one refuses it); base, beside follows, the base branch the device judges the pull request for: review2_follows is false when the hub keeps another one (a hub of limits.api 18 or newer takes it, an older one refuses it)",
   "type": "object",
   "properties": {
     "number": {
@@ -11,6 +11,11 @@
     "follows": {
       "type": "string",
       "const": "1"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
     }
   },
   "additionalProperties": false

@@ -11,7 +11,10 @@ Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver ke
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
+Amended on 2026-12-27 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): Review 2 waits for the light checks of the head, and missing rows of the heavy runs give the job `fix_checks` only after a Review 1 without a defect.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
+Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
+Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): an unconfirmed job is told again at growing intervals, a resting session that never takes it is replaced after one hour, and a start that ended without taking it is repeated.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -101,7 +104,7 @@ The steps, in the order of today's process:
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
     Amended by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9: the job `ask` asks nobody, and `no_push` waits while work on the pull request goes on.
 - Step: `checks`
-  - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+  - The hub: both reviews of the head are clean - since ADR-3478 Review 1 alone - and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
     The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
     `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
     The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
@@ -145,6 +148,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
     DFXswiss/agent leaves retries to a person under its default CI budget (ADR-1467 section 2).
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
+    Changed by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (amendment of 2026-12-27): it merges itself at once, pushes before any test and runs the targeted tests after the push.
 - Job: `closing`
   - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
     Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
@@ -153,7 +157,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
   - The session: asks the person with `human.question` in the hub's words.
     Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): the question names the reason `order_conflict` (the working mode the person chose cannot finish the pull request); the other job texts tell the session to decide an open point itself and to ask only for one
     of the four reasons of the harness rules, and a manual retry of a red check is asked with the reason `reserved_approval` (`coordinator.texts`).
-    Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): the job asks nobody; the session repairs the cause itself, and the same cause a second time, or one only a person can remove, is an open step (`person.request`).
+    Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): the job asks nobody; the session repairs the cause itself, takes another way when the same cause comes a second time ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), and reports in one plain sentence what a protection makes impossible for it (amended 2026-12-27, #3282).
 
 The session does not decide the next step; it ends its turn after each job.
 
@@ -197,7 +201,7 @@ The session does not decide the next step; it ends its turn after each job.
   The machine works on the pull requests of `hub.core_pull`; for another repository it stays in `start`.
 - **An ended main session.**
   A job waits until the task has a live main session again (a person's next instruction starts one); the hub does not start a session for it.
-  Superseded by the addendum of 2026-12-21 ("No silent stall"): the hub starts one main session per job.
+  Superseded by the addendum of 2026-12-21 ("No silent stall"): the hub starts one main session per job, and since [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) a further one when that one did not take it.
 
 ### 7. What stays as it is
 
@@ -296,8 +300,10 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
   A job not confirmed within `DELIVERY_BOUND` (15 minutes, the bound the hub's supervision gives a wake for its delivery, `agent_hub.supervision.rules`, ADR-1490, reused) no longer holds the machine silently (`machine._unconfirmed`).
   - When the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery, at the job's own time, and the machine decides on.
   - Otherwise the job becomes `overdue` once: the hub audits it and tells the device of the newest main session again; it stays listed for every newest main session whose turn has ended, as before (one prompt per job and session, so the same session takes it once).
+    Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): the device is told again without an end, at growing intervals.
 - **The wake.**
   A job that is not delivered while the task's newest main session ended (`stopped`, `failed`; not `stopping`) or the task has none starts one main session per job (`store.wake`, `Order.woken`).
+  Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): a further one starts when that one ended without taking the job, and a session that rests beside its job for one hour is replaced.
   The start is ADR-1517's (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`, which takes over the prompts its predecessor did not deliver); ADR-1517's own guard leaves a task in this mode to this driver (its rule 2), so no pull request gets two starts.
   Amended by the addendum "The hand-back": the guard decides a pull request the task handed back as for a task without the mode, and both starts read the task's newest main session under its prompt lock, so a session one of them started holds the other.
   As ADR-1517's guard, it waits until the session ended at least `GUARD_AFTER` (10 minutes) ago, so HOT-51 and the conflict watch start their own attempts first and a person who just stopped the session can still act.
@@ -408,6 +414,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A hand-back whose job was delivered and whose turn may still run is kept until that turn can no longer run, and holds the task's next job meanwhile (`store._held_backs`, the rule of a kept pull request that is no longer open).
   It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
   A hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue` once, as every job of the addendum "No silent stall": one row with `reason` `undelivered`, and the device is told again (`store._unconfirmed`).
+  Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): it is told again without an end, at growing intervals, and a resting session that never takes it is replaced.
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
@@ -515,7 +522,7 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
 - **Every open pull request of a task.**
   Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
   The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
-  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request the hub keeps as waiting for a person (ADR-1517, amendment of 2026-12-27).
   The task of a running review of a release takes no working mode at all ([pull request records](../pull-request-records.md), "How a release is recorded").
   A device reads the way `inherited` for it, because an older device does not know the value `hub`.
 - **Quick checks before Review 1.**
@@ -524,12 +531,13 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   A head pushed out of the quick checks counts a round of section 4; past `ROUNDS` the machine asks the person instead of ordering them again.
 - **To-dos and hints never hold a step.**
   Every review and closing job says that nothing is pushed to a head with a clean Review 1 and that to-dos and hints go into a later pull request (`texts.LEADS`).
-  Review 2 of such a head is ordered also while the session's turn runs; the session reads the job when the turn ends.
+  Review 2 of such a head is ordered also while the session's turn runs, once its light checks are green (ADR-3478); the session reads the job when the turn ends.
 - **A conflict is ordered at once**, without the wait for auto-fix or for the list of files, also while the turn runs, and ahead of the task's other new jobs (`store._one_job`).
   Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
   It takes the place of the head's own job that no session got yet; when the conflict ends without a new head, that job comes again (`machine._overtakes`, `_withdrawn`).
 - **One conflict is ordered once.**
-  A head whose conflict got its job gets no second one, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  A head whose conflict got its job gets no second one beside it, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job itself comes again when nobody works on it.
   An order auto-fix gave before the hub led is waited for with the reason `auto_fix`, at most `FIX_WAIT`; then the machine asks the person with `no_push` (`machine._repaired`).
   Both sides read the other's order under the pull request's advisory lock (`autofix.store.repairing`).
   A clean merge state or a new head ends that conflict; a later one is a new conflict.
@@ -566,7 +574,7 @@ When that session stopped before its first push, no job came, and the early-stop
   The first push with a change ends both, and the machine goes on.
   The machine still gives such a head no job, and it is still no hand-back.
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
-- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
+- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request the hub keeps as waiting for a person, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
 - None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
 
 ## Addendum 2026-12-26: Work for another pull request holds no job

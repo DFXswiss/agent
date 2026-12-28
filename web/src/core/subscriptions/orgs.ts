@@ -4,6 +4,7 @@
 //
 // - `adminOrgIds`: the user's organizations whose verified log names the user an active admin (`orgkeys.adminLog`);
 //   none while the switch is off. Nobody else sees anything of an organization's subscriptions.
+// - `orgRequests`: the hub's number of them that wait, for such an admin only.
 // - `loadOrgSubscriptions`: ONE request, `GET /v1/orgs/{org}/subscriptions?records=sealed` - the rows with reading and
 //   need as the own list has them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by
 //   the rule of the tile "Needs a decision", so the page lists exactly what the tile counts), `rotation_due`, every
@@ -46,7 +47,7 @@ import {
   recordSig,
   writeAddresses,
 } from './addresses';
-import { type Listed, listedItems, type Need, type Reading } from './subscriptions';
+import { KIND, type Listed, listedItems, type Need, type Reading } from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
 
@@ -62,11 +63,27 @@ export function adminOrgIds(state: StoreState): string[] {
     .sort();
 }
 
+/** The hub's number of the organizations' subscriptions that wait for the user as an admin, as last read
+ *  (`org_subscription_requests` of `GET /v1/me/attention/summary`). Null while it is not read, from an older hub, and
+ *  for a user who is no active admin (any more): a number read before the role ended is not theirs. */
+export const lastOrgRequests = (state: StoreState): number | null =>
+  adminOrgIds(state).length === 0 ? null : (state.attention.across?.org_subscription_requests ?? null);
+
+/** The same number while it is known: null also after a failed read of it. */
+export const orgRequests = (state: StoreState): number | null =>
+  state.attention.acrossFailed ? null : lastOrgRequests(state);
+
+/** The program of a record by the kind the hub names for it (`addresses`), null for a kind this version does not know:
+ *  nobody guesses its provider. */
+export const programOf = (kind: string | undefined): Program | null =>
+  kind === KIND ? 'claude' : kind === PROGRAM_KIND ? 'openai' : null;
+
 /** One subscription of an organization as an admin sees it. */
 export interface OrgSubscriptionRow {
   readonly key: string;
   readonly org: string;
-  readonly program: Program;
+  /** Its program and so its provider (`providerName`), null when the hub names a kind this version does not know. */
+  readonly program: Program | null;
   /** The second program's login names the record's ID: every record but the primary one without a name and a note,
    *  whose plain login every device takes. */
   readonly byId: boolean;

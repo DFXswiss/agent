@@ -1,0 +1,376 @@
+"""U-HUB-fleet (the charts of the fleet, ADR-3035): the background pass stores the steps of every runner device and of
+the platform (`agent_hub.platform.fleet_steps`), back-fills the history in bounded steps, leaves the central executor's
+host out, and `GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` serve them per range for
+platform admins only, without aggregating in the request: the load weighted by CPU cores, a device without a figure
+counted but never making the line null, an empty platform, gaps and steps not computed yet, every range."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.monitoring import capacity
+from agent_hub.monitoring import jobs as monitoring_jobs
+from agent_hub.monitoring.rollup import ROLLUP_RETENTION
+from agent_hub.platform import fleet_series, fleet_steps
+from agent_hub.platform.fleet_steps import LONGEST, ceil_to, floor_to
+from agent_hub.registry import JOBS, concat_sequences
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_fleet import admin
+
+ROUTE = "/v1/platform/fleet/series"
+
+
+def measure(
+    watch: Watch,
+    device: str,
+    at: datetime,
+    cpu: int,
+    memory: int,
+    *,
+    free: int | None,
+    binding: str | None = None,
+    disk: int | None = None,
+) -> None:
+    """One load measurement of `device` at `at` (`hub.device_load`); `free` None: one without a free figure."""
+    shares = (None, None, None) if free is None else (1000 - cpu * 10, 1000 - memory * 10, disk)
+    watch.desk.execute(
+        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score, free_milli,"
+        " free_binding, free_cpu_milli, free_memory_milli, free_disk_milli) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s)",
+        device,
+        at,
+        cpu,
+        memory,
+        max(cpu, memory),
+        free,
+        binding,
+        *shares,
+    )
+
+
+def _cores(watch: Watch, device: str, count: int | None) -> None:
+    """The CPU cores the device reports (`capacity.cpus`); None: it reports none."""
+    if count is None:
+        watch.desk.execute(
+            "UPDATE hub.device SET capacity = coalesce(capacity, '{}'::jsonb) - 'cpus' WHERE id = %s", device
+        )
+    else:
+        watch.desk.execute(
+            "UPDATE hub.device SET capacity = jsonb_set(coalesce(capacity, '{}'::jsonb), '{cpus}', to_jsonb(%s::int))"
+            " WHERE id = %s",
+            count,
+            device,
+        )
+
+
+def later(watch: Watch) -> datetime:
+    """A pass's clock a day after the hub's, in the middle of a 300-s step: the measurements the scene's heartbeats
+    stored (`Desk.online`) lie in no step the test reads."""
+    return floor_to(watch.now() + timedelta(days=1), 300) + timedelta(seconds=150)
+
+
+def work(watch: Watch, device: str, ts: datetime, cpu_ratio: float, samples: int = 20) -> None:
+    """A 5-minute rollup of a session on `device` (the work the platform carried)."""
+    watch.desk.execute(
+        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, reachable,"
+        " state) VALUES ('session', %s, %s, %s, %s, %s, true, 'working')",
+        f"session-{device}-{int(ts.timestamp())}",  # two devices made in one millisecond share their first digits
+        ts,
+        device,
+        samples,
+        cpu_ratio,
+    )
+
+
+def run(watch: Watch, now: datetime) -> fleet_steps.FleetPass:
+    with watch.hub.pool.connection() as connection:
+        return fleet_steps.run(connection, now)
+
+
+def rows(watch: Watch, sql: str, *params: Any) -> list[tuple[Any, ...]]:
+    with watch.hub.pool.connection() as connection:
+        return [tuple(row) for row in connection.execute(sql, params).fetchall()]
+
+
+def get(user: Any, path: str, **params: str) -> Any:
+    return user.browser.get(path, params=params)
+
+
+def answer(user: Any, path: str, range_id: str) -> dict[str, Any]:
+    response = get(user, path, range=range_id)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def test_the_pass_sums_the_measurements_per_device_and_weights_the_platform_by_cores(watch: Watch) -> None:
+    now = later(watch)
+    step = floor_to(now, 300) - timedelta(seconds=300)  # the newest whole 300-s step
+    own, shared = watch.own.id, watch.shared.id
+    _cores(watch, own, 4)
+    _cores(watch, shared, 12)
+    # own: two measurements, both with a figure (load 80 and 60: averaged 70)
+    measure(watch, own, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    measure(watch, own, step + timedelta(seconds=25), 30, 60, free=400, binding="memory", disk=900)
+    # shared: one with a figure (load 10), one without (no disk figures): counted, never null
+    measure(watch, shared, step + timedelta(seconds=40), 10, 5, free=900, binding="cpu", disk=950)
+    measure(watch, shared, step + timedelta(seconds=55), 20, 5, free=None)
+    work(watch, own, step, 2.0)
+    work(watch, shared, step, 1.0)
+    found = run(watch, now)
+    assert found.fine >= 2
+    assert found.platform >= 1
+    device = rows(
+        watch,
+        "SELECT measurements, figures, cpu_use_sum, memory_use_sum, disk_use_milli_sum, use_milli_sum, cores"
+        " FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        step,
+    )
+    assert device == [(2, 2, 80, 140, 300 + 100, 800 + 600, 4)]
+    platform = rows(
+        watch,
+        "SELECT devices, measured, cores, use_core_milli, core_seconds FROM hub.fleet_platform_step"
+        " WHERE step = 300 AND ts = %s",
+        step,
+    )
+    devices, measured, weight, use_core_milli, core_seconds = platform[0]
+    assert (devices, measured, weight) == (2, 2, 16)
+    # (700 x 4 + 100 x 12) / 16 = 250 thousandths: 25.0 %
+    assert float(use_core_milli) / weight / 10 == pytest.approx(25.0)
+    # 20 samples of 15 s cover the bucket: 300 s x (2.0 + 1.0) cores
+    assert float(core_seconds) == pytest.approx(900.0)
+    # every longer step that holds it, with the same sums
+    longer = rows(
+        watch,
+        "SELECT step, measurements FROM hub.fleet_device_step WHERE device_id = %s AND step > 300 ORDER BY step",
+        own,
+    )
+    assert longer == [(1800, 2), (7200, 2), (21600, 2)]
+    point = fleet_series.platform_point(step, True, (step, *platform[0]))
+    assert (point["load_pct"], point["core_hours"]) == (25.0, 0.25)
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["listed", "removed"])
+def test_the_central_executor_counts_for_nothing(watch: Watch, removed: bool) -> None:
+    now = later(watch)
+    step = floor_to(now, 300) - timedelta(seconds=300)
+    executor = watch.world.device("platform")
+    watch.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", CENTRAL_HOST, executor.id
+    )
+    if removed:  # a host removed since: the pass sums the history of removed devices, never of this one
+        watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", executor.id)
+    _cores(watch, executor.id, 8)
+    measure(watch, executor.id, step + timedelta(seconds=10), 90, 90, free=100, binding="cpu", disk=500)
+    work(watch, executor.id, step, 6.0)
+    run(watch, now)
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_device_step WHERE device_id = %s", executor.id) == [(0,)]
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_platform_step WHERE ts = %s", step) == [(0,)]
+    reader = admin(watch)
+    response = get(reader, f"/v1/platform/fleet/{executor.id}/series", range="1h")
+    assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+
+def test_the_registered_job_stores_the_steps_every_300_seconds(watch: Watch) -> None:
+    """Review 2 of #3035: the job `monitoring.fleet_steps` is registered with the hub's jobs at the interval of a pass
+    (`fleet_steps.PASS_SECONDS`, 300 s), and its own function, run with the real hub context on the hub clock, stores
+    the steps of a device and of the platform."""
+    (job,) = [job for job in concat_sequences(JOBS) if job.name == "monitoring.fleet_steps"]
+    assert job in monitoring_jobs.JOBS
+    assert (job.interval_seconds, fleet_steps.PASS_SECONDS, job.initial_delay_seconds) == (300.0, 300.0, 60.0)
+    context = watch.hub.app.state.hub
+    watch.hub.clock.advance(24 * 3600)  # a day on: the scene's own heartbeat measurements lie in no step read here
+    now = context.clock()
+    step = floor_to(now, 300) - timedelta(seconds=300)  # the newest whole 300-s step
+    own = watch.own.id
+    _cores(watch, own, 4)
+    measure(watch, own, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    measure(watch, own, step + timedelta(seconds=25), 30, 60, free=400, binding="memory", disk=900)
+    found = job.run(context)
+    assert isinstance(found, fleet_steps.FleetPass)
+    assert found.fine >= 1
+    assert found.platform >= 1
+    assert rows(
+        watch,
+        "SELECT measurements, figures, cores FROM hub.fleet_device_step"
+        " WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        step,
+    ) == [(2, 2, 4)]
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_platform_step WHERE step = 300 AND ts = %s", step) == [(1,)]
+    assert rows(watch, "SELECT computed_through > %s FROM hub.fleet_step_cursor WHERE id = 1", step) == [(True,)]
+
+
+def test_an_empty_platform_and_the_first_pass(watch: Watch) -> None:
+    reader = admin(watch)
+    before = answer(reader, ROUTE, "1h")
+    assert before["computed_through"] is None
+    assert len(before["points"]) == 12
+    assert all(point == {**point, "computed": False, "load_pct": None, "devices": 0} for point in before["points"])
+    # the scene's two devices reported their heartbeats' measurements a moment ago (`Desk.online`): taken out of the
+    # platform for this test, it has no runner device with a measurement
+    watch.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = ANY(%s::uuid[])",
+        CENTRAL_HOST,
+        [watch.own.id, watch.shared.id],
+    )
+    run(watch, watch.now())
+    after = answer(reader, ROUTE, "1h")
+    assert after["computed_through"] is not None
+    computed = [point for point in after["points"] if point["computed"]]
+    assert computed  # the steps of the first pass: computed, without a measurement
+    assert all(
+        (point["load_pct"], point["devices"], point["measured"], point["core_hours"]) == (None, 0, 0, None)
+        for point in computed
+    )
+    # the newest step is not over yet: not computed
+    assert after["points"][-1]["computed"] is False
+
+
+def test_the_back_fill_goes_backwards_in_bounded_steps_and_stops(watch: Watch) -> None:
+    now = floor_to(watch.now(), 300) + timedelta(seconds=150)
+    own = watch.own.id
+    _cores(watch, own, 4)
+    old = floor_to(now, LONGEST) - timedelta(days=2) + timedelta(seconds=60)
+    measure(watch, own, old, 40, 40, free=600, binding="cpu", disk=800)
+    run(watch, now)
+    cursor = rows(watch, "SELECT computed_through, backfill_before, backfill_done FROM hub.fleet_step_cursor")[0]
+    first_before = cursor[1]
+    assert cursor[0] == floor_to(now, 300)
+    assert first_before is not None
+    assert cursor[2] is False
+    passes = 0
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+        passes += 1
+        assert passes < 20
+    through, before, done = rows(
+        watch, "SELECT computed_through, backfill_before, backfill_done FROM hub.fleet_step_cursor"
+    )[0]
+    # the bound: the longest step that holds the oldest measurement; one longest step per pass
+    assert (before, done) == (floor_to(old, LONGEST), True)
+    assert passes <= (first_before - before) / timedelta(seconds=LONGEST) + 1
+    assert rows(
+        watch,
+        "SELECT measurements FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        floor_to(old, 300),
+    ) == [(1,)]
+    # the back-fill stops at the rollups' retention, however old the oldest measurement
+    with watch.hub.pool.connection() as connection:
+        bound = fleet_steps.backfill_bound(connection, now + timedelta(days=200), [])
+    assert bound == ceil_to(now + timedelta(days=200) - ROLLUP_RETENTION, LONGEST)
+    assert through == floor_to(now, 300)
+
+
+def test_after_a_standstill_the_pass_catches_up_in_bounded_steps(watch: Watch) -> None:
+    now = floor_to(watch.now(), 300) + timedelta(seconds=150)
+    run(watch, now)
+    later = now + timedelta(hours=20)
+    run(watch, later)
+    through = rows(watch, "SELECT computed_through FROM hub.fleet_step_cursor")[0][0]
+    assert through == floor_to(now, 300) + fleet_steps.CATCH_UP
+    for _ in range(4):
+        run(watch, later)
+    assert rows(watch, "SELECT computed_through FROM hub.fleet_step_cursor")[0][0] == floor_to(later, 300)
+
+
+@pytest.mark.parametrize(
+    ("range_id", "points", "step"),
+    [("1h", 12, 300), ("5h", 60, 300), ("24h", 288, 300), ("7d", 336, 1800), ("30d", 360, 7200), ("90d", 360, 21600)],
+)
+def test_every_range(watch: Watch, range_id: str, points: int, step: int) -> None:
+    reader = admin(watch)
+    run(watch, watch.now())
+    for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
+        found = answer(reader, path, range_id)
+        window = capacity.parse_window(range_id, watch.now())
+        assert (found["range"], found["step"], len(found["points"])) == (range_id, step, points)
+        assert (window.step, window.points) == (step, points)
+        assert found["points"][0]["ts"] == found["from"]
+        assert found["computed_through"] is not None
+
+
+def test_the_device_series_with_gaps_and_without_a_figure(watch: Watch) -> None:
+    now = watch.now()  # the route's window is the hub's: a device of its own, which no heartbeat measured
+    end = floor_to(now, 300)
+    own = watch.world.device("platform").id
+    _cores(watch, own, None)  # no cores: its load counts for the device, not for the platform's weight
+    measure(watch, own, end - timedelta(seconds=290), 40, 60, free=250, binding="disk", disk=250)
+    measure(watch, own, end - timedelta(seconds=280), 50, 70, free=None)
+    # a gap: nothing in the step before, then a measurement two steps before
+    measure(watch, own, end - timedelta(seconds=890), 10, 20, free=800, binding="memory", disk=900)
+    run(watch, now)
+    reader = admin(watch)
+    found = answer(reader, f"/v1/platform/fleet/{own}/series", "1h")
+    assert found["device_id"] == own
+    points = {point["ts"]: point for point in found["points"]}
+    newest = points[format_time(end - timedelta(seconds=300))]
+    assert newest == {
+        "ts": newest["ts"],
+        "computed": True,
+        "measurements": 2,
+        "figures": 1,
+        "cpu_pct": 45.0,
+        "memory_pct": 65.0,
+        "disk_pct": 75.0,
+        "load_pct": 75.0,
+    }
+    gap = points[format_time(end - timedelta(seconds=600))]
+    assert (gap["computed"], gap["measurements"], gap["cpu_pct"]) == (True, 0, None)
+    # the device without cores is counted among the devices, not among the measured ones
+    assert rows(
+        watch,
+        "SELECT cores, figures FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        end - timedelta(seconds=300),
+    ) == [(None, 1)]
+    platform = {point["ts"]: point for point in answer(reader, ROUTE, "1h")["points"]}[newest["ts"]]
+    assert platform["computed"] is True
+    assert platform["devices"] >= 1
+    assert platform["devices"] > platform["measured"]
+
+
+def test_only_platform_admins_read_the_series(watch: Watch) -> None:
+    for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
+        response = get(watch.admin, path, range="1h")  # an org admin is no platform admin
+        assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+        assert watch.hub.anon.get(path, params={"range": "1h"}).status_code == 401
+    reader = admin(watch)
+    for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
+        for bad in ({}, {"range": "2h"}):
+            response = reader.browser.get(path, params=bad, extensions={"contract": False})  # invalid on purpose
+            assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    removed = watch.world.device().id
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", removed)
+    for device in (removed, "0193002d-0000-7000-8000-000000000042"):
+        response = get(reader, f"/v1/platform/fleet/{device}/series", range="1h")
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
+    answer(reader, ROUTE, "1h")
+    answer(reader, f"/v1/platform/fleet/{watch.own.id}/series", "24h")
+    watch.hub.flush_read_log()
+    actions = {
+        row[0]
+        for row in rows(
+            watch,
+            "SELECT action FROM hub.audit WHERE actor_id = %s AND action LIKE 'read.platform.fleet_%%'",
+            reader.id,
+        )
+    }
+    assert actions == {"read.platform.fleet_series", "read.platform.fleet_device_series"}
+
+
+def test_the_computed_flag_follows_the_cursor() -> None:
+    at = datetime.fromisoformat("2026-12-26T12:00:00+00:00")
+    hour = timedelta(hours=1)
+    assert fleet_series.computed(at, None, None) is False
+    assert fleet_series.computed(at, at + hour, at) is True
+    assert fleet_series.computed(at, at, at - hour) is False  # at or after computed_through
+    assert fleet_series.computed(at - 2 * hour, at, at - hour) is False  # before the back-fill reached
+    assert fleet_series.pct(0, 0) is None
+    assert fleet_series.pct(1001, 10, 1) == 100.0

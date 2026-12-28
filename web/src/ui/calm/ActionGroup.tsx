@@ -34,7 +34,7 @@ export interface ActionGroupProps {
   /** `row`: the menu button of a table row (`RowMenu`): three dots without a frame, 32 px from `md`, 44 px below. */
   readonly look?: 'bordered' | 'row';
   /** Opt-in: the menu opens above its button where below it would be covered and above it has room (`opensUp`).
-   *  Without it the menu always opens below, as it did before (WM-19a opts in for its rows only). */
+   *  Without it the menu always opens below, as it did before (the rows of WM-19a and of the pull requests opt in). */
   readonly flipUp?: boolean;
   /** Opt-in: the menu opens from the start of its group where from its end it would leave the viewport on the left
    *  and from the start it fits (`opensStart`): a group at the left edge of a phone's page head (WM-15a's rule). */

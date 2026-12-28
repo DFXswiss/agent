@@ -1,0 +1,20 @@
+{
+  "device_id": "01930014-0000-7000-8000-000000000015",
+  "range": "1h",
+  "from": "2026-12-26T10:05:00.000Z",
+  "to": "2026-12-26T11:05:00.000Z",
+  "step": 300,
+  "computed_through": "2026-12-26T10:10:00.000Z",
+  "points": [
+    {
+      "ts": "2026-12-26T10:05:00.000Z",
+      "computed": true,
+      "measurements": 20,
+      "figures": 20,
+      "cpu_pct": 35.5,
+      "memory_pct": 61.2,
+      "disk_pct": -1,
+      "load_pct": 61.4
+    }
+  ]
+}
