@@ -24,9 +24,9 @@ import {
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
+  PlatformFleetVmsScreen,
   POLL_MS,
   VM_FIRST,
-  VM_PAGE,
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { routes } from '../../src/ui/screens/platform-fleet/routes';
 import {
@@ -66,6 +66,7 @@ const at = [
   },
   { path: '/platform/fleet/all', element: <PlatformFleetAllScreen /> },
   { path: '/platform/fleet/:device', element: <PlatformFleetDeviceScreen /> },
+  { path: '/platform/fleet/:device/vms', element: <PlatformFleetVmsScreen /> },
 ];
 
 const GIB = 2 ** 30;
@@ -263,7 +264,8 @@ describe('platform overview: the gate', () => {
     act(() => setActiveOrg(none.store, none.org));
     await waitFor(() => expect(none.context.refreshLog).toHaveBeenCalledWith(none.org));
     expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
-    for (const path of ['/platform/fleet', '/platform/fleet/all', `/platform/fleet/${DEVICE}`]) {
+    const one = `/platform/fleet/${DEVICE}`;
+    for (const path of ['/platform/fleet', '/platform/fleet/all', one, `${one}/vms`]) {
       const w = await orgWorld();
       role(w, 'support');
       const view = mount(w, at, path);
@@ -1533,9 +1535,9 @@ describe('platform overview: one device', () => {
     expect(screen.queryByTestId('platform-fleet.devices-truncated')).toBeNull();
   });
 
-  it('shows the first VMs of a group and more on request; a state it does not know in words', async () => {
+  it('shows the first VMs of a group and leads to all of them; a state it does not know in words', async () => {
     const w = await adminWorld();
-    const vms = Array.from({ length: VM_FIRST + VM_PAGE - 1 }, (_, index) =>
+    const vms = Array.from({ length: VM_FIRST + 9 }, (_, index) =>
       vmJson(`vm-${String(index).padStart(8, '0')}`, { state: index === 0 ? 'hibernating' : 'assigning' }),
     );
     w.client.on(GET, () => ({
@@ -1546,21 +1548,79 @@ describe('platform overview: one device', () => {
     }));
     mount(w, at, `/platform/fleet/${DEVICE}?agent=1`);
     await screen.findByTestId('platform-fleet.device');
-    const list = within(group('agent')).getByTestId('platform-fleet.vms.agent');
-    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'platform.fleet.vms');
-    // few rows at first, so a device whose groups need attention still fits a calm page
-    expect(list).toHaveAttribute('data-shown', String(VM_FIRST));
-    expect(list).toHaveAttribute('data-total', String(VM_FIRST + VM_PAGE - 1));
-    const [odd, busy] = within(list).getAllByTestId('platform-fleet.vm.state');
+    const agents = () => within(group('agent'));
+    // few rows, so a device whose groups need attention still fits a calm page, and one way to the rest
+    expect(agents().getAllByTestId('platform-fleet.vm')).toHaveLength(VM_FIRST);
+    const all = () => agents().getByTestId('platform-fleet.vms.agent.show-all');
+    expect(all()).toHaveTextContent(`Show all ${VM_FIRST + 9}`);
+    expect(all()).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms?group=agent`);
+    const [odd, busy] = agents().getAllByTestId('platform-fleet.vm.state');
     expect(odd).toHaveTextContent(/^Another state$/);
     expect(odd).toHaveAttribute('data-tone', 'neutral');
     expect(busy).toHaveTextContent(/^Assigning$/);
     expect(busy).toHaveAttribute('data-tone', 'busy');
-    readOn('platform-fleet.vms.agent', group('agent'));
-    expect(list).toHaveAttribute('data-shown', String(VM_FIRST + VM_PAGE - 1));
     // the organization of the fixture is not the admin's and the hub did not describe it
-    openValues(within(list).getAllByTestId('platform-fleet.vm')[0]!);
-    expect(within(list).getAllByTestId('platform-fleet.org')[0]).toHaveAttribute('data-kind', 'team');
+    openValues(agents().getAllByTestId('platform-fleet.vm')[0]!);
+    expect(agents().getAllByTestId('platform-fleet.org')[0]).toHaveAttribute('data-kind', 'team');
+    // the state chosen goes along, and the link names no number the hub did not count
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'assigning' } });
+    expect(all()).not.toHaveAttribute('data-total');
+    const target = new URL(all().getAttribute('href')!, 'https://hub.invalid');
+    expect(target.pathname).toBe(`/platform/fleet/${DEVICE}/vms`);
+    expect(Object.fromEntries(target.searchParams)).toEqual({ group: 'agent', state: 'assigning' });
+  });
+
+  it('lists every VM of a device page by page under the group and the state, searched by what a row says', async () => {
+    const w = await adminWorld();
+    const page = (vms: unknown[], next: string | null) => ({
+      part: 'vms',
+      vms,
+      orgs: [{ org_id: w.org, private: false, owner_id: null }],
+      images: [],
+      ci_pulls: [],
+      next_before: next,
+      total: 3,
+    });
+    w.client.on(GET, (_body, target) => {
+      const query = new URL(`https://hub.invalid${target}`).searchParams;
+      return query.has('before')
+        ? page([vmJson('vm-00000003', { org_id: null, wg_id: null })], null)
+        : page([vmJson('vm-00000001', { org_id: w.org }), vmJson('vm-00000002', { org_id: null, wg_id: null })], 'next');
+    });
+    const { router } = mount(w, at, `/platform/fleet/${DEVICE}/vms?group=agent&state=running`);
+    expect(await screen.findAllByTestId('platform-fleet.vm')).toHaveLength(2);
+    // the hub filters the device's VMs; the whole overview is not read for them
+    const asked = () => w.client.of(GET).map((call) => new URL(`https://hub.invalid${call.target}`).searchParams);
+    expect(Object.fromEntries(asked()[0]!)).toEqual({
+      part: 'vms',
+      device: DEVICE,
+      limit: '100',
+      group: 'agent',
+      state: 'running',
+    });
+    expect(screen.getByTestId('platform-fleet.vms.all.back')).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
+    readOn('platform-fleet.vms.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.vm')).toHaveLength(3));
+    expect(asked().at(-1)!.get('before')).toBe('next');
+    // the search matches the name of the organization, which only the client reads
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search VMs' }), { target: { value: 'dfx' } });
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.vm')).toHaveLength(1));
+    expect(address(router)).toContain('group=agent');
+  });
+
+  it('says that a device has no such VM, and names a failed read of them with its code on request', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => ({ part: 'vms', vms: [], orgs: [], images: [], ci_pulls: [], next_before: null, total: 0 }));
+    mount(w, at, `/platform/fleet/${DEVICE}/vms`);
+    expect(await screen.findByTestId('platform-fleet.vms.none')).toHaveTextContent('None.');
+    cleanup();
+    const failing = await adminWorld();
+    failing.client.on(GET, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(failing, at, `/platform/fleet/${DEVICE}/vms`);
+    expect(await screen.findByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('platform-fleet.vms.none')).toBeNull();
   });
 
   it('shows a device the admin cannot name, owned by a private organization, never seen and without values', async () => {

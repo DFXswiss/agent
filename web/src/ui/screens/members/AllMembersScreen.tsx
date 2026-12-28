@@ -5,6 +5,7 @@
 import '../../../core/i18n/lazy/members';
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
+import { loadEveryAccess } from '../../../core/org/access-all';
 import type { MemberRow } from '../../../core/org/members';
 import { type ColumnItem, ColumnRow, columnSorts } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
@@ -28,7 +29,7 @@ const itemAttributes = (item: Item) => memberAttributes(item.row);
 export function AllMembersScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, locale } = useI18n();
-  const view = useMemberOrg(org);
+  const view = useMemberOrg(org, loadEveryAccess);
   const { rows, counting } = view;
   const { people } = view.columns;
   const columns = useMemberColumns(view.columns);
@@ -40,17 +41,23 @@ export function AllMembersScreen() {
   const text = useCallback(({ row }: Item) => memberName(t, row), [t]);
   if (view.state === null || !view.member) return <MembersClosed view={view} />;
   const cut = people != null && !people.complete;
+  const accessCut = view.access.value?.truncated === true;
   return (
     <>
       <FullListPage<Item>
         listId="members"
         title={t('members.title')}
         back={{ to: membersPath(org), label: t('members.title') }}
-        {...((counting || cut) && {
+        {...((counting || cut || accessCut) && {
           intro: (
             <>
               {counting && <PeopleStatus people={null} failed={false} counting />}
               <PeopleCut people={people} />
+              {accessCut && (
+                <p className="text-sm text-gray-600" data-testid="members.accounts.truncated">
+                  {t('members.accounts.truncated')}
+                </p>
+              )}
             </>
           ),
         })}

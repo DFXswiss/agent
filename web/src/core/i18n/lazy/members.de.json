@@ -114,8 +114,6 @@
   "accounts.valid-sessions.other": "{count} gültige Browser-Sitzungen",
   "accounts.session-count.one": "{count} Sitzung",
   "accounts.session-count.other": "{count} Sitzungen",
-  "accounts.sessions.more.one": "{count} weitere Sitzung nicht aufgeführt",
-  "accounts.sessions.more.other": "{count} weitere Sitzungen nicht aufgeführt",
   "accounts.inactive": "Separat erfasst: {list}",
   "accounts.inactive.none": "Keine entfernten Passkeys und keine getrennten Agenten",
   "accounts.inactive.passkeys.one": "{count} entfernter Passkey",
@@ -168,5 +166,11 @@
   "accounts.more": "Aufteilung, entfernte Zugänge und Geräte",
   "accounts.show": "Zugänge anzeigen",
   "accounts.dialog.title": "Zugänge von {name}",
+  "accounts.all.passkey": "Passkeys von {name}",
+  "accounts.all.agent": "Verbundene Agenten von {name}",
+  "accounts.all.session": "Gültige Browser-Sitzungen von {name}",
+  "accounts.kind.passkey": "Passkeys",
+  "accounts.kind.agent": "Verbundene Agenten",
+  "accounts.kind.session": "Gültige Browser-Sitzungen",
   "accounts.dialog.close": "Schliessen"
 }

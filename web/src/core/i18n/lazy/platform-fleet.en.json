@@ -115,6 +115,7 @@
   "size.value": "{cpus} vCPU · {memory} memory · {disk} disk",
   "vms": "VMs of this device",
   "vms.search": "Search VMs",
+  "vms.group": "Group",
   "vm.kind.agent": "Agent VM",
   "vm.kind.pool": "Reserve VM",
   "vm.kind.work": "Work VM",

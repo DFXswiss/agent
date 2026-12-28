@@ -147,17 +147,9 @@ export interface FullListPageProps<T> extends ShellProps {
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
-  /** The rows are the lines of a tree whose branches bring their own cards ("Who started whom"): no frame and no
-   *  padding around them, and no number of entries, since a line is no entry of its own. */
-  readonly tree?: boolean;
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
-
-/** The look of a row in the list's own frame; one whose menu or dialog is open paints beyond its box (`Listed`). */
-const ROW_CLASS =
-  'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] ' +
-  '[&:has([role=menu])]:[content-visibility:visible]';
 
 /** The order the address names among the ones to choose from: the first one by default. */
 function chosen<S extends SortChoice>(sorts: readonly S[] | undefined, value: string): S | undefined {
@@ -384,32 +376,22 @@ function Listed<T>(
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
-  const tree = props.tree === true;
   return (
     <>
-      {!tree && (
-        <div
-          className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${
-            partial ? 'justify-end' : 'justify-between'
-          }`}
-        >
-          {!partial && (
-            <p
-              className="text-sm text-gray-600"
-              role="status"
-              data-testid={`${testId}.count`}
-              data-count={shown.length}
-            >
-              {props.filtered && props.filteredByHub !== true
-                ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-                : items.length === 1
-                  ? t('calm.list.count.one')
-                  : t('calm.list.count', { count: count(items.length) })}
-            </p>
-          )}
-          <SortSelect sorts={sorts} testId={testId} />
-        </div>
-      )}
+      <div
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
+      >
+        {!partial && (
+          <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+            {props.filtered && props.filteredByHub !== true
+              ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
+              : items.length === 1
+                ? t('calm.list.count.one')
+                : t('calm.list.count', { count: count(items.length) })}
+          </p>
+        )}
+        <SortSelect sorts={sorts} testId={testId} />
+      </div>
       <TableFrame head={props.tableHead}>
         <WindowedList<T>
           listId={props.listId}
@@ -423,16 +405,13 @@ function Listed<T>(
           maxRows={props.maxRows ?? 200}
           testId={`${testId}.rows`}
           className={
-            tree
-              ? 'flex flex-col'
-              : props.tableHead === undefined
-                ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
-                : 'flex flex-col divide-y divide-gray-200'
+            props.tableHead === undefined
+              ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
+              : 'flex flex-col divide-y divide-gray-200'
           }
           // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
           // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-          rowClassName={tree ? '' : ROW_CLASS}
-          {...(tree && { rowHeight: 'sm' as const })}
+          rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}

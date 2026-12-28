@@ -252,6 +252,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/members/invites`
   - Screen: every user invitation that is open, or accepted and not past its expiry (§7.1)
   - Right: org:admin
+- Route: `/o/:org/members/:member/access/:kind`
+  - Screen: every passkey, connected agent or valid browser session of one member (`kind`: `passkey`, `agent` or `session`, §7.1)
+  - Right: org:admin
 - Route: `/o/:org/messages`
   - Screen: direct messages: the newest ten conversations, the hub's counts, writing to another member (§6.3, ADR-1050; feature `direct_messages`)
   - Right: org:member
@@ -535,6 +538,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: platform:admin
 - Route: `/platform/fleet/:device`
   - Screen: one device with its values, its VMs in groups and the memory inside them (§7.6, ADR-796)
+  - Right: platform:admin
+- Route: `/platform/fleet/:device/vms`
+  - Screen: the VMs of one device, with search and the filters by group and state (§7.6, ADR-796)
   - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
@@ -3431,16 +3437,11 @@ The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, 
 its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
 shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
 a known name keep their ID behind the copy control of `NameWithId`.
-The page stands in the shell of every full list (`FullListPage`).
-The header names the time of the data and, while one page of the hub holds the whole list, the number of sessions, in
-total and per model.
+The header names the time of the data and the number of sessions, in total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
-The tree comes from the hub page by page (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per
-session; the titles come from the event reader as in the task lists): the first 200 tasks, then the next ones
-(`before`) as the reader reaches the end of the list.
-A later read covers the pages loaded so far.
-The hub counts the figures of the head and of the cards over one page, so a tree with further pages shows none of them.
+The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
+titles come from the event reader as in the task lists).
 The order is the hub's: the tasks the user pinned first, then
 the latest activity.
 A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
@@ -4120,7 +4121,7 @@ Until the setting names a task no run can start, and the page says so.
   (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
   (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
   in the client; "Mark all read".
-  The page is a list page (§12.3c): the rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
+  The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) while scrolling, when the window reaches the
   loaded end.
   The names of all rows come from one selector of the list.
@@ -4194,9 +4195,12 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
   The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
   The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, and the organization's devices (with a link to §7.3) stay closed until asked for (C6); why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
-  The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
-  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
-  Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
+  The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions"; on a phone the cell names itself ("Access").
+  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, the first ten passkeys and the first ten agents with how each is connected and its times, and, in a disclosure, the ten newest valid browser sessions with the number of their passkey.
+  Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`), which has no search, since the hub names only numbers and times.
+  The page "Members" asks for the figures of the ten members its table shows (`?members=&detail=false`) and again when the order brings others.
+  Its table is not ordered by the permanent access, since that needs the figures of every member; the list page `/o/:org/members/all` reads them all, 50 at a time, and offers that order.
+  The lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
   The details live in the dialog, not in the row, so the rows stay within the page budget of KOR-35.
   The workgroups stay in the row's own column.
   Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
@@ -4213,7 +4217,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
   Present state: the members come complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
-- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the platform candidates (§7.3) read the hub's list page by page (`before`/`limit`; 100 rows).
+- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the platform candidates (§7.3) are searched by the hub, ten matches at a time (§12.4).
   The user invitations (§7.1), the devices and the open device invitations (§7.3) and the platform invitations (§7.4) stand at the rule of §12.3c (C3, C4): their page asks for ten rows and the total, their list pages read pages of 200 (devices) and 100 rows while scrolling, also when a page holds no row the verified log keeps open.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
@@ -4381,7 +4385,7 @@ The measured values open by themselves only for the warnings of the host beside 
   offered ("You can add a device as soon as a workgroup is unlocked for you").
 - **Assign platform device** / **assign to a further workgroup** (admin; any writer in a private org): every
   workgroup that is not archived; candidate list (`GET /v1/workgroups/{wg}/device-candidates`, pages of 100 in the
-  hub's order, the next one read while the search finds fewer than the field shows, §12.4), platform-log verification, batch.
+  hub's order; the hub searches them, §12.4), platform-log verification, batch.
   The batch wraps the keys the admin holds; the transition rule of ADR-058 §2 (`compatSkip`)
   withholds a workgroup key the admin reads only by inheritance and did not create, which the key holders deliver by
   catch-up.
@@ -4617,7 +4621,9 @@ all still shown, in these places:
   After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).
   The block shows the device's own queue in a sentence apart (`08-monitoring.md` §4.3).
   The block reads "not reported" for an older hub or runner, never zero.
-  A group shows its first three VMs, and "Show all {n}" leads to their list page (list `platform.fleet.vms`, §12.3c C3).
+  A group shows its first three VMs, and "Show all {n}" leads to their list page `/platform/fleet/:device/vms` (list `platform.fleet.vms`, §12.3c C3) with the group, the state and the search taken along.
+  `n` is the hub's count of the group; under a search or a state the link names no number.
+  The list page reads the VMs page by page (`GET /v1/platform/fleet?part=vms&device=`), the hub filters them by group and state, and the search matches the names the admin's client reads, over the rows read so far while it reads on.
   A VM is one line – what it is in words ("Agent
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
@@ -4776,9 +4782,8 @@ its company accounts by metadata only – no browser opens them (key model KM-35
 connected <date>" (a GitHub App: below, ADR-681).
 A company account is a GitHub App of the organization's GitHub
 organization (ADR-681); a person's token is none, and the browser connects or reconnects no company account.
-The page is the list page of these accounts itself (§12.3c), with their search, order and rows.
 Admins
-see instead, in the dialog of "Register a GitHub App", how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
+see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
 --private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
 account and set or clear the organization's default.
 One whose newest version a revoked agent wrote (its header's
@@ -7402,7 +7407,7 @@ The people of a mention in a prompt (ADR-906 section 9) follow both rules, and t
 The custom fields of a topic in "Capture task" are rows of the `Picker` as well: at most ten at a time, and the line of the chosen ones names every field that holds a value.
 
 Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
-The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, reads the next page by itself while its search finds no more rows than the `Picker` shows; until the list is whole the note says that there are more and names no number.
+The one dialog whose choices the hub searches, the platform candidates of §7.3, asks for the first ten matches of what is typed (`?search=&limit=10`) once the text stands for a moment; while the hub has more the note says so and names no number, and the chosen device stays chosen and named when the search hides it.
 Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
@@ -7509,7 +7514,6 @@ of them (`14-community.md` §4.2).
   (`GET /v1/support/releases`) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
   and, with a write release, the composer of an existing task.
   The view refreshes by polling (no org live channel).
-  The releases and the tasks of a workgroup are list pages (`FullListPage`): they read on page by page while they are scrolled.
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.
 - **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform

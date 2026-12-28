@@ -68,7 +68,7 @@ import {
 } from './capacity';
 import { workgroupOrder } from './members';
 import { withHostName, withNameHint } from './name-hint';
-import { LIMIT, LIMIT_MAX, type ListPage, pageTotal, readHubPage } from './pages';
+import { LIMIT_MAX, type ListPage, pageTotal, PREVIEW, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from './start-failures';
@@ -503,9 +503,12 @@ function candidateRow(item: Offered, platform: PlatformState | null): CandidateR
   };
 }
 
+/** The longest text the hub searches the candidates for. */
+export const SEARCH_MAX = 64;
+
 /**
- * One page of the platform candidates of a workgroup below `before` (null: the first page; `pages.ts`) in the hub's
- * order (a page: newest enrolment first; an old hub's whole list: online, most free capacity first), each checked
+ * The first ten platform candidates of a workgroup whose ID holds `search` (the hub searches, at most `SEARCH_MAX`
+ * characters), newest enrolment first, with the hub's number of all of them; each checked
  * against the verified platform log (`verified` false: not certified, decertified, or other keys than certified).
  * Refreshes the platform log once if a candidate is not verified (a certification newer than the stored log).
  */
@@ -513,10 +516,10 @@ export async function loadCandidates(
   context: TasksContext,
   org: string,
   wg: string,
-  before: string | null = null,
+  search = '',
 ): Promise<ListPage<CandidateRow>> {
   const path = `/v1/workgroups/${encodeURIComponent(wg)}/device-candidates`;
-  const page = await readHubPage(context.client, path, 'candidates', before, LIMIT);
+  const page = await readHubPage(context.client, path, 'candidates', null, PREVIEW, search === '' ? {} : { search });
   const offered = page.items;
   // a malformed candidate is listed as an unverifiable row, never dropped (06-web.md section 1.1)
   const check = (platform: PlatformState | null) =>
@@ -532,7 +535,7 @@ export async function loadCandidates(
     await context.refreshLog(org);
     rows = check(verifiedPlatform(context.store));
   }
-  return { rows, nextBefore: page.nextBefore, truncated: page.truncated };
+  return { rows, nextBefore: page.nextBefore, truncated: page.truncated, ...pageTotal(page.body) };
 }
 
 // --- planners ---

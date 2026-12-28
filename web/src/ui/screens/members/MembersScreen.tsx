@@ -84,7 +84,7 @@ export function MembersScreen() {
       )}
       {admin && <AccessSummary org={org} read={view.access} now={view.now} />}
       {view.counting && <PeopleStatus people={null} failed={false} counting />}
-      <MemberList {...view.columns} rows={rows} tools={cardTools} allTo={allMembersPath(org)} />
+      <MemberList {...view.columns} rows={rows} tools={cardTools} allTo={allMembersPath(org)} onShown={view.setShown} />
       {admin && (
         <InviteStatuses
           org={org}

@@ -19,7 +19,9 @@
 //   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
 //   (`runner.vm_broken`) –, each group closed unless it needs attention, with a search and a filter by state. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
-//   its sessions or, for a work VM, its session.
+//   its sessions or, for a work VM, its session. A group shows its first `VM_FIRST` VMs with "Show all {n}";
+// - `/platform/fleet/:device/vms` (`PlatformFleetVmsScreen`), the VMs of one device, read from the hub page by page
+//   (`?part=vms`) under the group and the state chosen, with the same search and the same row.
 //
 // A device has exactly one state, the hub's (`status`, `core/platform/fleet-status.ts`): offline, paused, restricted or
 // online. What used to stand beside the presence as labels of their own - paused, a runner below the minimum runner
@@ -59,7 +61,7 @@
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/platform-fleet';
 import '../../../core/i18n/lazy/vm-memory';
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { addressWith, SEARCH_KEY, searchMatches, SORT_KEY } from '../../../core/calm/query';
@@ -76,15 +78,19 @@ import {
   type FleetDevice,
   type FleetVm,
   type HardwareTotal,
+  type FleetVmFilter,
+  type FleetVmRow,
   GROUPS,
   groupsOf,
   type KnownNames,
   orgName,
+  readFleetVms,
   readRetired,
   type Retired,
   retireDevice,
   retireReasonValid,
   type VmGroupEntry,
+  type VmSource,
 } from '../../../core/platform/fleet';
 import { selectKnownNames } from '../../../core/platform/fleet-names';
 import { type DeviceState as HubState, STATES } from '../../../core/platform/fleet-status';
@@ -102,6 +108,7 @@ import {
   hostValues,
   NUMERIC_SORTS,
   vmCount,
+  VM_STATES,
   vmStateKey,
 } from '../../../core/platform/fleet-view';
 import { isRecord } from '../../../core/registry';
@@ -115,21 +122,24 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable, ROW_HIT, type TableSort } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type Tone, TONE_TEXT } from '../../calm/tone';
-import { useUrlFilters } from '../../calm/useQuery';
+import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { PickerSelect } from '../../lists/PickerSelect';
-import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { FeaturesDiffer } from '../devices/FeaturesDiffer';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
+import { usePagedList } from '../members/usePagedList';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
@@ -154,11 +164,9 @@ import { POLL_MS, useFleet } from './useFleet';
 /** The overview is read again this often while the page is visible (`useFleet.ts`). */
 export { POLL_MS };
 
-/** The VMs of one group shown at first – few, so a device whose groups need attention still fits the height of a
- *  calm page (ADR-796) –, added per move, and the most rendered (ADR-086 section 1). */
+/** The VMs of one group the page of a device shows: few, so a device whose groups need attention still fits the height
+ *  of a calm page (ADR-796); "Show all" leads to the list page of them. */
 export const VM_FIRST = 3;
-export const VM_PAGE = 10;
-export const VM_MAX_ROWS = 100;
 
 const NAME_KINDS = [...PROFILE_KINDS, DEVICE_PROFILE];
 const MAIN = PAGE;
@@ -195,19 +203,23 @@ function useKnownNames(): { readonly orgs: readonly string[]; readonly names: Kn
   return { orgs, names: useStore(select, app.store) };
 }
 
-/** What every page of the overview reads: the admin right (null while the platform log is not verified yet), the
- *  overview and the names the admin's client knows. */
-function useFleetPage() {
+/** What every page of the overview needs: the admin right (null while the platform log is not verified yet) and the
+ *  names the admin's client knows; `useFleetPage` reads the overview as well. */
+function useFleetAccess() {
   const { app } = useAppEnv();
   const admin = usePlatformAdmin();
+  const known = useKnownNames();
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const activeOrg = useStore((state) => state.session.activeOrg, app.store);
   useEffect(() => {
     if (admin === null && activeOrg !== null) app.tasks.refreshLog(activeOrg).catch(() => false);
   }, [app, admin, activeOrg]);
-  const loaded = useFleet(admin === true);
-  const known = useKnownNames();
-  return { admin, ...loaded, ...known };
+  return { admin, ...known };
+}
+
+function useFleetPage() {
+  const access = useFleetAccess();
+  return { ...access, ...useFleet(access.admin === true) };
 }
 
 type FleetPage = ReturnType<typeof useFleetPage>;
@@ -225,6 +237,24 @@ function Gate({ admin }: { readonly admin: false | null }) {
   return <NotAvailable testId="platform-fleet.forbidden" />;
 }
 
+/** A failed read: the sentence, its code a detail on request. */
+function Failed({ code }: { readonly code: string }) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
+      data-testid="platform-fleet.error"
+      data-code={code}
+    >
+      <span>{t('platform-fleet.failed')}</span>
+      <Disclosure summary={t('platform-fleet.failed.detail')} inline testId="platform-fleet.error.detail">
+        <code className="text-sm">{code}</code>
+      </Disclosure>
+    </div>
+  );
+}
+
 /** What stands above the content of every page: the names being read, the "live" mark, a failed read (the sentence;
  *  its code is a detail on request) and, until the first read, "Loading". `label`: the page also labels the devices
  *  without a label (`NameSource`). */
@@ -237,19 +267,7 @@ function Status({ page, label = false }: { readonly page: FleetPage; readonly la
         <NameSource key={org} org={org} label={label} />
       ))}
       <LiveLine fleet={fleet} />
-      {code !== null && (
-        <div
-          role="alert"
-          className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
-          data-testid="platform-fleet.error"
-          data-code={code}
-        >
-          <span>{t('platform-fleet.failed')}</span>
-          <Disclosure summary={t('platform-fleet.failed.detail')} inline testId="platform-fleet.error.detail">
-            <code className="text-sm">{code}</code>
-          </Disclosure>
-        </div>
-      )}
+      {code !== null && <Failed code={code} />}
       {fleet === null && code === null && (
         <p className="text-gray-600" role="status" data-testid="platform-fleet.loading-list">
           {t('platform-fleet.loading')}
@@ -263,7 +281,7 @@ function Status({ page, label = false }: { readonly page: FleetPage; readonly la
 
 /** An organization: its name where the admin decrypts it, "Private – <name>" for the private org of a known member,
  *  else what it is in words with the copy control of its ID. */
-function OrgLabel(props: { readonly fleet: Fleet; readonly names: KnownNames; readonly org: string }) {
+function OrgLabel(props: { readonly fleet: Pick<Fleet, 'orgs'>; readonly names: KnownNames; readonly org: string }) {
   const { t } = useI18n();
   const name = orgName(props.fleet, props.names, props.org);
   const attributes = { 'data-testid': 'platform-fleet.org', 'data-org': props.org, 'data-kind': name.kind };
@@ -1438,7 +1456,7 @@ export function PlatformFleetWorkStartsScreen() {
 /** One VM of a group with what its row needs. */
 interface VmItem {
   readonly vm: FleetVm;
-  readonly fleet: Fleet;
+  readonly fleet: VmSource;
   readonly names: KnownNames;
 }
 
@@ -1451,6 +1469,20 @@ const vmAttributes = (item: VmItem) => ({
   'data-state': item.vm.state,
   'data-broken': String(item.vm.broken),
 });
+
+/** What the search of the VMs matches: what the row of a VM says – its kind, its state, its organization and its
+ *  workgroup – and its ID. The names are sealed, so the client searches the rows it holds, on both pages alike. */
+function vmText(item: VmItem, t: ReturnType<typeof useI18n>['t']): string {
+  const { vm, fleet, names } = item;
+  const org = vm.org_id === null ? null : orgName(fleet, names, vm.org_id);
+  return [
+    t(`platform-fleet.vm.kind.${vm.kind}`),
+    t(vmStateKey(vm.state)),
+    org?.kind === 'named' ? org.name : org?.kind === 'private-of' ? org.member : '',
+    vm.wg_id === null ? '' : (names.workgroups.get(vm.wg_id) ?? ''),
+    vm.vm_id,
+  ].join(' ');
+}
 
 const VM_TONE: Readonly<Record<string, Tone>> = { running: 'good', assigning: 'busy', stopping: 'warn' };
 
@@ -1569,7 +1601,7 @@ const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle:
  *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
 /** The pull request of a CI VM's check from the hub's `ci_pulls`, by the VM's ID and session (`ciPullKey`): a random
  *  VM ID may repeat, so a VM of another session with the same ID never shows this one's pull request. */
-const pullOf = (fleet: Fleet, vm: FleetVm): CiPull | null => {
+const pullOf = (fleet: VmSource, vm: FleetVm): CiPull | null => {
   const key = ciPullKey(vm.vm_id, vm.session_id);
   return key === null ? null : (fleet.ci_pulls.get(key) ?? null);
 };
@@ -1610,10 +1642,12 @@ function Group(props: {
   /** The VMs of the group that pass the search and the filter. */
   readonly shown: readonly FleetVm[];
   readonly filtered: boolean;
+  /** The search and the filter chosen on the page, taken along to the list page. */
+  readonly filters: Readonly<Record<string, string>>;
   readonly fleet: Fleet;
   readonly names: KnownNames;
 }) {
-  const { device, entry, shown, filtered, fleet, names } = props;
+  const { device, entry, shown, filtered, filters, fleet, names } = props;
   const { t } = useI18n();
   const units = useUnits();
   const items = useMemo(() => shown.map((vm): VmItem => ({ vm, fleet, names })), [shown, fleet, names]);
@@ -1647,33 +1681,39 @@ function Group(props: {
             {t(entry.group === 'ci' ? 'platform-fleet.group.ci.none' : 'platform-fleet.group.empty')}
           </p>
         ) : (
-          <WindowedList
-            listId="platform.fleet.vms"
-            items={items}
-            getKey={vmKey}
-            Row={VmRow}
-            same={sameVm}
-            newest="start"
-            size={VM_FIRST}
-            page={VM_PAGE}
-            maxRows={VM_MAX_ROWS}
-            byHand
+          <Overview
+            limit={VM_FIRST}
+            // the hub counts the group; it knows no number under a search of names only the client reads
+            total={filtered ? null : entry.count}
+            more={shown.length > VM_FIRST}
+            allTo={vmsPath(device)}
+            filters={{ ...filters, group: entry.group }}
             testId={`platform-fleet.vms.${entry.group}`}
-            className="flex min-w-0 flex-col divide-y divide-gray-100"
-            rowClassName="min-w-0 py-2"
-            rowAttributes={vmAttributes}
-            rowHeight="lg"
-            empty={
+          >
+            {items.length === 0 ? (
               <p className="text-sm text-gray-600" data-testid="platform-fleet.group.none">
                 {t('calm.list.none')}
               </p>
-            }
-          />
+            ) : (
+              <OverviewList<VmItem>
+                items={items}
+                getKey={vmKey}
+                Row={VmRow}
+                label={t(`platform-fleet.group.${entry.group}`)}
+                limit={VM_FIRST}
+                rowAttributes={vmAttributes}
+                framed={false}
+                testId={`platform-fleet.vms.${entry.group}.list`}
+              />
+            )}
+          </Overview>
         )}
       </Disclosure>
     </div>
   );
 }
+
+const vmsPath = (device: string): string => `${FLEET}/${encodeURIComponent(device)}/vms`;
 
 const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 
@@ -1839,19 +1879,8 @@ function DeviceDetail({
   const query = values[SEARCH_KEY]!;
   const wanted = values.state!;
   const filtered = query !== '' || wanted !== '';
-  // what the search matches: what the row of a VM says – its kind, its state, its organization and its workgroup
-  const text = (vm: FleetVm): string => {
-    const org = vm.org_id === null ? null : orgName(fleet, names, vm.org_id);
-    return [
-      t(`platform-fleet.vm.kind.${vm.kind}`),
-      t(vmStateKey(vm.state)),
-      org?.kind === 'named' ? org.name : org?.kind === 'private-of' ? org.member : '',
-      vm.wg_id === null ? '' : (names.workgroups.get(vm.wg_id) ?? ''),
-      vm.vm_id,
-    ].join(' ');
-  };
   const passes = (vm: FleetVm): boolean =>
-    (wanted === '' || vm.state === wanted) && searchMatches(text(vm), query, locale);
+    (wanted === '' || vm.state === wanted) && searchMatches(vmText({ vm, fleet, names }, t), query, locale);
   const states = useMemo(
     () => [...new Set(fleet.vms.filter((vm) => vm.device_id === device.device_id).map((vm) => vm.state))].sort(),
     [fleet, device],
@@ -2004,6 +2033,7 @@ function DeviceDetail({
             entry={entry}
             shown={filtered ? entry.vms.filter(passes) : entry.vms}
             filtered={filtered}
+            filters={values}
             fleet={fleet}
             names={names}
           />
@@ -2184,5 +2214,98 @@ export function PlatformFleetDeviceScreen() {
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
     </main>
+  );
+}
+
+// --- the VMs of one device ---
+
+const vmRowKey = (row: FleetVmRow): string => row.vm.vm_id;
+
+/** Every VM of one device, or of one of its groups (`?group=`, `?state=`): the hub filters and pages them, the search
+ *  matches the rows read so far and reads on (module comment). */
+export function PlatformFleetVmsScreen() {
+  const { device } = useParams() as { device: string };
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { admin, orgs, names } = useFleetAccess();
+  const [group] = useQueryParam('group');
+  const [state] = useQueryParam('state');
+  const [turn, setTurn] = useState(0);
+  const read = useCallback(
+    (before: string | null) => {
+      const filter: FleetVmFilter = { device, group, state };
+      return readFleetVms(app.client, filter, before);
+    },
+    [app, device, group, state],
+  );
+  const list = usePagedList(read, vmRowKey, turn, admin === true);
+  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
+  const { rows, code } = list;
+  const items = useMemo(
+    () => (rows ?? []).map((row): VmItem => ({ vm: row.vm, fleet: row.source, names })),
+    [rows, names],
+  );
+  const text = useCallback((item: VmItem) => vmText(item, t), [t]);
+  const filters = useMemo(
+    (): readonly FilterDef[] => [
+      {
+        key: 'group',
+        label: t('platform-fleet.vms.group'),
+        options: GROUPS.map((value) => ({ value, label: t(`platform-fleet.group.${value}`) })),
+      },
+      {
+        key: 'state',
+        label: t('platform-fleet.col.state'),
+        options: VM_STATES.map((value) => ({ value, label: t(vmStateKey(value)) })),
+      },
+    ],
+    [t],
+  );
+  if (admin !== true) return <Gate admin={admin} />;
+  return (
+    <FullListPage<VmItem>
+      title={t('platform-fleet.vms')}
+      back={{
+        to: `${FLEET}/${encodeURIComponent(device)}`,
+        label: names.devices.get(device) ?? t('platform-fleet.device.title'),
+      }}
+      listId="platform.fleet.vms"
+      intro={
+        <>
+          {orgs.map((org) => (
+            <NameSource key={org} org={org} label={false} />
+          ))}
+          {code !== null && <Failed code={code} />}
+        </>
+      }
+      searchLabel={t('platform-fleet.vms.search')}
+      text={text}
+      filters={filters}
+      filteredByHub
+      items={items}
+      getKey={vmKey}
+      Row={VmRow}
+      same={sameVm}
+      rowAttributes={vmAttributes}
+      ready={rows !== null}
+      empty={
+        rows === null ? (
+          code === null && (
+            <p className="text-gray-600" role="status" data-testid="platform-fleet.vms.loading">
+              {t('platform-fleet.loading')}
+            </p>
+          )
+        ) : (
+          <p className="text-gray-600" data-testid="platform-fleet.vms.none">
+            {t('platform-fleet.group.empty')}
+          </p>
+        )
+      }
+      hasMore={list.paging.hasMore}
+      loading={list.paging.loading}
+      failed={list.paging.failed}
+      onLoadMore={list.paging.loadMore}
+      testId="platform-fleet.vms.all"
+    />
   );
 }

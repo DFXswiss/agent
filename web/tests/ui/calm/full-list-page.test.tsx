@@ -483,15 +483,6 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.rows.older')).toHaveTextContent('Loading…');
   });
 
-  it('leaves the frame, the row padding and the number to the lines of a tree', () => {
-    mount(page({ tree: true }));
-    expect(names()).toEqual(SUBS.map((item) => item.name));
-    expect(screen.queryByTestId('calm.list.count')).toBeNull();
-    const rows = screen.getByTestId('calm.list.rows');
-    expect(rows.className).toBe('flex flex-col');
-    expect(rows.firstElementChild!.className).not.toContain('px-4');
-  });
-
   it('states no number of results while the hub has a further page', () => {
     const props: Partial<FullListPageProps<Sub>> = { text, sorts: SORTS, filters: FILTERS, matches, hasMore: true };
     const view = mount(page(props), 'en', '/all');

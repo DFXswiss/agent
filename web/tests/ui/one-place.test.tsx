@@ -935,6 +935,10 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberInvitesScreen.tsx',
   },
+  '/o/:org/members/:member/access/:kind': {
+    landing: '/o/:org/members',
+    module: 'src/ui/screens/members/MemberAccessScreen.tsx',
+  },
   '/platform/invites/all': {
     landing: '/platform/invites',
     module: 'src/ui/screens/platform-invites/PlatformInvitesAllScreen.tsx',
@@ -1006,7 +1010,11 @@ const SUB_PAGES: Readonly<
   '/platform/fleet/:device': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
-    own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+    own: "the VMs of one device in the hub's six groups, each a disclosure with its first VMs",
+  },
+  '/platform/fleet/:device/vms': {
+    landing: '/platform/fleet/:device',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   },
   '/monitors/all': {
     landing: '/monitors',

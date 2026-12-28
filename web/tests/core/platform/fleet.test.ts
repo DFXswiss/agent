@@ -3,6 +3,7 @@
 // and the names an admin decrypts itself.
 import { describe, expect, it } from 'vitest';
 import figures from '../../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
+import pageVms from '../../../../contracts/fixtures/api/platform-fleet.response/valid/page-vms.json';
 import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
 import { netRates } from '../../../src/core/monitoring/overview';
@@ -21,6 +22,7 @@ import {
   orgName,
   parseFleet,
   readFleet,
+  readFleetVms,
   runnerOutdated,
   sharedOf,
   workStateOf,
@@ -582,6 +584,33 @@ describe('parseFleet', () => {
     };
     expect((await readFleet(client as never)).devices).toHaveLength(2);
     expect(calls).toEqual(['GET /v1/platform/fleet']);
+  });
+
+  it('reads one page of a device’s VMs with what their rows name, and refuses a malformed one', async () => {
+    let answer: unknown = pageVms;
+    const calls: string[] = [];
+    const client = {
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        return answer;
+      },
+    };
+    const page = await readFleetVms(client as never, { device: 'd-1', group: '', state: '' }, null);
+    expect(page.rows.map((row) => row.vm.vm_id)).toEqual(['vm-39b49870', 'wvm-0a1b2c3d']);
+    expect(page.rows[0]!.source.orgs).toHaveLength(2);
+    expect(page.nextBefore).toBe(pageVms.next_before);
+    expect(page.total).toBe(30);
+    await readFleetVms(client as never, { device: 'd-1', group: 'work', state: 'running' }, 'x');
+    expect(calls).toEqual([
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100',
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&group=work&state=running&before=x',
+    ]);
+    for (const bad of [null, { ...pageVms, next_before: 5 }, { ...pageVms, vms: null }]) {
+      answer = bad;
+      await expect(readFleetVms(client as never, { device: 'd-1', group: '', state: '' }, null)).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+    }
   });
 });
 

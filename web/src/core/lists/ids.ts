@@ -20,6 +20,7 @@ export const LIST_IDS = [
   // every open deploy request that waits for the user, below Home (ADR-849 section 7)
   'home.deploys',
   'members',
+  'members.access',
   'members.invites',
   'devices',
   'devices.invites',

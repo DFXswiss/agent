@@ -5,6 +5,7 @@ import '../../../core/i18n/lazy/members';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { OrgState } from '../../../core/log/state';
+import { loadAccess } from '../../../core/org/access';
 import { type Planner, submitBatch, type SubmitProgress } from '../../../core/org/batch';
 import {
   type Access,
@@ -31,7 +32,7 @@ import { conversationPath } from '../messages/paths';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ASSIGNEE } from '../tasks/listAddress';
 import { usePeopleCounts } from '../tasks/usePeopleCounts';
-import { AccessDialog, useAccess } from './AccessParts';
+import { AccessDialog, type AccessReader, useAccess } from './AccessParts';
 import { ActionDialog, FIELD, LABEL } from './ActionDialog';
 import { type MemberColumnProps, memberName, type Open } from './MemberTable';
 import { NameDialog } from './NameDialog';
@@ -39,8 +40,10 @@ import { NameDialog } from './NameDialog';
 const NO_ROWS: readonly MemberRow[] = [];
 const NONE: readonly string[] = [];
 
-/** The organization of a page of the members as the verified log and the viewer's rights show it. */
-export function useMemberOrg(org: string) {
+/** The organization of a page of the members as the verified log and the viewer's rights show it. `everyone` reads the
+ *  access of every member (the list page); without it the page reads that of the members its table shows
+ *  (`setShown`). */
+export function useMemberOrg(org: string, everyone: AccessReader | null = null) {
   const { app } = useAppEnv();
   const navigate = useNavigate();
   const { state, userId } = useOrgView(org);
@@ -65,11 +68,17 @@ export function useMemberOrg(org: string) {
   // the accounts and access of the members, for an admin only (ADR-1811): read again whenever the log changes
   const member = state !== null && userId !== null && state.member(userId) !== null;
   const admin = member && canManage(state, userId);
-  const access = useAccess(org, admin, state);
+  const [shown, setShown] = useState<readonly string[]>(NONE);
+  const ofShown = useMemo<AccessReader | null>(
+    () => (shown.length === 0 ? null : (context, id) => loadAccess(context, id, shown)),
+    [shown],
+  );
+  const access = useAccess(org, admin ? (everyone ?? ofShown) : null, state);
   const now = useNow(admin, CLOCK_MS);
   const columns: MemberColumnProps = {
     admin,
     access: admin ? access.value : null,
+    accessOrdered: everyone !== null,
     directory,
     onOpen: setOpen,
     messagesOrg: messages ? org : null,
@@ -85,6 +94,7 @@ export function useMemberOrg(org: string) {
     admin,
     rows,
     access,
+    setShown,
     now,
     columns,
     // while the hub counts the tasks per person (KEPT-COUNTS) the columns stay out and the page says so calmly
@@ -243,6 +253,7 @@ export function MemberDialogs({ view }: { readonly view: MemberOrg }) {
       )}
       {open.kind === 'access' && view.access.value?.members.get(open.member.id) !== undefined && (
         <AccessDialog
+          org={org}
           info={view.access.value.members.get(open.member.id)!}
           name={memberName(t, open.member)}
           now={now}

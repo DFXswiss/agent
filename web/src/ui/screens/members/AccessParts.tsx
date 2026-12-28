@@ -18,10 +18,11 @@
 //   disabled account says so.
 // - `AccessDialog`: a person's details in a read-only dialog (the shared sheet, keyboard and screen reader), opened
 //   from the row's menu so a row stays as light as the page's element budget needs (KOR-35): the figures in a
-//   sentence, registration where the hub gives it, membership since, each numbered passkey and connected agent with its
-//   kind and times, the valid browser sessions per passkey in a disclosure with the hub's count of the unlisted ones,
-//   the inactive items. Both lists are card tables of `ResponsiveTable`; on a phone a time names its column itself. The workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
-//   (C7), a validity as the time until it ends; a time the hub withheld reads "private" with its reason, never a zero.
+//   sentence, registration where the hub gives it, membership since, the first ten passkeys, connected agents and - in a
+//   disclosure - valid browser sessions, each list asked for with the hub's total and "Show all {n}" to its list page
+//   (`AccessEntries.tsx`), the inactive items. The workgroups stay in the row's own column (one presentation, E-61).
+//   Times are relative with the exact time on request (C7), a validity as the time until it ends; a time the hub
+//   withheld reads "private" with its reason, never a zero.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -30,12 +31,10 @@ import type { MemberRow } from '../../../core/org/members';
 import {
   type AccessCounts,
   type AccessOverview,
-  type AccessPasskey,
   type AccessTotals,
-  loadAccess,
   type MemberAccessInfo,
 } from '../../../core/org/access';
-import { requestErrorCode } from '../../../core/requests/client';
+import { requestErrorCode, type RequestsContext } from '../../../core/requests/client';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -43,9 +42,10 @@ import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { Info } from '../../calm/Info';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import type { Column } from '../../calm/ResponsiveTable';
 import { type Figure, Overview } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
+import { AccessMark, EntryPreview, useCountText, When } from './AccessEntries';
 import { Dialog } from './Dialog';
 
 /** How often a visible page reads the access again, and how soon while the hub's job counts the totals. */
@@ -61,8 +61,13 @@ export interface AccessRead {
   readonly reload: () => void;
 }
 
-/** The accounts and access of `org` for an admin (`enabled`); `version` changes when the membership log does. */
-export function useAccess(org: string, enabled: boolean, version: unknown): AccessRead {
+/** Reads the access of an organization: of the members a page shows, or of every one. */
+export type AccessReader = (context: RequestsContext, org: string) => Promise<AccessOverview>;
+
+/** The accounts and access of `org` as `load` reads them, null while there is nothing to ask for (no admin, or no row
+ *  shown yet); `version` changes when the membership log does. Another `load` of the same organization keeps the
+ *  figures shown until its answer comes. */
+export function useAccess(org: string, load: AccessReader | null, version: unknown): AccessRead {
   const { app } = useAppEnv();
   const [round, setRound] = useState(0);
   const [read, setRead] = useState<{
@@ -73,9 +78,9 @@ export function useAccess(org: string, enabled: boolean, version: unknown): Acce
   const reload = useCallback(() => setRound((value) => value + 1), []);
   useFreshReload(app.store, reload, REFRESH_MS, { focus: true });
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (load === null) return undefined;
     let live = true;
-    loadAccess(app.tasks, org).then(
+    load(app.tasks, org).then(
       (value) => live && setRead({ key: org, value, error: null }),
       // a failed read shows its failure, never an earlier read as if it were current (owner rule 2026-12-10)
       (error: unknown) => live && setRead({ key: org, value: null, error: requestErrorCode(error) }),
@@ -83,7 +88,8 @@ export function useAccess(org: string, enabled: boolean, version: unknown): Acce
     return () => {
       live = false;
     };
-  }, [app, org, enabled, version, round]);
+  }, [app, org, load, version, round]);
+  const enabled = load !== null;
   const current = enabled && read !== null && read.key === org ? read : null;
   const counting = current?.value?.counting === true;
   // while the hub's job counts the totals, the next read comes soon instead of in a minute - only while the page is
@@ -96,31 +102,6 @@ export function useAccess(org: string, enabled: boolean, version: unknown): Acce
     return () => clearTimeout(timer);
   }, [counting, current, reload]);
   return { value: current?.value ?? null, error: current?.error ?? null, loading: enabled && current === null, reload };
-}
-
-/** A count with its singular or plural text (`<key>.one`, `<key>.other`, `{count}` in the reader's locale). */
-export function useCountText(): (key: string, value: number) => string {
-  const { t, locale } = useI18n();
-  return useCallback(
-    (key: string, value: number) =>
-      t(`${key}.${value === 1 ? 'one' : 'other'}`, { count: formatNumber(value, locale) }),
-    [t, locale],
-  );
-}
-
-const MARK = 'inline-block h-2.5 w-2.5 shrink-0';
-const PASSKEY_MARK = `${MARK} rounded-full bg-theme-access-passkey`;
-const AGENT_MARK = `${MARK} rounded-sm bg-theme-access-agent`;
-
-/** The mark of a sign-in passkey (a disc) or an agent pairing (a square); decorative, the text names the kind. */
-export function AccessMark({ kind }: { readonly kind: 'passkey' | 'agent' }) {
-  return (
-    <span
-      className={kind === 'passkey' ? PASSKEY_MARK : AGENT_MARK}
-      aria-hidden="true"
-      data-testid={`members.accounts.mark.${kind}`}
-    />
-  );
 }
 
 const QUIET = 'text-sm text-gray-600';
@@ -276,11 +257,6 @@ export function AccessSummary({
             testId="members.accounts.overview"
           />
         )}
-        {value?.truncated === true && (
-          <p className={QUIET} data-testid="members.accounts.truncated">
-            {t('members.accounts.truncated')}
-          </p>
-        )}
         {totals !== null && (
           <p
             className={`flex flex-wrap items-center gap-x-2 ${QUIET}`}
@@ -339,227 +315,29 @@ function AccessCell({ info }: { readonly info: MemberAccessInfo | undefined }) {
   );
 }
 
-/** The figures of the member table (module comment), after the role: one column, ordered by the permanent access. */
-export function accessColumns(t: (key: string) => string, overview: AccessOverview): readonly Column<MemberRow>[] {
+/** The figures of the member table (module comment), after the role: one column, ordered by the permanent access where
+ *  the figures of every member are read (`ordered`, the list page). */
+export function accessColumns(
+  t: (key: string) => string,
+  overview: AccessOverview,
+  ordered: boolean,
+): readonly Column<MemberRow>[] {
   const info = (row: MemberRow) => overview.members.get(row.id);
   return [
     {
       id: 'access-permanent',
       header: t('members.accounts.column.access'),
       kind: 'num',
-      sortable: true,
+      sortable: ordered,
       sortValue: (row) => info(row)?.counts?.permanent ?? -1,
       cell: (row) => <AccessCell info={info(row)} />,
     },
   ];
 }
 
-function When({
-  at,
-  now,
-  testId,
-  until = false,
-  withheld,
-}: {
-  readonly at: string | null;
-  readonly now: number;
-  readonly testId: string;
-  /** A validity: the time until it ends. */
-  readonly until?: boolean;
-  /** The hub withheld the member's times (`restricted` names `times`): a missing time is private. Otherwise a missing
-   *  time is one that does not exist - an access never used. */
-  readonly withheld: boolean;
-}) {
-  const { t } = useI18n();
-  if (at === null && !withheld)
-    return (
-      <span className="text-sm text-gray-600" data-testid={testId} data-private="false">
-        {t('members.accounts.never-used')}
-      </span>
-    );
-  if (at === null)
-    return (
-      <span
-        className="text-sm text-gray-600"
-        title={t('members.accounts.private.why')}
-        data-testid={testId}
-        data-private="true"
-      >
-        {t('members.accounts.private')}
-      </span>
-    );
-  // relative, with the exact local time on request by mouse, keyboard and touch (C7)
-  return <TimeLabel at={parseTime(at)} variant={until ? 'until' : 'relative'} now={now} testId={testId} />;
-}
-
-/** A time cell of the dialog's tables: on a phone the card table shows no head, so the cell names its column itself;
- *  from `md` the column's head names it. */
-function TimeCell({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <span className="inline-flex flex-wrap items-baseline gap-1">
-      <span className="font-sans md:hidden">{label}</span>
-      {children}
-    </span>
-  );
-}
-
-/** A valid session of a member, under the passkey it signed in with. */
-interface SessionRow {
-  readonly key: string;
-  readonly passkey: number;
-  readonly startedAt: string | null;
-  readonly expiresAt: string | null;
-}
-
-function Sessions({
-  passkeys,
-  total,
-  unlisted,
-  now,
-  withheld,
-}: {
-  readonly passkeys: readonly AccessPasskey[];
-  /** The hub's count of the member's valid sessions and of those beyond the listed ones. */
-  readonly total: number;
-  readonly unlisted: number;
-  readonly now: number;
-  readonly withheld: boolean;
-}) {
-  const { t } = useI18n();
-  const plural = useCountText();
-  if (total === 0) return <p className={QUIET}>{t('members.accounts.no-sessions')}</p>;
-  const rows: SessionRow[] = passkeys.flatMap((passkey) =>
-    passkey.sessionList.map((session, index) => ({
-      key: `${passkey.number}-${index}`,
-      passkey: passkey.number,
-      startedAt: session.startedAt,
-      expiresAt: session.expiresAt,
-    })),
-  );
-  const start = t('members.accounts.session.start');
-  const until = t('members.accounts.session.until');
-  const columns: readonly Column<SessionRow>[] = [
-    {
-      id: 'sign-in',
-      header: t('members.accounts.session.sign-in'),
-      kind: 'title',
-      cell: (row) => t('members.accounts.passkey', { number: String(row.passkey) }),
-    },
-    {
-      id: 'start',
-      header: start,
-      kind: 'time',
-      cell: (row) => (
-        <TimeCell label={start}>
-          <When at={row.startedAt} now={now} withheld={withheld} testId="members.accounts.detail.session.start" />
-        </TimeCell>
-      ),
-    },
-    {
-      id: 'until',
-      header: until,
-      kind: 'time',
-      cell: (row) => (
-        <TimeCell label={until}>
-          <When at={row.expiresAt} now={now} until withheld={withheld} testId="members.accounts.detail.session.until" />
-        </TimeCell>
-      ),
-    },
-  ];
-  return (
-    <Disclosure summary={plural('members.accounts.valid-sessions', total)} testId="members.accounts.detail.sessions">
-      {/* every listed session: the hub lists at most 20 per passkey and counts the rest */}
-      <ResponsiveTable
-        label={plural('members.accounts.valid-sessions', total)}
-        columns={columns}
-        rows={rows}
-        getKey={(row) => row.key}
-        limit={rows.length}
-        rowAttributes={() => ({ 'data-testid': 'members.accounts.detail.session' })}
-        testId="members.accounts.detail.session-table"
-      />
-      {unlisted > 0 && (
-        <p className={QUIET} data-testid="members.accounts.detail.sessions.more">
-          {plural('members.accounts.sessions.more', unlisted)}
-        </p>
-      )}
-    </Disclosure>
-  );
-}
-
-/** A passkey or an agent of a member, numbered per member by the hub. */
-interface EntryRow {
-  readonly mark: 'passkey' | 'agent';
-  readonly label: string;
-  readonly sub: string;
-  readonly setUp: string | null;
-  readonly used: string | null;
-}
-
-/** The member's passkeys and agents in one card table: access, set up, last used. */
-function Entries({
-  rows,
-  now,
-  withheld,
-}: {
-  readonly rows: readonly EntryRow[];
-  readonly now: number;
-  readonly withheld: boolean;
-}) {
-  const { t } = useI18n();
-  const setUp = t('members.accounts.entry.set-up');
-  const used = t('members.accounts.entry.last-used');
-  const columns: readonly Column<EntryRow>[] = [
-    {
-      id: 'access',
-      header: t('members.accounts.entry.access'),
-      kind: 'title',
-      cell: (row) => (
-        <span className="flex min-w-0 items-center gap-2">
-          <AccessMark kind={row.mark} />
-          <span className="min-w-0 break-words">
-            {row.label}
-            <span className="block text-xs font-normal text-gray-600">{row.sub}</span>
-          </span>
-        </span>
-      ),
-    },
-    {
-      id: 'set-up',
-      header: setUp,
-      kind: 'time',
-      cell: (row) => (
-        <TimeCell label={setUp}>
-          <When at={row.setUp} now={now} withheld={withheld} testId={`members.accounts.detail.${row.mark}.set-up`} />
-        </TimeCell>
-      ),
-    },
-    {
-      id: 'used',
-      header: used,
-      kind: 'time',
-      cell: (row) => (
-        <TimeCell label={used}>
-          <When at={row.used} now={now} withheld={withheld} testId={`members.accounts.detail.${row.mark}.used`} />
-        </TimeCell>
-      ),
-    },
-  ];
-  return (
-    <ResponsiveTable
-      label={t('members.accounts.permanent')}
-      columns={columns}
-      rows={rows}
-      getKey={(row) => `${row.mark}-${row.label}`}
-      limit={rows.length}
-      rowAttributes={(row) => ({ 'data-testid': `members.accounts.detail.${row.mark}` })}
-      testId="members.accounts.detail.entries"
-    />
-  );
-}
-
 /** The details of one member (module comment). */
-function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly now: number }) {
+function DetailBody(props: { readonly org: string; readonly info: MemberAccessInfo; readonly now: number }) {
+  const { org, info, now } = props;
   const { t } = useI18n();
   const plural = useCountText();
   const counts = info.counts;
@@ -600,39 +378,23 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
         </p>
       ) : (
         <>
-          {info.passkeys.length + info.agents.length === 0 ? (
+          {counts.permanent === 0 && (
             <p className={QUIET} data-testid="members.accounts.detail.none">
               {t('members.accounts.no-access')}
             </p>
-          ) : (
-            <Entries
-              now={now}
-              withheld={withheld}
-              rows={[
-                ...info.passkeys.map((passkey): EntryRow => ({
-                  mark: 'passkey',
-                  label: t('members.accounts.passkey', { number: String(passkey.number) }),
-                  sub: plural('members.accounts.session-count', passkey.sessions),
-                  setUp: passkey.createdAt,
-                  used: passkey.lastUsedAt,
-                })),
-                ...info.agents.map((agent): EntryRow => ({
-                  mark: 'agent',
-                  label: t('members.accounts.agent', { number: String(agent.number) }),
-                  sub: t(`members.accounts.paired-${agent.kind}`),
-                  setUp: agent.activatedAt ?? agent.createdAt,
-                  used: agent.lastUsedAt,
-                })),
-              ]}
-            />
           )}
-          <Sessions
-            passkeys={info.passkeys}
-            total={counts.sessions}
-            unlisted={info.sessionsUnlisted}
-            now={now}
-            withheld={withheld}
-          />
+          {counts.passkeys > 0 && <EntryPreview org={org} user={info.userId} kind="passkey" now={now} />}
+          {counts.agents > 0 && <EntryPreview org={org} user={info.userId} kind="agent" now={now} />}
+          {counts.sessions === 0 ? (
+            <p className={QUIET}>{t('members.accounts.no-sessions')}</p>
+          ) : (
+            <Disclosure
+              summary={plural('members.accounts.valid-sessions', counts.sessions)}
+              testId="members.accounts.detail.sessions"
+            >
+              <EntryPreview org={org} user={info.userId} kind="session" now={now} />
+            </Disclosure>
+          )}
           <p className={QUIET} data-testid="members.accounts.detail.inactive">
             {inactiveParts.length === 0
               ? t('members.accounts.inactive.none')
@@ -648,11 +410,13 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
 /** A member's access in a read-only dialog, opened from its row's menu ("Show access"): the row itself holds only the
  *  hub's figures, so the page keeps its element budget (KOR-35); the dialog says the figures in a sentence first. */
 export function AccessDialog({
+  org,
   info,
   name,
   now,
   onClose,
 }: {
+  readonly org: string;
   readonly info: MemberAccessInfo;
   readonly name: string;
   readonly now: number;
@@ -681,7 +445,7 @@ export function AccessDialog({
       <p className="text-sm" data-testid="members.accounts.dialog.summary">
         {summary}
       </p>
-      <DetailBody info={info} now={now} />
+      <DetailBody org={org} info={info} now={now} />
     </Dialog>
   );
 }

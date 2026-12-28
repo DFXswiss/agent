@@ -113,6 +113,7 @@ SPA_ROUTES = (
     "/o/{org}/members",
     "/o/{org}/members/all",
     "/o/{org}/members/invites",
+    "/o/{org}/members/{member}/access/{kind}",
     "/o/{org}/messages",
     "/o/{org}/messages/all",
     "/o/{org}/messages/{member}",
@@ -231,6 +232,7 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/work-starts",
     "/platform/fleet/{device}",
+    "/platform/fleet/{device}/vms",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",

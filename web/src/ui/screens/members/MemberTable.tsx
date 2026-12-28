@@ -6,7 +6,7 @@
 // has no number.
 import '../../../core/i18n/lazy/members';
 import '../../../core/i18n/lazy/names';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { AccessOverview } from '../../../core/org/access';
@@ -58,6 +58,8 @@ export interface MemberColumnProps {
   readonly tasksOf?: (member: string) => string;
   /** The hub's accounts and access of the members (an admin's, ADR-1811); absent or null: no such column. */
   readonly access?: AccessOverview | null;
+  /** The figures of every member are read (the list page): their column orders the rows. */
+  readonly accessOrdered?: boolean;
 }
 
 export const memberKey = (row: MemberRow) => row.id;
@@ -66,7 +68,8 @@ const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 
 /** The columns of a member; stable while what they show stays the same. */
 export function useMemberColumns(props: MemberColumnProps): readonly Column<MemberRow>[] {
-  const { admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf, access = null } = props;
+  const { admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf } = props;
+  const { access = null, accessOrdered = false } = props;
   const { t, locale } = useI18n();
   return useMemo((): readonly Column<MemberRow>[] => {
     const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
@@ -148,7 +151,7 @@ export function useMemberColumns(props: MemberColumnProps): readonly Column<Memb
       },
     ];
     // an admin's accounts and access (ADR-1811): the hub's figures of each person, right after the role
-    if (access !== null) list.push(...accessColumns(t, access));
+    if (access !== null) list.push(...accessColumns(t, access, accessOrdered));
     if (people !== null) {
       list.push(
         {
@@ -291,7 +294,7 @@ export function useMemberColumns(props: MemberColumnProps): readonly Column<Memb
       },
     );
     return list;
-  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf, access]);
+  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf, access, accessOrdered]);
 }
 
 /** The note of a hub that cut its people, as the grouping by person of the task list says it. */
@@ -306,13 +309,17 @@ export interface MemberListProps extends MemberColumnProps {
   readonly tools?: ReactNode;
   /** The list page of every member. */
   readonly allTo: string;
+  /** Told the members the table shows, whenever they change: the page asks the hub for their figures alone. */
+  readonly onShown?: (members: readonly string[]) => void;
 }
 
 /** The first ten members as the design's card table: sortable heads, the role as a word, the actions in the menu. */
-export function MemberList({ rows, tools, allTo, ...shown }: MemberListProps) {
+export function MemberList({ rows, tools, allTo, onShown, ...shown }: MemberListProps) {
   const { t, locale } = useI18n();
   const columns = useMemberColumns(shown);
   const sorted = useTableSort(columns, rows, { locale });
+  const ids = sorted.rows.slice(0, OVERVIEW_LIMIT).map(memberKey).join(',');
+  useEffect(() => onShown?.(ids === '' ? [] : ids.split(',')), [ids, onShown]);
   return (
     <>
       <PeopleCut people={shown.people} />

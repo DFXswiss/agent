@@ -114,8 +114,6 @@
   "accounts.valid-sessions.other": "{count} valid browser sessions",
   "accounts.session-count.one": "{count} session",
   "accounts.session-count.other": "{count} sessions",
-  "accounts.sessions.more.one": "{count} more session not listed",
-  "accounts.sessions.more.other": "{count} more sessions not listed",
   "accounts.inactive": "Counted apart: {list}",
   "accounts.inactive.none": "No removed passkey and no disconnected agent",
   "accounts.inactive.passkeys.one": "{count} removed passkey",
@@ -168,5 +166,11 @@
   "accounts.more": "Split, removed access and devices",
   "accounts.show": "Show access",
   "accounts.dialog.title": "Access of {name}",
+  "accounts.all.passkey": "Passkeys of {name}",
+  "accounts.all.agent": "Connected agents of {name}",
+  "accounts.all.session": "Valid browser sessions of {name}",
+  "accounts.kind.passkey": "Passkeys",
+  "accounts.kind.agent": "Connected agents",
+  "accounts.kind.session": "Valid browser sessions",
   "accounts.dialog.close": "Close"
 }

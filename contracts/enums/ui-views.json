@@ -87,7 +87,12 @@
     "whiteboard": ["/o/:org/whiteboard", "/o/:org/w/:wg/whiteboard"],
     "notifications": ["/notifications"],
     "community": ["/community"],
-    "members": ["/o/:org/members", "/o/:org/members/all", "/o/:org/members/invites"],
+    "members": [
+      "/o/:org/members",
+      "/o/:org/members/:member/access/:kind",
+      "/o/:org/members/all",
+      "/o/:org/members/invites"
+    ],
     "devices": ["/o/:org/devices", "/o/:org/devices/all", "/o/:org/devices/invites", "/o/:org/devices/:device"],
     "github": ["/o/:org/github"],
     "workgroups": ["/o/:org/workgroups", "/o/:org/workgroups/:wg/vms"],
@@ -163,7 +168,8 @@
       "/platform/fleet",
       "/platform/fleet/all",
       "/platform/fleet/work-starts",
-      "/platform/fleet/:device"
+      "/platform/fleet/:device",
+      "/platform/fleet/:device/vms"
     ],
     "security": ["/security"],
     "invite": ["/invite"],

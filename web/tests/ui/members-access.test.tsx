@@ -4,10 +4,12 @@
 // restricted times, singular and plural in English and German, the loading, failure, counting and cut-list states,
 // the reads on entry and after a change of the log, no read while the page is hidden, the switch to another
 // organization (loading, never the earlier organization's figures) and nothing at all for a member who is no admin.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { ACCESS_PAGES } from '../../src/core/org/access';
+import { ACCESS_PAGES, loadEveryAccess } from '../../src/core/org/access-all';
+import { AllMembersScreen } from '../../src/ui/screens/members/AllMembersScreen';
+import { MemberAccessScreen } from '../../src/ui/screens/members/MemberAccessScreen';
 import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { COUNTING_MS, useAccess } from '../../src/ui/screens/members/AccessParts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -15,6 +17,7 @@ import { appStandIn } from './app-stand-in';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
+import { readOn } from './reach';
 
 afterEach(() => vi.useRealTimers());
 
@@ -55,7 +58,6 @@ const BARE = {
 
 function answer(w: OrgWorld, options: Options = {}) {
   const { ada, bob, cy } = w.others;
-  const hidden = { started_at: null, expires_at: null };
   const totals = {
     as_of: new Date(Date.now() - 120_000).toISOString(),
     accounts: { total: 3, admins: 2, members: 1 },
@@ -74,14 +76,12 @@ function answer(w: OrgWorld, options: Options = {}) {
       restricted: [],
       counts: { passkeys: 1, agents: 1, permanent: 2, sessions: 1 },
       inactive: { passkeys: 1, agents: 0 },
-      sessions_unlisted: 0,
       passkeys: [
         {
           number: 1,
           created_at: T,
           last_used_at: T,
           sessions: 1,
-          session_list: [{ started_at: T, expires_at: '2026-02-04T09:00:00.000Z' }],
         },
       ],
       agents: [
@@ -99,10 +99,9 @@ function answer(w: OrgWorld, options: Options = {}) {
       // two sessions listed, five more the hub counted but did not list; a hosted pairing without its times
       counts: { passkeys: 2, agents: 1, permanent: 3, sessions: 7 },
       inactive: { passkeys: 0, agents: 2 },
-      sessions_unlisted: 5,
       passkeys: [
-        { number: 1, created_at: null, last_used_at: null, sessions: 7, session_list: [hidden, hidden] },
-        { number: 2, created_at: null, last_used_at: null, sessions: 0, session_list: [] },
+        { number: 1, created_at: null, last_used_at: null, sessions: 7 },
+        { number: 2, created_at: null, last_used_at: null, sessions: 0 },
       ],
       agents: [{ number: 1, kind: 'hosted', created_at: null, activated_at: null, last_used_at: null }],
     },
@@ -116,23 +115,54 @@ function answer(w: OrgWorld, options: Options = {}) {
       restricted: ['registered_at', 'times'],
       counts: null,
       inactive: null,
-      sessions_unlisted: 0,
       passkeys: [],
       agents: [],
       ...(options.cyBare === true ? BARE : {}),
     },
   ];
+  for (const member of members) {
+    const { ada: own } = w.others;
+    const mine = member.user_id === own.id;
+    const lists: Record<string, readonly unknown[]> = {
+      passkey: member.passkeys,
+      agent: member.agents,
+      session: Array.from({ length: member.counts?.sessions ?? 0 }, () => ({
+        passkey: 1,
+        started_at: mine ? T : null,
+        expires_at: mine ? '2026-02-04T09:00:00.000Z' : null,
+      })),
+    };
+    w.client.on(`GET /v1/orgs/${w.org}/access/${member.user_id}/entries`, (_body, target) => {
+      const kind = new URL(`https://hub.invalid${target}`).searchParams.get('kind')!;
+      const entries = lists[kind]!;
+      return {
+        user_id: member.user_id,
+        kind,
+        restricted: mine ? [] : ['times'],
+        entries,
+        next_before: null,
+        total: entries.length,
+      };
+    });
+  }
   return {
     org_id: w.org,
     as_of: new Date().toISOString(),
     totals: options.counted === false ? null : totals,
     counting: options.counting ?? false,
-    members: options.withoutCy === true ? members.slice(0, 2) : members,
+    // the figures alone (`detail=false`): the single entries are asked for on their own (`entries`)
+    members: (options.withoutCy === true ? members.slice(0, 2) : members).map(
+      ({ passkeys: _passkeys, agents: _agents, ...figures }) => figures,
+    ),
     next_after: options.nextAfter ?? null,
   };
 }
 
-const at = [{ path: '/o/:org/members', element: <MembersScreen /> }];
+const at = [
+  { path: '/o/:org/members', element: <MembersScreen /> },
+  { path: '/o/:org/members/all', element: <AllMembersScreen /> },
+  { path: '/o/:org/members/:member/access/:kind', element: <MemberAccessScreen /> },
+];
 const ROUTE = (w: OrgWorld) => `GET /v1/orgs/${w.org}/access`;
 
 function row(w: OrgWorld, who: 'ada' | 'bob' | 'cy'): HTMLElement {
@@ -270,14 +300,14 @@ describe('accounts and access', () => {
     expect(within(body).getByTestId('members.accounts.detail.joined')).toBeInTheDocument();
     // the workgroups stay in the row's own column, never a second time in its details (E-61)
     expect(within(body).queryByText(/Workgroups/)).toBeNull();
-    const passkeys = within(body).getAllByTestId('members.accounts.detail.passkey');
+    const passkeys = await within(body).findAllByTestId('members.accounts.detail.passkey');
     expect(passkeys.map((item) => item.textContent)).toEqual([
       expect.stringContaining('Passkey 17 sessions'),
       expect.stringContaining('Passkey 20 sessions'),
     ]);
     expect(within(passkeys[0]!).getAllByText('Private')).toHaveLength(2);
-    // both lists are the calm card table: a head from `md`, on a phone each time names its column itself
-    const entries = within(body).getByTestId('members.accounts.detail.entries');
+    // each list is the calm card table: a head from `md`, on a phone each time names its column itself
+    const entries = within(body).getByTestId('members.accounts.detail.passkey-table');
     expect(entries).toHaveAttribute('data-layout', 'card');
     expect(
       within(entries)
@@ -286,18 +316,16 @@ describe('accounts and access', () => {
     ).toEqual(['Access', 'Set up', 'Last used']);
     expect(within(passkeys[0]!).getByText('Set up')).toHaveClass('md:hidden');
     // an agent whose times the hub withheld: neither activation nor setup is shown
-    const pairing = within(body).getByTestId('members.accounts.detail.agent');
+    const pairing = await within(body).findByTestId('members.accounts.detail.agent');
     expect(pairing).toHaveTextContent('Hosted orchestrator');
     expect(within(pairing).getAllByText('Private')).toHaveLength(2);
     const sessions = within(body).getByTestId('members.accounts.detail.sessions.toggle');
     expect(sessions).toHaveTextContent('7 valid browser sessions');
     fireEvent.click(sessions);
-    expect(within(body).getAllByTestId('members.accounts.detail.session')).toHaveLength(2);
+    expect(await within(body).findAllByTestId('members.accounts.detail.session')).toHaveLength(7);
     expect(within(body).getByTestId('members.accounts.detail.session-table')).toHaveAttribute('data-layout', 'card');
-    // the hub's count of the sessions it did not list, never one of the client's own
-    expect(within(body).getByTestId('members.accounts.detail.sessions.more')).toHaveTextContent(
-      '5 more sessions not listed',
-    );
+    // the whole list stands here, so no link leads to another page
+    expect(within(body).queryByTestId('members.accounts.sessions.show-all')).toBeNull();
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
       '2 agents disconnected or not completed',
     );
@@ -305,7 +333,7 @@ describe('accounts and access', () => {
     expect(screen.queryByTestId('members.accounts.dialog')).toBeNull();
     // the own account: every time, how the agent is connected
     const own = within(openAccess(row(w, 'ada'))).getByTestId('members.accounts.detail.body');
-    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent 1');
+    expect(await within(own).findByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent 1');
     expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Connected remotely');
     expect(within(own).queryByText('Private')).toBeNull();
     // a time in a list is relative, its exact local time a button away (keyboard and touch, C7)
@@ -341,18 +369,84 @@ describe('accounts and access', () => {
     );
   });
 
-  it('orders the rows by a figure of the hub, an unknown one below every number', async () => {
+  it('orders every member by a figure of the hub on the list page, an unknown one below every number', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => answer(w, { withoutCy: true }));
-    mount(w, at, `/o/${w.org}/members`);
+    mount(w, at, `/o/${w.org}/members/all?sort=access-permanent`);
     await screen.findAllByTestId('members.item.permanent');
-    const sort = screen
-      .getAllByTestId('members.list.sort')
-      .find((button) => button.dataset.column === 'access-permanent')!;
-    fireEvent.click(sort);
     const order = () => screen.getAllByTestId('members.item').map((item) => item.getAttribute('data-member'));
     // a number column orders descending first: Bob 3, Ada 2, Cy not sent
     expect(order()).toEqual([w.others.bob.id, w.others.ada.id, w.others.cy.id]);
+  });
+
+  it('asks on the members page for the figures of the rows it shows alone, and offers no order by them', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    const query = new URL(`https://hub.invalid${w.client.of(ROUTE(w))[0]!.target}`).searchParams;
+    expect(query.get('detail')).toBe('false');
+    expect(new Set(query.get('members')!.split(','))).toEqual(
+      new Set(screen.getAllByTestId('members.item').map((item) => item.getAttribute('data-member'))),
+    );
+    expect(
+      screen.getAllByTestId('members.list.sort').some((button) => button.dataset.column === 'access-permanent'),
+    ).toBe(false);
+  });
+
+  it('shows the first ten passkeys of a member and leads to all of them, read page by page', async () => {
+    const w = await accessWorld();
+    names(w, { [w.others.bob.id]: 'Bob' });
+    w.client.on(ROUTE(w), () => answer(w));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    const passkey = (number: number) => ({ number, created_at: null, last_used_at: null, sessions: 0 });
+    const entries = `GET /v1/orgs/${w.org}/access/${w.others.bob.id}/entries`;
+    w.client.on(entries, (_body, target) => {
+      const query = new URL(`https://hub.invalid${target}`).searchParams;
+      const limit = query.get('limit') === '10' ? 10 : 100;
+      const from = query.has('before') ? limit : 0;
+      return {
+        user_id: w.others.bob.id,
+        kind: query.get('kind'),
+        restricted: ['times'],
+        entries:
+          query.get('kind') === 'passkey'
+            ? Array.from({ length: Math.min(limit, 120 - from) }, (_, index) => passkey(from + index + 1))
+            : [],
+        next_before: from === 0 ? 'next' : null,
+        total: 120,
+      };
+    });
+    const dialog = openAccess(row(w, 'bob'));
+    expect(await within(dialog).findAllByTestId('members.accounts.detail.passkey')).toHaveLength(10);
+    const all = within(dialog).getByTestId('members.accounts.passkeys.show-all');
+    expect(all).toHaveTextContent('Show all 120');
+    fireEvent.click(all);
+    expect(await screen.findByTestId('members.access-list.title')).toHaveTextContent(/^Passkeys of Bob/);
+    await screen.findAllByTestId('members.accounts.detail.passkey');
+    expect(screen.getByTestId('members.access-list.back')).toHaveAttribute('href', `/o/${w.org}/members`);
+    for (let step = 0; step < 6 && !w.client.of(entries).at(-1)!.target.includes('before='); step += 1)
+      readOn('members.access-list.rows');
+    await waitFor(() =>
+      expect(w.client.of(entries).at(-1)!.target.split('?')[1]).toBe('kind=passkey&limit=100&before=next'),
+    );
+  });
+
+  it('keeps the list page of a member for admins and for the lists the hub has', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w));
+    mount(w, at, `/o/${w.org}/members/${w.others.bob.id}/access/everything`);
+    expect(await screen.findByTestId('members.access-list.not-available')).toBeVisible();
+    cleanup();
+    const plain = await accessWorld('bob');
+    mount(plain, at, `/o/${plain.org}/members/${plain.others.ada.id}/access/passkey`);
+    expect(await screen.findByTestId('members.access-list.not-available')).toBeVisible();
+    expect(plain.client.of(`GET /v1/orgs/${plain.org}/access/${plain.others.ada.id}/entries`)).toHaveLength(0);
+    cleanup();
+    const failing = await accessWorld();
+    mount(failing, at, `/o/${failing.org}/members/${failing.others.bob.id}/access/session`);
+    expect(await screen.findByTestId('members.accounts.entries.failed')).toHaveAttribute('data-code', 'not_found');
   });
 
   it('shows the own sessions with the time until each ends', async () => {
@@ -362,9 +456,8 @@ describe('accounts and access', () => {
     await screen.findAllByTestId('members.item.permanent');
     const ada = openAccess(row(w, 'ada'));
     fireEvent.click(within(ada).getByTestId('members.accounts.detail.sessions.toggle'));
-    const until = within(ada).getByTestId('members.accounts.detail.session.until');
+    const until = await within(ada).findByTestId('members.accounts.detail.session.until');
     expect(within(until).getByTestId('members.accounts.detail.session.until.toggle')).toBeInTheDocument();
-    expect(within(ada).queryByTestId('members.accounts.detail.sessions.more')).toBeNull();
   });
 
   it('shows a time of the own account that does not exist as never used, never as private', async () => {
@@ -373,14 +466,14 @@ describe('accounts and access', () => {
     mount(w, at, `/o/${w.org}/members`);
     await screen.findAllByTestId('members.item.permanent');
     const ada = openAccess(row(w, 'ada'));
-    const used = within(ada).getByTestId('members.accounts.detail.agent.used');
+    const used = await within(ada).findByTestId('members.accounts.detail.agent.used');
     expect(used).toHaveTextContent('Not used yet');
     expect(used).toHaveAttribute('data-private', 'false');
     expect(within(ada).queryByText('Private')).toBeNull();
     closeAccess();
     // another member's withheld time stays private, with its reason
     const bob = openAccess(row(w, 'bob'));
-    const hidden = within(bob).getByTestId('members.accounts.detail.agent.used');
+    const hidden = await within(bob).findByTestId('members.accounts.detail.agent.used');
     expect(hidden).toHaveTextContent('Private');
     expect(hidden).toHaveAttribute('data-private', 'true');
     expect(within(bob).getByText('Only the person sees these times.')).toBeInTheDocument();
@@ -404,7 +497,7 @@ describe('accounts and access', () => {
   it('says so when the list of members was cut', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => answer(w, { nextAfter: w.others.cy.id }));
-    mount(w, at, `/o/${w.org}/members`);
+    mount(w, at, `/o/${w.org}/members/all`);
     expect(await screen.findByTestId('members.accounts.truncated')).toHaveTextContent('Not every member is listed');
     expect(w.client.of(ROUTE(w)).length).toBeGreaterThanOrEqual(ACCESS_PAGES);
   });
@@ -447,7 +540,7 @@ describe('accounts and access', () => {
       return { ...theirs, org_id: other, totals: { ...theirs.totals!, accounts: { total: 9, admins: 4, members: 5 } } };
     });
     function Probe({ org }: { readonly org: string }) {
-      const read = useAccess(org, true, 0);
+      const read = useAccess(org, loadEveryAccess, 0);
       return (
         <p data-testid="probe" data-loading={String(read.loading)}>
           {read.value === null ? 'none' : `${read.value.orgId} ${read.value.totals?.accounts.total ?? ''}`}
