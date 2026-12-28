@@ -976,7 +976,7 @@ def test_the_first_failure_counts_per_version(version: int) -> None:
     gets its time again."""
 
     class Context:
-        pass
+        identity = None
 
     context = Context()
     unopened._failing(context)["r"] = unopened.Failing(2, NOW)
@@ -1087,7 +1087,7 @@ def test_a_cached_login_is_read_while_the_logs_are_not_reached(
 
 @pytest.mark.parametrize("kind", cache.KINDS)
 def test_only_a_refused_subscription_login_is_counted(kind: str) -> None:
-    context = type("Context", (), {})()
+    context = type("Context", (), {"identity": None})()
     cache.refused(context)[ALICE, kind] = cache.Refusal(ALICE, "r", 2)
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
     assert ("r" in unopened._failing(context)) is (kind in SUBSCRIPTION_KINDS)
