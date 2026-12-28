@@ -52,9 +52,10 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   and still none after the first start; once per head and open cycle. A start dispatches every light workflow, so each
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
-  the claim of the first of those attempts count, but for a start marked `records` (`_since`). A run whose event the
-  mirror does not keep may be such a run or not: it proves no agreement and no difference (`event_not_kept`), and only
-  a light workflow without any run says that the start did not follow whole.
+  the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
+  workflow that had a run of the head before it (`_ran`). A run whose event the mirror does not keep may be such a run
+  or not: it proves no agreement and no difference (`event_not_kept`), and only a light workflow without any run says
+  that the start did not follow whole.
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
   of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).

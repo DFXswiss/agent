@@ -19,8 +19,8 @@ pull request of such a repository waited for ever with the reason `merge_method`
 DFXswiss/backend#7243). The hub then asks GraphQL for the same three settings (`hidden`, `SETTINGS_QUERY`, `settings`).
 
 A private repository of an organization on GitHub Free can have no rule at all: GitHub answers the request for the
-rules of its base with `403` and `NO_RULES`. That is the answer "no rule" (`without_rules`), not one that did not read, so the
-settings of the repository alone decide. Taken for unread, it left no method, and the hub never merged there
+rules of its base with `403` and `NO_RULES`. That is the answer "no rule" (`without_rules`), not one that did not read,
+so the settings of the repository alone decide. Taken for unread, it left no method, and the hub never merged there
 (2026-12-28: DFXswiss/backend#7334).
 """
 

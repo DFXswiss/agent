@@ -290,14 +290,15 @@ def test_a_start_recorded_again_with_the_review_records_is_one_case(name: str) -
 
 @pytest.mark.parametrize("between", ["refused:unsent_throttled", "stale", "refused:again_github_502"])
 def test_a_start_sent_in_part_is_completed_by_the_next_one(between: str) -> None:
-    """The hub then starts only what has no run since the first of those attempts, whatever ended between them."""
+    """The hub then starts only what has no run since the first of those attempts, whatever ended between them; one
+    marked `records` leaves out what has a run of the head (`live._ran`)."""
     sent = (_run(50, ONE, 0.5, 5, dispatched=True), _run(51, TWO, 20.5, 25, dispatched=True))
-    for records, expected in (("false", ("agree", "own_write")), ("true", ("unexplained", "partly_followed"))):
+    for records in ("false", "true"):
         detail = {"cycle": "0", "records": records}
         outcomes = ((AT, "refused:again_partly"), (_at(10), between), (_at(20), "done"))
         intents = tuple(Intent("ci_dispatch", A, at, "live", detail, frozenset({outcome})) for at, outcome in outcomes)
         found = _judged("ci_dispatch", _history("ci_dispatch", {"intents": intents, "runs": sent}))
-        assert found[-1] == expected, records
+        assert found[-1] == ("agree", "own_write"), records
 
 
 @pytest.mark.parametrize(("records", "expected"), [("true", "agree"), ("false", "unexplained")])
@@ -306,7 +307,7 @@ def test_a_start_of_the_records_leaves_out_the_workflow_that_ran_before(records:
     ran = {"runs": (_run(50, ONE, -20, -10, dispatched=True), _run(51, TWO, 1, 5, dispatched=True))}
     start = Intent("ci_dispatch", A, AT, "live", {"cycle": "0", "records": records}, frozenset({"done"}))
     found = _judged("ci_dispatch", _history("ci_dispatch", {"intents": (start,)}, ran))
-    assert found[0][0] == expected
+    assert found[-1][0] == expected  # the case before it is the start of the workflow that ran first
 
 
 @pytest.mark.parametrize("name", KINDS)
