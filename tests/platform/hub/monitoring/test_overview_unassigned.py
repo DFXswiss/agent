@@ -1,11 +1,13 @@
 """U-HUB-monitoring (the unassigned entries page by page): `GET /v1/monitoring/overview?part=unassigned` - the VMs of an
 unlisted device and the sessions without a listed VM, in the order and with the number the whole overview gives
-(03-api.md section 4.11)."""
+(03-api.md section 4.11) -, and in the same way the VMs of a device and the sessions of a VM."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,11 +16,14 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring import capacity, read, routes
+from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, overview
+from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, by, overview
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.walking import walk
 
 ROUTE = "/v1/monitoring/overview"
+FIXTURES = Path(__file__).resolve().parents[4] / "contracts/fixtures/api"
 DEEP = b64u_encode(b"[" * 12000)
 """A cursor of JSON nested deeper than the decoder reads (a `RecursionError`)."""
 
@@ -143,6 +148,9 @@ def test_the_sessions_on_the_vms_of_a_page_are_cut_and_said(watch: Watch, monkey
     body = page(watch, watch.admin, limit="1")
     assert [item["session_id"] for item in body["sessions"]] == scene.on_vm[:1]
     assert body["truncated"] is True
+    # the number of the VM's sessions counts those the cap cut as well
+    vm = by(overview(watch, watch.admin)["vms"], "vm_id")[scene.vms[0]]
+    assert body["vms"][0]["sessions_total"] == vm["sessions_total"] > 1
 
 
 def test_a_member_sees_only_the_entries_of_readable_workgroups(watch: Watch) -> None:
@@ -174,6 +182,86 @@ def test_the_vms_of_a_retired_device_are_unassigned(watch: Watch) -> None:
     assert overview(watch, watch.admin)["summary"]["unassigned"] == 1
 
 
+def test_a_vm_of_a_device_the_cap_of_the_list_cut_is_not_unassigned(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure of the overview and the pages take the devices of the org, whatever the cap of the device list shows
+    of them."""
+    unknown = estate(watch).vms
+    total = page(watch, watch.admin)["total"]
+    second = watch.world.device()
+    watch.world.join(watch.mine, second, wgs={watch.mine.default_wg: "device"})
+    vms = {watch.vm(device, watch.mine.default_wg) for device in (watch.own, second)}
+    monkeypatch.setattr(workgroups_read, "DEVICES_MAX", 1)
+    whole = overview(watch, watch.admin)
+    assert (len(whole["devices"]), whole["devices_truncated"]) == (1, True)
+    shown = {device["device_id"] for device in whole["devices"]}
+    assert any(vm["device_id"] not in shown for vm in whole["vms"] if vm["vm_id"] in vms)
+    body = page(watch, watch.admin)
+    assert [vm["vm_id"] for vm in body["vms"]] == unknown
+    assert whole["summary"]["unassigned"] == body["total"] == total
+
+
+def test_every_statement_of_a_page_reads_one_snapshot(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What commits between two statements of a page is in none of them: a VM that is deleted after the read of the VMs
+    would leave its session neither below the VM nor among the sessions without one."""
+    scene = estate(watch)
+    before = page(watch, watch.admin)
+    changed: list[str] = []
+    after = read._after
+
+    def between(alias: str, *args: Any) -> str:
+        # `_after` builds the condition of the read of the VMs first, then the one of the read of the sessions
+        if alias == "s":
+            watch.desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", scene.vms[0])
+            changed.append(active(watch, watch.session(watch.own, watch.mine.default_wg)[1], 0, None))
+        return after(alias, *args)
+
+    monkeypatch.setattr(read, "_after", between)
+    assert page(watch, watch.admin) == before
+    assert changed == []  # the first page builds no condition of the sessions
+    first = page(watch, watch.admin, limit=str(len(scene.vms) + 1))
+    expected = page(watch, watch.admin, before=first["next_before"])
+    assert len(changed) == 1
+    monkeypatch.setattr(read, "_after", after)
+    assert expected["total"] == before["total"]
+    assert entries(expected) == scene.loose[1:]
+    assert page(watch, watch.admin)["total"] != before["total"]
+
+
+def test_an_open_session_is_read_by_its_vm(watch: Watch) -> None:
+    """The sessions without a listed VM by the counts of the open sessions per VM, folded or not, each entry once: a
+    session that moved to a listed VM is none any more, one whose VM was deleted is one."""
+    wg = watch.mine.default_wg
+    listed, gone = watch.vm(watch.own, wg), watch.vm(watch.own, wg, "deleted")
+    found = [active(watch, watch.session(watch.own, wg)[1], age, vm) for age, vm in enumerate((None, gone, listed))]
+    assert entries(page(watch, watch.admin)) == found[:2]
+    with watch.hub.pool.connection() as connection:
+        assert read.fold_session_counts(connection) > 0
+    assert entries(page(watch, watch.admin)) == found[:2]
+    active(watch, found[0], 0, listed)
+    watch.desk.execute("UPDATE hub.vm SET state = 'running' WHERE id = %s", gone)
+    assert (entries(page(watch, watch.admin)), page(watch, watch.admin)["total"]) == ([], 0)
+
+
+def test_the_cursors_of_the_contract_fixtures_are_cursors_of_the_hub() -> None:
+    def fixture(name: str) -> dict[str, Any]:
+        return dict(json.loads((FIXTURES / name).read_text(encoding="utf-8")))
+
+    usage = fixture("monitoring-runner-usage.response/valid/page.json")
+    last = usage["people"][-1]
+    assert usage["next_before"] == capacity.person_cursor(last["core_seconds"], last["user_id"])
+    asked = fixture("monitoring-runner-usage.request/valid/page.json")
+    assert capacity.parse_page(asked["before"], asked["limit"]) is not None
+    entry = fixture("monitoring-overview.response/valid/unassigned.json")
+    part = read.parse_part("unassigned", entry["next_before"], None)
+    assert part is not None
+    assert part.page.before is not None
+    assert str(part.page.before[1]) == entry["sessions"][-1]["session_id"]
+    asked = fixture("monitoring-overview.request/valid/unassigned-page.json")
+    assert read.parse_part(asked["part"], asked["before"], asked["limit"]) is not None
+
+
 def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
     assert page(watch, watch.admin) == {
         "devices": [],
@@ -190,6 +278,12 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
     ("params", "pointer"),
     [
         ({"part": "devices"}, "/part"),
+        ({"part": "device"}, "/device"),
+        ({"part": "device", "device": "x"}, "/device"),
+        ({"part": "vm", "vm": "x"}, "/vm"),
+        ({"part": "unassigned", "vm": "vm-0a1b2c3d"}, "/vm"),
+        ({"device": "01930001-0000-7000-8000-000000000002"}, "/device"),
+        ({"part": "vm", "vm": "vm-0a1b2c3d", "before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"limit": "10"}, "/limit"),
         ({"before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"before": ""}, "/before"),
@@ -236,3 +330,71 @@ def test_a_cursor_names_a_vm_or_a_session() -> None:
     session = new_id()
     assert read.entry_key("vm-0a1b2c3d") == "vm-0a1b2c3d"
     assert str(read.entry_key(session)) == session
+
+
+def test_the_vms_of_a_device_come_in_pages_with_their_sessions_counted(watch: Watch) -> None:
+    """The VMs of the device the reader sees, in the order of the whole overview; a deleted one, one of another
+    workgroup and one of another organization on a shared device are neither listed nor counted."""
+    wg, found = watch.mine.default_wg, []
+    for age in range(3):
+        vm = watch.vm(watch.shared, wg)
+        watch.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", watch.now() - timedelta(hours=age), vm)
+        found.append(vm)
+    watch.vm(watch.shared, wg, "deleted")
+    watch.vm(watch.own, wg)
+    hidden = watch.vm(watch.shared, watch.hidden)
+    watch.vm(watch.shared, watch.other.default_wg)
+    active(watch, watch.session(watch.shared, wg)[1], 5, found[1])
+    params = {"org": watch.mine.id, "part": "device", "device": watch.shared.id}
+    rows, totals = walk(watch.member.browser, ROUTE, "vms", limit=2, **params)
+    assert ([item["vm_id"] for item in rows], totals) == (found, {3})
+    assert [item["sessions_total"] for item in rows] == [0, 1, 0]
+    whole = {item["vm_id"]: item for item in overview(watch, watch.member)["vms"]}
+    assert rows == [whole[vm] for vm in found]
+    seen, totals = walk(watch.admin.browser, ROUTE, "vms", limit=9, **params)
+    assert ({item["vm_id"] for item in seen}, totals) == ({*found, hidden}, {4})
+    first = get(watch, watch.member, part="device", device=watch.shared.id).json()
+    assert (first["sessions"], first["workvms"], first["devices"], first["truncated"]) == ([], [], [], False)
+
+
+def test_the_sessions_of_a_vm_come_in_pages_with_their_work_vms(watch: Watch) -> None:
+    """The visible sessions on the VM, the most recently active first, also one that ended a minute ago; every session
+    has its work VMs on its own page."""
+    wg = watch.mine.default_wg
+    vm, other = watch.vm(watch.own, wg), watch.vm(watch.own, wg)
+    found = [active(watch, watch.session(watch.own, wg)[1], age, vm) for age in range(4)]
+    watch.desk.execute(
+        "UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=1), found[2]
+    )
+    old = active(watch, watch.session(watch.own, wg)[1], 9, vm)
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(hours=1), old)
+    active(watch, watch.session(watch.own, wg)[1], 1, other)
+    watch.sample("workvm", "wvm-0a000001", watch.own, session=found[3], state="running")
+    params = {"org": watch.mine.id, "part": "vm", "vm": vm}
+    rows, totals = walk(watch.member.browser, ROUTE, "sessions", limit=3, **params)
+    assert ([item["session_id"] for item in rows], totals) == (found, {4})
+    assert [item["workvms_total"] for item in rows] == [0, 0, 0, 1]
+    first = get(watch, watch.member, part="vm", vm=vm, limit="3").json()
+    last = get(watch, watch.member, part="vm", vm=vm, limit="3", before=first["next_before"]).json()
+    assert (first["workvms"], [item["session_id"] for item in last["workvms"]]) == ([], [found[3]])
+
+
+def test_a_device_or_vm_the_reader_does_not_see_is_not_found(watch: Watch) -> None:
+    """A device of no or another organization, a deleted VM and one of a workgroup the member does not read; and nobody
+    outside the organization reads any of its devices and VMs."""
+    wg = watch.mine.default_wg
+    vm, gone, hidden = watch.vm(watch.own, wg), watch.vm(watch.own, wg, "deleted"), watch.vm(watch.own, watch.hidden)
+    foreign = watch.vm(watch.shared, watch.other.default_wg)
+    assert get(watch, watch.member, part="vm", vm=vm).status_code == 200
+    for params in (
+        {"part": "device", "device": new_id()},
+        {"part": "vm", "vm": "vm-ffffffff"},
+        {"part": "vm", "vm": gone},
+        {"part": "vm", "vm": hidden},
+        {"part": "vm", "vm": foreign},
+    ):
+        assert get(watch, watch.member, **params).status_code == 404, params
+    for params in ({"part": "device", "device": watch.own.id}, {"part": "vm", "vm": vm}):
+        assert get(watch, watch.other.founder, **params).status_code == 404
+    elsewhere = {"org": watch.other.id, "part": "device", "device": watch.own.id}
+    assert watch.other.founder.browser.get(ROUTE, params=elsewhere).status_code == 404

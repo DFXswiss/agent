@@ -7,8 +7,11 @@ instead (`page`), in the order of the overview, at most `limit` entries behind t
 checks (`overview._checks_page`) also says whole what a person confirms there: the open checks, the exception and the
 lock (`overview._confirmed`).
 
-The cursor is the sort key of the last entry (`key`), not its position: an entry that comes or goes between two pages
-moves no other one out of the reader's sight. A check whose state changes between two pages changes its own key: it may
+The cursor is made of the sort key of the last entry (`key`, `cursor`), not of its position: an entry that comes or goes
+between two pages moves no other one out of the reader's sight. It holds a long name shortened, with the hash of the
+whole one: the page finds the entry by it and goes on behind it, in the order of the whole names. When that entry is
+gone, the page begins with the names that share its first `NAME_BYTES` bytes, so some of them may come twice and none
+is left out. A check whose state changes between two pages changes its own key: it may
 come twice or, once it stands before the cursor, on no later page. The cursor belongs to no pair of head and base; the
 answer names its pair, so a reader sees when a page is of another one.
 """
@@ -28,7 +31,8 @@ from agent_hub.events.routes import parse_count
 PULLS, MIGRATIONS, SWITCHES, CHECKS = "pulls", "migrations", "switches", "checks"
 PARTS = (PULLS, MIGRATIONS, SWITCHES, CHECKS)
 NAME_BYTES = 150
-"""How much of a name a key holds: a cursor stays within `CURSOR_MAX`."""
+"""How much of a name a cursor holds: it stays within `CURSOR_MAX`."""
+HASH_BYTES = 8
 CURSOR_MAX = 256
 """The longest cursor of the contract; a longer one is refused before anything of it is decoded."""
 
@@ -47,7 +51,8 @@ def _cursor(text: str) -> bytes:
         found = b64u_decode(text) if len(text) <= CURSOR_MAX else b""
     except CryptoError:
         found = b""
-    if not found:  # too long or malformed; an empty cursor would read the first page again
+    # too long or malformed: without a rank, a separator and a hash it names no entry and would read some page or other
+    if len(found) < HASH_BYTES + 2 or found[-HASH_BYTES - 1] != 0:
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return found
 
@@ -68,17 +73,29 @@ def asked(part: str | None, before: str | None, limit: str | None) -> Asked | No
 
 
 def key(rank: int, name: str) -> bytes:
-    """The sort key of an entry: its rank (the state of a check, the series of a migration), then its name; names
-    alike in their first `NAME_BYTES` bytes are told apart by their hash."""
-    raw = name.encode("utf-8")
-    return bytes([rank]) + raw[:NAME_BYTES] + b"\0" + hashlib.sha256(raw).digest()[:8]
+    """The sort key of an entry: its rank (the state of a check, the series of a migration), then its whole name."""
+    return bytes([rank]) + name.encode("utf-8")
+
+
+def cursor(found: bytes) -> bytes:
+    """The cursor behind the entry of the key `found`: the key with its name shortened, and the hash of the name."""
+    return found[: NAME_BYTES + 1] + b"\0" + hashlib.sha256(found[1:]).digest()[:HASH_BYTES]
+
+
+def _behind(keys: Iterable[bytes], before: bytes) -> bytes:
+    """The key the page of the cursor `before` begins behind: its entry's, else the shortened one it holds."""
+    held = before[: -HASH_BYTES - 1]
+    return next((found for found in keys if found.startswith(held) and cursor(found) == before), held)
 
 
 def page[T](items: Iterable[tuple[bytes, T]], ask: Asked) -> tuple[list[T], str | None]:
     """The entries of the page and the cursor of the next one, None at the end."""
-    left = sorted((item for item in items if ask.before is None or item[0] > ask.before), key=lambda item: item[0])
+    left = sorted(items, key=lambda item: item[0])
+    if ask.before is not None:
+        after = _behind((found for found, _item in left), ask.before)
+        left = [item for item in left if item[0] > after]
     found = left[: ask.limit]
-    return [item for _key, item in found], b64u_encode(found[-1][0]) if len(left) > len(found) else None
+    return [item for _key, item in found], b64u_encode(cursor(found[-1][0])) if len(left) > len(found) else None
 
 
 def short(names: Sequence[Sequence[str]], limit: int) -> list[list[str]]:

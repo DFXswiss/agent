@@ -27,6 +27,11 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "events": {
+      "type": "string",
+      "const": "true",
+      "description": "each entry carries its `events` (LISTS-HUB-PARTS)"
     }
   },
   "additionalProperties": false

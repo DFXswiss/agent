@@ -143,6 +143,9 @@ OTHER_BRACES = {
     # the routes whose totals and pages the indexes serve, named in their comments (ADR-1191, #2850)
     "20261226220602_invite_org_kind_index": "`GET /v1/orgs/{org}/invites`",
     "20261226220603_audit_merge_history": "`GET /v1/orgs/{org}/audit`",
+    # the routes of a task's CI runs and of its history, named in the comments of their indexes (ADR-1191)
+    "20261227055624_event_ci_runs": "`GET /v1/tasks/{task}/ci-runs`",
+    "20261227094623_task_history_indexes": "`GET /v1/tasks/{task}/history`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

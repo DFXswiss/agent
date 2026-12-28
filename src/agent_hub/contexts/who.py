@@ -26,6 +26,10 @@ The work is one statement for the rights of every named workgroup (`rights.reada
 (`involvement.read_places`: one statement each for the links, the rows, the tasks and their sessions, the link facts
 once for all links) and one for the answer's tasks - never a statement per workgroup, place or task (E-87, owner order
 of 2026-12-16); no GitHub call.
+
+With `before` or `limit` the answer is one page of the tasks of all named places together, newest first, with
+`next_before` and `total` (`agent_hub.contexts.took_part`): `tasks` in the order of the page, and `places` only the
+tags a link or a task of the page names.
 """
 
 from __future__ import annotations
@@ -35,7 +39,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.contexts import involvement
+from agent_hub.contexts import involvement, took_part
+from agent_hub.events import paging
 from agent_hub.events.read import stored_json
 from agent_hub.orgs import rights
 
@@ -88,15 +93,29 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any, online_seconds: int) -> dict[str, Any]:
+def lookup(
+    connection: Connection,
+    user: UUID,
+    places: list[Place],
+    *,
+    now: Any,
+    online_seconds: int,
+    page: paging.Window | None = None,
+) -> dict[str, Any]:
     """The answer of the route for the named places (module docstring); `now` is the hub's time of the links'
-    `watch` and `untold` (with the devices' `online_seconds`, ADR-608)."""
+    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `page` that page of the tasks."""
     wgs = list(dict.fromkeys(place[0] for place in places))
     readable = rights.readable_wgs(connection, user, wgs)
     wanted = [place for place in dict.fromkeys(places) if place[0] in readable]
-    answers = involvement.read_places(connection, wanted, now=now, online_seconds=online_seconds, named_only=True)
-    found: list[dict[str, Any]] = []
+    extra: dict[str, Any] = {}
     order: list[str] = []
+    if page is None:
+        answers = involvement.read_places(connection, wanted, now=now, online_seconds=online_seconds, named_only=True)
+    else:
+        part = took_part.read(connection, wanted, page, now=now, online_seconds=online_seconds)
+        answers, extra = part.answers, part.extra()
+        order.extend(str(task) for task in part.tasks)
+    found: list[dict[str, Any]] = []
     for (wg, epoch, tag), answer in answers.items():
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})
         order.extend(task["task_id"] for task in answer["tasks"])
@@ -106,4 +125,5 @@ def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any,
         "places": found,
         "tasks": [_task(rows[task]) for task in ids if task in rows],
         "unread": sorted(str(wg) for wg in wgs if wg not in readable),
+        **extra,
     }
