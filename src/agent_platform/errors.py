@@ -358,13 +358,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`revoke_at` if you no longer need it."
     ),
     ("invalid_argument", "program_org"): (
-        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
-        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+        "This command adds a subscription of the second agent program for an organization: name it with "
+        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`, "
+        "or by its ID with `agent-platform subscriptions login --id <subscription_id>`."
     ),
     ("invalid_argument", "program_options"): (
         "The second agent program signs in with its own code in the browser, so the options of the first program's "
         "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
         "out. `--name`, `--note`, `--device` and `--wait` do."
+    ),
+    ("invalid_argument", "own_use"): (
+        "Only your own subscription is switched to your own sessions; one of an organization serves the organizations "
+        "of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
     ),
     ("invalid_argument", "first_program_only"): (
         "Only a subscription of the first agent program has an own mailbox; this one is of the second program. "
@@ -400,13 +405,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "The new owner already holds the most subscriptions of the first agent program; nothing was stored. "
         "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further subscriptions of the second agent program; nothing was "
-        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
-        "subscriptions remove --id <subscription_id>`), then run the command again."
+        "The new owner already holds the most subscriptions of the second agent program; nothing was stored. "
+        "Remove one (`agent-platform subscriptions list` names your own, `agent-platform subscriptions org --org "
+        "<org_id>` an organization's, `agent-platform subscriptions remove --id <subscription_id>`), then run the "
+        "command again."
     ),
     ("hub_refused", "program_exists"): (
         "The new owner already holds a subscription login of the second agent program, so nothing was moved. An "
@@ -420,12 +426,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "The hub does not take a login for this subscription: it was removed, or another subscription of the second "
         "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),
     ("hub_refused", "program_device_outdated"): (
-        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "The device's runner does not keep every subscription of the second agent program by its ID, so nothing was "
         "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),

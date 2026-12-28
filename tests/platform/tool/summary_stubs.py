@@ -28,7 +28,7 @@ from .test_subscriptions import _shared_row, body, sealed
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
-PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
+SERVING, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
 
 
 def added(n: int) -> str:
@@ -55,9 +55,10 @@ def operator(hub: HubFake, account: User, org: str | None = None) -> None:
 
 
 def seed(hub: HubFake, account: User) -> None:
-    """The records of the fixture with their names; the one the hub skipped does not verify here either."""
-    primary = sealed(hub, account, body(name="Main"), record_id=PRIMARY)
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    """The records of the fixture with their names, `SERVING` for the own sessions; the one the hub skipped does not
+    verify here either."""
+    serving = sealed(hub, account, body(name="Main"), record_id=SERVING)
+    hub.credentials[(account.id, KIND)] = {"record": serving, "version": 1}
     for record, name, use in (
         (POOL, "Zeta", {"pool": True, "orgs": []}),
         (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
@@ -197,9 +198,7 @@ def blocked_usage(windows: list[Json], at: str, variant: str, *, blocked: bool =
     at the time of the answer `at`, with a `blocked` limit without an end (`blocked`) or none: `further_usage` - the
     rule of `subscription_state`: the latest of the block's "now" and every later reset of a used-up counted window
     (with `fable` also the week of Fable; with `fable` "now" whenever a used-up counted window names no reset), shown
-    as none when that is "now". The primary record's `own_usage` (`own_release`) gives the same for its block as long
-    as the device reported no limit (`hub.quota_limit`), else the later release of both. The stubs keep no other limit
-    - a streak or `retry_after` mark, a deferral, the primary record's device limit (`quota_limit`) - which would
+    as none when that is "now". The stubs keep no other limit - a streak or `retry_after` mark, a deferral - which would
     exhaust a record with that limit's end."""
     now = parse_time(at)
     limit = limits.Limit("blocked", limits.BLOCKED, now, None, None, UUID(int=0)) if blocked else None
@@ -241,7 +240,7 @@ def listed_reading(answer: Json, key: str, *, device: bool = True) -> Json | Non
     are every window either variant names - the counted ones (`factors`) and the others (`uncounted`) of the general
     variant, which leaves out the week of Fable, and the counted ones of the variant `fable`, which keeps it -, each as
     the list names a window (`window`, `used_percent`, `resets_at`, `severity` null), ordered by name as the hub orders
-    the primary record's. `device`: with the measuring device (an own record); a shared one's reading comes without it
+    them. `device`: with the measuring device (an own record); a shared one's reading comes without it
     (`without_device`)."""
     items = _items(answer, key)
     first = items[0]
@@ -310,7 +309,7 @@ def _assert_record_state(item: Json, reading: Json | None, at: str, variant: str
     listed windows (`further_state`, `own_usage`, `usage_of`): none without a reading and a limit; `usable` only where
     its windows alone leave it usable; `exhausted` with the release `blocked_usage` gives - the same with or without a
     block wherever the windows alone exhaust it, and with a block otherwise. The stubs keep no other limit - a streak
-    or `retry_after` mark, a deferral, the primary record's device limit (`quota_limit`) - which would exhaust a record
+    or `retry_after` mark, a deferral - which would exhaust a record
     with that limit's end; such a stub fails this check."""
     windows = [] if reading is None else reading["windows"]
     if item["state"] is None:
@@ -365,7 +364,7 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
                 assert usage is not None
                 assert (usage.state, hub_summary.when(usage.release)) == (item["state"], item["release"]), item["key"]
             else:
-                reading = found.readings.get(account.id if item["key"] == PRIMARY else item["key"])
+                reading = found.readings.get(account.id if item["key"] == SERVING else item["key"])
                 if item["verdict"] == "verified" and not item["by_file"]:
                     _assert_record_state(item, reading, answer["at"], "fable" if fable else "general")
             if item["state"] == "exhausted" and item["figure"] is not None:
@@ -467,7 +466,7 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
     """The answer of `GET /v1/me/subscriptions` the hub gives beside the summary `answer`: both are built from the same
     records, token files and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). The caller holds the role
     `operator` with a granted organization (`operator`), so the summary may list token files. Every own record of the
-    summary gets the reading its item comes from (`listed_reading`; the primary record's under its owner): none for one
+    summary gets the reading its item comes from (`listed_reading`; the one of `SERVING` under its owner): none for one
     without a measurement or with a token file's reading (`by_file`). Every row of source `shared` is a row of
     `shared`, usable through the pool, with its reading without the measuring device and the `state` and `fable_state`
     the hub derives from it (`listed_state`; `hold`'s blocked one: not usable, with the release `blocked_usage` gives).
@@ -482,7 +481,7 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
     found.shared = []
     for item in answer["general"]["subscriptions"]:
         if item["source"] == "record":
-            found.readings[account.id if item["key"] == PRIMARY else item["key"]] = listed_reading(answer, item["key"])
+            found.readings[account.id if item["key"] == SERVING else item["key"]] = listed_reading(answer, item["key"])
         elif item["source"] == "shared":
             # the hub's address of a pool's row in an organization without a platform operator as a member
             row: dict[str, Any] = _shared_row(

@@ -1,4 +1,4 @@
-"""`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
+"""`subscriptions mailbox --from-kas`: subscriptions without an own mailbox take it over from the KAS account
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
 Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the
@@ -8,7 +8,7 @@ Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the 
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
 organization's (`agent_platform.orgkas`; `--org`, else the one `orgkas.team_org` takes), every active
 admin runs the command alike, and the candidates are the organization's subscriptions only, each opened with the
-organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
+organization's key; their mailboxes are stored and checked as the organization's (the check names it). A
 subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner
 decided that the organization's login serves the organization's subscriptions only, so such a subscription moves to the
 organization first (`subscriptions transfer`). Its own mailbox still counts as in use. The answer (the dry run and a
@@ -23,9 +23,9 @@ this command reads the switch after checking its arguments, so a failure of that
 next call to the hub failed (point 3 there). Everything else of its path with the switch off is as before, a
 `store_failed` row of the user's own login included (no `error_reason`, which only the organization's path names).
 
-1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
-   A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
-   no own mailbox yet; any other is `unchanged` with its reason (`primary`, `unverifiable`, `no_email`,
+1. The subscriptions: `--id` names one, `--all-missing` takes every one of `subscriptions list`.
+   A subscription is a candidate when it opens, has an address to sign in with (`email`) and
+   no own mailbox yet; any other is `unchanged` with its reason (`unverifiable`, `no_email`,
    `mailbox_present`).
 2. The mail accounts: `get_mailaccounts` of the KAS account. A candidate's address is matched exactly, ignoring case,
    against every address of every mail account; no match is `unchanged` (`no_match`), more than one mail account with
@@ -271,7 +271,7 @@ def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
         if row.get("kind") != subscriptions.KIND:
             continue
         record_id = str(row.get("id"))
-        entry: dict[str, Any] = {"id": record_id, "primary": False, "status": "unverifiable", "name": None}
+        entry: dict[str, Any] = {"id": record_id, "status": "unverifiable", "name": None}
         entry.update(provider=row.get("provider", subscriptions.FIRST_PROVIDER), email=None, mailbox=None)
         found = subscriptions.fetch(account, record_id)
         if found is None:
@@ -300,7 +300,7 @@ def _selected(
     entries = own if org is None else _org_entries(account, org)
     every = own if org is None else [*entries, *own]
     if args.id is None:
-        return every, entries, [entry for entry in entries if not entry["primary"]]
+        return every, entries, entries
     wanted = uuid_argument(args.id)
     chosen = [entry for entry in entries if entry["id"] == wanted]
     if not chosen and org is not None and any(entry["id"] == wanted for entry in own):
@@ -338,8 +338,6 @@ def _closed(entries: list[dict[str, Any]], unknown: list[str]) -> dict[str, Any]
 
 def _skip(entry: dict[str, Any]) -> str | None:
     """Why a subscription is not a candidate (module docstring point 1), None for a candidate."""
-    if entry["primary"]:
-        return "primary"
     if entry["status"] == "unverifiable":
         return "unverifiable"
     if entry["email"] is None:
@@ -407,7 +405,7 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
         answer = subscriptions.fetch(account, record_id)
     except PlatformError as error:
         return {"result": "failed", "reason": "reread_failed", "error": error.code, "password_replaced": False}
-    if answer is None or answer.get("primary") is not False:
+    if answer is None:
         return changed
     if answer.get("owner_id") != (account.user_id if org is None else org):
         return changed  # compared before any key of the record's owner is read

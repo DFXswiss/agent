@@ -83,6 +83,7 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
         "note": "team",
         "mailbox": BOX,
         "use": {"pool": False, "orgs": [ORG]},
+        "own_sessions": False,  # a new record serves the own sessions only by the owner's choice
     }
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
     assert state_of(hub).puts[-1]["expected_version"] == 0
@@ -152,10 +153,10 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(tool: Tool, hub:
     broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
     assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "decrypt_failed"
     with pytest.raises(PlatformError) as gone:
-        subscriptions._own_mailbox(cast(Any, SimpleNamespace(call=_not_found)), uuid7())
+        subscriptions._login_form(cast(Any, SimpleNamespace(call=_not_found)), uuid7())
     assert gone.value.code == "not_found"
     with pytest.raises(PlatformError) as refused:
-        subscriptions._own_mailbox(cast(Any, SimpleNamespace(call=_forbidden)), uuid7())
+        subscriptions._login_form(cast(Any, SimpleNamespace(call=_forbidden)), uuid7())
     assert refused.value.fields["hub_error"] == "forbidden"
 
 

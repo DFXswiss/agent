@@ -1,6 +1,6 @@
 """Which subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
 against the hub double: `session show` and `task usage` name the subscriptions that served each session (an own record
-as `subscriptions list` names it, another person's by its owner, one that does not verify with its code), the one in
+as `subscriptions list` names it, another person's by its label, one that does not verify with its code), the one in
 use now or `none` with the access, and the tokens no subscription holds; `subscriptions usage` lists per person every
 session with the title of each task the user reads, and narrows to one session or task."""
 
@@ -63,7 +63,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     # never by its owner (ADR-703, owner order of 2026-12-23: none stored here, so the title says so with its ID); the
     # one in use now takes the address of its served entry
     label = f"shared-{theirs['subscription_id'][-8:]}"
-    now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
+    now = {key: value for key, value in _now(theirs).items() if key not in ("owner_id", "primary")}
     title = subaddresses.missing("owner", theirs["subscription_id"])
     assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
     assert "address" not in found["served"][0]
@@ -185,11 +185,11 @@ def test_a_served_subscription_of_an_organization_without_an_address_names_the_s
 
 
 @pytest.mark.parametrize("provider", ["claude", "openai"])
-def test_a_served_login_the_hub_calls_the_users_primary_one_stays_the_own_one(
+def test_a_served_login_the_hub_marks_for_a_form_without_an_id_stays_the_own_one(
     tool: Tool, hub: HubFake, account: User, provider: str
 ) -> None:
-    """`primary` is true only while the owner at the use holds the login, so it is the user's own one although the list
-    does not hold it."""
+    """`primary` is true only for the record a form without an ID means, and only while the owner at the use holds it,
+    so it is the user's own one although the list does not hold it."""
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     entry = _served(uuid7(), account.id, 0.5, primary=True, provider=provider)
     sessions_of(hub).served[session] = _block("subscription", _now(entry), entry)
@@ -761,8 +761,7 @@ def test_the_decision_names_the_reason_of_a_stored_address(
         assert ("address_fallback" in row) == (reason is not None)
     [other] = decision["candidates"]
     assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
-    # the use of the own sessions stands beside the address, as for the first provider's login
-    name = "seat@example.com (own sessions)" + ("" if reason is None else " [address_fallback: token_unreadable]")
+    name = "seat@example.com" + ("" if reason is None else " [address_fallback: token_unreadable]")
     assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
     # as a candidate that was not chosen; the line names the other one and no reason
     decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
@@ -783,15 +782,15 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
 ) -> None:
     """ADR-703: another owner's further subscription that served a session is named by its label as `subscriptions
     list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (no longer shared);
-    another person's primary subscription keeps its owner; the list is not read for it."""
+    the one the hub marks `primary` for older clients is no exception; the list is not read for them."""
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
     pooled, owner = uuid7(), uuid7()
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
     unstored = {"sealed": None, "missing": "owner"}
     shared = {**_served(pooled, owner, 0.5), "address": unstored}
-    primary = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
-    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
+    marked = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
+    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, marked)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
@@ -801,7 +800,6 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     title = subaddresses.missing("owner", pooled)
     assert found["now"] == {
         "subscription_id": pooled,
-        "primary": False,
         "provider": "claude",
         "own": False,
         "name": None,
@@ -810,4 +808,5 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     }
     first, second = found["served"]
     assert (first["label"], "owner_id" in first, first["title"]) == (label, False, title["title"])
-    assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "owner")
+    assert (second["label"], second["address_missing"]) == (f"shared-{marked['subscription_id'][-8:]}", "owner")
+    assert not {"owner_id", "primary"} & set(second)

@@ -11,7 +11,9 @@ Storing: a `claude_subscription` record (04-crypto.md section 4.4) with the body
 `{"token", "email", "kind": "login_token"|"setup_token", "expires_at"?}`, encrypted under the user's newest
 verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/claude_subscription` with
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
-`replace`; a `409 version_conflict` is retried once on the re-read record.
+`replace`; a `409 version_conflict` is retried once on the re-read record. Every write keeps the name, the note, the
+uses and the own mailbox of the record it replaces (`credentials.put_record`); a record that does not open is never
+written over, also not with `replace` (`hub_refused` with its reason; `subscriptions remove --id` ends it).
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
