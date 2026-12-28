@@ -5126,7 +5126,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
-  - Gebauter Stand heute (`develop` 09c2b48): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
+  - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
     Geschützte Branches, Merge-Kriterien und die übrigen Regeln eines Repositorys liegen je Workgroup, und ein Deploy-Ziel gehört einer Workgroup.
     Geräte öffnen den Schlüssel der GitHub App und stellen Tokens selbst aus, und die Tokens der Lese-App des Hubs und des CI-Controllers sind nicht auf ein Repository begrenzt.

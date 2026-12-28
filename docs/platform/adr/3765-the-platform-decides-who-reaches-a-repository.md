@@ -34,7 +34,7 @@ Section 9 names the points that are not the owner's decisions and wait for the o
 
 ### The state of today
 
-Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inventory.md) lists every place.
+Read in the code at `develop` 9daef3ca; the [inventory](../repository-access/inventory.md) lists every place.
 
 - **Where the list lives.**
   `repositories` is a field of the `settings.workgroup` event, sealed with the workgroup key.
@@ -261,7 +261,7 @@ They hold until the owner decides otherwise.
    Two different publications of one event make the list disputed, and an admin's publication settles it.
 4. A list nobody published is **unknown**, never empty: taking it as empty would open every repository to the workgroup.
 5. Admins see the proposal with every difference of rules, choose where section 8 asks them to, and can take single repositories out.
-6. The package RA-05 is released only when no list is unknown or disputed, no rule is undecided (section 8), and every active device runs the runner that asks the hub.
+6. The package RA-05 is released only when no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
 7. RA-05 applies the proposal in its migration on deployment.
    Should a list be unknown or disputed even then, its workgroup gets only the repositories it verifiably used, and the admins are told.
    From then on the hub enforces, empty means nothing, and the devices no longer read the sealed list.
@@ -323,12 +323,14 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-066](066-held-github-operations.md): an unassigned repository is held, no longer refused at once.
 - [ADR-084](084-fix-conflicts-by-merge-commit.md), [ADR-352](352-base-into-task-branches-in-seconds.md): the repository check of a merge into a branch is the hub's.
 - [ADR-094](094-rights-profiles-and-agent-roles.md), [ADR-670](670-fixed-task-in-the-workgroup-settings.md): merge criteria, separate duties and the fixed task belong to the repository.
+- [ADR-101](101-agent-vault.md): `web.request` with an item of the agent vault goes to no host of GitHub.
 - [ADR-107](107-captured-tasks.md): suggestions name only repositories within the reach.
 - [ADR-538](538-a-runner-is-only-hardware.md): the hub decides on the assignment before every token, and its steps P4 to P6 also end the minting of the App's tokens on devices.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md), [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-7: the merge rules are those of the repository.
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md): the level of a deploy target (open for confirmation).
 - [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md): who reads.
 - [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
+- [ADR-2852](2852-the-hub-measures-develop-every-night.md) point 11 and the concept [pull request records](../pull-request-records.md): who reads the measuring runs, the records and the state of the release reviews.
 - [ADR-1049](1049-milestones.md): the figures and the shown state of a milestone follow the reader's reach, and hidden pull requests are not counted.
 - [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): the switch and the opt-out of auto-merge, and the write decision a merge request needs.
 - [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person's own act needs the person's reach, no longer only the membership in the organization; everything else of it stays (section 6).
