@@ -317,6 +317,9 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
                 read = "\n".join(str(line[0]) for line in lines)
                 assert "Index Only Scan using audit_merge_history on audit" in read, read
                 assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
+                # both by the organization and the target: by less the count would read other histories too
+                key = f"Index Cond: ((org_id = '{org}'::uuid) AND (target_id = '{HISTORY}'::text)"
+                assert read.count(key) == 2, read
                 assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
 
 
