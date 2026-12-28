@@ -7,6 +7,10 @@
   Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
   script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
   number the named tests need, and more only for tests that use them.
+  The device your session runs on may be the only one the VM may start on, and it must have all its memory and disk free
+  at once: 12 or 16 cores need an almost empty device, however quiet the other devices are.
+  After a refusal or a `timeout` for want of room, order the next smaller size that does for the tests, with fewer tests
+  per run when it is slower; never repeat the same size at once, since the refused run already waited its time.
   A credential comes only from an item of the agent vault (`vault`):
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npx vitest run tests/example.test.ts"}}`
   `files` names result files the platform takes out of the VM before it goes, also after a red run, and keeps for a day;
