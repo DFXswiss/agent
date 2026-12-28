@@ -12,7 +12,10 @@ The estate, written before the measurement (`_estate`), its rows counted and ass
   the back-fill computes, `LOAD_ROWS` rows per device;
 - `hub.metric_rollup`: `ENTITIES` sessions and work VMs per device at every 5-minute bucket of the last `ROLLUP_DAYS`
   days, each entity living `LIFE` buckets, `ROLLUP_ROWS` rows per device;
-- the cursor of the pass as a pass five minutes before left it, with the back-fill `BACKFILL_AGO` back and not done.
+- `hub.metric_sample`: `LATE_SAMPLES` samples of a session per device on both sides of a six-hour boundary, received
+  half an hour ago and taken in by the rollup pass (its cursor now): the late work the pass reads (`fleet_steps.late`);
+- the cursor of the pass as a pass five minutes before left it, with the back-fill `BACKFILL_AGO` back and not done,
+  its late work taken in up to an hour ago and its redo (`redo_before`) at the start of the current longest step.
 
 The rows are written in batches (`BATCH_DEVICES` devices or one day of rollups per transaction), each followed by a
 `CHECKPOINT`, so the WAL of the seed never grows past one batch: an earlier version wrote 150 devices of 92 days in
@@ -62,6 +65,7 @@ LIFE = 21
 ROLLUP_DAYS = 8
 ROLLUP_ROWS = ROLLUP_DAYS * 288 * ENTITIES
 """11,520 rollups per device."""
+LATE_SAMPLES = 40
 BATCH_DEVICES = 5
 CALLS = 20
 BOUND = 0.1
@@ -99,6 +103,13 @@ FROM (SELECT id FROM hub.device WHERE id = ANY(%(ids)s::uuid[])) d
 CROSS JOIN generate_series(0, {ENTITIES} - 1) k
 CROSS JOIN generate_series(%(since)s::timestamptz, %(before)s::timestamptz - interval '5 minutes',
   interval '5 minutes') b
+"""
+_LATE = f"""
+INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, reachable, state, received_at)
+SELECT 'session', 'late-' || d.id::text, %(boundary)s + g * interval '15 seconds', d.id, 0.5, true, 'running',
+  now() - interval '30 minutes'
+FROM (SELECT id FROM hub.device WHERE id = ANY(%(ids)s::uuid[])) d
+CROSS JOIN generate_series(-{LATE_SAMPLES // 2}, {LATE_SAMPLES // 2 - 1}) g
 """
 
 
@@ -140,10 +151,19 @@ def _estate(watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDataba
         _checkpoint(migrated_db)
     with owner.transaction():
         owner.execute(_PLATFORM_STEPS, {"now": now, "devices": len(ids), "days": DAYS})
-        # the cursor as a pass five minutes before left it: the recent steps computed, the back-fill on its way
+        # late work on both sides of a six-hour boundary before the recent steps, taken in by the rollup pass
+        boundary = floor_to(fine - timedelta(hours=1), LONGEST) - timedelta(seconds=LONGEST)
+        owner.execute(_LATE, {"boundary": boundary, "ids": ids})
         owner.execute(
-            "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = false",
-            (fine, backfill_before),
+            "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, now())"
+            " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through"
+        )
+        # the cursor as a pass five minutes before left it: the recent steps computed, the back-fill on its way, the
+        # late work taken in up to an hour ago, the redo at the start of the current longest step
+        owner.execute(
+            "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = false,"
+            " received_through = now() - interval '1 hour', redo_before = %s",
+            (fine, backfill_before, floor_to(fine, LONGEST)),
         )
     counted = {
         "hub.fleet_device_step": _count(owner, "hub.fleet_device_step"),
@@ -190,7 +210,7 @@ def test_the_fleet_series_and_their_pass_stay_within_100_ms(
     with timing.attributed(JOB), watch.hub.pool.connection() as connection:
         found = fleet_steps.run(connection, watch.now())
     pass_seconds = time.perf_counter() - began
-    assert min(found.fine, found.coarse, found.platform, found.backfilled) > 0, found
+    assert min(found.fine, found.coarse, found.platform, found.backfilled, found.late, found.redone) > 0, found
     paths = {route: route.format(device=device) for route in ROUTES}
     for path in paths.values():
         for range_id in capacity.RANGES:  # a warm request per route and range

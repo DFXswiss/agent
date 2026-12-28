@@ -1166,6 +1166,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `agent_hub.models.explain`): every subscription record that served the session from `hub.subscription_usage`, the latest use first (times exact to five minutes, `token_share` of the session's tokens), `current` the one of the latest use while `access` (the session's `model_access`) is `subscription` and the session has not ended, else null,
     `unattributed_tokens` the session's tokens no subscription row holds; record IDs and figures only, never a name or a token
     `provider` is the provider family of the record, as in every list of subscriptions (SUB-PROVIDER); a subscription of `decision` names it also without its name, null when the record no longer exists.
+    In `served` and `current`, `owner_id` is the owner at the use, and `primary` is true for a person's own subscription of either provider while that person still holds it, and false for every one an organization holds or held at the use, as in `GET /v1/me/subscriptions/usage`.
     Each entry of `served` also carries `address` (ADR-1892 §6c, `subscription_address`): the record's e-mail address sealed for the members of the session's organization, which only they open, or `missing` with the reason, exactly one of the two; never a plain address.
 - Endpoint: `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)**
   - Right: task:read
@@ -1760,9 +1761,9 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
-(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family; for a session of an
-admin's private organization also a pin to the second program's subscription, below), a device that opens
-none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
+(`auto` or `subscription`, also as the access kind of a pinned combination, of the first and of the second agent
+program alike; a session's own combination in `hub.session_combination` before its task's), a device that opens
+none of the subscriptions the session may run on - the organization's of that program and the owner's own, for `auto`
 also the owner's own API key; for a session of an admin's private organization also those of the admin organizations
 served on that device, below - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
@@ -1773,9 +1774,15 @@ since the record's current version - in an order for a reason of the device (`ru
 `model_not_served`: for a released record with that version as `identity`, for an own record stored after the record's
 `updated_at`; no time ends it) or when the runner fetched the
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
-its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
-that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
-For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
+its ID, or `<owner>:<kind>` for the owner's own subscription or API key and for an organization's primary record of
+the second program; e.g. `wrap_unauthorized`); for a session of the first program, whose logins they are, a platform
+device that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+One path serves both programs (`reach.subscriptions`), in every organization; the records of the program are its data:
+for the first program the releases of the one rule (`shared.released_in`), for the second the organization's records of
+the pinned kind (`shared.ORG_PROGRAM`), the primary one on every device and a further one only on a device whose runner
+opens further records (`model.program_records`, ADR-1882).
+The order in which the access decision walks the records plays no part.
+For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.subscriptions` with `private`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
 (`ON_DEVICE` over all candidates in one statement) with the volume bound counted once over the union of the devices'
@@ -1786,15 +1793,14 @@ private organization and of the admin organizations served on that device, and t
 a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
 record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
 the operator's token files, and on a device whose runner opens further records (`model.program_records`, ADR-1882)
-also the further records of the private organization and of those admin organizations (`shared.org_further`,
+also the further records of the private organization and of those admin organizations (`shared.ORG_PROGRAM`,
 `shared.admin_further`).
 The served records are read once over the private organization and the union of the organizations served on any
 candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
-When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
-program not at all).
-Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, a session with an
+When the rule serves no organization on any candidate, the session is judged as one of any organization.
+Only while the switch is off is the organization read alone (`load.ORG_OF`); while it is on, a session with an
 owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
 is private (`load.PRIVATE_ORG_OF`) instead - for a new task's and a follow-up's main session in the scheduler's worker
 right after the answer, never in their request (#2763, ADR-2431 decision 9 as amended; §4.6.1, §4.6.3), and in the
@@ -3630,7 +3636,8 @@ Malformed query: `400 request_invalid` with the pointer |
 `{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
-`primary` is true for a person's own subscription of either provider, also another person's, and false for every one an organization holds.
+Each subscription is listed once, one of another owner under its owner at the use, or under the one that holds it now when that one held it at a use as well.
+`primary` is true for a person's own subscription of either provider, also another person's, while that person still holds it, and false for every one an organization holds or held at the use.
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
 `subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
@@ -4286,9 +4293,11 @@ row a reader does not see.
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
     `summary.paused` counts the devices whose `pause` is set, online or not.
     One state per device (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_state`): every device carries `status:{state,reasons:[{code,since?}]}`, exactly one `state` of `offline`, `paused`, `restricted` and `online`, by the precedence offline > paused > restricted > online.
-    A device is `restricted` while it is online and not paused but `capacity_low`, below the minimum runner version (`below_minimum_version`), out of the placement for its start failures (`start_failures`), in a device state other than `active` (`not_active`) or not reachable by its newest sample (`not_reachable`).
+    A device is `restricted` while it is online and not paused but `capacity_low`, below the minimum runner version (`below_minimum_version`), in a device state other than `active` (`not_active`) or not reachable by its newest sample (`not_reachable`).
+    Failed starts are no reason (contracts/changes/FLEET-STATE-STARTS.md, 08-monitoring.md §1.2 "VM lifecycle failures are no host health"): the device's `start_failures` is a detail of the scheduling and changes neither `status` nor `summary.states`; a hub before that change also sent the code `start_failures`, which a client reads as another reason.
     `reasons` names every reason that applies, also those a state of higher precedence hides, in that order; `since` is present where the hub knows it (the last contact of an offline device, the pause, the newest sample).
     `summary.states:{online,paused,restricted,offline}` counts the devices per state and always adds up to `summary.devices`.
+    `summary.capacity_low` counts the devices whose `capacity_low` is true, whatever their state, and `summary.test_vms_total` the test VMs of both kinds together (contracts/changes/FLEET-SUMMARY-TOTALS.md); both over the whole platform before any cap, a device beyond the bound of the list from the same row as its state.
     In an answer that cuts the device list, the hub classifies each device beyond the limit exactly like a listed one, with every reason (`agent_hub.platform.fleet.unlisted_states`, ADR-3035 point 2).
     It reads those devices' rows page by page of at most `DEVICES_MAX` keys, each page in the bounded parts of the device read, so every statement stays as bounded as the device read of the answer.
     One load figure per device: `load_use:{pct,binding,measured_at,fresh}` or null, `pct` = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
@@ -4329,7 +4338,8 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
     The window is that of the capacity charts (as `GET /v1/monitoring/capacity`, steps of 300, 1800, 7200 or 21600 s, at most 360 points), one point per step, `ts` its start.
-    `load_pct` is the load figure of the runner devices (`load_use`) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`), null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
+    `load_pct` is the load figure of the runner devices (`load_use`; each measurement's rounded up to a whole percent as `load_use.pct` is, then averaged exactly) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`).
+    It is null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
     `core_hours` is the work the platform carried: the CPU core-hours the sessions and work VMs measured in the step (the term of the runner usage, ADR-477), null when none measured CPU.
     The request reads only the steps the hub's background pass stored (`hub.fleet_platform_step`, job `monitoring.fleet_steps`); a step that starts at or after `computed_through` or before the back-fill reached it is `computed: false` with null figures and 0 counts.
     The central executors' hosts, also one removed since, are no devices here; every read is in the audit (`read.platform.fleet_series`).
@@ -4337,6 +4347,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct}]}` (`agent_hub.platform.fleet_series`).
     Every figure comes from the device's load measurements (`hub.device_load`): `cpu_pct` and `memory_pct` the averaged CPU and memory use of the whole device, `disk_pct` the averaged use of the room a new VM may be promised on its disk (100 less the disk share of the free figure), `load_pct` the averaged load figure.
+    Each measurement's load figure is rounded up to a whole percent as `load_use.pct` of `GET /v1/platform/fleet` is (a steady free figure of 0.399 reads 61 in both).
     `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure.
     The request reads only the stored steps (`hub.fleet_device_step`); a device that is no runner device of the fleet (removed or unknown, or a central executor's host) is `404 not_found`; every read is in the audit (`read.platform.fleet_device_series`).
 - Endpoint: `PUT /v1/platform/devices/{device}/pause`
