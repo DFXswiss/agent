@@ -31,7 +31,8 @@ which subscription a session runs on is the access decision's, made anew for eve
   (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
   to one of the organization only when that has the higher figure (`access.outranks`) and the owner allows the crossing
   (`fallback_own_to_dfx`, `access.barred`): without it the organization's subscriptions do not serve an owner who has
-  an own subscription, opened by a device or not; one its provider refused or that needs a login is none they have. A
+  an own subscription, opened by a device or not; one its provider refused or that needs a login is none they have, also
+  where no device opens it. A
   used-up one is passed over for a free one of either program; when none is free, the one released first decides, one
   with an unknown release after every known one, then an own one that cannot serve now.
 - **The model** (`_models`): a subscription that refuses the model the session would run on it (`limits.REFUSED_MODEL`)
@@ -668,7 +669,7 @@ def _judged(
     for item in items:
         marks = [limit for key in (item.key, *item.marks) for limit in held.get(key, [])]
         reason, until = _state(connection, asked, item, marks, seen, model=models[item.program])
-        if str(item.record) in stale and reason != UNUSABLE:
+        if str(item.record) in stale:  # as dead as a refused one, asked before the device too (`_state`)
             reason, until = REFUSED, None
         source = access.OWN if item.own else access.SHARED
         found.append(Draft(item.program, item.key, str(item.record), source, reason, until, *_measured(item.reading)))
@@ -732,12 +733,14 @@ def _state(
     now = asked.now
     # without any device nobody can say who opens an own one: only its limits and its reading judge it
     unknown = item.own and not seen.devices
-    # no device opens it, or every one that does had its runner refuse it: none could start a session on it. Asked
-    # first, as the walk does (`access.own_step`): such an own one bars the crossing, a refused one does not
-    if not unknown and all(limits.refused_by(marks, {device}, now) is not None for device in seen.on(item)):
-        return UNUSABLE, None
+    # a dead record is no access on whatever device: asked before the device is, as `access.own_step` does (ADR-818), so
+    # it bars nothing where no device opens it either
     if any(limit.kind == limits.BLOCKED for limit in marks):
         return REFUSED, None
+    # no device opens it, or every one that does had its runner refuse it: none could start a session on it, and such an
+    # own one bars the crossing
+    if not unknown and all(limits.refused_by(marks, {device}, now) is not None for device in seen.on(item)):
+        return UNUSABLE, None
     windows = [] if item.reading is None else list(item.reading["windows"])
     refused = limits.refusals_in({item.key: list(marks)}, model=model).get(item.key)
     if item.own:

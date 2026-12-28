@@ -206,7 +206,8 @@ The accesses of the first and of the second agent program are treated the same: 
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
   This holds for own and shared accesses of both programs alike.
-  An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk; one its provider refused or that needs a login does not.
+  An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk.
+  One its provider refused or that needs a login does not, whether a device opens it or not: that is asked before the device is, as in the walk ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)).
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count, each judged by its own limits and its reading.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.

@@ -731,12 +731,19 @@ def test_an_own_access_a_device_opens_comes_before_one_none_opens(keys: Keys, ki
 
 
 @both
-def test_an_own_subscription_no_device_opens_bars_also_while_it_needs_a_login(keys: Keys, kind: str) -> None:
-    """The walk asks first whether a device opens the record (`access.own_step`): only then does the need count."""
-    _needs_login(keys, _own(keys, kind, 0))
+@pytest.mark.parametrize("why", ["login", "blocked"])
+def test_a_dead_own_subscription_bars_nothing_also_where_no_device_opens_it(keys: Keys, kind: str, why: str) -> None:
+    """A record its provider refused or that needs a login is no access on whatever device, which is asked before the
+    device is (`access.own_step`, ADR-818): without the crossing the task leaves its program for one that serves."""
+    own = _own(keys, kind, 0)
     _shared(keys, OTHER[kind], 50)
     _sealed(keys)
-    assert _decided(keys) == (PROGRAM[kind], "subscription")
+    assert _decided(keys) == (PROGRAM[kind], "subscription")  # alive: it bars, opened or not
+    if why == "login":
+        _needs_login(keys, own)
+    else:
+        _mark(keys, _limit_key(keys, kind, own, "own"), limits.BLOCKED, until=None)
+    assert _decided(keys) == (PROGRAM[OTHER[kind]], "subscription")
 
 
 @both
