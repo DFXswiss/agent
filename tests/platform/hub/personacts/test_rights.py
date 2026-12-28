@@ -169,6 +169,8 @@ def test_the_job_reads_with_the_reader_app(two: Checkpoints, monkeypatch: pytest
             other.execute("SELECT pg_advisory_lock(%s)", (jobs.LOCK_KEY,))
             assert jobs.collect(context) == 0
             other.execute("SELECT pg_advisory_unlock(%s)", (jobs.LOCK_KEY,))
+        monkeypatch.setattr(scope, "permits", lambda _org, _repo: False)
+        assert jobs.collect(context) == 0  # the App may read none of the repositories
     finally:
         process.loop.close()
 

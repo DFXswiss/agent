@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -268,6 +269,24 @@ def test_an_agent_and_a_session_are_refused(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints)
     for client in (local_client(checkpoints, acts.writer.id), session_client(checkpoints, acts.writer.id)):
         assert acts.ask("close", actor=client)[0] in (401, 403)
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+def test_a_session_that_speaks_for_a_person_orders_nothing(checkpoints: Checkpoints) -> None:
+    """The second barrier behind the route's sign-in: the act itself refuses a session, before it looks at anything."""
+    acts = Acts(checkpoints)
+    scope = store.Scope(UUID(acts.writer.id), UUID(acts.org), acts.hub.clock())
+    asked = store.Asked(act="close", repo=KEPT, number=NUMBER, base="develop", head_sha=HEAD)
+    with acts.hub.pool.connection() as connection, pytest.raises(HubError) as refused:
+        store.create(connection, scope, asked, (), acts.sealed(), root_key=b"", session=True)
+    assert refused.value.code == "mode_needs_instruction"
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
+
+
+def test_the_release_is_merged_only_by_its_approval(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    answer = acts.ask("merge", repo="DFXswiss/agent", base="main")
+    assert reason(answer) == (403, "forbidden", "release_approval_required")
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 

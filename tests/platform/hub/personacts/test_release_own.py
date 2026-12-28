@@ -9,14 +9,21 @@ refused, and an approval after the merge was refused `not_open`, so production w
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
+from agent_hub.errors import HubError
 from agent_hub.merging import executor
+from agent_hub.personacts import release as personal
 from agent_hub.personacts import settle, store
 from agent_hub.personacts.store import KIND
+from agent_hub.release import overview
+from agent_hub.release.text import parse
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
@@ -241,6 +248,37 @@ def test_what_makes_the_text_wrong_stays_refused(checkpoints: Checkpoints, chang
     _nothing_stored(release)
 
 
+def test_a_pull_request_the_hub_does_not_keep_is_not_open(checkpoints: Checkpoints) -> None:
+    """The act's own judgement, behind the check of the text's facts."""
+    release = Release(checkpoints)
+    text = replace(parse(release.text), pull=NUMBER + 1)
+    scope = store.Scope(UUID(release.writer.id), UUID(str(release.desk.org)), release.hub.clock())
+    given = personal.Given((), {})
+    with release.hub.pool.connection() as connection, pytest.raises(HubError) as refused:
+        overview.admit_own(connection, scope, UUID(str(checkpoints.scene.wg)), text, given, merged=None)
+    assert (refused.value.code, refused.value.detail) == ("conflict", {"reason": "not_open"})
+
+
+def test_the_merge_of_a_draft_waits_for_its_node(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    _draft(checkpoints)
+    release.desk.execute("UPDATE hub.core_pull SET node_id = NULL")
+    assert reason(release.approve(*release.own()["conditions"])) == (409, "conflict", "facts_missing")
+    _nothing_stored(release)
+
+
+def test_a_request_sent_before_is_never_taken_for_an_approval(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    envelope = release.sealed()
+    over = release.own()["conditions"]
+    assert release.approve(*over, sealed=envelope)[0] == 200
+    release.desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now()")
+    release.text = release_text(release.hub.clock())
+    release.seq, release.signed = release.target.propose(release.text)
+    assert release.approve(*over, sealed=envelope) == (409, {"error": "id_conflict"})
+    assert release.rows("person_act") == 1
+
+
 def test_the_passkey_stays_necessary(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
     unlisted = enroll(checkpoints, release.writer.id, allowlisted=False)
@@ -325,6 +363,13 @@ def test_a_merge_the_facts_show_wins_over_a_lost_answer(checkpoints: Checkpoints
     release.answer(request, "act_unclear")
     release.merged_on_github()
     assert release.settle() == ("merged", None, MERGED)
+
+
+def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    found = SimpleNamespace(fetchall=lambda: [(uuid4(), now, "act_refused", now, None)], fetchone=lambda: None)
+    connection: Any = SimpleNamespace(execute=lambda _statement, _values: found)
+    assert settle.settle(connection, now) == 0
 
 
 # --- a release merged on GitHub --------------------------------------------------------------------------------------
@@ -419,6 +464,16 @@ def test_a_merge_on_github_while_the_platforms_merge_was_refused_is_rolled_out(c
     release.may(request)
     release.answer(request, "act_refused")
     assert release.settle()[0] == "refused"
+    release.merged_on_github()
+    signature = release.key.approve(release.text)
+    status, body = release.approve("merged_on_github", rollout=True, signature=signature)
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+
+
+def test_a_merge_on_github_after_a_cancelled_order_is_rolled_out(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints, confirmed=True)
+    release.ordered(*release.own()["conditions"])
+    release.desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now()")
     release.merged_on_github()
     signature = release.key.approve(release.text)
     status, body = release.approve("merged_on_github", rollout=True, signature=signature)
