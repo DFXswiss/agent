@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner may report a login as refused, and leave it unread for a day, because the renewal of the login it replaced was refused meanwhile; this one checks the record again after the renewal."}
