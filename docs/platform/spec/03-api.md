@@ -3589,7 +3589,7 @@ with a course `history_page:{next,counted,total,restarted,prepared}`: `history` 
 `prepared` false while the hub still prepares the course of older measurements (SUB-COURSE-PREPARED, ADR-2721: the hub reads prepared rows only, in steps of 300, 1800, 7200 and 21600 seconds; a span they do not hold as asked is answered on the nearest one they hold, which `history` names),
 each
 `{total,subscriptions:[{key,source,category,provider,verdict,measured_at,by_file,unreadable,state,release,figure:{free_percent,usable,at}\|null,factors:[{window,used_percent,resets_at,free,reset,binds}],uncounted:[{window,used_percent,resets_at}],entry?,program?:{need}}],orders:{least_free:[{key,rank}],usable_again:[{key,rank}]},sections:[{category,…totals,groups:[{provider,…totals}]}],preview:{from,to,x,lines:[{category,provider,values,milestones:[{mark,at}]\|null,held:[{reason,count}]}]},ahead:{…as
-preview}\|null,history:{since,until,step,x,lines:[{category,provider,values}]}\|null}`, totals `{headline:{free_percent,accounts,measured_at}\|null,unreadable,counted,view_only,unverifiable,usable,next_release,total,asking,left_out:{unverifiable,unmeasured,unreadable,no-figure},subscriptions:[{key,free_percent,left}]}`:
+preview}\|null,history:{since,until,step,x,lines:[{category,provider,values}]}\|null}`, totals `{headline:{free_percent,accounts,measured_at}\|null,unreadable,counted,view_only,unverifiable,usable,next_release,total,asking,left_out:{unverifiable,unmeasured,unreadable,no-figure},subscriptions:[{key,provider,free_percent,left}]}` (`provider` from no older hub, SUB-PROVIDER):
 the figures of "My subscriptions", computed by the hub once (SUB-SUMMARY, ADR-091 §3b–3d as of 2026-12-04);
 the page and `agent-platform subscriptions summary` show them as they are and compute none.
 The rows: every own record (its reading and `state`/`fable_state` as `GET /v1/me/subscriptions` names them), every subscription of another owner the caller's sessions may use (`shared` of that list, ADR-703:
@@ -5480,6 +5480,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull`: one row by key (`pull_record_pull_key`), then one range of `pull_record_outside_by_pull` for the page and one for the total.
     A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
+    Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once what the reason names no longer holds) at the time of the hub's build that says so.
+    It is null while nothing holds the head, the pull request is not open, its base moved since the build, or the hub merges nothing outside the core repositories; each new hold is audited `pr.merge_held {number, reason, merged_by}`.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
     With that switch off such a pull request is `404 not_found`, as before.
@@ -6251,16 +6253,21 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
     While another transaction holds the row of such a closed ticket, its `poll` on this path answers `waiting` with `poll_after_ms` 250 and names no placement, and the hub's worker or the next poll settles the placement.
-    That answer names the placement's state and reason as they are: `running` while it lives, else its end (`ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it).
+    That answer names the placement's state and reason as they are: `running` while its VM runs, `stopped` while its target only keeps the disk, and `placed` or `accepted` during a resume.
+    Once the placement ended it names the end: `ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it.
     A closed ticket whose VM never started on a placement answers `closed`.
-    While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`; one that ended before keeps its state and reason.
+    While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`, a stopped one as well; one that ended before keeps its state and reason.
     The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
     A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
-  - Request → Response: body `{placement_id, event, reason?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
+  - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
+    `refused` of a resume (a placement with `kept_until`, below) puts it back to `stopped`, never to another device.
+    The optional `resumed_at` names the resume the report belongs to, as `work_placements` named it, and is left out for the first start.
+    A report of an older attempt changes nothing and answers `stopped` until the placement ended.
     Stored in `hub.work_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
 - Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
   - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
@@ -6270,6 +6277,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     One list without it marks it only (`missing_since`), a list that names it again clears the mark, and no list ends nothing: an offline source and an older runner lose no VM.
     A placement of another source is never touched, and one that has not started is left to its ticket's time.
     The list waits for no row: a placement whose ticket another request holds is judged by the next list, so it also keeps its mark until then, and one list changes at most 100 placements.
+    A stopped placement and one being resumed count as a running one here: the source names them too.
+  - Request → Response, third form: body `{placement_id, action, resumed_at?}` (`stop`, `resume`) → `{state, kept_until, reason, resumed_at}` (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the VM stops and its target keeps the disk, or the target starts that disk again.
+    `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
+    `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
+    A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
+    The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
+    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one below the minimum runner version or without `work.placed`.
+    `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
+    A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
+    No resume ever moves to another device or gets a new disk.
+    Both answer an end instead when the disk is not kept any more: `cancelled` with `task_closed`, `session_ended`, `keep_expired` or, for a resume while the switch is off, `switched_off`, or how the placement ended before.
+    A placement whose VM never ran is `400 request_invalid`.
+    The job `workplace.kept` ends a stopped placement for the same first three reasons within a minute, and puts a resume nobody asks about back to `stopped`; its target deletes the disk once its desired state no longer lists the placement, also when it was offline meanwhile.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
