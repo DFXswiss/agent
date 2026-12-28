@@ -38,8 +38,20 @@ The entries of Part 1 name only what differs from these rules.
 - **After the cutover**: today's place decides nothing any more.
   It stays as it was until RA-10, because it is the way back, and RA-10 then ends its writes and removes the code that read it.
 - **Items of RA-06, RA-07 and RA-09** keep today's behaviour until their own package is deployed.
+  Until RA-10 the names in `repo` and the setting in `hub.pr_link_auto_merge` are written beside the new places, so the way back of RA-06 loses no change (section 10.5 of the specification).
 
 No feature switch exists for any step, and none is missing.
+
+### When a person may write
+
+Several items say that a person may merge or write in a repository.
+Each of them means the same decision (section 3.2 of the specification):
+
+- The person needs one workgroup that is not archived, that holds the assignment and in which the same person has `access = 'write'`.
+  Reading in the workgroup with the repository and writing in another one is not enough.
+- An admin of the organization passes by the role, without an assignment.
+- The right or the grant a route asks for today stays a second condition.
+- A session is judged for the workgroup of its task, and never as its person.
 
 ## Part 1: what is kept per workgroup and belongs to the repository
 
@@ -53,16 +65,16 @@ No feature switch exists for any step, and none is missing.
 | 4 | Unsigned commits | sealed setting | repository | RA-04, in force with RA-05 |
 | 5 | Merge criteria and separate duties | sealed setting and clear copy | repository | RA-04, in force with RA-05 |
 | 6 | Fixed task of a repository | sealed setting | repository | RA-04, in force with RA-05 |
-| 7 | Published merge constraints | clear table | ends | RA-05, RA-10 |
+| 7 | Published merge constraints | clear table | ends | RA-04, RA-05, RA-10 |
 | 8 | Auto-merge switch and merge account | clear table | repository | RA-04, in force with RA-05 |
 | 9 | Merge orders | clear table | repository | RA-06 |
 | 10 | Merge grants | clear table | repository | RA-06 |
 | 11 | Merge requests | clear table | repository, workgroup named | RA-06 |
-| 12 | Auto-merge of one pull request | clear table | pull request | RA-06 |
-| 13 | Release requests, approvals and exceptions | clear tables | repository | RA-06 |
+| 12 | Auto-merge of one pull request | clear table | pull request | RA-06, RA-10 |
+| 13 | Release requests, approvals and exceptions | clear tables | repository | RA-06, RA-09 |
 | 14 | Start of checks | clear table | repository, workgroup named | RA-06 |
 | 15 | Watched repositories | sealed table | retired | RA-06, RA-10 |
-| 16 | Deploy targets | sealed table | organization, release per workgroup | RA-09 |
+| 16 | Deploy targets | sealed table | organization, release per workgroup | RA-09, RA-10 |
 | 17 | Pull request records outside the core list | clear table | repository | RA-06 |
 | 18 | Repository keyed by name | clear tables | repository record | RA-01, RA-06, RA-10 |
 | 19 | Responsible task of a pull request | clear column | pull request | RA-06 |
@@ -71,8 +83,8 @@ No feature switch exists for any step, and none is missing.
 | 22 | Review claims, notes, to-dos, repairs | mixed tables | claim: repository, the rest: workgroup | RA-06, RA-07 |
 | 23 | Release of the organization's GitHub record | clear table | workgroup | RA-05 |
 | 24 | Default GitHub identity | clear table | workgroup | RA-05 |
-| 25 | Release of a person's own GitHub account | sealed credential | workgroup, assigned repositories only | RA-05, RA-08 |
-| 26 | GitHub App of the organization | sealed and clear | organization | RA-05, RA-11, RA-12 |
+| 25 | Release of a person's own GitHub account | sealed credential | workgroup, assigned repositories only | RA-05, RA-08, RA-12 |
+| 26 | GitHub App of the organization | sealed and clear | organization | RA-05, RA-06, RA-11, RA-12 |
 | 27 | Whether the hub leads pull requests | clear table | workgroup | none |
 | 28 | Agent default | clear table | workgroup | none |
 | 29 | Fixed place of a repository in the controller of checks | file on a device | repository | RA-06 |
@@ -319,7 +331,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It holds names without GitHub IDs, one row per organization, and the hub reads at most 1000 repositories (`MAX_INSTALLED`, `H/github_access.py`).
   RA-01 therefore reads the installations itself and stores the ID of each repository.
 - The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
-  The state of a workgroup's list is derived and not stored.
+  The state of a workgroup's list and the counts of its entries are stored in `hub.repository_cutover_count`.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
 ### Items 8 to 14: merging, releasing and checks
@@ -341,9 +353,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   "Off" is strict.
   A repository whose workgroups name different accounts is a difference the admin settles.
 - **After.**
-  From RA-05 on the route of the workgroup answers that the switch moved to the repository.
+  The route of the workgroup answers `409 moved` once the workgroup has an assignment and each of its repositories has a rule in force, which the cutover brings (section 8.2 of the specification).
 - **Package.**
-  RA-04, in force with RA-05.
+  RA-04, in force with RA-05; RA-10 ends the writes of `hub.auto_merge_release`.
 
 #### 9. Merge orders
 
@@ -361,7 +373,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Migration.**
   Every open order is kept.
   An order that covered one workgroup's pull requests covers all pull requests of the repository afterwards, so the proposal lists each one with this widening, and an admin can end it.
-  It has effect only while its person reaches the repository.
+  It has effect only while its person may write to the repository ("When a person may write").
 - **Package.**
   RA-06.
 
@@ -379,10 +391,10 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The right to set one lies with a merge manager, not with every admin.
 - **Target.**
   The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
-  The person needs the grant and the reach of the repository.
+  The person needs the grant and must be allowed to write to the repository ("When a person may write"); reading it is not enough.
 - **Migration.**
-  Every open grant is kept, and the same person, repository and base in two workgroups become one grant with the later end.
-  A grant whose person does not reach the repository has no effect.
+  Every open grant is kept, and grants of two workgroups with the same person, repository, base and `release` become one with the later end.
+  A grant whose person may not write to the repository has no effect.
   The proposal names each grant whose effect gets wider.
 - **Package.**
   RA-06.
@@ -397,10 +409,12 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Target.**
   The request belongs to the repository and keeps the workgroup that asked.
   Its reader needs the reach of the repository, no longer the workgroup of the request.
+  A person who asks for a merge must be allowed to write to the repository ("When a person may write"), whichever link the request was opened from.
   A merge an admin asks for in person needs no assignment.
+  A merge a session asks for is judged for the workgroup of its task, and the task's owner needs the write right there, as today.
 - **Migration.**
   Every row gets `repository_id` from its name.
-  The executor decides once more before it merges, so an assignment removed in between stops the merge.
+  The executor makes the same decision once more before it merges, so an assignment or a write access removed in between stops the merge.
 - **Package.**
   RA-06.
 
@@ -413,12 +427,14 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Yes: with two workgroups the same pull request has two settings and two states, and the first merge request wins.
 - **Target.**
   One setting and one state per pull request in the new table `hub.repository_pull_merge`, keyed by `repository_id` and `number` (section 2.15 of the specification).
+  A person who changes it must be allowed to write to the repository ("When a person may write"); switching it off stays allowed without the assignment, because it opens nothing.
 - **Migration.**
   "Off" on any link becomes "off" of the pull request.
   "On" stays only when no link says "off".
   A link without a known repository keeps today's row until its repository is known.
+  Until RA-10 every change is also written to `hub.pr_link_auto_merge` of each live link, and a link made later takes over the "off" of its pull request.
 - **Package.**
-  RA-06.
+  RA-06; RA-10 ends the double writes.
 
 #### 13. Release requests, approvals and exceptions
 
@@ -433,7 +449,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Target.**
   `hub.release_request`, `hub.release_fact`, `hub.release_overview` and `hub.release_exception` get `repository_id`; approvals follow their request.
   The reach of the repository decides who sees them.
-  Who may approve, and with which passkey, stays as it is; the release grant follows item 10 and the deploy target item 16.
+  Who may approve, and with which passkey, stays as it is; the deploy target follows item 16.
+  The release grant follows item 10, so it has effect only while its person may write to the repository ("When a person may write").
 - **Migration.**
   Every row receives the record of that one repository.
 - **Package.**
@@ -453,6 +470,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The effect is another one than a duplicate: a start of a workgroup whose devices run no controller is never taken.
 - **Target.**
   The start belongs to the repository and keeps the workgroup that asked.
+  That workgroup must have the assignment, and the person needs `wg:write` in it, as today; a start the hub makes without a workgroup needs at least one assignment.
   A controller takes the starts of the repositories it serves, on a device that serves the asking workgroup or the whole organization.
 - **Migration.**
   None; open starts end normally.
@@ -492,7 +510,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Target.**
   A target belongs to the repository at the level of the organization, with an explicit release per workgroup.
   An assignment alone allows no rollout, and a release needs the assignment of the target's repository.
-  From RA-09 on an admin creates a target.
+  From RA-09 on an admin creates a target and names its repository.
 - **Table.**
   `hub.deploy_target` gets `repository_id`.
   A new table `hub.deploy_target_release` holds one sealed copy of the target per released workgroup (section 2.13 of the specification).
@@ -501,12 +519,13 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Migration.**
   Every active target gets a release for its present workgroup with its present sealed body, which the hub can do without opening it.
   The hub cannot name the repository: an admin's client opens the body and sets `repository_id`.
-  For a further workgroup an admin's client seals a copy with that workgroup's key.
+  For a further workgroup an admin's client seals a copy with that workgroup's key, and seals it again after a change of the target or a rotation of that key.
   Until its repository is named, a target works as before for its own workgroup.
+  RA-10 waits until every active target is named, and from then on no rollout passes without the assignment.
 - **At the cutover of RA-05.**
   Nothing changes for deploy targets; they move with RA-09.
 - **Package.**
-  RA-09.
+  RA-09, and RA-10 for the end of the unnamed targets.
 
 #### 17. Pull request records outside the core list
 
@@ -519,7 +538,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It was not described; it is an addition of this inventory.
   With two workgroups the last push decides who may merge.
 - **Target.**
-  `wg_id` stops deciding, and the assignment decides.
+  `wg_id` stops deciding, and who may merge is decided as in item 11.
   The row names the repository by `repository_id`.
 - **Package.**
   RA-06.
@@ -591,6 +610,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The milestone stays where it is.
   Its figures and its shown state count each pull request once and only within the reader's reach, so two readers can see different ones.
   A pull request outside the reach is neither shown nor counted.
+  The hub stores both per reach set in `hub.milestone_reach`; the recorded transition over all rows stays one fact, which only admins see (section 2.17 of the specification).
   This changes [ADR-1049](../adr/1049-milestones.md) section 5, by which hidden rows are counted and the state is the same for every reader; ADR-3765 amends it.
 - **Package.**
   RA-07.
@@ -611,7 +631,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Everything else of the index stays: `head`, `run`, `defects`, `blocks_merge` and `model`.
   `model` must stay, because a Review 2 of another model is owed and no repetition (`H/operations/reviews.py:392`, [ADR-1145](../adr/1145-one-review-comment-per-head.md), addendum of 2026-12-19).
 - **Migration.**
-  None: a claim lives for one review.
+  Live claims get both columns; where two workgroups hold a claim with the same result, only the older one gets them, and both keep holding in their workgroup.
 - **Package.**
   RA-06 for the claim and the work on repairs, RA-07 for the views of notes, to-dos and records.
 
@@ -655,12 +675,14 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Stays with the person and the workgroup; the assignment limits the repositories.
   A person's account can reach repositories the organization's App does not reach.
   Such a repository needs a record too, with the source `account`.
-  After an admin has released its name, the runner reports the ID GitHub gives for it, and the hub makes record and assignment from it.
+  After an admin has released its name, the hub reads the ID in the background, never a device; for a repository the hub cannot see, the admin enters the ID.
+  From RA-12 on the central executor reads it with the identity of the person who asked (section 7.3 of the specification).
+  With the ID the hub makes record and assignment.
   The token of such an account cannot be narrowed by the platform; the runner sends it only for a repository the hub allowed, and never to try public content.
 - **Migration.**
   See "The cutover of the list", point 4.
 - **Package.**
-  RA-08 for the request, RA-05 for the decision.
+  RA-08 for the request, RA-05 for the decision, RA-12 for the read by the central executor.
 
 #### 26. The GitHub App of the organization
 
@@ -672,15 +694,17 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   One fact changes the work: a runner opens the sealed App record too and mints tokens itself (`R/github/app.py`).
   Two further places use tokens for a whole installation: the hub's reader App (`H/pulls/github_app.py`) and the controller of checks (`R/ci/github.py`).
 - **Target.**
-  Stays at the organization, in three steps:
+  Stays at the organization, in four steps:
   - RA-05: the runner asks the hub before its first request to GitHub, and mints only for the repository ID of the decision.
     This binds every device that runs the platform's runner.
+    The hub's provider decides in the transaction of the order.
+  - RA-06: the hub's own App client decides first when it works for a workgroup (`H/github_access.py`).
   - RA-11: the reader App and the controller of checks get tokens for the one repository they work on.
   - RA-12: devices mint no tokens any more, and the decision is made at the source of the token, after packages P4 to P6 of [ADR-538](../adr/538-a-runner-is-only-hardware.md).
 - **Until RA-12.**
   A device holds the App's key; section 6 of the [threat model](threat-model.md) says what follows from that.
 - **Package.**
-  RA-05, RA-11 and RA-12.
+  RA-05, RA-06, RA-11 and RA-12.
 
 #### 27. Whether the hub leads pull requests
 
@@ -835,7 +859,7 @@ All are in the list above or in this section.
 ### The default workgroup
 
 - Every active member of the organization has write access to it, and nobody can be taken out of it (`H/log/state.py:212-220`, `H/log/verify.py:383-394`).
-- A repository assigned to it is therefore open to every member, now and later.
+- A repository assigned to it is therefore open to every member, now and later, for reading and for writing.
 - The cutover restores today's reach, so a private repository with sensitive content stays open to the whole organization as long as it is assigned there.
   The protection starts when an admin takes it out and assigns it to a smaller workgroup.
   The proposal says so beside every private repository of the default workgroup.
@@ -862,8 +886,9 @@ The reader is the person, or for a session the workgroup of its task, also when 
   A single object outside the reach gets the same answer as an unknown one, `404 not_found`, also when a write is refused.
 - **Count.**
   Every shown count, total and chart covers only the reader's reach.
-  The hub computes it in the background for each reach, when the data or the reach changes, and stores it with its revision.
-  A request reads the stored value and adds up nothing ([E-101](../KONZEPT.md#e-101)); section 6 of the specification says how.
+  The hub computes it in the background for each reach set, when the data or the reach changes, and stores it (`hub.reach_figure`, `hub.milestone_reach`, `hub.core_pull_open_day`).
+  A request reads the stored value and adds up nothing ([E-101](../KONZEPT.md#e-101)).
+  While the reader's reach has an older revision than the organization, the value is withheld as "being updated" (section 2.17 of the specification).
 - **Task.**
   The row belongs to a task and stays visible to the readers of its workgroup.
   Facts about a pull request in it are shown only while its repository is assigned to the workgroup of the task.
@@ -887,7 +912,7 @@ RA-07 gives all of them the filter of the reach.
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
 | `GET /orgs/{org}/pulls/summary` | `pulls/routes.py:228` | repositories, private or not, branches, counts | Row, Count |
-| `GET /orgs/{org}/pulls` | `pulls/routes.py:256` | titles, authors, branches, checks, reviews, task of any workgroup | Row, Task |
+| `GET /orgs/{org}/pulls` | `pulls/routes.py:256` | titles, authors, branches, checks, reviews, task of any workgroup | Row, Task, Count |
 | `GET /orgs/{org}/pulls/changes` | `pulls/routes.py:309` | feed of changes with repository and number | Row |
 | `GET /orgs/{org}/pulls/ignores` | `pulls/routes.py:333` | own ignored pull requests with title | Row |
 | `GET /orgs/{org}/pulls/open-counts` | `pulls/routes.py:397` | open pull requests per repository | Row, Count |
@@ -996,7 +1021,8 @@ Closed by RA-07.
 ### Read routes of devices
 
 A device that serves the whole organization reads for every workgroup, so the bound of the session's task is the one that counts.
-RA-05 closes the reads of an operation, RA-06 the other reads of a device, and RA-07 `github-events`.
+RA-05 closes the reads of an operation (`github-mirror`, and `core-pulls` with `operation`), RA-06 the other reads of a device, and RA-07 `github-events`.
+The two routes with the filter Platform name no repository and stay as they are.
 
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
@@ -1045,7 +1071,7 @@ RA-07 leaves out the name of a repository where the caller is no admin of its or
 
 ### Write routes whose answer tells that something exists
 
-The rule for all of them: the access decision comes first, and everything outside the reach gets the answer of an unknown object.
+The rule for all of them but the routes of a GitHub owner: the access decision comes first, and everything outside the reach gets the answer of an unknown object.
 RA-06 closes them, except where the table names another package.
 
 | Route | Handler in `H/` | What the answer tells today | Package |
@@ -1092,14 +1118,18 @@ These write routes answer with the stored object, which names a repository or sh
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
 | `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
 | `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:130` | admin or operator | the owner | none | none |
-| `POST /platform/github-owners/{owner}/confirm` | `ghmirror/routes.py:116` | `platform:operator` | owner and organization | Platform | none |
+| `POST /platform/github-owners/{owner}/confirm` | `ghmirror/routes.py:116` | `platform:operator` | owner and organization | Platform | RA-07 |
 | `POST /platform/github-hooks` | `webhooks/routes.py:293` | `platform:operator` | the owner | Platform | none |
 | `POST /platform/image-builds` | `images/routes.py:175` | `root` | commit of the platform's images | Platform | none |
 
 - The first six routes decide on the repository before they write.
   A stored grant, order or request is judged by its own `repository_id`; outside the caller's reach it is `404 not_found`, as an unknown ID.
 - The two routes of a link show facts about the pull request only while its repository is assigned to the workgroup (item 20).
-- A merge manager who is no admin needs the reach of the repository; an admin reaches every repository.
+- `POST …/merge-requests` and `PUT …/pr-links/{epoch}/{tag}/auto-merge` need the decision of "When a person may write", except for switching auto-merge off.
+- A merge manager who is no admin needs the reach of the repository to set or revoke a grant; an admin reaches every repository.
+  The grant or order itself has effect only while the person it names may write to the repository.
+- The routes of a GitHub owner do not look at the reach, because a new owner has no record yet.
+  From RA-07 on `PUT …/github-owners/{owner}` gives the same answer whether or not another organization has the owner, and only the confirmation by the operator answers `409` (section 5.7 of the specification).
 - Routes that answer only with an ID or a flag, such as `pulls/ignores/{id}/remove` and the end of a link, reveal no repository.
 - All other writes of a milestone answer with its counts, so they follow the filter Count of their read route.
 - Every write that answers with a task row follows the filter Task: `tasks/{task}/fields`, `/close`, `/handling`, `/placement` and `tasks/rank`.
@@ -1159,7 +1189,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
    Package: RA-06.
 10. **Notifications in the app.**
     They hold a kind and IDs, for example of a pull request that cannot be repaired (`H/autofix/notification_kinds.py:4-10`).
-    Target: the recipient must reach the repository when the notification is created and when it is read.
+    Target: the recipient must reach the repository when the notification is sent and when it is read.
     Package: RA-07.
 11. **Web push.**
     It carries a kind and IDs, no name (`H/push/sender.py:13-20`).
@@ -1219,7 +1249,8 @@ Each entry names what leaves, who gets it today, the target rule and the package
     `github.list_repositories` shows every repository the identity reaches, allowed or not.
     Target: a tool shows only the reach of the task, and a repository outside it is not named.
     The hub answers `github.list_repositories` from the assignments, and the runner asks GitHub for no list.
-    Package: RA-05, and RA-07 for `pull.note_list` and the checks of `get_task`.
+    Every operation type that names a repository, `pull.note` and `pull.note_list` included, passes the decision (section 4.2 of the specification).
+    Package: RA-05, and RA-07 for the checks of `get_task`.
 23. **Writes of the hub to GitHub.**
     Merges, comments and state changes go to the same repository.
     A cross-reference in a comment could name another one; no such text of the hub was found.
@@ -1263,7 +1294,8 @@ Each entry names what leaves, who gets it today, the target rule and the package
 - A count that includes a hidden repository tells that it exists, and its change tells that somebody works there.
 - Today's counts over the whole organization are in `pulls/summary`, `open-counts`, `open-list`, `open-history`, `github/{owner}` and the milestones.
 - `hub.core_pull_open_snapshot` behind `open-history` keeps one total per organization and time, with the names of the counted repositories but no number for each (`M/20261219191842_core_pull_open_history.sql:26-50`).
-  The past cannot be split any more: after the cutover only admins see the old series, and everybody else sees a stored series of their own reach, which the hub computes in the background from `hub.core_pull_open_repository` and which starts with RA-07.
+  The past cannot be split any more: from RA-07 on only admins see the old series, and everybody else sees a series of their own reach that starts with RA-07.
+  The hub computes it in the background from `hub.core_pull_open_repository` and `hub.core_pull_open_repository_person`, and stores it in `hub.core_pull_open_day`.
 - A gap in the numbers of tasks or pull requests tells nothing the platform could hide, because GitHub's numbers have gaps for issues too.
 
 ## Decisions this inventory adds
