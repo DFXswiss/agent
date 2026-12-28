@@ -31,11 +31,14 @@ from tests.platform.hub.contexts.support import Checkpoints
 ACCOUNT = "dfxswiss"
 """The account of the repository of the seed's pull request (`dfxswiss/agent`)."""
 MINUTE = timedelta(minutes=1)
+WOKEN: list[list[str]] = [[]]
+"""The jobs the current test woke, in order (`fresh_memory`)."""
 
 
 @pytest.fixture(autouse=True)
 def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     woken: list[str] = []
+    WOKEN[0] = woken
     monkeypatch.setattr(hubdecide, "wake", woken.append)
     monkeypatch.setattr(verify_jobs, "_PENDING", {})
     hubdecide.TRIED.clear()
@@ -61,11 +64,15 @@ def ended(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
     )
 
 
-def verified(checkpoints: Checkpoints, before: str | None, after: str | None, when: datetime) -> None:
+def verified(checkpoints: Checkpoints, before: str | None, after: str | None, when: datetime) -> list[str]:
     """A pass of the job `dfx_app.verify` at `when` whose kept grant of the account's installation was `before` (absent
-    with None: the first pass after a start) and is `after` now (`jobs._granted`)."""
+    with None: the first pass after a start) and is `after` now (`jobs._granted`); the jobs this pass woke (a pass of
+    the hub wakes the executor's jobs as well, `hubdecide.wake_writers`)."""
+    woken = WOKEN[0]
+    mark = len(woken)
     context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: when)
     verify_jobs._granted(context, {} if before is None else {ACCOUNT: before}, {ACCOUNT: after})
+    return woken[mark:]
 
 
 def requests_of(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -115,17 +122,17 @@ def nothing_again(checkpoints: Checkpoints) -> None:
 
 @pytest.mark.parametrize("workflows", [True, None])
 def test_a_new_grant_orders_the_refused_head_again_exactly_once_with_the_same_facts(
-    checkpoints: Checkpoints, fresh_memory: list[str], workflows: bool | None
+    checkpoints: Checkpoints, workflows: bool | None
 ) -> None:
     ordered(checkpoints, workflows)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     before, (_state, _reason, refusals, key) = kept_facts(checkpoints), kept_state(checkpoints)
     assert (refusals, key is not None) == (1, True)
-    verified(checkpoints, None, None, at(checkpoints, 2))  # the lack known: nothing moves, nothing is woken
+    # the lack known: nothing moves, nothing is woken
+    assert verified(checkpoints, None, None, at(checkpoints, 2)) == []
     nothing_again(checkpoints)
-    assert fresh_memory == []
-    verified(checkpoints, None, "write", at(checkpoints, 3))  # the organization granted it
-    assert fresh_memory == [hubdecide.JOB]  # decided again at once, not after the sweep's wait
+    # the organization granted it: decided again at once, not after the sweep's wait
+    assert verified(checkpoints, None, "write", at(checkpoints, 3)) == [hubdecide.JOB]
     assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; still one refusal
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
@@ -226,12 +233,13 @@ def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoint
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     broken = SimpleNamespace(pool=None, clock=lambda: at(checkpoints, 2))
+    mark = len(fresh_memory)
     with pytest.raises(AttributeError):
         verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
     assert {ACCOUNT: at(checkpoints, 2)} == verify_jobs._PENDING
-    assert fresh_memory == []
-    verified(checkpoints, "write", "write", at(checkpoints, 3))
-    assert (verify_jobs._PENDING, fresh_memory) == ({}, [hubdecide.JOB])
+    assert fresh_memory[mark:] == []  # nothing decided, nothing woken
+    assert verified(checkpoints, "write", "write", at(checkpoints, 3)) == [hubdecide.JOB]
+    assert verify_jobs._PENDING == {}
     ordered_again(checkpoints)
     # a pending grant taken away before its next pass is dropped
     with pytest.raises(AttributeError):
