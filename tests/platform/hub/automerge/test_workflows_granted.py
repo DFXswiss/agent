@@ -47,7 +47,9 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 
 
 def at(checkpoints: Checkpoints, minutes: float) -> datetime:
-    return checkpoints.outbox.desk.hub.clock() + minutes * MINUTE
+    """The hub's clock and `minutes` more."""
+    now: datetime = checkpoints.outbox.desk.hub.clock()
+    return now + minutes * MINUTE
 
 
 def ended(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
