@@ -1278,8 +1278,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; a further one of the second
-     provider logs in there with its link and code, by its ID. The login of the own sessions' subscription, of either
-     provider, is in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
+     provider logs in there with its link and code, by its ID.
+     The login of the own sessions' subscription, of either provider, is in its credentials on the page "Model access"
+     (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
