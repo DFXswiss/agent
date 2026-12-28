@@ -304,7 +304,7 @@ test.describe('on a phone', () => {
     await expect(item.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
     await item.getByTestId('monitoring.device.charts-toggle').click();
     const cpu = item.locator('[data-testid="monitoring.chart"][data-chart="cpu"]');
-    await expect(cpu.getByTestId('monitoring.chart.sparkline')).toContainText('CPU: 2.00 cores');
+    await expect(cpu.getByTestId('monitoring.chart.names')).toContainText('CPU: 2.00 cores');
     await expect(item.locator('canvas')).toHaveCount(0);
     await expect(item.locator('[data-chart="disk"]').getByTestId('monitoring.chart.sparkline')).toBeVisible();
     await cpu.getByTestId('monitoring.chart.table-toggle').click();

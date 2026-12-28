@@ -9,7 +9,7 @@ import { formatNumber } from '../../../core/i18n';
 import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { useI18n } from '../../i18n';
-import { Branch, Bullet, Counted } from '../../task-tabs/terminal/look';
+import { Branch, Bullet, Counted, useAgentWord } from '../../task-tabs/terminal/look';
 import { CLAUDE } from '../../task-tabs/terminal/theme';
 import { FoldedLines, plural } from './common';
 import '../../../core/i18n/lazy/claude';
@@ -19,6 +19,7 @@ const text = (body: unknown, field: string): string =>
 
 export function ToolCall({ item }: { readonly item: TimelineItem }) {
   const { t, locale } = useI18n();
+  const agent = useAgentWord();
   const { body } = item;
   const name = text(body, 'name');
   const failed = isRecord(body) && body.is_error === true;
@@ -34,7 +35,7 @@ export function ToolCall({ item }: { readonly item: TimelineItem }) {
       </Bullet>
       {result.interrupted ? (
         <Branch color={CLAUDE.inactive} testId="claude.tool.interrupted">
-          {t('claude.interrupted')}
+          {t('claude.interrupted', { agent })}
         </Branch>
       ) : (
         <>

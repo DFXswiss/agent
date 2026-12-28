@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may run the command of a placed test run a second time on the session's own device when its clock was set back between two runs of the operation, the result of the run that ended cannot be read and the hub places no test runs any more"}

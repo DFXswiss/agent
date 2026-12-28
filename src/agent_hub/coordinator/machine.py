@@ -115,9 +115,9 @@ head did not change while nobody works on the pull request - the session's turn 
 check run of it runs, nor other work of the task that may be for the job (`_idle`, `Facts.may_work`) - is ordered again,
 first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, without an end (`_rested`), and at the latest
 `CHECKS_WAIT` after its delivery, whatever still counts as work. Only a job whose session's turn on this pull
-request runs or whose pull request waits for a person (`Facts.held`) waits longer; a job of another pull request does
-not hold it (ADR-3486). So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when
-what its job came for is there by now the head's steps go on (`_cause_over`).
+request runs waits longer; a job of another pull request does not hold it (ADR-3486). So none of them ends in the job
+`ask` for a missing head, and `asked` is no last step: when what its job came for is there by now the head's steps go on
+(`_cause_over`).
 
 **A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
 and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
@@ -164,7 +164,8 @@ gets its own Review 1 (`State.own_review1`). A review comment of the head always
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
-2 of an earlier head over to a head that only takes the base branch in (`agent_hub.pulls.review_carry`). The carried
+2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,
+`agent_hub.pulls.review_carry`). The carried
 record is a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
 observed head waits at most `CARRY_WAIT` before the run's job is given.
@@ -206,8 +207,8 @@ fix's new head drops the write and records its own. A claimed write
 whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 
-**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the switch `hub_leads_pulls`; off, every
-decision is the one above):
+**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the workgroup's setting `hubleads`; off,
+every decision is the one above):
 
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
   test VM holds it. Only the head's own author does: the main session while its turn runs and it wrote this pull request
@@ -771,7 +772,7 @@ class Facts:
     checked_at: datetime | None = None
     """When the newest check run of the head ended (`store.checking`); None without one."""
     leads: bool = False
-    """The switch `hub_leads_pulls` is on (module docstring, "The hub leads"); false, every decision is as before."""
+    """The hub leads the task's workgroup (`hubleads`; module docstring, "The hub leads"); false, as before."""
     operated_at: datetime | None = None
     """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
     `DELIVERY_BOUND`), read only while the hub leads."""
@@ -906,11 +907,12 @@ class Order:
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
     requests: tuple[int, ...] = ()
-    """The requests for changes the job `changes_requested` came for (`Facts.requests`)."""
+    """The requests for changes the job `changes_requested` came for (`Facts.requests`) as far as they stand; stored
+    also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
 
     def json(self) -> dict[str, Any]:
         return {
-            **({"requests": list(self.requests)} if self.requests else {}),
+            **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
             **({"mid": True} if self.mid else {}),
@@ -1288,6 +1290,16 @@ class State:
         since, order = value["since"], value["order"]
         carry = tuple(Carry.of(found) for found in value.get("carry") or ())  # none in a state before ADR-1468
         scope = value.get("scope")  # none in a state before ADR-1476
+        given = None if order is None else Order.of(order)
+        changes = tuple(int(item) for item in value.get("changes") or ())
+        if value.get("changes_asked") is True and not changes:
+            # stored before the requests had their IDs: it says only that one was ordered, not that a session got it
+            changes = (UNNAMED,)
+        if given is not None and given.reason == CHANGES_REQUESTED and order.get("requests") is None:
+            # the job is that old as well, also in a state stored since: it came for the requests said to be ordered
+            given = replace(given, requests=changes or (UNNAMED,))
+            if given.delivered_at is None and not (given.rested or given.reoffered):
+                changes = ()
         return State(
             reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
             stale=int(value.get("stale") or 0),
@@ -1311,8 +1323,7 @@ class State:
             late=value.get("late"),
             hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
             unread_since=None if value.get("unread_since") is None else parse_time(value["unread_since"]),
-            # a state stored before the requests had their IDs says only that one was ordered
-            changes=tuple(int(item) for item in value.get("changes") or (UNNAMED,) * bool(value.get("changes_asked"))),
+            changes=changes,
             taken=(UUID(value["taken"][0]), parse_time(value["taken"][1])) if value.get("taken") else None,
             # a state stored before the field has the wait where `checks` names it
             fork_wait=value.get("fork_wait") is True
@@ -1325,7 +1336,7 @@ class State:
             tries=value["tries"],
             since=None if since is None else parse_time(since),
             closed_head=value["closed_head"],
-            order=None if order is None else Order.of(order),
+            order=given,
             carry=carry,
             own_review1=value.get("own_review1") is True,
             scope=None if scope is None else Scope.of(scope),
@@ -1365,8 +1376,7 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
     if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
         state = replace(state, taken=None)  # the turn the job began is over
-    if state.order is not None and state.order.delivered_at is not None and state.order.requests:
-        state = replace(state, changes=tuple(sorted({*state.changes, *state.order.requests})))
+    state = _requested(facts.requests if facts is not None and facts.hold_read else None, state)
     if facts is None or not facts.leads or not facts.open:
         return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None, unread_since=None)
     earlier = state.order
@@ -1384,6 +1394,32 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     unread = facts.review2_unread and facts.review2 is None
     decided = replace(decided, unread_since=(decided.unread_since or now) if unread else None)
     return _lateness(facts, _named(facts, decided, now), now)
+
+
+def _requested(stand: tuple[int, ...] | None, state: State) -> State:
+    """The state with the requests for changes a session got the job of (`State.changes`). Only the job of the step
+    `asked` counts: one the state still holds in a later step is over, and what it came for may be gone. What no longer
+    stands (`stand`, None while the hub could not read it) is forgotten here, also while nothing is decided because the
+    session's turn runs: the next request is then a new one, and a job without a request left is over (`_cause_over`).
+    The first facts that name the requests name an `UNNAMED` one as well: the oldest of them, since a session got one
+    job for it and another reviewer may have asked since; a job no session got yet comes for all of them."""
+    asks = state.step == ASKED and state.order is not None and state.order.reason == CHANGES_REQUESTED
+    order = state.order if asks else None
+    given = order is not None and order.delivered_at is not None
+    changes, requests = set(state.changes), set(() if order is None else order.requests)
+    if stand and UNNAMED not in stand:
+        oldest = {min(stand)}
+        if UNNAMED in changes:
+            changes = changes - {UNNAMED} | oldest
+        if UNNAMED in requests:
+            requests = oldest if given else set(stand)
+    if given:
+        changes |= requests
+    if stand is not None:
+        changes &= set(stand)
+        requests &= set(stand)
+    state = replace(state, changes=tuple(sorted(changes)))
+    return state if order is None else replace(state, order=replace(order, requests=tuple(sorted(requests))))
 
 
 def _finished_in_turn(facts: Facts, state: State, now: datetime) -> bool:
@@ -1542,20 +1578,23 @@ def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
     ended, also with rows of the heavy runs still open (`ROWS_OPEN`), or the review run has a valid result. The head's
     steps go on with it. The job of a finished head is over when something else holds it now, when a check went red,
-    rows of the heavy runs are open or a review found a defect, when another request for changes came, or when the
-    changes a person requested were ordered often enough (`REOFFERS`): then the reviewer's word is missing. After any
-    other reason (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`). A job no session got
-    yet is withdrawn then (`_decide`)."""
+    rows of the heavy runs are open or a review found a defect, when another request for changes came or none it came
+    for stands any more, or when the changes a person requested were ordered often enough (`REOFFERS`): then the
+    reviewer's word is missing. After any other reason (`rounds`, `no_push`) the job comes again until there is a new
+    head (`_rested`). A job no session got yet is withdrawn then (`_decide`)."""
     order = state.order
     if not facts.leads or order is None:
         return False
     if order.reason in (*SESSION_HOLDS, NOT_MERGED):
         read = facts.hold_read
         if order.reason == CHANGES_REQUESTED:
-            another = set(facts.requests or ()) - {*order.requests, *state.changes}
-            if another or (order.delivered_at is not None and order.rested >= REOFFERS):
-                return True
+            stand = set(facts.requests or ())
+            another = stand - {*order.requests, *state.changes}
             read = read and facts.requests is not None  # reviews nobody could read take no request back
+            # a job without a request left lost it in an earlier pass (`_requested`), whatever this one could read
+            back = not order.requests or (read and not stand & set(order.requests))
+            if another or back or (order.delivered_at is not None and order.rested >= REOFFERS):
+                return True
         now_held = read and facts.hold != (None if order.reason == NOT_MERGED else order.reason)
         waits = order.reason == NOT_MERGED and facts.held  # the hub's own step waits for the person now
         defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
@@ -2339,8 +2378,7 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if not facts.leads:
         return state
     hold = facts.hold  # none while the hub could not read it: its own time counts then as well
-    if facts.requests is not None:  # each request a session got keeps no second job until it is gone
-        state = replace(state, changes=tuple(one for one in state.changes if one in facts.requests))
+    # a request whose job a session got gives no second one until it is gone (`_requested`)
     asked = tuple(one for one in facts.requests or () if one not in state.changes) if hold == CHANGES_REQUESTED else ()
     if hold in SESSION_HOLDS and (hold != CHANGES_REQUESTED or asked):
         return replace(_ask(state, now, make_id, hold, requests=asked), hub_since=None)

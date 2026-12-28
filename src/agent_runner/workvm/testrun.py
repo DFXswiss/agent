@@ -89,8 +89,11 @@ the same ticket (`_go_on_placed`). A run whose record is gone ends `restart` and
 up is cancelled and its ticket closed (`_give_up_placed`). The operation's next attempt places it again, unless its
 command had started - that never runs twice (`source.STARTED`). When the hub places no more runs of this device, a run
 it had named an attempt for may have started: it ends `vm_lost`, also one that ended `restart` first, and nothing starts
-here (`_go_on_placed`, `_may_have_run`). It goes on as well when the device it runs on restarts: `reconcile` finds that
-device's attempts whose VM still runs (`_placed_go_on`), and its target takes them up.
+here (`_go_on_placed`). No attempt of an operation runs the command here after earlier runs of it that the hub had named
+an attempt for, unless every one of them is proven never to have started it (`UNSTARTED`): the one that ended answers
+with its result, else the hub decides or, where it places none, the operation ends `vm_lost` (`_earlier`). It goes on as
+well when the device it runs on restarts: `reconcile` finds that device's attempts whose VM still runs
+(`_placed_go_on`), and its target takes them up.
 
 The end of the output is kept as well while a run goes (`_checkpoint`), so a run whose VM did not outlive the restart
 still tells its last lines. That is written beside the polls, which never wait for it.
@@ -226,6 +229,12 @@ RESTARTED = (
     " starts it again by itself."
 )
 """The sentence of an attempt of `test.run` whose run a restart ended (`TestRuns._resume`)."""
+UNSTARTED = "unstarted"
+"""The key of a row's result (never of an answer) that says that the command of a placed run is proven never to have
+started, by the closed list of `agent_runner.runplace.source.Source.unstarted`. The reason alone proves nothing: a
+target ends a run `start_failed` as well when its VM did not answer the start in time."""
+OUTPUT_LOST = "[platform] The test run ended with this result, but its output could not be kept."
+"""The tail of a result only the run's row still has (`TestRuns._earlier`)."""
 SETTLED_SECONDS = 60.0
 """How long an attempt of a new run waits for the judgement of the runs before a restart (`TestRuns.settled`)."""
 UNSETTLED = (
@@ -248,6 +257,11 @@ ANEW = (
     " workspace as it was when the run started again."
 )
 """The sentence of a run started again on another workspace than the one it was requested on (`TestRuns._workspace`)."""
+UNSURE = (
+    "[platform] The runs of this operation did not all have the workspace it was requested on, and it is not known on"
+    " which one its command ran, or whether it ran at all."
+)
+"""The sentence in place of `ANEW` where nothing says which run started the command (`TestRuns._may_differ`)."""
 LOST_CHARS = 2048
 """Characters of a lost run's output the result of the run that replaced it always has room for (`_told`)."""
 
@@ -547,6 +561,9 @@ class TestRuns:
     """The operations found `executing` at the start whose earlier run was looked for already (`_resume`)."""
     owed: dict[str, Owed] = field(default_factory=dict)
     """Per interrupted operation the turn it keeps until it is over (`_owe`), in the order they go."""
+    unordered: dict[str, frozenset[str]] = field(default_factory=dict)
+    """Per operation answered for runs of which nothing says which was the later one, nor which of them started the
+    command, the IDs of those runs (`_earlier`)."""
     settled_seconds: float = SETTLED_SECONDS
 
     # -- executor ------------------------------------------------------------------------------------------------
@@ -564,7 +581,25 @@ class TestRuns:
                 raise
         self.owed.pop(ctx.operation.id, None)
         lost = await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id)
+        unproven = self.unordered.pop(ctx.operation.id, None)
+        if unproven is not None:
+            return _told(result, lost, anew=await self._may_differ(ctx, unproven), ordered=False)
         return _told(result, lost, anew=await self._ran_anew(ctx, result))
+
+    async def _may_differ(self, ctx: OperationContext, unproven: frozenset[str]) -> bool:
+        """Whether one of the `unproven` runs, any of which may have started the command, had another workspace than the
+        requested one. It says of no run which one it had. Without the requested digest in the record no time says
+        which run was the first (the clock may have been set back), so two different digests among all runs of the
+        operation are enough, as is a record that says `anew` of the state of one of them."""
+        snapshot = await self._kept(runkeep.SNAPSHOT, ctx.session.task_id, ctx.operation.id) or {}
+        digests = await self._digests(ctx.operation.id)
+        states = {digest for run_id, digest in digests.items() if run_id in unproven and digest}
+        requested = snapshot.get("requested")
+        if requested is not None:
+            return bool(states - {requested})
+        return len({digest for digest in digests.values() if digest}) > 1 or (
+            bool(snapshot.get("anew")) and snapshot.get("digest") in states
+        )
 
     async def _ran_anew(self, ctx: OperationContext, result: Mapping[str, Any]) -> bool:
         """Whether the run that answers the operation ran on another state than the requested one: its row's digest
@@ -627,7 +662,7 @@ class TestRuns:
             if result["reason"] != RESTART:
                 return await self._for_guest(ctx.session, result)
         else:  # first the result of a run that ended, however often the end of the operation could not be stored
-            ended = await self._kept(runkeep.RESULT, task_id, operation.id)
+            ended = await self._kept(runkeep.RESULT, task_id, operation.id) or await self._earlier(ctx, asks_hub=True)
             if ended is not None:
                 self.store.log(f"runner.testrun answered run_id={ended.get('run_id')} operation_id={operation.id}")
                 return await self._for_guest(ctx.session, ended)
@@ -646,33 +681,63 @@ class TestRuns:
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 
-    async def _may_have_run(self, operation_id: str) -> dict[str, Any] | None:
-        """The end `vm_lost` of an operation that would now run on this device although the hub had named an attempt for
-        an earlier run of it that a restart ended or that was lost: its command may have started on that attempt's
-        device, and only the hub could tell (`source.STARTED`). None without such a run. A run that failed before its
-        command can have started ended `start_failed`, so its operation still runs here."""
+    async def _earlier(self, ctx: OperationContext, *, asks_hub: bool) -> dict[str, Any] | None:
+        """The answer of an operation with earlier runs the hub had named an attempt for, None when its command may run.
+        Every such run counts, whatever the times say: the clock of this device may have been set back between two.
+
+        - One whose command is proven never to have started (`UNSTARTED`) holds nothing back.
+        - When exactly one of the others ended with a result, that is the answer: the kept one, else the one of its row,
+          which has no output (`OUTPUT_LOST`).
+        - Else one of them may have started the command, whatever their reasons. With `asks_hub` the hub decides: it
+          knows every start and gives none twice (`source.STARTED`). Without it the operation ends `vm_lost`, also when
+          the hub had placed it again because that run never started: only the hub knows that. That answer names the
+          resources and the times of the run's row (ADR-390 section 6) when it is the only one that may have started,
+          never a field of a result, and it claims no order of the runs (`unordered`)."""
         from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
 
+        operation_id = ctx.operation.id
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
-                "SELECT run_id, result FROM runner.test_run WHERE operation_id = %s AND placement_id IS NOT NULL"
-                " AND result ->> 'reason' IN (%s, %s) ORDER BY started_at DESC LIMIT 1",
-                (operation_id, RESTART, VM_LOST),
+                "SELECT run_id, result, resources FROM runner.test_run"
+                " WHERE operation_id = %s AND placement_id IS NOT NULL"
+                " ORDER BY run_id",  # only so that the same run is named every time
+                (operation_id,),
             )
-            row = await cursor.fetchone()
-        if row is None:
+            found = [(str(row[0]), row[1] or {}, row[2]) for row in await cursor.fetchall()]
+        unproven = [run for run in found if run[1].get(UNSTARTED) is not True]
+        if not unproven:
             return None
-        self.store.log(f"runner.testrun may_have_run run_id={row[0]} operation_id={operation_id}")
-        return {**row[1], "reason": VM_LOST, "tail": MAY_HAVE_RUN}
+        kept = await self._kept(runkeep.RESULT, ctx.session.task_id, operation_id)
+        answers: list[dict[str, Any]] = []
+        for run_id, stored, _resources in unproven:
+            if kept is not None and kept.get("run_id") == run_id:
+                answers.append(kept)
+            elif stored and stored.get("reason") not in (RESTART, "start_failed"):
+                answers.append({**stored, "tail": MAY_HAVE_RUN if stored.get("reason") == VM_LOST else OUTPUT_LOST})
+        if len(answers) == 1:
+            if answers[0] is not kept:
+                ended = answers[0].get("run_id")
+                self.store.log(f"runner.testrun output_lost run_id={ended} operation_id={operation_id}")
+            return answers[0]
+        if asks_hub:
+            return None
+        run_id, stored, resources = unproven[0]
+        self.unordered[operation_id] = frozenset(run[0] for run in unproven)
+        self.store.log(f"runner.testrun may_have_run run_id={run_id} operation_id={operation_id}")
+        alone = stored if len(unproven) == 1 else {}  # several: no row speaks for the operation
+        times = {key: alone.get(key) or 0 for key in ("duration_ms", "ready_ms")}
+        sized = {"resources": resources} if len(unproven) == 1 and resources is not None else {}
+        empty: dict[str, Any] = {"exit_code": None, **times, "summary": None, "log": None}
+        return {"run_id": run_id, "state": "error", **empty, "reason": VM_LOST, "tail": MAY_HAVE_RUN, **sized}
 
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
         ask, policy = self._asked(params)
         source = self._source(ctx)
-        lost = await self._may_have_run(ctx.operation.id) if source is None else None
-        if lost is not None:
-            return await self._for_guest(session, lost)
+        earlier = await self._earlier(ctx, asks_hub=source is not None)
+        if earlier is not None:
+            return await self._for_guest(session, earlier)
         if source is None and params.get("model") is not None:  # only a placed run has the attempt a grant hangs on
             raise OperationFailed("params_invalid", message=MODEL_UNPLACED)
         if source is not None:
@@ -1316,6 +1381,7 @@ class TestRuns:
                 self._survive(run, None, run.begun, active.cancel)
                 self.store.log(f"runner.testrun left_running run_id={run.run_id} placed=true")
             elif not recorded:
+                run.unstarted = source.unstarted
                 await _to_end(self._end_placed(run, RESTART if stopped else "start_failed", answer=stopped))
             raise
         if not recorded:  # ended without a result of its target: cancelled, lost, transfer or result lost
@@ -1344,10 +1410,16 @@ class TestRuns:
         """Go on with a placed run of the runner before this one: its attempt at the hub is followed by the kept
         ticket, whatever became of it meanwhile. A record this runner cannot read, or a hub that places none of this
         device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it. Such a hub had
-        named an attempt already: its command may have started, so the run ends `vm_lost` and is not started again."""
+        named an attempt already: its command may have started, so the run ends `vm_lost` and is not started again. A
+        result the runner before this one kept without a word of it in the row is the run's end."""
         from agent_runner.runplace.source import VM_LOST  # noqa: PLC0415 - the placed path imports this module
 
         run, active, begun = survivor.run, survivor.active, survivor.begun
+        kept_result = await self._kept(runkeep.RESULT, run.identity.task_id, run.operation_id)
+        if kept_result is not None and kept_result.get("run_id") == run.run_id:
+            run.result = kept_result
+            await _to_end(self._end(run, str(kept_result["state"])))
+            return
         try:
             files = _placed_files_of(begun, scratch)
         except (AttributeError, KeyError, TypeError, ValueError) as error:
@@ -2325,6 +2397,8 @@ class TestRuns:
         # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches only the session
         # (never the hub, `_event`); a plaintext copy here would outlive the task's wipe as dead row versions
         kept = {key: value for key, value in (run.result or {}).items() if key not in RESULT_OUTPUT}
+        if run.unstarted:
+            kept[UNSTARTED] = True
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "UPDATE runner.test_run SET state = %s, ended_at = %s, result = %s::jsonb WHERE run_id = %s",
@@ -2407,6 +2481,8 @@ class Run:
     """The record as it was kept (`TestRuns._begin`, `_run_placed`)."""
     placement: str | None = None
     """The newest attempt of a placed run."""
+    unstarted: bool = False
+    """The command of a placed run is proven never to have started (`UNSTARTED`)."""
     attempt: str | None = None
     """On the device a placed run runs on: the attempt it carries for the session's device, which names its record."""
 
@@ -2591,25 +2667,29 @@ def _placed_files_of(begun: Mapping[str, Any], scratch: Path) -> Files:
     return _files_of(begun, scratch)
 
 
-def _told(result: dict[str, Any], lost: Mapping[str, Any] | None, *, anew: bool = False) -> dict[str, Any]:
+def _told(
+    result: dict[str, Any], lost: Mapping[str, Any] | None, *, anew: bool = False, ordered: bool = True
+) -> dict[str, Any]:
     """The result of a run that replaced one a restart ended (`lost`), its tail headed by what became of that run: a
     sentence and the end of its output, which gets the room the new output leaves, at least `LOST_CHARS`. `anew`: it did
-    not run on the workspace it was requested on, which the head says as well (`ANEW`)."""
-    heads = [ANEW] if anew else []
+    not run on the workspace it was requested on, which the head says as well (`ANEW`). Without `ordered` nothing says
+    that the run of `result` followed the lost one or that it started the command, so the head claims no new run, and
+    `anew` only means that not every run had the requested workspace (`UNSURE`)."""
+    heads = [ANEW if ordered else UNSURE] if anew else []
     if lost is not None and lost.get("run_id") == result.get("run_id"):  # no attempt was left: it is the answer itself
         lost = None
     if lost is not None:
         heads.insert(
             0,
             f"[platform] Run {lost.get('run_id')} of this operation was ended by a restart of the runner (reason"
-            f" restart); the platform started it again as run {result.get('run_id')}.",
+            " restart)" + (f"; the platform started it again as run {result.get('run_id')}." if ordered else "."),
         )
     if not heads:
         return result
     head = "\n".join(heads)
     tail, old = str(result.get("tail") or ""), "" if lost is None else str(lost.get("tail") or "")
     between = "\n[platform] The end of the output of the ended run:\n" if old else ""
-    after = "\n[platform] The output of the new run:\n"
+    after = "\n[platform] The output of the new run:\n" if ordered else "\n[platform] The end of the operation:\n"
     room = TAIL_CHARS - len(head) - len(between) - len(after)
     old = old[-max(room - len(tail), min(LOST_CHARS, len(old))) :] if old else ""
     rest = room - len(old)

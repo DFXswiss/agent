@@ -1,0 +1,18 @@
+# AGENT-FEATURES-BOUND – the hub keeps up to 72 announced features of a device
+
+Additive contract change (ADR-027 section 3).
+No new route, no new field, no new audit action, no new error code, and no feature of its own.
+
+- The hub keeps up to 72 tokens of `Agent-Features` (`agent_hub.device.features.MAX_FEATURES`, before 64).
+  Several features come at the same time, each with its own change, and 64 has no room for all of them on a fully configured device.
+- `devices[].features` of `api/me-devices.response.json` takes 72 (`maxItems`, before 64).
+- The difference of a device's features (`common.json#/$defs/device_feature_difference`) follows: `extra` takes 72 (before 64) and `missing` twice the bound, 144 (before 128).
+- The stored fleet answer keeps its form (`agent_hub.platform.fleet_store.FORM` stays 2).
+  Every answer stored before fits the wider lists, and an older hub hands a stored answer on without counting them.
+- Fixtures: `fixtures/api/me-devices.response/{valid/features-at-bound.json,invalid/features-over-bound.json}`.
+- Mixed versions: a hub on a smaller bound refuses no longer announcement; it keeps its first tokens in alphabetical order and cuts the rest.
+  What it cuts first is `work.placed`, then `wait.self_pull`, then `vnc`: until that hub is updated it places no work VM from or to the device, sends it every hint and offers no screen of a login there.
+  A hub that reads a cut token takes the device for one that has not announced it, so no function starts that the device cannot do.
+- Deploy order: the hub first, then the runners.
+  A shorter announcement stays whole on every hub, and an older runner with this hub changes nothing.
+- The runner version and its minimum stay as they are, and there is no migration.

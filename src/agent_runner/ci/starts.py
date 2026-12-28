@@ -12,11 +12,13 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   switch is asked once per `OFF_S`, not on every poll; a read with `fresh` asks it also while the read rests, which the
   controller does only for a new comment command (`Controller.comments_fresh`). The starts the hub ordered itself
   (ADR-3419) come in a list of their own (`automatic`) without check names: they order the light checks of the base's
-  definition, so a controller that does not know the list starts nothing for them.
+  definition. The hub lists them among the others as well, by the same ID and with names, for a controller that does not
+  know the list `automatic`.
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
-  `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`).
+  `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`). The answer says with `automatic` whether the hub ordered
+  the start itself; from a hub that does not say so yet it is None.
 
 Any other refusal or a transport failure is `LinkRefused("hub_unavailable")`: the controller asks again on its next
 poll. Log lines carry IDs and codes only, never the repository.
@@ -109,14 +111,15 @@ class HubStarts:
     on: bool = field(default=False)
     """Whether the hub's last answer offered the starts (its switch `ci_start_action` on); False after `404 not_found`
     and while the read rests. The area relays it as `action`, from which the controller ends the comment command."""
-    automatic: list[dict[str, Any]] = field(default_factory=list)
-    """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`."""
+    automatic: list[dict[str, Any]] | None = field(default_factory=list)
+    """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`; None from
+    a hub from before that list, whose own starts stand among the members' (`Controller._intend`)."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
-        """The members' open starts, and in `automatic` the hub's own (module docstring); none while the hub has the
-        switch off. `fresh` asks the hub also while the read rests: the controller asks so once before it accepts a
-        comment command (`Controller._orders`), so a command right after the activation never starts checks beside the
-        action."""
+        """The open starts, the members' and the hub's own, and in `automatic` the hub's own alone (module docstring);
+        none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
+        once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
+        starts checks beside the action."""
         self.automatic = []
         if not fresh and self.clock() < self.off_until:
             return []
@@ -135,11 +138,13 @@ class HubStarts:
         self.off_until = 0.0
         self.on = True
         starts = _starts(answer.get("starts"))[:STARTS_MAX]
-        self.automatic = _starts(answer.get("automatic"), automatic=True)[: STARTS_MAX - len(starts)]
+        own = answer.get("automatic")
+        self.automatic = _starts(own, automatic=True)[: STARTS_MAX - len(starts)] if isinstance(own, list) else None
         return starts
 
-    async def end(self, start_id: str, outcome: str, reason: str | None) -> str:
-        """End one start at the hub (module docstring); its state after the end."""
+    async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:
+        """End one start at the hub (module docstring): its state after the end, and whether the hub ordered it
+        itself."""
         try:
             body = {"outcome": outcome, "reason": reason}
             answer = await self.hub.request("POST", f"/v1/device/ci-starts/{start_id}", body)
@@ -152,5 +157,5 @@ class HubStarts:
         except HubTransportError as failed:
             self.log(f"runner.ci start_end_failed start_id={start_id} {failed.describe()}")
             raise LinkRefused("hub_unavailable") from None
-        state = answer.get("state")
-        return state if isinstance(state, str) else outcome
+        state, automatic = answer.get("state"), answer.get("automatic")
+        return state if isinstance(state, str) else outcome, automatic if isinstance(automatic, bool) else None

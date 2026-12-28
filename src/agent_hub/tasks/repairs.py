@@ -50,6 +50,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field
 
+from agent_hub.agents.combinations import Combination
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -213,9 +214,11 @@ def assign(
     effects: Effects,
     switches: Switches,
     depth: int,
+    chosen: tuple[Combination | None, str | None] = (None, None),
 ) -> dict[str, Any]:
     """The answer of an accepted `task.capture` (module docstring; `refusal` passed `entry`): the entry's open
-    target with `existing`, else the target it assigns, captured before when the request names none."""
+    target with `existing`, else the target it assigns, captured before when the request names none; `chosen`: what a
+    captured task runs (`requests.combination`)."""
     if entry.held is not None:
         return {"target": _shown(connection, entry.held, request, task, owner), "existing": True}
     target = None if request.task_id is None else UUID(request.task_id)
@@ -232,6 +235,7 @@ def assign(
             effects=effects,
             switches=switches,
             depth=depth,
+            chosen=chosen,
         )
     connection.execute(
         ASSIGN,

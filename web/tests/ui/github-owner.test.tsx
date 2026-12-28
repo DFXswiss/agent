@@ -200,6 +200,7 @@ describe('the overview', () => {
         totals: { repos: count, pulls: 0, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
       });
     const LIST = `${PATH}/ignored/repositories`;
+    const asked = (t: TaskWorld) => t.client.of(`GET /v1/orgs/${t.org}/github/invented`).map((call) => call.target);
     const listed = () => screen.queryAllByTestId('github-owner.by-repo.repo').map((link) => link.textContent);
 
     it('shows ten in the table with a link to the list of all, and no link for ten', async () => {
@@ -211,6 +212,8 @@ describe('the overview', () => {
       const all = screen.getByTestId('github-owner.by-repo.all.show-all');
       expect(all).toHaveAttribute('data-total', '12');
       expect(all).toHaveAttribute('href', `${LIST}?org=${t.org}`);
+      // the page reads no more than it shows
+      expect(asked(t)).toEqual([`/v1/orgs/${t.org}/github/invented?limit=10`]);
       cleanup();
       mount(await world(many(10)), SCREEN, PATH);
       expect(await screen.findAllByTestId('github-owner.by-repo.table.row')).toHaveLength(10);
@@ -223,6 +226,7 @@ describe('the overview', () => {
       expect(screen.getByTestId('github-owner.loading')).toBeInTheDocument();
       expect(await screen.findAllByTestId('github-owner.ignored-repo')).toHaveLength(12);
       expect(listed()).toEqual(Array.from({ length: 12 }, (_, at) => `repo-${at}`));
+      expect(asked(t)).toEqual([`/v1/orgs/${t.org}/github/invented`]);
       expect(screen.getByTestId('github-owner.ignored-repos.back')).toHaveAttribute('href', PATH);
       expect(screen.getByRole('link', { name: '12 ignored tests of repo-0' })).toHaveAttribute(
         'href',

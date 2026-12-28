@@ -16,6 +16,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { navigateInApp } from '../helpers/navigate.ts';
 import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
@@ -202,14 +203,18 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-side', 'blocked-by');
   await expect(page.getByTestId('task.links.item')).toHaveAttribute('data-task', logs);
 
-  // the history of "Rotate the keys": captured, the fields, the label and the link, oldest first, by the person
+  // the history of "Rotate the keys": captured, the fields, the label and the link, newest first, by the person: the
+  // tab shows the ten newest entries, the full list every one
   await page.getByTestId('task.tabs.history').click();
-  const history = page.getByTestId('task.history.entry');
-  await expect(history.first()).toHaveAttribute('data-field', 'captured');
+  await expect(page.getByTestId('task.history.entry').first()).toBeVisible();
+  await navigateInApp(page, `${new URL(page.url()).pathname}/history`);
+  const history = page.getByTestId('task.history.page.rows').getByTestId('task.history.entry');
+  const captured = history.filter({ hasText: 'Captured the task' });
+  await expect(captured).toHaveAttribute('data-field', /^captured /);
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'ID: – → SEC-001' })).toHaveCount(1);
   await expect(page.getByTestId('task.history.what').filter({ hasText: 'Labels: – → Backend' })).toHaveCount(1);
   await expect(page.locator('[data-testid="task.history.entry"][data-field="linked"]')).toHaveCount(1);
-  await expect(history.first().getByTestId('task.history.who')).toHaveText('Ada Lovelace');
+  await expect(captured.getByTestId('task.history.who')).toHaveText('Ada Lovelace');
   await fits(page);
 
   // the dashboard filters by label
@@ -240,15 +245,27 @@ test('defines fields, labels and links, shows the history and the table of the l
   // chosen), so a name no longer tells them apart
   const byColumn = (column: string) => page.locator(`[data-testid="table.columns.item"][data-column="${column}"]`);
   const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
-  for (const column of ['number', 'urgency', 'activity']) {
+  // the columns stand ten at a time: a name typed into the search brings the others
+  const find = (name: string) => page.getByTestId('table.columns.picker.search').fill(name);
+  for (const column of ['number', 'urgency']) {
     await byColumn(column).getByTestId('table.columns.toggle').uncheck();
   }
+  await find('Last activity');
+  await byColumn('activity').getByTestId('table.columns.toggle').uncheck();
+  await find('');
   await byColumn('github_repo').getByTestId('table.columns.toggle').check();
-  for (const name of ['ID', 'Dringlichkeit', 'Aktiv']) await item(name).getByTestId('table.columns.toggle').check();
+  for (const name of ['ID', 'Dringlichkeit', 'Aktiv']) {
+    await find(name);
+    await item(name).getByTestId('table.columns.toggle').check();
+  }
   // now: Title, Ticket status, Person, Repository, ID, Dringlichkeit, Aktiv → move into the order of the list
+  await find('ID');
   for (let step = 0; step < 4; step += 1) await item('ID').getByTestId('table.columns.left').click();
+  await find('');
   for (let step = 0; step < 3; step += 1) await byColumn('github_repo').getByTestId('table.columns.left').click();
+  await find('Dringlichkeit');
   for (let step = 0; step < 2; step += 1) await item('Dringlichkeit').getByTestId('table.columns.left').click();
+  await find('');
   await byColumn('status').getByTestId('table.columns.right').click();
   // the column names of the list: Repo, Name, Zuständig (kept in the view)
   await byColumn('github_repo').getByTestId('table.columns.title').fill('Repo');
@@ -430,7 +447,12 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.getByTestId('tasks.mode.table').click();
   await page.getByTestId('table.columns').click();
   const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
-  for (const name of ['Points', 'Due', 'Created']) await item(name).getByTestId('table.columns.toggle').check();
+  // the columns stand ten at a time: a name typed into the search brings the others
+  const find = (name: string) => page.getByTestId('table.columns.picker.search').fill(name);
+  for (const name of ['Points', 'Due', 'Created']) {
+    await find(name);
+    await item(name).getByTestId('table.columns.toggle').check();
+  }
   await page.getByTestId('table.columns').click();
   const table = page.getByTestId('table.row');
   await expect(table).toHaveCount(2);
@@ -506,10 +528,9 @@ test('edits custom cells, filters a range and a date, groups by label and person
   }
   await fits(page);
 
-  // grouped by label and by person: the group without a value comes last. "Load all" (`table.load-all`) shows only
-  // while the hub has a further page (50 rows), and the row window's "Next"/"Previous" (`table.next`,
-  // `table.previous`) only past 200 rows: capturing that many tasks here would take minutes, so the unit tests of
-  // `TableView` and `RowWindow` cover them
+  // grouped by label and by person: the group without a value comes last. A further page (50 rows) and the
+  // move of the window (past 200 rows) need more tasks than can be captured here in minutes: the unit tests of
+  // `TableView` and of the grouping cover them
   const groups = page.getByTestId('tasks.group.header');
   // (the grouping stands in "More filters and counts", kept open meanwhile)
   await openMoreFilters(page);
@@ -532,6 +553,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
     .evaluateAll((nodes) => nodes.findIndex((node) => node.getAttribute('data-column')!.startsWith('field:')));
   await expect(pointsColumn).toHaveText('Points');
   await page.getByTestId('table.columns').click();
+  await find('Points');
   await item('Points').getByTestId('table.columns.wider').click();
   await item('Points').getByTestId('table.columns.wider').click();
   await page.getByTestId('table.columns').click();
@@ -605,6 +627,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(field(page, 'Phase').getByTestId('task.custom.hint')).toHaveText('archived option');
   // the history: the status, the link added and removed, the label
   await page.getByTestId('task.tabs.history').click();
+  await expect(page.getByTestId('task.history.entry').first()).toBeVisible();
+  await navigateInApp(page, `${new URL(page.url()).pathname}/history`);
   const what = page.getByTestId('task.history.what');
   await expect(what.filter({ hasText: 'Ticket status: To do → Begun' })).toHaveCount(1);
   await expect(what.filter({ hasText: 'Added the link: is blocked by' })).toHaveCount(1);

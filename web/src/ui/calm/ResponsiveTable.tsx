@@ -58,6 +58,9 @@ export interface Column<T> {
   /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
    *  with an ellipsis instead of widening the table (the task list's titles). */
   readonly fill?: boolean;
+  /** In the card table below `md` the cell takes a line of its own across the whole row, so what opens in it (a chart,
+   *  ADR-3670) spans the card's width instead of a part of the second line. */
+  readonly line?: boolean;
   /** The (i) of the column beside its header (`Info`, C15): one sentence of what the column shows; from `md`, where
    *  the table has its head row. */
   readonly info?: ReactNode;
@@ -276,10 +279,11 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
         : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
+  const line = column.line === true ? ' basis-full' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded);
   // below `md` no padding of its own (`PHONE_CELL`): the browser's 1 px of a `td` would make the 44 px menu 46 px, too
   // wide for the first line beside its title, so it wrapped to the second line left of the status
-  return `${base} ${PHONE_CELL} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}`;
+  return `${base} ${PHONE_CELL} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}${line}`;
 }
 
 interface BodyRowProps<T> {

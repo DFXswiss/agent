@@ -130,6 +130,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
   if (!options.unnamed)
     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({ tasks: [], next_before: null, total: 0 }));
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
   // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
@@ -665,7 +666,7 @@ describe('the numbers of a situation on its sub-page', () => {
     const link = await screen.findByTestId('home.situation.subscriptions.orgs');
     expect(link).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
     // the next read fails: the way stays, without the word of before that one waits
-    act(() => failAcross(t.store));
+    act(() => failAcross(t.store, 'unavailable'));
     expect(link).toHaveTextContent(/^Subscriptions of your organizations$/);
     act(() => putAcross(t.store, t.store.getState().attention.across!));
     expect(link).toHaveTextContent(/that need an admin$/);

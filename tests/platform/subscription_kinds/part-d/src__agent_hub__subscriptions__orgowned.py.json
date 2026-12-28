@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/subscriptions/orgowned.py",
+  "why": "The records of an organization follow rules of their own for each kind.",
+  "found": {
+    "alias": 18,
+    "term": 2
+  }
+}

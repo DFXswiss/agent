@@ -21,6 +21,7 @@ import { approvalPath, loadOpenRequest, type OpenState } from '../../core/deploy
 import {
   changeAsk,
   type DeployTarget,
+  loadTarget,
   type PreparedTarget,
   prepareTarget,
   readerLine,
@@ -289,7 +290,8 @@ export function AskRow({ item }: RowProps<AskPerson>) {
   return <PersonName org={item.org} id={item.id} testId="release.targets.person" />;
 }
 
-/** The people to ask of a target, changed at the version the page read (`changeAsk`). */
+/** The people to ask of a target, changed at the version the page read (`changeAsk`). A row that holds the first ones
+ *  only reads the target whole before anything is chosen, so a change never drops the others. */
 function AskChange({
   org,
   target,
@@ -304,8 +306,22 @@ function AskChange({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [chosen, setChosen] = useState<readonly string[] | null>(null);
+  const [whole, setWhole] = useState(target);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const open = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const found = target.asked > target.ask.length ? await loadTarget(app.tasks, org, target.wg, target.id) : target;
+      setWhole(found);
+      setChosen(found.ask);
+    } catch (caught) {
+      setFailed(requestErrorCode(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
   // the picker is shown only while a choice is open (`chosen` is set)
   const toggle = useCallback(
     (person: string, on: boolean) =>
@@ -316,7 +332,7 @@ function AskChange({
     setBusy(true);
     setFailed(null);
     try {
-      onChanged(await changeAsk(app.tasks, org, target, ask));
+      onChanged(await changeAsk(app.tasks, org, whole, ask));
       setChosen(null);
     } catch (caught) {
       setFailed(requestErrorCode(caught));
@@ -326,14 +342,27 @@ function AskChange({
   };
   if (chosen === null) {
     return (
-      <button
-        type="button"
-        className={BUTTON}
-        onClick={() => setChosen(target.ask)}
-        data-testid="release.targets.ask.change"
-      >
-        {t('release.targets.ask.change')}
-      </button>
+      <>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={() => void open()}
+          data-testid="release.targets.ask.change"
+        >
+          {t(failed === null ? 'release.targets.ask.change' : 'release.targets.retry')}
+        </button>
+        {failed !== null && (
+          <p
+            role="alert"
+            className="m-0 text-sm text-red-800"
+            data-testid="release.targets.ask.unread"
+            data-code={failed}
+          >
+            {t('release.targets.failed')}
+          </p>
+        )}
+      </>
     );
   }
   return (
@@ -450,11 +479,11 @@ function TargetItem({
       <ReaderLine target={target} />
       <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="release.targets.ask">
         <span className={TERM}>{t('release.targets.ask')}</span>
-        {target.ask.length === 0 ? (
+        {target.asked === 0 ? (
           <span>{t('release.targets.ask.none')}</span>
         ) : (
           <Overview
-            total={target.ask.length}
+            total={target.asked}
             allTo={`${targetsPath(org, target.wg)}/${target.id}/people`}
             testId="release.targets.ask.first"
           >
@@ -652,7 +681,7 @@ function Section({ org, wg, writer, members }: SectionProps) {
   const begin = useNewestRead();
   const read = useCallback(() => {
     const isNewest = begin();
-    targetsPage(app.tasks, org, wg, { limit: OVERVIEW_LIMIT, total: true }).then(
+    targetsPage(app.tasks, org, wg, { limit: OVERVIEW_LIMIT, total: true, people: OVERVIEW_LIMIT }).then(
       (page) => isNewest() && setLoad({ kind: 'ready', ...page }),
       (caught: unknown) => isNewest() && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );

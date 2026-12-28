@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not read the program of a child it keeps beside its parent and would start the first agent program"}

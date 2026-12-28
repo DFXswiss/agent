@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_runner import vm_size
@@ -99,6 +99,9 @@ class Desired:
     program: Program | None = None
     """The hub's decision for a session of a further agent program (the hub's `program`, rule E-76), None for every
     other session."""
+    guest_change: str | None = None
+    """The guest contract change the hub names that the guest of the session's VM must hold (the hub's `guest_change`,
+    `agent_hub.agents.session_decisions`), None when it names none: the start goes to no other VM (`sessions.start`)."""
 
 
 @dataclass(frozen=True)
@@ -172,6 +175,36 @@ def _program(value: object) -> Program | None:
     )
 
 
+def named_program(value: object) -> tuple[str, Program] | None:
+    """`child_program` of a registration answer (`api/device-operations.response.json`): the program of a child this
+    device starts before a device state lists it, and the hub's decision for it, as the child's entry names them
+    (`agent_program`, `program`); None without one - the child runs the first program. `wire.ResponseInvalid`, a
+    ValueError, for any other form."""
+    if value is None:
+        return None
+    data = wire.obj(value, "sessions")
+    found = _program(data.get("program"))
+    if found is None or set(data) != {"agent_program", "program"}:
+        raise wire.ResponseInvalid("sessions")
+    return _text(data["agent_program"], "sessions", PROGRAMS), found
+
+
+def with_program(desired: Desired, named: tuple[str, Program] | None) -> Desired:
+    """The start of a child the hub does not list yet on the program its registration answer named (`child_program`):
+    the program's model is the hub's, a required one, exactly as the child's entry of the device state names it. None:
+    unchanged."""
+    if named is None:
+        return desired
+    program, decision = named
+    return replace(
+        desired,
+        agent_program=program,
+        program=decision,
+        model_id_pref=decision.model_id,
+        model_required=decision.model_id is not None,
+    )
+
+
 def _binding(value: object) -> tuple[str | None, str | None]:
     """`(family, model)` of the entry's `binding` (ADR-791), `(None, None)` when it has none."""
     if value is None:
@@ -214,6 +247,7 @@ def parse(item: object) -> Desired:
         raise wire.ResponseInvalid("sessions") from None
     family, bound = _binding(data.get("binding"))
     program = data.get("agent_program")
+    change = data.get("guest_change")
     if family is not None:
         # a bound session runs the model it is bound to, as a required model - the family's default for none -,
         # whatever the task and the owner name now (ADR-791; the hub decided its access for that model, ADR-818)
@@ -239,6 +273,7 @@ def parse(item: object) -> Desired:
         bound_model_id=bound,
         agent_program=None if program is None else _text(program, "sessions", PROGRAMS),
         program=_program(data.get("program")),
+        guest_change=None if change is None else _text(change, "sessions"),
     )
 
 

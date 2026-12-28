@@ -125,7 +125,8 @@ export class CommunityHub {
       return failure.error();
     }
     if (this.absent) throw new HubError('not_found', 404);
-    const result = await this.#route(user, method, path, new URLSearchParams(target.split('?')[1] ?? ''), body);
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    const result = await this.#route(user, method, path, query, body);
     const replace = this.answer.get(route);
     return replace === undefined ? result : replace(result);
   }

@@ -212,6 +212,16 @@ describe('the list page of the steps of a rollout', () => {
     await waitFor(() => expect(shown()).toEqual(['12']));
     expect(screen.getByTestId('release.steps.title')).toHaveTextContent('DFXswiss/agent#2274');
     expect(screen.queryByTestId('release.steps.stale')).toBeNull();
+    // the reader comes back to the page while the hub does not answer: the steps stay and are said to be old
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '' } });
+    const reads = t.client.of(route(t)).length;
+    t.client.on(route(t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByTestId('release.steps.stale')).toBeVisible();
+    expect(t.client.of(route(t)).length).toBeGreaterThan(reads);
+    expect(shown()).toEqual(steps.map((_, index) => String(12 - index)));
   });
 
   it('says that newer steps may be missing when a read ends at its bound', async () => {
@@ -278,7 +288,7 @@ describe('the list page of the deploy targets', () => {
     readOn('release.targets.all.rows');
     await waitFor(() => expect(screen.getByTestId('release.targets.all.count')).toHaveTextContent('52'));
     const asked = t.client.of(`GET /v1/workgroups/${t.wg}/deploy-targets`).map((call) => call.target.split('?')[1]);
-    expect(asked).toEqual(['limit=50', `limit=50&before=${hub.rows[49]!.id}`]);
+    expect(asked).toEqual(['limit=50&people=10', `limit=50&before=${hub.rows[49]!.id}&people=10`]);
     cleanup();
     hub.rows.length = 1;
     open(t, page(t));

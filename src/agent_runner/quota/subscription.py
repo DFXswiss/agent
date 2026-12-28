@@ -5,7 +5,7 @@
 owner that is due:
 
 - **who**: owners named in `quota_poll_owners` of the last desired state (the hub names this device only when it is
-  the online eligible device with the smallest ID; the election is authoritative - the owner's sessions may run on
+  the online eligible device with the newest runner; the election is authoritative - the owner's sessions may run on
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
@@ -39,9 +39,9 @@ owner that is due:
   records and the second program's logins. While that renewal fails for a passing reason nothing is reported and what
   was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading settles, then with
   its round. A login without a refresh token, and every login on an ordinary runner or towards an older hub, is
-  reported at its first `401`. A renewal this device stored is written whatever its role is now: the row is the only
-  copy of the rotated refresh token. A record the provider refused to renew holds no token any more: its need is
-  reported once per version and day.
+  reported at its first `401`. A renewal this device stored is written whatever its role is now, and also after the hub
+  named another device for the owner (`write_moved`): the row is the only copy of the rotated refresh token. A record
+  the provider refused to renew holds no token any more: its need is reported once per version and day.
 """
 
 from __future__ import annotations
@@ -217,6 +217,7 @@ class SubscriptionPoller:
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
+        await self.write_moved({owner for owner, _ in polled}, now)
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             state = await self._of_record(owner, state)
@@ -230,6 +231,20 @@ class SubscriptionPoller:
                 elif now < state.next_at:
                     continue
             await self.poll(owner, state, now, version)
+
+    async def write_moved(self, polled: set[str], now: float) -> None:
+        """Write the stored renewals of the owners this device does not poll (any more), without asking the provider
+        (module docstring); one that breaks waits like a failed one (`Renewer.write`) and never stops the others or the
+        readings."""
+        if not accepts_renewal(self.desired):
+            return
+        for waiting in await renewal.pending_primaries(self.context):
+            if waiting.owner in polled:
+                continue  # `renew_due`
+            try:
+                await self.renewals().write(waiting, now)
+            except Exception as exc:
+                self.line(f"renewal_write_failed owner={waiting.owner} error={type(exc).__name__}")
 
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
@@ -246,7 +261,7 @@ class SubscriptionPoller:
             return None
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
-        if current is None or current[0] != version:
+        if current is None or (current[1]["header"]["id"], current[0]) != (known[0], version):
             return None
         return Subscription(known[0], owner, True, version, current[1]), known[1]
 
@@ -268,9 +283,7 @@ class SubscriptionPoller:
 
     async def _moved(self, item: Subscription) -> bool:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
-        async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, item.owner, KIND)
-        return current is None or (current[1]["header"]["id"], current[0]) != (item.id, item.version)
+        return await self._login(item.owner) != (item.id, item.version)
 
     async def _token(self, owner: str) -> str | None:
         try:
@@ -318,8 +331,7 @@ class SubscriptionPoller:
     async def _login(self, owner: str) -> tuple[str, int] | None:
         """The ID and the version of the owner's cached record."""
         async with store_session(self.context.pool) as conn:
-            current = await cache.cached(conn, owner, KIND)
-        return None if current is None else (str(current[1]["header"]["id"]), current[0])
+            return await cache.login_of(conn, owner, KIND)
 
     async def _of_record(self, owner: str, state: OwnerState) -> OwnerState:
         """The state of the owner's cached record. Nothing known of a former record holds for another one, which is read
@@ -363,30 +375,31 @@ class SubscriptionPoller:
             self.line(f"no_windows owner={owner}")
             return
         state.refused_version = None
-        found = await self.facts_of(owner, version)
-        if found is not None:
-            await refusals.settled(self.context, found[0], version, now, refused=False)
+        if state.record_id is not None:  # the marks of the record that was read, whichever is cached by now
+            await refusals.settled(self.context, state.record_id, version, now, refused=False)
         await self.report(owner, windows, now, self.ref(owner, version), version)
 
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "need" and "renewal")."""
         found = await self.renewable(owner, version) if status == 401 else None
-        if found is not None and found[0].id != state.record_id:
-            return  # replaced since `answer` compared them: the `401` was for the former record
-        if found is not None and not await self.renewals().refused(found[0], now):
-            item = found[0]
-            if await self.renewals().renew(item, now, force=True):
-                state.next_at = now  # read at the next tick, with the new token
-                return
-            if self.renewals().waits(item, now):
-                self.line(f"renewal_waits owner={owner}")
-                if need.api(self.desired):
-                    need.watch_for(self.context, "primary").waits(item.id, now)
-                if state.tries < len(renewal.EARLY_RETRY_S):
-                    state.next_at = now + renewal.EARLY_RETRY_S[state.tries]
-                    state.tries += 1
-                return
+        item = None if found is None or await self.renewals().refused(found[0], now) else found[0]
+        if item is not None and await self.renewals().renew(item, now, force=True):
+            state.next_at = now  # read at the next tick, with the new token
+            return
         known = await self.facts_of(owner, version)
+        if await self._login(owner) != (state.record_id, version):
+            # replaced since `answer` compared them, for example while the renewal was under way: neither the refusal
+            # nor the failed renewal says anything about the login in its place
+            self.line(f"answer_dropped owner={owner} status={status}")
+            return
+        if item is not None and self.renewals().waits(item, now):
+            self.line(f"renewal_waits owner={owner}")
+            if need.api(self.desired):
+                need.watch_for(self.context, "primary").waits(item.id, now)
+            if state.tries < len(renewal.EARLY_RETRY_S):
+                state.next_at = now + renewal.EARLY_RETRY_S[state.tries]
+                state.tries += 1
+            return
         before = refusals.Known() if known is None else await refusals.known(self.context, known[0])
         refused = status == 401 or before.refused == version  # a `403` keeps the need of a `401` for this version
         state.refused_version = version if refused else None
@@ -407,7 +420,7 @@ class SubscriptionPoller:
         state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at, state.tries = now, 0
         item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
-        await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False))
+        await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False), version)
 
     async def report(
         self,
@@ -422,17 +435,18 @@ class SubscriptionPoller:
             item["account_ref"] = account_ref
         if version is not None:
             item = await self.with_need(owner, version, item, now, refused=False, read=True)
-        if await self.enqueue(item):
+        if await self.enqueue(item, version):
             self.line(f"reported owner={owner} windows={len(windows)}")
 
     async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
         """The primary record's ID and what the judgement of its need reads, opened once per record and version (None
-        when it does not open)."""
+        when it does not open or took the place of the record this tick reads)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
         header = None if current is None else current[1].get("header")
         record_id = header.get("id") if isinstance(header, Mapping) else None
-        if not isinstance(record_id, str):
+        state = self.owners.get(owner)
+        if not isinstance(record_id, str) or (state is not None and state.record_id not in (None, record_id)):
             return None
         known = self.facts.get(owner)
         if known is not None and known[:2] == (version, record_id):
@@ -463,12 +477,19 @@ class SubscriptionPoller:
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
         return {**item, "need": wanted.body()}
 
-    async def enqueue(self, item: dict[str, Any]) -> bool:
-        """One `quota` outbox item; False without a sync runtime (not enrolled)."""
+    async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
+        """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile."""
         sync = runtime(self.context)
         if sync is None:
             return False
+        owner = str(item["owner_id"])
+        state = self.owners.get(owner)
+        read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
+            if read is not None and await cache.login_of(conn, owner, KIND) != read:
+                self.line(f"item_dropped owner={owner}")
+                return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
         return True

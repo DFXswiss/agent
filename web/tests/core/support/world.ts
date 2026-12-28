@@ -90,15 +90,22 @@ export async function supportWorld(
   client.on(`GET /v1/scopes/${one}/events`, (_body, target) => {
     const query = new URL(target, 'https://hub.example').searchParams;
     const kinds = query.get('kinds')?.split(',') ?? null;
-    const task = query.get('task');
-    const shown = events.filter(
-      (item) =>
-        // a malformed event without header passes every filter (the reader refuses it)
-        item.event.header === undefined ||
-        ((kinds === null || kinds.includes(item.event.header.kind as string)) &&
-          (task === null || item.event.header.task === task)),
-    );
-    return { events: [...shown].reverse(), next_before: null, head: seq };
+    const same = (header: Record<string, unknown>, field: string) =>
+      query.get(field) === null || header[field] === query.get(field);
+    const before = Number(query.get('before') ?? Number.MAX_SAFE_INTEGER);
+    const limit = Number(query.get('limit') ?? 1000);
+    const shown = events
+      .filter(
+        ({ scope_seq, event: { header } }) =>
+          scope_seq < before &&
+          // a malformed event without header passes every filter (the reader refuses it)
+          (header === undefined ||
+            ((kinds === null || kinds.includes(header.kind as string)) &&
+              ['task', 'session', 'ref'].every((field) => same(header, field)))),
+      )
+      .reverse();
+    const page = shown.slice(0, limit);
+    return { events: page, next_before: shown.length > limit ? page.at(-1)!.scope_seq : null, head: seq };
   });
   client.on(`POST /v1/tasks/${TASK}/prompts`, (body) => {
     const item = put((body as { event: StoredItem['event'] }).event);

@@ -44,6 +44,7 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
    The check `heavy test rows` compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
    A time that comes from the base branch is none of the branch.
+   For that check only a time in force on the base branch counts: one in a form no check reads, or over 30 days ahead, ignored nothing there, so any time in its place is new.
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
    That check reads the reason in the entries of the base branch.
    It holds that run only while the row still names an overrun: a task or no reason in its place is judged as new, because nothing would end the time with the next run any more.

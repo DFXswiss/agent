@@ -26,7 +26,7 @@ from agent_runner.crypto.subaddress import seal_address
 from .conftest import Tool, wait_for
 from .fakes import onelist
 from .fakes.relay import opened, relay
-from .fakes.subscriptions import KIND, add, second, state_of
+from .fakes.subscriptions import KIND, KINDS, PROGRAM_KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
 from .test_admit import paired, team
@@ -55,7 +55,7 @@ def sealed(
     fields = new_header(
         id=record_id or uuid7(),
         owner=user.id,
-        kind=KIND,
+        kind=opt.get("kind", KIND),
         version=opt.get("version", 1),
         epoch=opt.get("epoch", 1),
         author=author or user.id,
@@ -354,8 +354,7 @@ def _written(org: str, email: str) -> Json:
 
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
-PROGRAM_KIND = "openai_subscription"
-CONTRACT_KINDS = (KIND, PROGRAM_KIND)
+CONTRACT_KINDS = KINDS
 KEYWORDS = ("type", "enum", "pattern", "maxLength", "maxItems", "minimum", "maximum")
 """The keywords of the two credential contracts a body can break at any value; `minLength` and `minItems` only above
 0, `required` per field, `additionalProperties` when false and `uniqueItems` when true."""
@@ -586,8 +585,8 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
 ) -> None:
     """ADR-703, ADR-754: the subscriptions of other owners the user's sessions may use, under `shared`, grouped by the
     organization they are usable through (by organization ID, the operator's pool last), most room first in each group
-    - labelled by their ID, with their reading (no device), the user's use and tasks; an organization share names its
-    owner by ID and by the member name the organization's verified names give, the pool names nobody."""
+    - labelled by their ID and titled with their address, with their reading (no device), the user's use and tasks;
+    an organization share names its owner by ID, never by the member name, the pool names nobody."""
     hub.anchor_user(account)
     acme, beta = team(tool, "Acme"), team(tool, "Beta")
     bob, _bob_tool = paired(hub, tmp_path, "Bob")
@@ -914,8 +913,8 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     changed = [True, False] if form == "older-hub" else [True]
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
     assert said == [*changed, *changed, *changed, False]
-    # a use and a mailbox are the first provider's
-    assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
+    # a person's primary login of either provider is never released to others
+    assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "primary"
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     if form == "older-hub":
         # it would remove whatever login is there: refused with the way until its update, and nothing is removed
@@ -1091,8 +1090,30 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
         opened.close()
 
 
-def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: HubFake, account: User) -> None:
-    record_id = add(hub, account.id, sealed(hub, account, body(name="Old", note="n")))
+LOGGED_OUT: dict[str, tuple[Json, str]] = {
+    KIND: ({"email": "team@example.com", "kind": "setup_token", "name": "New"}, "https://claude.ai/settings"),
+    PROGRAM_KIND: (
+        {"email": "team@example.com", "relogin": "logged_out", "name": "New"},
+        subscriptions.PROGRAM_REVOKE_AT,
+    ),
+}
+"""What a logged-out subscription of each program keeps, and the page that ends its login."""
+
+
+def login_of(kind: str, **extra: Any) -> Json:
+    """The body of a subscription of either program."""
+    found = body(**extra)
+    if kind == PROGRAM_KIND:
+        del found["kind"]
+    return found
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_rename_note_logout_and_remove_seal_the_record_again(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    kept, page = LOGGED_OUT[kind]
+    record_id = add(hub, account.id, sealed(hub, account, login_of(kind, name="Old", note="n"), kind=kind))
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "New")[1]["version"] == 2
     assert stored(hub, account, record_id)["name"] == "New"
     tool.run("subscriptions", "note", "--id", record_id, "--note", "for the review org")
@@ -1101,8 +1122,8 @@ def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: Hu
     assert "note" not in stored(hub, account, record_id)
     state_of(hub).conflicts = 1
     logged_out = tool.run("subscriptions", "logout", "--id", record_id)[1]
-    assert (logged_out["status"], logged_out["revoke_at"]) == ("not_logged_in", "https://claude.ai/settings")
-    assert stored(hub, account, record_id) == {"email": "team@example.com", "kind": "setup_token", "name": "New"}
+    assert (logged_out["status"], logged_out["revoke_at"]) == ("not_logged_in", page)
+    assert stored(hub, account, record_id) == kept
     state_of(hub).conflicts = 2
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "X")[1]["hub_error"] == "version_conflict"
     for argv in (
@@ -1111,26 +1132,37 @@ def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: Hu
         ("rename", "--id", record_id, "--name", ""),
     ):
         assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
-    primary = sealed(hub, account, body())
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    for command in ("logout", "login"):
-        assert tool.run("subscriptions", command, "--id", primary["header"]["id"])[1]["reason"] == "primary"
+    primary = sealed(hub, account, login_of(kind), kind=kind)
+    hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
+    changes: list[tuple[str, ...]] = [("use", "--measure")]
+    if kind == KIND:  # the second program's primary login is renamed and logged out by its ID
+        changes += [("logout",), ("rename", "--name", "x")]
+    for change in changes:
+        assert tool.run("subscriptions", *change, "--id", primary["header"]["id"])[1]["reason"] == "primary", change
     assert tool.run("subscriptions", "logout", "--id", uuid7())[1]["error"] == "not_found"
-    broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
+    broken = add(hub, account.id, sealed(hub, account, login_of(kind), key=b"w" * 32, kind=kind))
     assert tool.run("subscriptions", "rename", "--id", broken, "--name", "x")[1]["reason"] == "decrypt_failed"
     state_of(hub).puts.clear()
-    other = add(hub, account.id, sealed(hub, account, body()))
+    other = add(hub, account.id, sealed(hub, account, login_of(kind), kind=kind))
     state_of(hub).records[other]["owner_id"] = "nobody"
     assert tool.run("subscriptions", "rename", "--id", other, "--name", "x")[1]["error"] == "not_found"
-    assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
+    removed = tool.run("subscriptions", "remove", "--id", record_id)[1]
+    assert (removed["status"], removed["revoke_at"]) == ("removed", page)
     assert record_id not in state_of(hub).records
     assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
     state_of(hub).refuse_delete = True
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
 
 
-def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, account: User) -> None:
-    record_id = add(hub, account.id, sealed(hub, account, body(name="Team")))
+def test_the_primary_subscription_is_not_logged_in_by_its_id(tool: Tool, hub: HubFake, account: User) -> None:
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    assert tool.run("subscriptions", "login", "--id", primary["header"]["id"])[1]["reason"] == "primary"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
+    record_id = add(hub, account.id, sealed(hub, account, login_of(kind, name="Team"), kind=kind))
     other = "01930001-0000-7000-8000-0000000000bb"
     done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG, "--org", other, "--org", ORG)[1]
     assert done["use"] == {"pool": False, "orgs": sorted([ORG, other])}
@@ -1141,8 +1173,12 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
     tool.run("subscriptions", "rename", "--id", record_id, "--name", "Kept")
     assert state_of(hub).puts[-1]["use"] == {"pool": True, "orgs": []}  # every write sends the mirror it sealed
     tool.run("subscriptions", "use", "--id", record_id, "--measure")
-    assert "use" not in stored(hub, account, record_id)
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": []}
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": []}
+    tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)
+    tool.run("subscriptions", "logout", "--id", record_id)  # a login's end changes nobody's use
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": [ORG]}
+    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
     for argv in (("--measure", "--pool"), ()):
         assert tool.run("subscriptions", "use", "--id", record_id, *argv)[1]["reason"] == "use", argv
 

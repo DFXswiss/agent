@@ -28,6 +28,7 @@ import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
+import { taskRow } from '../core/tasks/world';
 import {
   account,
   asked,
@@ -405,15 +406,20 @@ describe('the start page of net free', () => {
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
     // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
-    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911)
+    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911) but the one list of
+    // its tasks: each of the two cards of tasks reads its first ten there
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
     const deploys = `/v1/orgs/${t.org}/deploy-attention`;
+    const tasks = `/v1/orgs/${t.org}/tasks`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys || read === tasks),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
+    const lists = t.client.calls.filter((call) => call.target.split('?')[0] === tasks);
+    expect(lists).toHaveLength(2);
+    for (const call of lists) expect(new URLSearchParams(call.target.split('?')[1]).get('limit')).toBe('10');
   });
 
   it('names the course incomplete until its last page is read (SUB-COURSE-PAGED)', async () => {
@@ -626,13 +632,20 @@ describe('the organization card of the start page', () => {
     const t = await world();
     start(t);
     const listed = (query: string) =>
-      t.client.calls.some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?${query}`));
+      t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?${query}`));
     fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
     expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
     // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
     fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
     await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
+    // the first ten rows of the organization in one read are all the card asks for, no list of a workgroup
+    expect(t.client.calls.some((call) => /^\/v1\/workgroups\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
+    const asked = t.client.calls
+      .map((call) => call.target)
+      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    for (const target of asked) expect(new URLSearchParams(target.split('?')[1]).get('limit')).toBe('10');
     expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
     fireEvent.click(screen.getByTestId('home.org-card.clear'));
@@ -643,6 +656,51 @@ describe('the organization card of the start page', () => {
     fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
     expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it("shows ten of the tasks under a tile and leads to all of them, with the hub's number and the same filter", async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+      by_status: { todo: 12, inProgress: 0, completed: 1200 },
+      by_urgency: { low: 0, normal: 1212, high: 0, urgent: 0 },
+      by_overview: { working: 0, waiting: 12, no_agent: 0 },
+      by_situation: {
+        answer: 12,
+        person: 0,
+        merge: 0,
+        decision: 0,
+        stuck: 0,
+        paused: 0,
+        pull: 0,
+        result: 0,
+        todo: 0,
+        working: 0,
+      },
+      by_work_state: { merge: 10, waiting: 12, working: 0, noagent: 0, done: 1200 },
+      done_today: 1100,
+      total: 1212,
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/tasks`, (_body, target) => ({
+      tasks: Array.from({ length: Number(new URLSearchParams(target.split('?')[1]).get('limit')) }, (_, index) =>
+        taskRow(t, { task_id: `0190f000-0000-7000-8000-${String(700 + index).padStart(12, '0')}`, number: index + 1 }),
+      ),
+      next_before: 'c1',
+      total: 12,
+    }));
+    start(t);
+    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
+    const result = within(await screen.findByTestId('home.org-card.result'));
+    await waitFor(() => expect(result.getAllByTestId('tasks.row')).toHaveLength(10));
+    const all = result.getByTestId('home.org-card.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/tasks/all?work_state=waiting`);
+    // "Finished today" is a filter of its own on the Tasks page
+    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveTextContent('Show all 1,100');
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveAttribute('href', `/o/${t.org}/tasks/all?done_today=1`);
+    // ten tasks are all of them: no link
+    fireEvent.click(screen.getByTestId('home.org-card.tile.merge'));
+    expect(screen.queryByTestId('home.org-card.show-all')).toBeNull();
   });
 });
 
@@ -689,7 +747,7 @@ describe('the card "My tasks" of the start page', () => {
     await waitFor(() =>
       expect(
         t.client.calls.some(
-          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && /mine=1.*query=/.test(call.target),
+          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) && /mine=1.*query=/.test(call.target),
         ),
       ).toBe(true),
     );
@@ -713,7 +771,7 @@ describe('the card "My tasks" of the start page', () => {
       expect(
         t.client.calls.some(
           (call) =>
-            call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) &&
+            call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) &&
             call.target.includes('mine=1') &&
             call.target.includes('overview=waiting'),
         ),
@@ -729,7 +787,7 @@ describe('the card "My tasks" of the start page', () => {
       t.client.calls
         .filter((call) => call.target.startsWith(`${path}?`))
         .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
-    expect(new Set(limits(`/v1/workgroups/${t.wg}/tasks`))).toEqual(new Set(['10']));
+    expect(new Set(limits(`/v1/orgs/${t.org}/tasks`))).toEqual(new Set(['10']));
     expect(new Set(limits(`/v1/orgs/${t.org}/deploy-attention`))).toEqual(new Set(['10']));
     // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
     const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;

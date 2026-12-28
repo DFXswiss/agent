@@ -20,11 +20,11 @@ and start only on a person's manual command.
    merges the base into the head (`git merge --no-ff`), as GitHub checks out `refs/pull/<n>/merge` for a pull
    request's run; a change that does not merge fails the check there.
 2. **Scope** (`scope`): the files the pull request changes since its merge base. A suite whose GitHub workflow would
-   not run for them passes at once, naming why: `static` and `web` by the paths the gate of ADR-902 dispatched
-   `platform-static.yml` for until ADR-1921 and the former `paths` of `platform-web.yml` (`STATIC_PATHS`,
-   `WEB_PATHS`), `legacy` by the rule `legacy_needed` (the one the job `scope` of `test.yml` applied until that
-   suite became manual-only, ADR-863). `platform` runs what
-   `scripts/ci_plan.py platform` selects, as the job `plan` does.
+   not run for them passes at once, naming why: `static` by the paths the gate of ADR-902 dispatched
+   `platform-static.yml` for until ADR-1921 with the folders the check of the subscription kinds reads
+   (`STATIC_PATHS`), `web` by the former `paths` of `platform-web.yml` (`WEB_PATHS`), `legacy` by the rule
+   `legacy_needed` (the one the job `scope` of `test.yml` applied until that suite became manual-only, ADR-863).
+   `platform` runs what `scripts/ci_plan.py platform` selects, as the job `plan` does.
 3. **Tools** (`tools`): what GitHub's runner image has and the CI image does not - PostgreSQL 16, Node.js of
    `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
    account `ci`: PostgreSQL's `initdb` refuses root, and GitHub runs its jobs as such an account too. Only the guest
@@ -96,14 +96,17 @@ STATIC_PATHS = (
     "deploy/monitoring/**",
     "tests/platform/**",
     "native/**",
+    "web/src/**",
+    "contracts/**",
     "pyproject.toml",
     "Makefile",
     ".agent/migrations.json",
     ".github/workflows/platform-static.yml",
 )
-"""The paths for which the gate `ci-after-review-1.yml` dispatched `platform-static.yml` until ADR-1921 (the `paths`
-that workflow's pull_request trigger had until ADR-902); since ADR-1921 the gate dispatches it for every change, and
-only this platform check keeps the paths (`tests/platform/test_agent_ci_check.py` pins them)."""
+"""The paths for which the platform check `static` runs: those the gate `ci-after-review-1.yml` dispatched
+`platform-static.yml` for until ADR-1921 (since then it dispatches it for every change), and `web/src` and `contracts`,
+which `scripts/subscription_kinds.py` of `make platform-lint` reads (its `AREAS`, ADR-3383).
+`tests/platform/test_agent_ci_check.py` pins them and compares them with what that script reads."""
 MARKDOWN_PATHS = ("*.md",)
 """Every Markdown file (`*` crosses `/`, as in `fnmatch`): `make platform-lint` checks its layout (ADR-1040), so the
 check `static` runs for a change of Markdown files alone, beyond the paths of the gate."""

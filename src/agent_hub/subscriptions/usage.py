@@ -40,10 +40,10 @@ used it in the span, also one the caller held at the use and gave away since, wi
 `total` null. An entry of another owner's subscription names the owner of the use the caller sees in its span
 (`HOLDERS`). `token_share` is always over the tokens of
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
-organization's member list; the owner's client opens its own records for names; another person's subscription is named
-by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold; the flag
-means the same for both programs, `FOREIGN`). All of it is read in one snapshot (`answer`).
+organization's member list and title every subscription by its e-mail address or the reason there is none, never by
+its owner, ADR-1892 section 6c; its `primary` flag alone tells them a further one of another owner, also one that
+`shared` of `GET /v1/me/subscriptions` does not hold, ADR-703 section 6; the flag means the same for both programs,
+`FOREIGN`). All of it is read in one snapshot (`answer`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -71,8 +71,9 @@ entries as the filter leaves them: a person left out of one entry and kept in an
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
-(ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
-null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
+(ADR-754: when `via` names an organization a person's user ID - the caller and the owner are both active members of
+it -, or for one an organization owns that organization's ID, ADR-1892; null when only the operator's pool makes it
+usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
@@ -112,7 +113,7 @@ from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
+from agent_hub.subscriptions.shared import KINDS, LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
@@ -219,10 +220,10 @@ that entry alone (`USES`): the present holder when it held the subscription at s
 the owners at the use, which a transfer keeps (`orgowned.MIRRORS`), the first by ID; none without such use. That owner
 may be the caller, who gave the subscription away since: it is another owner's now, so its entry is never an own
 one."""
-MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
-"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
-up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
-logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
+MAX_ANSWER = MAX_SUBSCRIPTIONS * len(KINDS) + SHARED_ANSWER + 1000
+"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS` of each program), the
+workspace's up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the
+answer is logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
 MAX_SESSIONS = 100
 """The most sessions of the caller one shared subscription names (the newest use first; `tasks_truncated` when the
 bound left some out)."""
@@ -848,7 +849,7 @@ def _shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6c): three statements for every row
+    # none (ADR-1892 section 6c): read for all rows together (`agent_hub.subscriptions.addresses`, "Reads")
     sealed = addresses.annotate(
         connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
     )

@@ -226,7 +226,7 @@ def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> No
     assert _listed(writer) == _placed(meter, [org], platform, org) == set()
     with meter.hub.pool.connection() as connection:
         assert shared_with(connection, UUID(org), platform, meter.hub.clock()) == []
-        assert shared.released_in(connection, [], platform) == []
+        assert shared.released_in(connection, [], platform, kinds=shared.KINDS) == []
 
 
 def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
@@ -237,7 +237,7 @@ def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
     _use(meter, pooled, admin, pool=True)
     _platform(meter, operator=admin, granted=True)
     told = meter.state(device)["subscriptions"]
-    assert (told["api"], told["shared"]) == (10, [])  # a device of an organization: no pool (10: multi_agent on)
+    assert (told["api"], told["shared"]) == (11, [])  # a device of an organization: no pool (11: multi_agent on)
     meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device.id)
     told = meter.state(device)["subscriptions"]
     assert told["shared"] == [{"subscription_id": pooled, "owner_id": admin.id, "orgs": [org]}]
@@ -288,7 +288,7 @@ def test_a_subscription_no_session_may_use_makes_no_duplicate(meter: Meter) -> N
 def test_the_rule_answers_each_organization_it_is_asked_for() -> None:
     """`Release.orgs`: the named organizations and those of the pool, once each, sorted."""
     first, second = "01930001-0000-7000-8000-000000000001", "01930001-0000-7000-8000-000000000002"
-    release = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (second,), (first, second))
+    release = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM[0], (second,), (first, second))
     assert release.orgs() == [first, second]
-    found: Any = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (), ())
+    found: Any = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM[0], (), ())
     assert found.orgs() == []

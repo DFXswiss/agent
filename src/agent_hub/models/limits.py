@@ -12,7 +12,7 @@ session whose task is pinned to a further program's family (`openai`, `google`, 
 the refusal of its own API key is kept under `apikey:<family>:<owner>` (`own_key`, `own_api_key`): another record than
 the first program's, so no observation, refusal or success of such a session touches the first program's limits, nor the
 other way round. Its limits follow the rules of an own subscription below; the hub applies them in the session's own
-step (`agent_hub.models.access.program_step`).
+step (`agent_hub.models.access.own_step`).
 
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
@@ -157,15 +157,16 @@ confirmed), and a forged end of the probation lets the sessions placed at once a
 and 24 hours - the first of them confirms the block.
 
 **A token file** (`operator:<label>`, `OPERATOR`) is no access any more (ADR-538, amended 2026-12-27): the hub orders no
-session on one, an observation of a session that still ran on one makes no limit (`none`), and the limits kept under
-such a key before stay as they are, read by nothing.
+session on one, an observation of a session that still ran on one makes no limit (`none`, also within `GRACE`), a
+runner's refusal of an order that still names one makes none either (`refuse`; the hub decides again for the session),
+and the limits kept under such a key before stay as they are, read by nothing.
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
 refused one. It is the state of nobody else: another device may open the same record - also the organization's
 record of a further program, which the runner of the session's device opens like the organization's first-program
-subscriptions (`access.org_program_step`, ADR-1882 amendment of 2026-12-23). An own API key and the
+subscriptions (`access._program_reads`, ADR-1882 amendment of 2026-12-23). An own API key and the
 platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
 and `platform:<device>`. `refused` answers until when an access is refused on a device. A refusal because the
 device's catalog does not serve the session's model (`MODEL_NOT_SERVED`) is a fact of that model, not of the access:
@@ -261,8 +262,9 @@ PROGRAM_JOIN = (
 """The pin of the session `s`'s task to a family of a further program (`PROGRAM_FAMILIES`), as `pc`: every statement
 that names `ACCESS_KEY` or `LIMIT_KEY` joins it once (the task's combination is its primary key, so the join adds no
 row), instead of a sub-select per row and per use of the family - one probe or one hashed join for many sessions."""
-PROGRAM_FAMILY = "(COALESCE(psc.provider_family, pc.provider_family) || ':')"
-"""`<family>:` of the session `s` whose task is pinned to a family of a further program (`PROGRAM_JOIN`), else NULL:
+PROGRAM_FAMILY = "(NULLIF(COALESCE(psc.provider_family, pc.provider_family), 'claude') || ':')"
+"""`<family>:` of the session `s` that runs a family of a further program - by its own combination, which may name the
+first program's family in a task of the second one, else by its task's pin (`PROGRAM_JOIN`) -, else NULL:
 the part of the key of its own access that keeps it apart from the first program's (`own_key`)."""
 ACCESS_KEY = (
     "CASE WHEN {key} IS NOT NULL THEN {key}"
@@ -637,12 +639,10 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
 def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None]:
     """The effect of an observation (module docstring) and, for an effect that is a limit's kind, its end."""
     key = seen.key
-    if key is None:
-        return NONE, None
+    if key is None or key.startswith(OPERATOR):
+        return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
     if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
-    if key.startswith(OPERATOR):
-        return NONE, None  # a token file: no access any more (module docstring)
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
     return _subscription(connection, seen, key)
@@ -1092,12 +1092,12 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
     """Keep that the runner of a device refused the order `seq` of a session (module docstring: the runner's own
     check): the access the order names is no access on that device until `now + RUNNER_REFUSED_TIME`, for a record
     only while its version is the refused one. False for an order the hub never made; an order without an access
-    (it named none) makes no limit."""
+    (it named none) and one that names a token file, which is no access any more, make no limit."""
     row = connection.execute(_REFUSED_ORDER, (refused.session, refused.seq)).fetchone()
     if row is None:
         return False
     key = row[0]
-    if key is not None:
+    if key is not None and not key.startswith(OPERATOR):
         values = {
             "id": uuid7(int(now.timestamp() * 1000)),
             "key": key,

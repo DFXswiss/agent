@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/sessions/device_state.py",
+  "why": "The device state names the program by comparing with one.",
+  "found": {
+    "provider": 1
+  }
+}

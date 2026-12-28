@@ -661,6 +661,87 @@ describe('windows', () => {
     );
   });
 
+  it('read ten agents and no more for the opened row after a reconnect, also after the page of all', async () => {
+    const t = await world((w) => [person(w.me.id, { agents: 120 })]);
+    let fail = false;
+    const limits: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/main-agents`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      limits.push(query.get('limit')!);
+      if (fail) throw new HubError('unavailable', 503);
+      const start = Number(query.get('before') ?? 0);
+      const end = start + Number(query.get('limit'));
+      const items = owners.slice(start, end).map((task) => agentItem(t, task, 1, null));
+      return { items, next_before: end < owners.length ? String(end) : null };
+    });
+    mountHome(t, `/people/${t.me.id}`);
+    await waitFor(() => expect(screen.getByTestId('home.person.rows').dataset.total).toBe('50'));
+    fail = true;
+    fireEvent.click(screen.getByTestId('home.person.back'));
+    fireEvent.click(await screen.findByTestId('agents.person.toggle'));
+    expect(await screen.findByTestId('agents.error')).toBeInTheDocument();
+    expect(limits).toEqual(['50', '10']);
+    fail = false;
+    act(() => {
+      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-11-22T12:00:00Z' }, 0, frameHandlers());
+    });
+    await waitFor(() => expect(screen.queryByTestId('agents.error')).toBeNull());
+    expect(screen.getAllByTestId('agents.item')).toHaveLength(10);
+    expect(limits).toEqual(['50', '10', '10']);
+  });
+
+  it('read the first page again with "Try again" where it failed over the rows of an earlier visit', async () => {
+    const t = await world(
+      (w) => [person(w.me.id)],
+      (w) => [agentItem(w, T1, 1, null)],
+    );
+    for (const { path, route, shown, error, reload } of [
+      {
+        path: '/people',
+        route: `GET /v1/orgs/${t.org}/people/agents`,
+        shown: 'agents.person',
+        error: 'agents.people.error',
+        reload: 'agents.people.reload',
+      },
+      {
+        path: `/people/${t.me.id}`,
+        route: `GET /v1/orgs/${t.org}/main-agents`,
+        shown: 'agents.item',
+        error: 'agents.error',
+        reload: 'agents.reload',
+      },
+    ]) {
+      mountHome(t, path);
+      await waitFor(() => expect(screen.getAllByTestId(shown)).toHaveLength(1));
+      cleanup();
+      const answers = t.client.routes.get(route)!;
+      // the rows held have a further page: "Try again" reads the first one all the same
+      act(() =>
+        t.store.update('mainAgents', (state) => ({
+          ...state,
+          people: Object.fromEntries(
+            Object.entries(state.people).map(([key, held]) => [key, { ...held, nextAfter: ANNA }]),
+          ),
+          lists: Object.fromEntries(
+            Object.entries(state.lists).map(([key, held]) => [key, { ...held, nextBefore: 'further' }]),
+          ),
+        })),
+      );
+      t.client.on(route, () => {
+        throw new HubError('unavailable', 503);
+      });
+      mountHome(t, path);
+      expect(await screen.findByTestId(error)).toBeInTheDocument();
+      expect(screen.getAllByTestId(shown)).toHaveLength(1);
+      t.client.on(route, answers);
+      fireEvent.click(screen.getByTestId(reload));
+      await waitFor(() => expect(screen.queryByTestId(error)).toBeNull());
+      expect(t.client.of(route)).toHaveLength(3);
+      expect(t.client.of(route)[2]!.target).not.toMatch(/(after|before)=/);
+      cleanup();
+    }
+  });
+
   it('name the person of the page, say that nobody works for them and read again after a failure', async () => {
     const t = await world((w) => [person(w.me.id)]);
     let fail = true;
@@ -821,7 +902,8 @@ describe('labels and sessions tab', () => {
       0,
     );
     render(wrap(t, <MemoryRouter>{<SessionsTab orgId={t.org} taskId={T1} />}</MemoryRouter>));
-    const nodes = screen.getAllByTestId('sessions.node');
+    // the newest first; read from the main session on
+    const nodes = screen.getAllByTestId('sessions.node').reverse();
     expect(nodes.map((node) => node.dataset.handle)).toEqual(['#5', '#5.3', '#5.4']);
     expect(within(nodes[0]!).getAllByTestId('sessions.link')[0]).toHaveTextContent('Main session #5');
     expect(within(nodes[1]!).getByTestId('sessions.link')).toHaveTextContent('Subagent #5.3');

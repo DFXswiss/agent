@@ -114,10 +114,15 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** The text the search matches; without it the page has no search. */
   readonly text?: (item: T) => string;
+  /** Whether an item stays whatever the search, the filters and the window say (a stable function): a row a person
+   *  works in, which is rendered wherever the window stands (`kept` of `WindowedList`). */
+  readonly held?: (item: T) => boolean;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
+  /** The hub holds no number of the entries: the page states none, also when every item is read (KONZEPT E-101). */
+  readonly uncounted?: boolean;
   /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
    *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
@@ -306,29 +311,31 @@ function Listed<T>(
     readonly filtered: boolean;
   },
 ) {
-  const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
+  const { items, text, held, matches, sorts, query, values, testId = 'calm.list' } = props;
   const { t, locale } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = chosen(sorts, sortValue);
   const shown = useMemo(() => {
     const found = items.filter(
       (item) =>
-        (text === undefined || searchMatches(text(item), query, locale)) &&
-        (matches === undefined || matches(item, values)),
+        held?.(item) === true ||
+        ((text === undefined || searchMatches(text(item), query, locale)) &&
+          (matches === undefined || matches(item, values))),
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
-  }, [items, text, query, locale, matches, values, sort]);
+  }, [items, text, held, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  const counted = !partial && props.uncounted !== true;
   // "x of y" where the search or a filter narrows the items here, not where the hub did
   const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
   return (
     <>
       <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
       >
-        {!partial && (
+        {counted && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
             {narrowed
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
@@ -350,6 +357,7 @@ function Listed<T>(
           newest="start"
           page={props.page ?? 25}
           maxRows={props.maxRows ?? 200}
+          {...(held !== undefined && { kept: held })}
           testId={`${testId}.rows`}
           className={
             props.tableHead === undefined

@@ -1408,6 +1408,39 @@ describe('My subscriptions: a subscription of the second provider', () => {
     },
   );
 
+  it.each([
+    { provider: 'claude', kind: KIND, flow: 'sublogin.flow' },
+    { provider: 'openai', kind: 'openai_subscription' as const, flow: 'orgprogram' },
+  ])(
+    'logs a further subscription of $provider in on the list, from its row and from its notification',
+    async ({ provider, kind, flow }) => {
+      const t = await world();
+      t.client.on(LIST, () => ({ subscriptions: [item(2, { provider, need: refused, reading: read() })] }));
+      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+      const record = await storedRecord(t, kind, login, { id: id(2) });
+      t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+      const figures = sub(id(2), {
+        provider,
+        measured_at: iso(FRESH),
+        state: 'exhausted',
+        figure: figure(0, false),
+      });
+      t.client.on(SUMMARY, () => asked(NOW, [id(2)], variant(NOW, [figures])));
+      await assertServedPair(t.client);
+      const { router } = mount(t, PAGES, '/subscriptions/all');
+      await listed();
+      fireEvent.click(await within(row(id(2))).findByTestId('subscriptions.need.action'));
+      const running = async () => within(await screen.findByTestId('subscriptions.login')).getByTestId(flow);
+      expect(await running()).toBeVisible();
+      // never "Model access", whose login fills the primary record
+      expect(address(router)).toBe('/subscriptions/all');
+      cleanup();
+      const target = { kind: 'subscriptions', subscription: id(2) };
+      mount(t, PAGES, notificationTarget({ kind: 'subscription.attention', org_id: null, target } as never));
+      expect(await running()).toBeVisible();
+    },
+  );
+
   it('names it in German', async () => {
     const t = await programWorld({});
     mount(t, PAGES, '/subscriptions/all', 'de');

@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_guest/control_routes/capture.py",
+  "why": "A capture waits only for one program to start.",
+  "found": {
+    "provider": 1
+  }
+}

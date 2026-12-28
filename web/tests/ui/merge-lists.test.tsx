@@ -86,6 +86,38 @@ describe('the list page of the merge grants', () => {
     expect(screen.queryByTestId('merge.grants.revoke.actions.more')).toBeNull();
   });
 
+  it('drops a late further page of a filter chosen again, and keeps the rights of the newer answer', async () => {
+    const t = await taskWorld();
+    let late = () => {};
+    let firsts = 0;
+    t.client.on(route(t), async (_body, target) => {
+      if (target.includes('before=')) {
+        await new Promise<void>((resolve) => (late = resolve));
+        return { grants: many(t, 3, 12), next_before: null };
+      }
+      if (target.includes('state=revoked'))
+        return { grants: [grant(t, 90, { revoked_by: t.me.id, revoked_at: TIME })] };
+      firsts += 1;
+      // the reader is a merge manager when the list is read again, and one grant is gone
+      return firsts === 1
+        ? { grants: many(t, 12), next_before: 'p2', total: 15, can_manage: false }
+        : { grants: many(t, 2), next_before: null, total: 2, can_manage: true };
+    });
+    const { router } = open(t, page(t));
+    await waitFor(() => expect(rows('merge.grants.row').length).toBeGreaterThan(0));
+    toEnd('merge.grants.all.rows');
+    readOn('merge.grants.all.rows');
+    await waitFor(() => expect(queries(t, route(t))).toContainEqual({ limit: '50', before: 'p2' }));
+    await act(() => router.navigate(page(t, '?state=revoked')));
+    await screen.findByTestId('merge.grants.revoked.line');
+    await act(() => router.navigate(page(t)));
+    await screen.findAllByTestId('merge.grants.revoke.actions.more');
+    await act(async () => late());
+    expect(rows('merge.grants.row')).toHaveLength(2);
+    expect(screen.getAllByTestId('merge.grants.revoke.actions.more')).toHaveLength(2);
+    expect(screen.getByTestId('merge.grants.all.count')).toHaveAttribute('data-count', '2');
+  });
+
   it('reads every page before it orders the grants by name', async () => {
     const t = await taskWorld();
     t.client.on(route(t), (_body, target) =>

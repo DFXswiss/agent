@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/sessions/model_kinds.py",
+  "why": "A mark without kinds and a task without a pin stand for the kinds of the first program.",
+  "found": {
+    "alias": 4
+  }
+}

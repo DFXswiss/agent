@@ -24,6 +24,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.walking import refused, walk
+from tests.platform.kind_cases import each_kind
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -37,7 +38,9 @@ def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
     return sorted(found)
 
 
-def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
+@each_kind()
+def test_the_smallest_online_eligible_device_polls(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     # no stored subscription: nobody polls
     assert meter.poll_owners(meter.low) == []
@@ -56,7 +59,9 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 
-def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> None:
+@each_kind()
+def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([writer.id], [])
@@ -81,7 +86,9 @@ def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> No
     ) == [(30.0, meter.high.id)]
 
 
-def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
+@each_kind()
+def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     meter.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", meter.hub.clock(), meter.low.id)
@@ -145,12 +152,13 @@ def _second_program_owner(meter: Meter) -> tuple[str, str]:
 
 def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_announced(meter: Meter) -> None:
     """The switch `multi_agent` on (the test hub's own state): the owner of the second program's login alone is one
-    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 9 (7: the renewal without
-    a request; 8: the readings of that login's quota; 9: an organization's records by ID)."""
+    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 11 (7: the renewal
+    without a request; 8: the readings of that login's quota; 9: an organization's records by ID; 10: a reading of each
+    record; 11: the account behind a reading)."""
     writer, reader = _second_program_owner(meter)
     state = meter.state(meter.low)
     assert state["quota_poll_owners"] == sorted([writer, reader])
-    assert state["subscriptions"]["api"] == 10
+    assert state["subscriptions"]["api"] == 11
     assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
 
 
@@ -202,7 +210,9 @@ def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
     ) == [("update", "five_hour", {"used_percent": 12.5}, "user", writer)]
 
 
-def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter) -> None:
+@each_kind()
+def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     for owner in (scene.writer, scene.stranger):
         meter.subscribe(owner)

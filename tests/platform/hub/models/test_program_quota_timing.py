@@ -2,14 +2,14 @@
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
-program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
+program's own step that now reads it (`access.own_step`), a whole decision of a pinned session, and the push of a
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
 inside the request.
-Since the decision of 2026-12-22 (variant B) only a central executor that takes the measurement reads that quota: the
-push of a reading from the polling device while it is none is refused (`binding.family_refused`, nothing stored), timed
-as its own case, and the other cases push from that device named a central executor (`test_program_quota.as_central`:
-the hub's read of the announced feature and runner version runs, only the certificate check is replaced).
+The device the one election names pushes the reading, with a central executor or without one
+(`agent_hub.usage.polling`); a push of another device is refused and timed as its own case. A device becomes a central
+executor by `test_program_quota.as_central`: the hub's read of the announced feature and runner version runs, only the
+certificate check is replaced.
 
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
@@ -18,8 +18,8 @@ another owner (`hub.subscription_quota`). It is an estimate of production's: no 
 Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
 
 - `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
-  base - the write and the read were new, and that base's `program_step` read no reading - so it has no base figure
-  (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
+  base - the write and the read were new, and that base's own step read no reading - so it has no base figure
+  (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
 - `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
   user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
@@ -124,17 +124,21 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     counter = iter(range(1, 10_000))
     figures: dict[str, list[float]] = {}
 
-    # decision of 2026-12-22 (variant B): a device that is no central executor is refused (`binding.family_refused` in
-    # both handlers), nothing stored; then the polling device becomes the central executor that reads (`as_central`)
+    # a device the election does not name is refused, nothing stored; without a central executor the owner's online
+    # device with the newest runner reads, among equals (as here) the one with the smallest ID; then that device
+    # becomes the central executor that reads (`as_central`)
     def refused() -> None:
-        assert meter.status("quota", _body(keys, -120, 40), meter.low) == ("rejected", "forbidden")
+        assert meter.status("quota", _body(keys, -120, 40), meter.high) == ("rejected", "forbidden")
 
-    figures["POST /v1/device/outbox (quota with family, refused: no central executor)"] = _slowest(refused)
-    as_central(keys, monkeypatch, meter.low)
+    as_central(keys, monkeypatch)
+    figures["POST /v1/device/outbox (quota with family, refused: not the elected device)"] = _slowest(refused)
 
     def push() -> None:
         # each push a newer reading below 100 %: the write and the decision after it, never a move of the session
         assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 40), meter.low) == ("ok", None)
+
+    figures["POST /v1/device/outbox (quota with family, no central executor)"] = _slowest(push)
+    as_central(keys, monkeypatch, meter.low)
 
     def announced() -> None:
         announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
@@ -151,7 +155,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         assert not found["unreadable"]
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
+        figures["access.own_step (with the reading)"] = _slowest(
+            lambda: access.own_step(connection, facts, "subscription")
+        )
     figures["access.decide (pinned session, with the reading)"] = _slowest(
         lambda: _decide(keys, codex, now, again=True)
     )
@@ -217,7 +223,7 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     organization that holds the family's subscription record, each with windows and with `unavailable`. Run on the
     base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
     record of an organization of the family, so its forms run only after). Both polling devices are central executors
-    that take the measurement (`as_central`, variant B of 2026-12-22), each push announced again outside the measure."""
+    that take the measurement (`as_central`), each push announced again outside the measure."""
     meter = keys.bill.meter
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))

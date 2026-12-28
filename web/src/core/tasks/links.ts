@@ -2,9 +2,10 @@
 // show a link without a scan. Kinds `relates`, `blocks`, `duplicates`; "is blocked by" and "is duplicated by" are the
 // other side of `blocks` and `duplicates` (the inverse choices are sent with `direction: in`, `linkRequest`).
 //
-// - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task newest first (`direction` `out` or `in` seen from
-//   it); an older hub without the route answers 404 – `unsupported` (the page says the hub does not support links yet)
-//   only while the task itself still reads (`GET /v1/tasks/{task}`): a task deleted meanwhile stays `not_found`.
+// - `loadLinks`: `GET /v1/tasks/{task}/links?limit&before` → one page of the links of the task newest first
+//   (`direction` `out` or `in` seen from it) with the cursor of the next page and the hub's total of the whole list; an
+//   older hub without the route answers 404 – `unsupported` (the page says the hub does not support links yet) only
+//   while the task itself still reads (`GET /v1/tasks/{task}`): a task deleted meanwhile stays `not_found`.
 // - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind, direction?}` (written on the task whose page
 //   adds it); the prepared
 //   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already, in this
@@ -60,8 +61,20 @@ export function linkSide(link: Pick<TaskLink, 'kind' | 'direction'>): LinkChoice
   return link.kind === 'blocks' ? 'blocked-by' : 'duplicated-by';
 }
 
-/** The links of a task, or `unsupported` from an older hub. */
-export type Links = { readonly supported: true; readonly links: readonly TaskLink[] } | { readonly supported: false };
+/** The links a page of the full list reads at a time. */
+export const LINKS_READ = 100;
+
+/** One page of the links of a task, or `unsupported` from an older hub. */
+export type Links =
+  | {
+      readonly supported: true;
+      readonly links: readonly TaskLink[];
+      /** `before` of the next page; null at the end. */
+      readonly next: string | null;
+      /** The hub's number of links over all pages; null when it names none. */
+      readonly total: number | null;
+    }
+  | { readonly supported: false };
 
 const missing = (error: unknown): boolean => error instanceof HubError && error.status === 404;
 
@@ -80,20 +93,32 @@ const newestFirst = (a: TaskLink, b: TaskLink): number =>
   byCodePoints(b.created_at, a.created_at) || byCodePoints(b.link_id, a.link_id);
 
 /**
- * The links of `task` newest first (malformed ones left out; the hub answers in that order, an older hub's other order
- * is sorted here), or `{supported: false}` from a hub without the route (a 404 while the task itself reads; a task
- * that no longer reads stays the hub's `not_found`). At most 1000 (the hub's bound per task).
+ * At most `limit` links of `task` from `before` on, newest first (malformed ones left out; the hub answers in that
+ * order, an older hub's other order is sorted here), or `{supported: false}` from a hub without the route (a 404 while
+ * the task itself reads; a task that no longer reads stays the hub's `not_found`).
  */
-export async function loadLinks(context: TasksContext, task: string): Promise<Links> {
+export async function loadLinks(
+  context: TasksContext,
+  task: string,
+  limit: number,
+  before: string | null = null,
+): Promise<Links> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (before !== null) params.set('before', before);
   let body: unknown;
   try {
-    body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/links`);
+    body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/links?${params.toString()}`);
   } catch (error) {
     if (missing(error) && (await taskReads(context, task))) return { supported: false };
     throw error;
   }
   if (!isRecord(body) || !Array.isArray(body.links)) throw new HubError('unavailable', 200);
-  return { supported: true, links: body.links.filter(isTaskLink).sort(newestFirst) };
+  return {
+    supported: true,
+    links: body.links.filter(isTaskLink).sort(newestFirst),
+    next: typeof body.next_before === 'string' ? body.next_before : null,
+    total: Number.isSafeInteger(body.total) ? (body.total as number) : null,
+  };
 }
 
 /** A link to send: the task it is written on (`from`) and the body. */
