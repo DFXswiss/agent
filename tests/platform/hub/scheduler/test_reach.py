@@ -31,7 +31,7 @@ from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry, recovery
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, opening, verdict
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
@@ -707,11 +707,13 @@ def test_an_own_subscription_that_serves_no_session_bars_nothing(two: Desk, walk
 
 @WALKS
 def test_an_own_subscription_of_an_account_released_for_the_organization_bars_nothing(
-    two: Desk, walk: reach.Walk
+    two: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rule of a duplicate account (`accounts.own_duplicate`), the same for both agent programs: the own
-    subscription gives way to the released one of the same account, without a setting. A person's released record of
-    the second program counts only once a device opens it; until then the own one serves and bars."""
+    """The rule of a duplicate account (`agent_hub.subscriptions.opening`), the same for both agent programs: the own
+    subscription gives way to the released one of the same account, without a setting, on the devices that open that
+    one. For a person's released record of the second program those are the ones that announced the feature; on the
+    others the own one serves and bars."""
+    _verified(monkeypatch)
     writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
     record = released(two, two.org, walk.own_kind)
     own_record(two, writer, walk.own_kind)
@@ -723,15 +725,57 @@ def test_an_own_subscription_of_an_account_released_for_the_organization_bars_no
         assert offered_to(two, walk) == own_of(walk, writer)
         features(two, PROGRAM_PERSONAL, other_device)
     found = offered_to(two, walk)
-    assert ([item for item, _owner in found.released], found.own) == ([record], None)
-    assert lacking(two, found) == (set() if walk.program is None else {device})
+    assert [item for item, _owner in found.released] == [record]
+    if walk.program is None:
+        assert (found.own, found.given_up) == (None, frozenset())  # it gives way on both devices
+        assert lacking(two, found) == set()
+        return
+    assert (found.own, found.given_up) == (writer, frozenset({other_device}))
+    assert found.served == {device: frozenset(), other_device: frozenset({record})}
+    assert lacking(two, found) == set()
+    # each device is judged by the one that serves there: a refusal of the other one changes nothing
+    refuse(two, record, device, version=1)
+    refuse(two, own_key(walk, writer), other_device)
+    assert lacking(two, offered_to(two, walk)) == set()
+    refuse(two, own_key(walk, writer), device)
+    assert lacking(two, offered_to(two, walk)) == {device}
+
+
+@WALKS
+def test_an_own_subscription_stays_where_no_device_opens_the_credentials_of_the_releasing_member(
+    two: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3707: both devices announced the feature, but none opens the key of the member who released the
+    record of the same account, so the own one serves and bars on both, as the access decision walks it."""
+    _verified(monkeypatch)
+    writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
+    record = released(two, two.org, walk.own_kind)
+    own_record(two, writer, walk.own_kind)
+    features(two, PROGRAM_PERSONAL, *devices)
+    with two.hub.pool.connection() as connection:
+        for named in (UUID(record), None):
+            accounts.measured(connection, UUID(writer), named, "a" * 64, two.hub.clock(), kind=walk.own_kind)
+    monkeypatch.setattr(opening, "owners_by_device", lambda _connection, _devices, _owners: {})
+    found = offered_to(two, walk)
+    assert found == own_of(walk, writer)
+    assert lacking(two, found) == set()
+
+
+def _verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's verdict verifies every record: the ones of these scenes carry no signature."""
+    monkeypatch.setattr(
+        verdict,
+        "of_records",
+        lambda _connection, records, _platform, **_kinds: {record: verdict.VERIFIED for record, _owner in records},
+    )
 
 
 def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_opens_the_further_record(
-    two: Desk,
+    two: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A further record of the organization counts as the duplicate only once a device announced
-    `model.program_records`: before, the own login is all the session has, whatever else the device opens."""
+    """A further record of the organization counts as the duplicate only on a device that announced
+    `model.program_records`: elsewhere the own login is all the session has, whatever else the device opens."""
+    _verified(monkeypatch)
     writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
     holds_key(two, two.org, *devices)
     record = program_record(two, two.org, "org", primary=False)
@@ -744,7 +788,11 @@ def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_o
     assert offered_to(two, SECOND) == own_of(SECOND, writer)
     features(two, PROGRAM_RECORDS, devices[1])
     found = offered_to(two, SECOND)
-    assert ([item for item, _owner in found.released], found.own) == ([record], None)
+    assert ([item for item, _owner in found.released], found.own) == ([record], writer)
+    assert found.given_up == {devices[1]}
+    features(two, PROGRAM_RECORDS, devices[0])
+    found = offered_to(two, SECOND)
+    assert ([item for item, _owner in found.released], found.own, found.given_up) == ([record], None, frozenset())
 
 
 @WALKS

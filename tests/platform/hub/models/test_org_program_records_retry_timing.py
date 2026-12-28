@@ -158,7 +158,9 @@ def _swept(
         assert {keys.device.id, keys.issuer.id} <= {item.device_id for item in found}
         child = child_retry.waiting(connection, ids[0])
         assert child is not None
-        assert child_retry.needed(connection, child.reviewer, now) == PROGRAM_RECORDS
+        own = child_retry.needed(connection, child.reviewer, now)
+        assert own is not None
+        assert own.needs == PROGRAM_RECORDS
 
         def on() -> None:
             read = child_retry.waiting(connection, ids[0])

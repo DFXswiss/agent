@@ -93,9 +93,9 @@ from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
+from agent_hub.subscriptions import opening
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
@@ -510,9 +510,8 @@ def _family_access(
 ) -> dict[str, Any]:
     """The accesses of a further program's family, in the form of the catalog models' (`org_models`): for a family that
     is not relayed (`openai`) the caller's own records of both kinds under `CK` (`access.has_record`; a refused own
-    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's, `own_duplicate`: of one that
-    needs a device feature while a device of `org` announced it) and as the pool the organization's records
-    (`_family_pool`).
+    subscription is no own access, `_own_refused`, nor is a duplicate of an organization's that every device of `org`
+    which opens it opens as well, `opening.yields_in`) and as the pool the organization's records (`_family_pool`).
     For the relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = {row.kind: row for row in combinations.ALLOWED if row.family == family}
@@ -520,9 +519,7 @@ def _family_access(
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
     held = access.has_record(connection, user, access.record_kind("subscription", family))
-    if held:
-        opens = {feature for feature in shared_rule.OPENS if shared_rule.takes_further(connection, org, feature)}
-        held = not own_duplicate(connection, user, family, opens=opens)
+    held = held and not opening.yields_in(connection, user, family, org, lambda: platform).everywhere
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
@@ -660,7 +657,8 @@ def org_models(
     # caller's reading of the switch (`admin_on`) is off
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
     pool = shared_with(connection, org, platform, now, admin)
-    held = access.has_record(connection, user, "claude_subscription") and not own_duplicate(connection, user)
+    held = access.has_record(connection, user, "claude_subscription")
+    held = held and not opening.yields_in(connection, user, None, org, lambda: platform).everywhere
     refused = held and _own_refused(connection, user, now)
     accesses = {
         "refused": refused,

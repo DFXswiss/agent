@@ -115,6 +115,9 @@ class Combination:
     """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
     whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
     No part of the row: two combinations are equal whatever they need."""
+    devices: frozenset[str] | None = field(default=None, compare=False)
+    """The devices that open one of the subscriptions a new child is to run on (`agent_hub.subscriptions.opening`): the
+    child goes to one of them, None where any device of the program will do. No part of the row either."""
     by_hub: bool = field(default=False, compare=False)
     """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's
     subagents that name no model take part in the same choice (ADR-1027 section 5). No part of the row either."""

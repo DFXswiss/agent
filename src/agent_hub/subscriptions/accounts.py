@@ -36,12 +36,9 @@ device takes at once; from an older runner, which does not name the version it m
   when it is None; a record that is gone or has another version now is left alone (`NAME`).
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
-- `own_duplicate(connection, owner, family)`: the same question as a session of the owner asks it (the walk of the
-  access decision, the model picker, the Review 2 reviewer): a duplicate gives way to the organization's subscription,
-  so only one a session can be given counts. Of a further program an organization's primary record always does, its
-  further ones and a person's released ones only where a device announced the feature each needs (`opens`,
-  `shared.Release.needs`): elsewhere the own login stays, since skipped for a record nobody can open there it would
-  leave its owner's session without any access.
+- `substitutes(owner, kind)`: the records that make the owner's own one a duplicate. Whoever gives a session its access
+  skips a duplicate only for one of them that is verified and that the session's device opens
+  (`agent_hub.subscriptions.opening`).
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -60,10 +57,8 @@ import psycopg
 
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.errors import HubError
-from agent_hub.subscription_kinds import BY_FAMILY
-from agent_hub.subscriptions.shared import OPENS, OWNER_IN_ORG, RELEASABLE, walk_kinds
+from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, walk_kinds
 
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
@@ -80,13 +75,12 @@ never logged out, so every naming is of its login, also one by a device whose cl
 
 # a subscription of the kind naming the account that the one rule releases for an organization of the user (module
 # docstring): its mirrored use lists an organization the user and its owner are both active members of. A primary record
-# is an organization's here (`RELEASABLE`); `further` and `lent` say whether its further ones and persons' ones count
-_ORG_HOLDS = (
-    "SELECT 1 FROM hub.subscription_account h"
+# is an organization's here (`RELEASABLE`)
+_HOLDING = (
+    " FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
     + RELEASABLE.format(c="hc")
-    + " AND (hc.is_primary OR CASE WHEN hc.owner_kind = 'org' THEN %(further)s ELSE %(lent)s END)"
-    " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
+    + " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
     " WHERE h.account_ref = {ref} AND "
     + NAMED_NOW
     + " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
@@ -95,13 +89,22 @@ _ORG_HOLDS = (
     + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
     + ")"
 )
-HOLDS = f"SELECT EXISTS ({_ORG_HOLDS.format(ref='%(ref)s', user='%(user)s')})"
+HOLDS = f"SELECT EXISTS (SELECT 1{_HOLDING.format(ref='%(ref)s', user='%(user)s')})"
 DUPLICATES = (
     "SELECT p.owner_id FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = %(kind)s AND c.is_primary AND c.owner_kind = 'user'"
     " WHERE p.account_ref IS NOT NULL AND (%(owners)s::uuid[] IS NULL OR p.owner_id = ANY(%(owners)s::uuid[]))"
-    f" AND EXISTS ({_ORG_HOLDS.format(ref='p.account_ref', user='p.owner_id')}) ORDER BY p.owner_id"
+    f" AND EXISTS (SELECT 1{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) ORDER BY p.owner_id"
 )
+SUBSTITUTES = (
+    "SELECT s.* FROM hub.subscription_account p"
+    " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = %(kind)s AND c.is_primary AND c.owner_kind = 'user'"
+    " CROSS JOIN LATERAL (SELECT hc.id, hc.owner_id, hc.owner_kind, hc.is_primary"
+    f"{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) s"
+    " WHERE p.account_ref IS NOT NULL AND p.owner_id = %(owner)s ORDER BY s.id"
+)
+"""The records that make the owner's primary one a duplicate (`DUPLICATES`), each with its owner, that one's kind and its
+primary mark (`substitutes`)."""
 NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s,"
@@ -128,14 +131,9 @@ write that may change the login. Of a reading without it (an older runner) only 
 that can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins."""
 
 
-def _counting(opens: Collection[str]) -> dict[str, bool]:
-    """The records `_ORG_HOLDS` counts besides an organization's primary one: those the features `opens` open."""
-    return {"further": PROGRAM_RECORDS in opens, "lent": PROGRAM_PERSONAL in opens}
-
-
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
     """`ref` is an organization's subscription of `kind` for the user (module docstring)."""
-    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind, **_counting(OPENS)}).fetchone()
+    row = connection.execute(HOLDS, {"ref": ref, "user": user, "kind": kind}).fetchone()
     return bool(row is not None and row[0])
 
 
@@ -249,11 +247,10 @@ def same(connection: Connection, owner: UUID, ref: str | None, kind: str = FIRST
     return ref is not None and connection.execute(SAME, (kind, owner, ref)).fetchone() is not None
 
 
-def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST, *, opens: Collection[str] = OPENS) -> Read:
-    """The read of `duplicate_owners`; `opens`: the features whose records count beside an organization's primary one,
-    by default every record."""
+def duplicates_read(owners: Iterable[UUID] | None = None, kind: str = FIRST) -> Read:
+    """The read of `duplicate_owners`."""
     asked = None if owners is None else [str(owner) for owner in owners]
-    return Read(DUPLICATES, {"owners": asked, "kind": kind, **_counting(opens)})
+    return Read(DUPLICATES, {"owners": asked, "kind": kind})
 
 
 def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None, kind: str = FIRST) -> list[UUID]:
@@ -261,13 +258,7 @@ def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = Non
     return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners, kind))]
 
 
-def own_duplicate(
-    connection: Connection, owner: UUID, family: str | None = None, *, opens: Collection[str] = ()
-) -> bool:
-    """The owner's own subscription of the provider `family` (None: of the program a task without a pin runs) gives way
-    to an organization's of the same account (module docstring). `opens`: those of `shared.OPENS` the session's device,
-    or one of those asked for, announced; without them only an organization's primary record of a further program
-    counts. Every device opens every record of the first program, so there each counts."""
-    kind = FIRST if family is None else BY_FAMILY[family].kind
-    read = duplicates_read([owner], kind, opens=OPENS if kind in walk_kinds() else opens)
-    return bool(kept.rows(connection, read))
+def substitutes(owner: UUID, kind: str = FIRST) -> Read:
+    """The read of the records that make the owner's own subscription of `kind` a duplicate (module docstring): none
+    for one that is no duplicate."""
+    return Read(SUBSTITUTES, {"owner": owner, "kind": kind})

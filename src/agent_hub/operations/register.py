@@ -1851,6 +1851,7 @@ def _place(
         runtime=None if reviewer is None else reviewer.runtime_feature,
         needs=None if reviewer is None else reviewer.needs,
         own=reviewer is not None and not reviewer.further,
+        devices=None if reviewer is None else reviewer.devices,
     )
 
 
@@ -1888,7 +1889,14 @@ def _place_chosen(
     if chosen is None:
         return None
     device = children.child_device(
-        connection, task, parent, now, runtime=chosen.runtime_feature, needs=chosen.needs, own=True
+        connection,
+        task,
+        parent,
+        now,
+        runtime=chosen.runtime_feature,
+        needs=chosen.needs,
+        own=True,
+        devices=chosen.devices,
     )
     if not isinstance(device, UUID):
         return None  # no room on a device of that program now: never a wait for it while the task's own could run it
