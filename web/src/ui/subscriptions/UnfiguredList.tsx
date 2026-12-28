@@ -42,6 +42,13 @@ export function useUnfiguredState(): (row: SubscriptionRow) => string {
   return (row) => (row.status === 'measured' ? t('subscription-login.state.unchecked') : statusText(row));
 }
 
+/** The sentence of a list that shows no row for the choice: one of `rows` that is left out only because the hub has not
+ *  said (yet) what its category or its provider is may still match, so it speaks of the ones loaded so far. */
+export const noMatch = (rows: readonly SubscriptionRow[], category: string, provider: string): string =>
+  (category !== '' && rows.length > 0) || (provider !== '' && rows.some((row) => row.provider === null))
+    ? 'calm.list.none.loaded'
+    : 'calm.list.none';
+
 export function UnfiguredRow({ item }: RowProps<UnfiguredItem>) {
   const { row, now, onLogin } = item;
   const { t, title, detail } = useTexts();
@@ -142,8 +149,6 @@ export function UnfiguredList({
     )
     .sort(alphabetical)
     .map((row): UnfiguredItem => ({ row, now, onLogin }));
-  // a row the choice leaves out only because the hub has not said (yet) what it asks for may still match it
-  const open = category !== '' || (provider !== '' && rows.some((row) => row.provider === null));
   return (
     <>
       {only && (
@@ -170,7 +175,7 @@ export function UnfiguredList({
       )}
       {items.length === 0 && (query !== '' || provider !== '' || category !== '') && (
         <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
-          {t(open ? 'calm.list.none.loaded' : 'calm.list.none')}
+          {t(noMatch(rows, category, provider))}
         </p>
       )}
     </>

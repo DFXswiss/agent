@@ -57,6 +57,7 @@ import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
 import type { OnLogin } from '../../subscriptions/ProviderList';
 import {
+  noMatch,
   sameUnfigured,
   unfiguredAttributes,
   type UnfiguredItem,
@@ -340,14 +341,7 @@ function ListBody({
           rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
           empty={
             <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
-              {t(
-                noneShown
-                  ? 'subscriptions.waiting.none'
-                  : // the hub has not said yet what a new one counts in
-                    category !== '' && bare.length > 0
-                    ? 'calm.list.none.loaded'
-                    : 'calm.list.none',
-              )}
+              {t(noneShown ? 'subscriptions.waiting.none' : noMatch(bare, category, provider))}
             </p>
           }
         />
