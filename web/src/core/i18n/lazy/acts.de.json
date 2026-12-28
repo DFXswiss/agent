@@ -23,6 +23,7 @@
   "despite": "{act} trotz offener Bedingungen ({count})",
   "held": "{act}: nicht möglich",
   "open": "Nicht erfüllt ({count})",
+  "conditions.unseen": "Sieh zuerst alle Bedingungen an. Danach kannst du bestätigen.",
   "logged": "GitHub schreibt das in deinem Namen. Die Bedingungen oben werden mit deinem Namen und der Zeit protokolliert.",
   "named": "GitHub schreibt das in deinem Namen.",
   "limit.draft": "Der Entwurf wird zuerst als bereit markiert. Er bleibt bereit, wenn GitHub den Merge danach ablehnt.",

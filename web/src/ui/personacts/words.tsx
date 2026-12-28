@@ -4,6 +4,7 @@
 import { reasonKey, reasonValues } from '../../core/merges/model';
 import { CHECK_STATES } from '../../core/release/overview';
 import { useI18n } from '../i18n';
+import { PageButtons, type PlacePages } from '../lists/PlacePages';
 import '../../core/i18n/lazy/acts';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -80,19 +81,34 @@ export function reasonText(t: T, code: string): string {
   return key === 'merge.reason.other' ? t('acts.reason.other', { code }) : t(key, reasonValues(code));
 }
 
-/** Everything the person passes over, whole: nothing is confirmed unseen. */
-export function Conditions({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
+/** Everything the person passes over, ten at a time (`shown`: `usePlacePages` of its codes). `confirms`: a button waits
+ *  for the last page (`shown.all`), which is said while it does. */
+export function Conditions({
+  shown,
+  testId,
+  confirms = false,
+}: {
+  readonly shown: PlacePages;
+  readonly testId: string;
+  readonly confirms?: boolean;
+}) {
   const { t } = useI18n();
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={codes.length}>
-      <span className="font-medium text-amber-900">{t('acts.open', { count: String(codes.length) })}</span>
-      <ul className="m-0 flex max-h-80 min-w-0 list-disc flex-col gap-1 overflow-y-auto pl-5">
-        {codes.map((code) => (
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={shown.total}>
+      <span className="font-medium text-amber-900">{t('acts.open', { count: String(shown.total) })}</span>
+      <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5">
+        {shown.shown.map((code) => (
           <li key={code} className="min-w-0 [overflow-wrap:anywhere]" data-testid={`${testId}.item`} data-code={code}>
             {reasonText(t, code)}
           </li>
         ))}
       </ul>
+      <PageButtons pages={shown} testId={testId} />
+      {confirms && !shown.all && (
+        <p className="m-0 text-amber-900" data-testid={`${testId}.unseen`}>
+          {t('acts.conditions.unseen')}
+        </p>
+      )}
     </div>
   );
 }

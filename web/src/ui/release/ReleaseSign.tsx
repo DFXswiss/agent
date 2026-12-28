@@ -10,7 +10,8 @@
 // - `approvals`: every approval the hub stored for the request.
 //
 // A person whom GitHub lets merge releases past every open condition (ADR-3726): the page lists all of them above the
-// one button, which then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub
+// one button, ten at a time, and the button stays off until the person opened every page of them; it then says "despite
+// open conditions"; the gesture is the explicit act, and the person's own GitHub
 // account merges. A release that was merged on GitHub is rolled out with the same button.
 //
 // One button: the gesture of one of the person's keys (a passkey they sign in with, or a dedicated key) that has not
@@ -42,6 +43,7 @@ import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { type PullPlace, pullListPath, releasePlace, usePullPlace } from '../merges/place';
+import { usePlacePages } from '../lists/PlacePages';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
@@ -286,6 +288,7 @@ function Ready({
   const { request, expired } = view.proposal;
   const gate = gateOf(view, overview, exception, open, granted);
   const { lock, wanted, exceptable, own } = gate;
+  const shown = usePlacePages(own?.conditions ?? []);
   return (
     <>
       <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
@@ -310,9 +313,10 @@ function Ready({
           onWithdraw={() => flow.setException(null)}
         />
       )}
-      {own !== null && <OwnAct own={own} />}
+      {own !== null && <OwnAct own={own} shown={shown} confirms />}
       {wanted && own === null && lock !== null && <LockedApproval code={lock} />}
-      <Buttons view={view} gate={gate} flow={flow} />
+      {/* a rollout shows no conditions: its sentence says that the release was merged already */}
+      <Buttons view={view} gate={gate} flow={flow} unseen={own?.act === 'merge' && !shown.all} />
     </>
   );
 }
@@ -362,10 +366,13 @@ function Buttons({
   view,
   gate,
   flow,
+  unseen,
 }: {
   readonly view: ReadyView;
   readonly gate: ReturnType<typeof gateOf>;
   readonly flow: ReleaseFlow;
+  /** The person has not opened every condition of their own act yet: the button waits. */
+  readonly unseen: boolean;
 }) {
   const { t } = useI18n();
   const { approval, keys } = view;
@@ -419,7 +426,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, again, own)}
           aria-describedby={describedBy}
           data-testid="release.approve.again"
@@ -432,7 +439,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, next, own)}
           aria-describedby={describedBy}
           data-testid="release.approve.give"

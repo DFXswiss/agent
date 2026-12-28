@@ -23,6 +23,7 @@
   "despite": "{act} despite open conditions ({count})",
   "held": "{act}: not possible",
   "open": "Not met ({count})",
+  "conditions.unseen": "Look at every condition first. Then you can confirm.",
   "logged": "GitHub writes this in your name. The conditions above are logged with your name and the time.",
   "named": "GitHub writes this in your name.",
   "limit.draft": "The draft is marked as ready first. It stays ready if GitHub then refuses the merge.",

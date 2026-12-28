@@ -13,14 +13,15 @@
 //   page says nothing of them. `404 not_found`: the hub keeps no row of the pull
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
-//   before (`{records, next}`).
+//   before (`{records, next, total}`); with `heads=earlier` only those of the earlier heads, with `limit` fewer a page.
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
 //   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
 //   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
 //   `HEAD_RECORDS`, also when they lie beyond the first page), and why the hub does not merge it and who can (`hold`);
 //   it has no state and no stored decision. Without the row the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
-//   position (`{record, findings}`); `readRecord` takes only the record of the same answer.
+//   position (`{record, findings, total}`); `readFirstFindings` the first ones with merge blockers first
+//   (`limit`, `order=class`); `readRecord` takes only the record of the same answer.
 //
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
@@ -79,9 +80,6 @@ export function pullPath(org: string, ref: PullRef): string {
 }
 
 const todosPath = (task: string): string => `/v1/tasks/${enc(task)}/todos`;
-
-/** The query of a page: `before` the `next` of the page before (none: the first page). */
-const pageQuery = (cursor: string | null): string => (cursor === null ? '' : `?before=${enc(cursor)}`);
 
 /** The cursor of the next page (`next`), handed back unread as `before`: a text or a number of the hub, null at the
  *  end. */
@@ -233,21 +231,30 @@ export async function readOutside(
 export interface RecordPage {
   readonly rows: readonly RecordRow[];
   readonly nextCursor: string | null;
+  /** The records of every page as the hub counts them (`COUNTED_MAX`); null when it names none. */
+  readonly total: number | null;
 }
 
-/** One page of the records of the pull request, newest first (module comment). */
+/** One page of the records of the pull request, newest first (module comment); `earlier`: only those of the other heads
+ *  than its current one; `limit`: at most so many (the hub's page when not given). */
 export async function readRecords(
   context: Client,
   org: string,
   ref: PullRef,
   cursor: string | null,
+  { limit, earlier = false }: { readonly limit?: number; readonly earlier?: boolean } = {},
 ): Promise<RecordPage> {
-  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records${pageQuery(cursor)}`);
+  const params = new URLSearchParams();
+  if (cursor !== null) params.set('before', cursor);
+  if (limit !== undefined) params.set('limit', String(limit));
+  if (earlier) params.set('heads', 'earlier');
+  const query = params.toString();
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records${query === '' ? '' : `?${query}`}`);
   if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();
   if (!answer.records.every(isPullRecord) || answer.records.some((record) => record.number !== ref.number))
     return invalid();
   if (answer.next === undefined) return invalid();
-  return { rows: plainRows(answer.records), nextCursor: cursorOf(answer.next) };
+  return { rows: plainRows(answer.records), nextCursor: cursorOf(answer.next), total: countedTotal(answer.total) };
 }
 
 /** The answer of one record with its findings (`GET …/records/{record}/findings`), its record checked. */
@@ -255,10 +262,18 @@ async function recordAnswer(
   context: Pick<Client, 'client'>,
   org: string,
   record: string,
-): Promise<{ readonly record: PullRecord; readonly findings?: unknown }> {
-  const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings`);
+  query = '',
+): Promise<{ readonly record: PullRecord; readonly findings?: unknown; readonly total?: unknown }> {
+  const answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/records/${enc(record)}/findings${query}`);
   if (!isRecord(answer) || !isPullRecord(answer.record) || answer.record.id !== record) return invalid();
-  return { record: answer.record, findings: answer.findings };
+  return { record: answer.record, findings: answer.findings, total: answer.total };
+}
+
+/** The findings of an answer, at most `most`, every one of `record`. */
+function findingsOf(found: unknown, record: string, most: number): Finding[] {
+  if (!Array.isArray(found) || found.length > most) return invalid();
+  if (!found.every(isFinding) || found.some((finding) => finding.record_id !== record)) return invalid();
+  return found;
 }
 
 /** One record by its ID, for example the result of a release review (`core/release/reviews.ts`). */
@@ -267,11 +282,18 @@ export const readRecord = async (context: Pick<Client, 'client'>, org: string, r
 
 /** The findings of one record in their order, at most 50 (module comment). */
 export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
-  const answer = await recordAnswer(context, org, record);
-  if (!Array.isArray(answer.findings) || answer.findings.length > MAX_FINDINGS) return invalid();
-  if (!answer.findings.every(isFinding) || answer.findings.some((finding) => finding.record_id !== record))
-    return invalid();
-  return answer.findings;
+  return findingsOf((await recordAnswer(context, org, record)).findings, record, MAX_FINDINGS);
+}
+
+/** The first `limit` findings of one record, merge blockers first, with the hub's number of all of them. */
+export async function readFirstFindings(
+  context: Pick<Client, 'client'>,
+  org: string,
+  record: string,
+  limit: number,
+): Promise<{ readonly findings: Finding[]; readonly total: number | null }> {
+  const answer = await recordAnswer(context, org, record, `?limit=${limit}&order=class`);
+  return { findings: findingsOf(answer.findings, record, limit), total: countedTotal(answer.total) };
 }
 
 /** A to-do with its text as the browser opened it (null: not readable here). */

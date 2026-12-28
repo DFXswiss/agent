@@ -139,10 +139,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the three auto-merge settings of a link (on, off, as the task; ADR-695)',
   },
-  'src/ui/pulls/Involved.tsx': {
-    count: 1,
-    reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
-  },
   'src/ui/pulls/Responsible.tsx': {
     count: 1,
     reason:
@@ -168,11 +164,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
-  'src/ui/settings/sections/github/Accounts.tsx': {
-    count: 2,
+  'src/ui/settings/sections/github/own.tsx': {
+    count: 1,
     reason:
-      'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set), and the' +
-      ' workgroups of a release that could not follow the primary mark (at most 50, `MAX_GITHUB_WGS`, ADR-636)',
+      'the workgroups of a release that could not follow the primary mark, one page of OVERVIEW_LIMIT = 10 after the ' +
+      'other in the same place (`usePlacePages`)',
   },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
@@ -646,7 +642,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
-      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+      'blockers of its stored decision, one page of OVERVIEW_LIMIT = 10 after the other in the same place',
   },
   // the acts of a person on GitHub (ADR-3726)
   'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
@@ -659,7 +655,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/personacts/words.tsx': {
     count: 1,
-    reason: 'what one act passes over: a list with its own scroll, whole before the person confirms it (at most 80)',
+    reason:
+      'what one act passes over, one page of OVERVIEW_LIMIT = 10 after the other in the same place; the button of the ' +
+      'act waits for the last page (`usePlacePages`)',
   },
   'src/ui/records/PullNotes.tsx': {
     count: 2,

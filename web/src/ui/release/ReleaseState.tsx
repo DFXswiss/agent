@@ -14,6 +14,7 @@ import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
 import { Conditions, OWN, reasonText } from '../personacts/words';
+import type { PlacePages } from '../lists/PlacePages';
 import type { gateOf, Notice, ReadyView, View } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -264,8 +265,18 @@ export function CompareLink({ request }: { readonly request: Proposal['request']
   );
 }
 
-/** The person's own act: what it does, and every condition it passes over (ADR-3726). */
-export function OwnAct({ own }: { readonly own: OwnRelease }) {
+/** The person's own act: what it does, and every condition it passes over (ADR-3726), ten at a time; `confirms`: the
+ *  button of the page waits until the person opened all of them. */
+export function OwnAct({
+  own,
+  shown,
+  confirms = false,
+}: {
+  readonly own: OwnRelease;
+  /** `usePlacePages` of the act's conditions. */
+  readonly shown: PlacePages;
+  readonly confirms?: boolean;
+}) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
@@ -277,7 +288,7 @@ export function OwnAct({ own }: { readonly own: OwnRelease }) {
       )}
       {own.act === 'merge' && own.conditions.length > 0 && (
         <>
-          <Conditions codes={own.conditions} testId="release.own.conditions" />
+          <Conditions shown={shown} confirms={confirms} testId="release.own.conditions" />
           <p className="m-0 text-sm text-amber-900">{t('release.own.logged')}</p>
         </>
       )}

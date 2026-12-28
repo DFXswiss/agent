@@ -1,7 +1,8 @@
 // The confirmation of one act of a person on GitHub (ADR-3726): the target with its head, every condition the person
 // passes over, for a merge its method, and one button that says "despite open conditions". The click is the explicit,
 // recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it (`limitOf`). When more is open than the list showed (`conditions_changed`),
-// the dialog shows the present list and asks again; nothing is passed over unseen.
+// the dialog shows the present list and asks again. Of a longer list ten conditions are shown at a time, and the button
+// stays off until the person opened every page of it (`usePlacePages`), so nothing is passed over unseen.
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';
@@ -10,6 +11,7 @@ import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { ActionDialog, FIELD, LABEL } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
+import { usePlacePages } from '../lists/PlacePages';
 import { Conditions, reasonText } from './words';
 
 /** The label of the button of an act that passes `count` conditions over. */
@@ -54,6 +56,7 @@ export function ActDialog({
   const label = useActLabel();
   const { order, target } = asked;
   const [conditions, setConditions] = useState(asked.conditions);
+  const shown = usePlacePages(conditions);
   const [refused, setRefused] = useState('');
   const [method, setMethod] = useState<Method>(order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash');
   const [made, setMade] = useState<PersonAct | null>(null);
@@ -77,6 +80,7 @@ export function ActDialog({
       testId="acts.dialog"
       confirmLabel={label(order.act, conditions.length)}
       danger={conditions.length > 0}
+      ready={shown.all}
       run={run}
       onDone={() => onDone(made!)}
       onClose={onClose}
@@ -85,7 +89,7 @@ export function ActDialog({
       <p className="m-0 text-sm [overflow-wrap:anywhere]" data-testid="acts.dialog.target">
         {target}
       </p>
-      {conditions.length > 0 && <Conditions codes={conditions} testId="acts.dialog.conditions" />}
+      {conditions.length > 0 && <Conditions shown={shown} confirms testId="acts.dialog.conditions" />}
       {order.act === 'merge' && (
         <label className={LABEL}>
           {t('acts.method')}
