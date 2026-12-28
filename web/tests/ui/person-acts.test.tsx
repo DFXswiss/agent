@@ -418,6 +418,27 @@ describe('a pull request whose repository the hub does not keep', () => {
       expect(taken).toEqual(['credential.check']);
     });
 
+    it('keeps no answer of a check that ended: a section that needs one later has GitHub asked anew', async () => {
+      // red on the old state: the page kept what came of the first check, and the later section took it over
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let taken: string[] = [];
+      let later = { ...unreadPage(), right: right() };
+      const second = `/v1/orgs/${SECOND}/person-`;
+      const page = { ...unreadPage(), right: unproven };
+      const before = async (world: TaskWorld) => {
+        world.client.on(`GET ${second}acts`, () => later);
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, false);
+      };
+      await shown(() => page, { orgs: 2, before });
+      await waitFor(() => expect(taken).toHaveLength(1));
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.connect')).toBeVisible();
+      later = { ...unreadPage(), right: unproven };
+      await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+      await waitFor(() => expect(taken).toEqual(['credential.check', 'credential.check']));
+    });
+
     it('says that nothing is shown without it, and leads to the connection', async () => {
       const { taken } = await start(false);
       await waitFor(() => expect(taken).toHaveLength(1));
