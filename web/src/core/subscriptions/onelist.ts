@@ -321,17 +321,17 @@ export async function writeSecond(
  *  removes the record in this state alone (`version_conflict` for any other); an older one refuses that (`older`), and
  *  one that knows it but no compared record is asked once more without that one. */
 export async function removeById(context: RequestsContext, id: string, second: boolean, only?: Only): Promise<void> {
-  const target = `/v1/subscriptions/${encodeURIComponent(id)}`;
-  const state = only === undefined ? '' : `?version=${only.version}&sig=${encodeURIComponent(only.sig)}`;
+  const remove = (state: Readonly<Record<string, string>>) => {
+    const query = new URLSearchParams(state).toString();
+    if (query === '') return context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}`);
+    return context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}?${query}`);
+  };
+  const state = only === undefined ? {} : { version: String(only.version), sig: only.sig };
   const { compared } = only ?? {};
   if (compared !== undefined) {
-    const other = new URLSearchParams({
-      compared_id: compared.id,
-      compared_version: String(compared.version),
-      compared_sig: compared.sig,
-    });
+    const { id: other, version, sig } = compared;
     try {
-      await context.client.request('DELETE', `${target}${state}&${other.toString()}`);
+      await remove({ ...state, compared_id: other, compared_version: String(version), compared_sig: sig });
       return;
     } catch (error) {
       if (notFound(error)) return;
@@ -339,7 +339,7 @@ export async function removeById(context: RequestsContext, id: string, second: b
     }
   }
   try {
-    await context.client.request('DELETE', `${target}${state}`);
+    await remove(state);
   } catch (error) {
     if (!notFound(error)) throw error;
     if (second && (await secondById(context, id)) !== null) throw new RequestError('removal_hub_outdated');

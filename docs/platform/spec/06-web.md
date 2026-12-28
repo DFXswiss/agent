@@ -5400,7 +5400,7 @@ log one of them needs, is missing is "Noch nicht geprüft" and offers nothing un
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
 The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
-A login the device did not store (`token_invalid`) says that nothing was stored, most likely because another account was confirmed, and what to do.
+A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the login of a stored subscription names another confirmed account as the likely reason (`login-check.not-stored`), any other one `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or

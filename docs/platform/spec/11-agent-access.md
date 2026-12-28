@@ -921,7 +921,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_parallel`: it announced `login.program` and `login.program_options`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;
@@ -965,7 +965,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--email] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_parallel`: it announced `login.program` and `login.program_options`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;

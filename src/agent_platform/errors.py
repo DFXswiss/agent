@@ -1435,6 +1435,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "own account. To give the subscription another account, name its address (`--email <address>` with the "
         "automatic login) or log in by hand, without the automatic login."
     ),
+    ("device_request_failed", "login_not_usable"): (
+        "Nothing was stored: the device got no usable login, or one of another account than expected. Start the login "
+        "again and confirm it with the account it is meant for; a subscription that is stored already takes only its "
+        "own account."
+    ),
     # not `session_not_running`, which names a session `task prompt` starts again: the hosted orchestrator is started
     # only from the person's browser (ADR-082 §6.4, ADR-706 §10)
     ("no_device", "no_orchestrator"): (

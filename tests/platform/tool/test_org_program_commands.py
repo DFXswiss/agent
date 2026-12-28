@@ -609,18 +609,25 @@ def test_a_record_is_logged_in_again_by_its_id(
 
 @BOTH_KINDS
 def test_a_login_of_another_account_names_the_way_out(kind: str) -> None:
-    """The device answers `token_invalid` when another account was confirmed; every other request keeps its answer."""
+    """The device answers `token_invalid` when another account was confirmed: only the login of a stored subscription
+    names its own account as the way out; every other request keeps its answer."""
     login = devicereq.PROGRAM_LOGIN if kind == PROGRAM else "claude.login"
-    for asked, reason in ((login, "login_not_stored"), ("github.connect", None)):
+    cases = (
+        (login, True, "login_not_stored", "subscription's own account"),
+        (login, False, "login_not_usable", "the account it is meant for"),
+        ("github.connect", False, None, ""),
+    )
+    for asked, stored, reason, way in cases:
+        prepared = {"id": "r1", "kind": asked, "device": "d1", "stored": stored}
         with pytest.raises(PlatformError) as refused:
-            devicereq.finish({"id": "r1", "kind": asked, "device": "d1"}, {"step": "failed", "code": "token_invalid"})
+            devicereq.finish(prepared, {"step": "failed", "code": "token_invalid"})
         found = refused.value
         assert (found.code, found.fields["failure"], found.fields.get("reason")) == (
             "device_request_failed",
             "token_invalid",
             reason,
         )
-        assert ("own account" in str(found.to_json()["next"])) is (reason is not None)
+        assert way in str(found.to_json()["next"])
 
 
 FULL_REASON = {KIND: "first_program_full", PROGRAM: "second_program_full"}

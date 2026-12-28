@@ -1091,6 +1091,22 @@ describe('the second agent program’s login on a device', () => {
     else expect(automatic).toBeDisabled();
   });
 
+  it.each([
+    [true, 'own account'],
+    [false, 'the account you want to add'],
+  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    const t = await programWorld();
+    const d = device(t);
+    if (held) await seed(t, 'openai_subscription', PROGRAM_LOGIN);
+    credentialsPage(t);
+    if (held) await screen.findByTestId('credentials.item.openai_subscription');
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    await screen.findByTestId('openai-login.waiting');
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    expect(await screen.findByTestId('openai-login.failed')).toHaveTextContent(words);
+  });
+
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
     const t = await programWorld();
     const d = device(t);

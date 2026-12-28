@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -171,12 +172,9 @@ def test_a_round_in_the_moment_an_own_login_is_cancelled_leaves_it_to_the_next_o
     """The task is cancelled and its end not yet noted: the round takes nothing, the next one the noted end."""
 
     async def body(scene: Scene, provider: Provider) -> None:
-        await scene.notice()
-        async with session(scene.env.pool) as conn:
-            [item] = await subscriptions.cached_of(conn, owner, scene.record_kind)
         poller = own_logins(scene)
         end = await cancelled(scene, provider, [0.0])
-        assert not await poller.ended(item, end)
+        assert not await poller.ended(SimpleNamespace(id=scene.id), end)
         assert (list(poller.logins), poller.failed) == ([scene.id], {})
         await settled(poller)
         await scene.tick(end + 100)

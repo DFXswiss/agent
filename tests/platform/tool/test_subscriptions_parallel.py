@@ -184,6 +184,18 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(
     assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "device_outdated"
 
 
+@BOTH
+def test_a_login_the_device_did_not_store_names_the_own_account_only_for_a_stored_one(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    parallel_device(tool, hub, account)
+    relay(hub).script[program.request] = [[({"step": "failed", "code": "token_invalid"}, True)]] * 2
+    held = add(hub, account.id, sealed(hub, account, login_of(program.kind), kind=program.kind))
+    again = tool.run("subscriptions", "login", "--id", held, "--wait", "5")[1]
+    new = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--wait", "5")[1]
+    assert [found["reason"] for found in (again, new)] == ["login_not_stored", "login_not_usable"]
+
+
 @pytest.mark.parametrize(("refusal", "code"), [("not_found", "not_found"), ("forbidden", "hub_refused")])
 def test_a_login_of_a_record_the_hub_does_not_give_ends(refusal: str, code: str) -> None:
     def call(_method: str, _path: str, _body: object = None) -> Json:

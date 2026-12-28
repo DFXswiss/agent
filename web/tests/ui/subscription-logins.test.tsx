@@ -135,6 +135,20 @@ describe('SubscriptionManager', () => {
     noToken();
   });
 
+  it.each([
+    ['en', 'the account you want to add', 'own account'],
+    ['de', 'mit dem Konto, das du hinzufügen willst', 'eigenen Konto'],
+  ] as const)('names no own account of a new login that was not stored (%s)', async (locale, words, own) => {
+    const { d } = await page({ locale });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    const failed = await screen.findByTestId('claude.failed');
+    expect(failed).toHaveTextContent(words);
+    expect(failed).not.toHaveTextContent(own);
+  });
+
   it('names a missing login program when the only device has none (2026-12-07)', async () => {
     const { d } = await page({ features: ['login.cli_missing'] });
     fireEvent.click(await screen.findByTestId('submanage.add'));
