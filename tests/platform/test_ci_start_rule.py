@@ -1036,8 +1036,10 @@ TESTING_SENTENCES = (
     "comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921;",
     "on that record the hub itself (its job `prflow.dispatch`) then dispatches `platform-pr-check` and "
     "`platform-static` for that head, whatever the change touches, on a draft as well",
-    "The gate `ci after review 1` (`ci-after-review-1.yml`) starts only on a Review 1 comment that names the current "
-    "head and dispatches the same two workflows, on a draft only with the label `ci`, set before the comment.",
+    "The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the "
+    "pull request's number (`workflow_dispatch`). After either start its job itself checks that a defect-free Review 1 "
+    "comment names the current head, and only then dispatches the same two workflows, on a draft only with the label "
+    "`ci`.",
     "`check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs "
     "of both light workflows (ADR-1921).",
     "The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push "
@@ -1058,6 +1060,8 @@ TESTING_SENTENCES = (
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
+    # the gate also starts by workflow_dispatch
+    "(`ci-after-review-1.yml`) starts only on a Review 1 comment",
     "(a newer head, or the label `ci`)",
     "The guard keeps at most one waiting run per pull request",
     "for its paths, `platform-static`",
