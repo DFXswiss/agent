@@ -133,7 +133,7 @@ def of_heavy(root: Path, now: datetime) -> Judged:
 def of_times(root: Path, now: datetime) -> Judged:
     file = root / times.times.FILE.relative_to(times.times.ROOT)
     rows = times.rows_of(times.times.list_text(file))
-    routes = times.times.endpoints(root)
+    routes = times.times.listed(root)
     verdict = times.judge(rows, routes, now, times.times.counts_beside(file))
     soon = [
         name

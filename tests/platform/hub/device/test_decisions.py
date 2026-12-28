@@ -24,6 +24,7 @@ from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSI
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import World
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -397,7 +398,8 @@ def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet,
             worst = max(worst, time.perf_counter() - started)
         assert row is not None
         assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
-    print(f"the read of the decisions among 8,000 overrides: the slowest of 20 {worst * 1000:.2f} ms")
+    # the row `WORK decisions.STORED_SQL` of the response times judges it
+    measured("decisions.STORED_SQL", worst, "the slowest of 20 reads among 8,000 overrides")
 
 
 def test_the_hub_keeps_no_number_of_vms_of_an_enrollment() -> None:

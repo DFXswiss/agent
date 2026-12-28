@@ -5,6 +5,14 @@ A row renewed since the last measuring run stands in an entry of the folder [res
 A measurement in a test VM is a log of one request.
 This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
 
+## Rows of measured work
+
+- A row `WORK <name>` holds work of the hub that is no route, which a test measured before ADR-3753 took the bound out of the tests: a statement of a job, a step of the read log, a read beside a held lock.
+- [measured-work.csv](measured-work.csv) names each such work with the one test that measures it, and `python scripts/measure_response_time.py "WORK <name>"` enters the slowest figure that test wrote (`tests/platform/hub/measured.py`).
+- The row is judged like a route's: 72 hours and the bound of 100 ms, and the measuring run of develop renews it.
+- The test fills its own data, mostly less than production holds, so its figure can lie below production's, as for a route.
+- The first rows came with #3804 for the checks #3764 took out of the tests.
+
 ## A fed log of the hub
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.

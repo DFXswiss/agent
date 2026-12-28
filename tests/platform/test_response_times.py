@@ -689,9 +689,72 @@ def test_every_route_of_the_hub_has_exactly_one_row_and_no_row_is_left_over() ->
     --routes` repairs it. `held_in` refuses an endpoint that stands twice."""
     routes = REPOSITORY()
     assert len(routes) == len(list((ROOT / times.ROUTES).iterdir())), "two routes share a row"
+    named = routes | set(times.work_of(times.FILE))  # and each piece of measured work its row
     rows = times.held_in(times.FILE)  # a route comes and goes with an entry (ADR-3245)
-    assert sorted(routes - rows.keys()) == [], "routes without a row"
-    assert sorted(rows.keys() - routes) == [], "rows without a route"
+    assert sorted(named - rows.keys()) == [], "routes without a row"
+    assert sorted(rows.keys() - named) == [], "rows without a route"
+
+
+def test_every_measured_work_is_measured_by_the_test_it_names() -> None:
+    """Each test `measured-work.csv` names is there and hands the figure of its work, by that name, to
+    `tests/platform/hub/measured.py`; no test judges it (ADR-3753)."""
+    work = times.work_of(times.FILE)
+    assert work, "no measured work"
+    for name, test in work.items():
+        file, _, function = test.partition("::")
+        source = (ROOT / file).read_text(encoding="utf-8")
+        assert f"def {function.rpartition('::')[2]}(" in source, test
+        assert f'"{name.partition(" ")[2]}"' in source, test
+        assert "tests.platform.hub.measured import measured" in source, test
+
+
+def write_work(path: Path, text: str) -> None:
+    path.with_name(times.WORK_FILE).write_text(text, encoding="utf-8")
+
+
+def test_the_measured_work_beside_the_list_is_read_as_it_is_written(tmp_path: Path) -> None:
+    path = tmp_path / "response-times.csv"
+    assert times.work_of(path) == {}
+    write_work(path, "work,test\nhubfacts.due,tests/a.py::test_a\n\nreview_carry.DUE,tests/b.py::test_b[1]\n")
+    assert times.work_of(path) == {
+        "WORK hubfacts.due": "tests/a.py::test_a",
+        "WORK review_carry.DUE": "tests/b.py::test_b[1]",
+    }
+    for wrong in ("", "name,test\n", "work,test\na b,tests/a.py\n", "work,test\na,\n", "work,test\na\n"):
+        write_work(path, wrong)
+        with pytest.raises(ValueError, match="measured-work.csv"):
+            times.work_of(path)
+    write_work(path, "work,test\na,tests/a.py::t\na,tests/b.py::t\n")
+    with pytest.raises(ValueError, match="line 3 of measured-work.csv"):
+        times.work_of(path)
+
+
+def test_listed_names_the_routes_and_the_measured_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(times, "endpoints", lambda root: ["GET /v1/a"])
+    file = tmp_path / times.FILE.relative_to(times.ROOT)
+    file.parent.mkdir(parents=True)
+    assert times.listed(tmp_path) == {"GET /v1/a"}
+    write_work(file, "work,test\nx,tests/x.py::test_x\n")
+    assert times.listed(tmp_path) == {"GET /v1/a", "WORK x"}
+
+
+def test_a_figure_of_measured_work_is_fed_into_its_row(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`tests/platform/hub/measured.py` writes the line; `--routes` gives the work its row like a route."""
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + "GET /v1/me,1.0,2026-12-24T08:00:00.000Z,\n", encoding="utf-8")
+    write_work(path, "work,test\nhubfacts.due,tests/a.py::test_a\n")
+    assert times.main(["--file", str(path), "--routes"]) == 0
+    assert "WORK hubfacts.due,0,0,\n" in path.read_text(encoding="utf-8")
+    figure = "2026-12-24T10:00:00.5Z hub.measured work=hubfacts.due ms=120.50 kind=work\n"
+    other = "2026-12-24T10:00:01Z hub.measured work=unnamed ms=1.00 kind=work\n"
+    broken = "2026-12-24T10:00:02Z hub.measured work=hubfacts.due ms=fast kind=work\n"
+    code, text, _ = run(tmp_path, None, figure, other, broken)
+    assert code == 0
+    assert "WORK hubfacts.due,120.50,2026-12-24T10:00:00.500Z,\n" in text
+    err = capsys.readouterr().err
+    assert "1 hub.request lines skipped" in err
+    assert "left out, no route of the hub: WORK unnamed" in err
+    assert "over 100 ms: WORK hubfacts.due: 1 of 1 requests, the slowest 120.50 ms" in err
 
 
 def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
