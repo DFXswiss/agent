@@ -1687,6 +1687,28 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
         assert _statuses(github, context)[-1][0] == "success"
 
 
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_keeps_the_reason_of_an_invalid_definition(tmp_path: Path, refused: bool) -> None:
+    """Review 1 of #4134: the base's definition became invalid while the controller was stopped. The followed head names
+    the reason on `agent/ci`, and the last word of the earlier definition never replaces it (`refused`: GitHub refuses
+    the reason the first time)."""
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, _link, github, _clock, _logs = _restarted(tmp_path, before)
+    github.files["develop"] = b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'
+    github.fail["status"] = ["server_error"] if refused else []
+    for _ in range(3):
+        _tick(control)
+    assert control.orphans == []
+    assert control.leftovers == []
+    reasons = {(state, text) for state, text in _statuses(github, "agent/ci")}
+    assert [state for state, _text in reasons] == ["error"]
+    assert not any(text.startswith("superseded") for _state, text in reasons)
+    for context in ("agent/unit", "agent/lint"):  # no followed head reports these
+        assert _statuses(github, context)[-1] == ("error", "superseded by a changed .agent/ci.json on the base")
+
+
 @pytest.mark.usefixtures("tick_order")
 def test_orphans_of_another_repository_wait_for_its_poll(tmp_path: Path) -> None:
     first = config_data()["repositories"][0]

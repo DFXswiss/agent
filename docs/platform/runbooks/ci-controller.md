@@ -799,6 +799,8 @@ current definition, the only one it can restore; when the pull request has a new
 A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
 definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
 `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
+Where a followed head already reports one of these statuses on the same commit, for example because the check runs again
+under the new definition, that status stays and gets no such `error`.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

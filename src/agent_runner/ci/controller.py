@@ -732,6 +732,9 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    invalid: tuple[str, str, str] | None = None
+    """The status of `extra` that names why the base's definition is invalid, kept once GitHub took it: posted again
+    where an old last word would replace it (`Controller._repeat`)."""
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
@@ -2924,7 +2927,8 @@ class Controller:
                 self.log(f"ci.definition_deprecated number={pull.number} notice={notice}")
         except DefinitionError as error:
             self.metrics.invalid += 1
-            head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
+            head.invalid = (DEFINITION_CONTEXT, "error", stamped(head.version, str(error)))
+            head.extra.append(head.invalid)
             self._store(head)
             code = "" if error.code is None else f" code={error.code}"
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}{code}")
@@ -3651,6 +3655,10 @@ class Controller:
         for head in self.heads.values():
             if head is ended or (head.repository.key, head.sha) != (item.repository.key, item.sha):
                 continue
+            if head.invalid is not None and head.invalid[0] == item.context:
+                if head.invalid not in head.extra:  # still there: GitHub has not taken it yet
+                    head.extra.append(head.invalid)
+                found = True
             if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
                 head.summary_posted, found = None, True
             for run in head.runs:
