@@ -532,7 +532,17 @@ CORE_SETTINGS = {
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
     # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
-    "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at", "repair_ignores"),
+    "core_merge_rule": (
+        "org_id",
+        "repo",
+        "base",
+        "merge_after",
+        "pulls",
+        "set_by",
+        "set_at",
+        "repair_ignores",
+        "database_notice",
+    ),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""

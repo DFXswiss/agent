@@ -286,13 +286,21 @@ def test_the_tree_names_a_test_run_the_change_may_not_ignore(checkpoints: Checkp
     assert (found["state"], found["found"]["code"], found["link"]) == ("open", "ignore_task_closed", {"kind": "files"})
 
 
-def test_the_tree_names_a_control_check_the_hub_judged(checkpoints: Checkpoints) -> None:
-    """ADR-3826: the failed judgement of the database change notice, from the kept facts."""
+def test_the_tree_names_what_the_hub_judged_itself_where_it_names_the_rows(checkpoints: Checkpoints) -> None:
+    """ADR-3826, amendment of 2026-12-28: the failed judgement of the database change notice and an aggregate of the
+    light checks that does not count stand in the kept facts beside the refused rows, so the request reads them as it
+    read the rows before and computes nothing for them."""
     pull(checkpoints, NUMBER)
-    facts(checkpoints, notice=[["Database change notice", "notice_missing"]])
+    held = [["Database change notice", "notice_missing"], ["agent/ci", "aggregate_foreign"]]
+    facts(checkpoints, ignores=[*held, ["hub/tasks", "ignore_task_closed"]])
     decided(checkpoints, rules(checks=("fail", "failure")), blockers=("checks",))
-    found = entry(read(checkpoints), "check", "Database change notice")
-    assert (found["state"], found["found"]["code"], found["link"]) == ("open", "notice_missing", {"kind": "pull"})
+    answered = read(checkpoints)
+    found = {name: entry(answered, "check", name) for name in ("Database change notice", "agent/ci", "hub/tasks")}
+    assert {name: (one["state"], one["found"]["code"]) for name, one in found.items()} == {
+        "Database change notice": ("open", "notice_missing"),
+        "agent/ci": ("open", "aggregate_foreign"),
+        "hub/tasks": ("open", "ignore_task_closed"),
+    }
 
 
 def test_the_records_are_read_only_while_they_decide(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

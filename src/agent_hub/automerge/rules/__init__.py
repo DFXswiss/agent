@@ -11,8 +11,9 @@ Pure modules (no read):
 - `paths`: the `gitignore`-like globs of the protected paths and the classes of `.github/auto-merge.json`.
 - `reviews`: changes requested and the approvals of a head from GitHub's pull request reviews.
 - `methods`: the merge methods GitHub allows on a base.
-- `database_notice`: the hub's own copy of a core repository's control check (DFXswiss/backend's database change
-  notice, ADR-3826), compared with the cases of that repository's test, not with a device's original.
+- `database_notice`: the hub's own copy of a core repository's control check (the database change notice of the
+  private API repository, ADR-3826), compared with the cases of that repository's test, not with a device's original;
+  where it judges is the organization's merge rule (`agent_hub.automerge.mergerules.noticing`).
 
 Modules that read through the backbone's `read.GitHubRead` (`read.py`: every GitHub failure is `GitHubAppError`;
 `read.HOLDING` codes are re-raised, never read as a failing value). The backbone (`agent_hub.automerge.hubfacts`)
@@ -41,7 +42,8 @@ its base branch:
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str, *, named: bool = False, judged: str | None = None)
   -> bool` (`named` only for a repository of `hubfacts.NAMED_LIGHT`, which must require a light workflow, ADR-2869;
-  `judged` only where the hub judges the control check of that workflow path itself, ADR-3826) and
+  `judged` only where the organization's merge rule selects the control check of that workflow path for the
+  repository, which the hub judges itself, ADR-3826) and
   `async def gate_passes(read, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None)
   -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`) - each false folds `checks` to
   `failure`.

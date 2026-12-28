@@ -18,7 +18,18 @@ The rule (`evaluate`):
 - With a trigger the exact line `MARKER` must stand in the visible part of the text (`marker_is_visible`): text inside
   `<details>`, HTML comments, fenced and indented code, inline code spans, an HTML tag's attributes and an image's alt
   text does not count; the variation selector 16 (`U+FE0F`) is left out on both sides.
-- A pull request into another base than `develop` needs no notice (`judge`): the workflow passes it.
+- A pull request into another base than the one the workflow judges needs no notice (`judge`): the workflow passes it.
+
+Where the hub judges it is no constant of this module but the organization's setting per repository and target branch
+(`agent_hub.automerge.mergerules`, the field `database_notice` of the merge rule, ADR-3826 amendment of 2026-12-28):
+the bases whose rule selects the notice are the bases the workflow judges, and a pull request of that repository into any
+other base passes, as the workflow passes it. A repository without such a rule is judged not at all (`judge` answers
+None). The build of the facts, the light-check rule of the gate and, through the facts, the coordinator take the one
+selection the build read (`mergerules.noticing`).
+
+The judgement stands in for the run of the workflow only while the trusted lifecycle names exactly the one check this
+module implements for it (`stands_for`): with another job beside it, or a renamed one, the workflow stays required and
+the head waits for its run.
 
 What is JavaScript and not Python, kept: `\\s` and `trim()` are JavaScript's whitespace (`WS`, `_trim`), not Python's
 `str.isspace`; `.` stops at every line terminator of JavaScript and `$` without the flag `m` is the end of the text
@@ -27,16 +38,15 @@ expressions that may backtrack over a whole 64 KiB text are written out as scans
 number of times (`_fence_marker`, `_strip_tags`, `_strip_images`, `_Runs`, `_Ahead`), so a text of 64 KiB is judged in
 linear time.
 
-`CHECKS`: the repositories whose control check the hub judges, each with the path of the workflow the trusted lifecycle
-may require and the name of its check; `judge` answers None for every other repository.
+`CHECK`: the one control check this module implements, the path of the workflow the trusted lifecycle may require and
+the name of its check.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 MARKER = "\u26a0\ufe0f \U0001f5c4\ufe0f Attention: database change"
@@ -44,8 +54,6 @@ MARKER = "\u26a0\ufe0f \U0001f5c4\ufe0f Attention: database change"
 SELECTOR = "\ufe0f"
 TRUNCATED_FILE_LIST = "src/(file list truncated by the GitHub API).ts"
 """The name the workflow adds to a file list that may be cut (`pr-check.js`, `TRUNCATED_FILE_LIST`)."""
-BASE = "develop"
-"""The one base the workflow judges; it passes every other one."""
 MISSING = "notice_missing"
 """The reason of a failed judgement, as the tree of the merge conditions names it."""
 
@@ -58,10 +66,9 @@ class Check:
     name: str
 
 
-CHECKS: Mapping[str, Check] = MappingProxyType(
-    {"dfxswiss/backend": Check(".github/workflows/db-change-notice.yaml", "Database change notice")}
-)
-"""The repositories (full name, lower case) whose control check the hub judges itself (module docstring)."""
+CHECK = Check(".github/workflows/db-change-notice.yaml", "Database change notice")
+"""The control check this module implements (module docstring); which repositories and bases it judges is the
+organization's setting (`agent_hub.automerge.mergerules.noticing`)."""
 
 
 @dataclass(frozen=True)
@@ -593,12 +600,23 @@ def evaluate(body: object, files: object) -> tuple[bool, bool, tuple[str, ...]]:
     return required, not required or marker_is_visible(text), tuple(triggers)
 
 
+def stands_for(config: Mapping[str, Any], check: Check = CHECK) -> bool:
+    """Whether the hub's judgement can stand in for the run of the workflow of `check` (module docstring): the trusted
+    lifecycle names exactly the one check of that workflow the judgement implements among its `required_checks`. A
+    workflow with another job beside it, a renamed job, or no named check at all stays required."""
+    lifecycle = config.get("lifecycle")
+    named = lifecycle.get("required_checks") if isinstance(lifecycle, Mapping) else None
+    found = named.get(check.path) if isinstance(named, Mapping) else None
+    return isinstance(found, (list, tuple)) and list(found) == [check.name]
+
+
 def lifted(config: Mapping[str, Any], path: str) -> Mapping[str, Any]:
     """The trusted configuration without the workflow `path` among what its lifecycle requires (`required_workflows`,
     `conditional_workflows`, `required_checks`): what remains to be required once the hub's judgement stands in for
-    the missing run of that workflow (`agent_hub.automerge.hubfacts`, `gate.light_passes`)."""
+    the missing run of that workflow (`agent_hub.automerge.hubfacts`, `gate.light_passes`). Unchanged unless the
+    judgement can stand in for it (`stands_for`), so an additional or renamed job keeps the workflow required."""
     lifecycle = config.get("lifecycle")
-    if not isinstance(lifecycle, Mapping):
+    if not isinstance(lifecycle, Mapping) or path != CHECK.path or not stands_for(config):
         return config
     named = lifecycle.get("required_checks", {})
     kept = {
@@ -616,14 +634,16 @@ def lifted(config: Mapping[str, Any], path: str) -> Mapping[str, Any]:
     return {**config, "lifecycle": kept}
 
 
-def judge(repo: str, *, base_ref: str, body: object, files: Sequence[Mapping[str, Any]] | None) -> Judged | None:
-    """The hub's judgement of the control check of `repo` (`CHECKS`), None for a repository without one: the workflow's
-    treatment of a cut list (`files` None) and of another base than `BASE`, then `evaluate`."""
-    check = CHECKS.get(repo.lower())
-    if check is None:
+def judge(
+    bases: Collection[str], *, base_ref: str, body: object, files: Sequence[Mapping[str, Any]] | None
+) -> Judged | None:
+    """The hub's judgement of `CHECK` for a pull request into `base_ref`, None where the repository's setting selects it
+    for no base (`bases` empty, `mergerules.noticing`): a pull request into another base than the selected ones
+    passes, as the workflow passes it; else the workflow's treatment of a cut list (`files` None), then `evaluate`."""
+    if not bases:
         return None
-    if base_ref != BASE:
-        return Judged(check, False, True, ())
+    if base_ref not in bases:
+        return Judged(CHECK, False, True, ())
     listed = [*(files or ()), *(() if files is not None else ({"filename": TRUNCATED_FILE_LIST},))]
     required, ok, triggers = evaluate(body, listed)
-    return Judged(check, required, ok, triggers)
+    return Judged(CHECK, required, ok, triggers)

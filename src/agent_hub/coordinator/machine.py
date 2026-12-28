@@ -813,6 +813,10 @@ class Facts:
     refused: tuple[tuple[str, str], ...] = ()
     """The rows of the list of test runs the pull request may not ignore, each with its reason
     (`agent_hub.automerge.ignores.refused`, ADR-3374): no check on GitHub is red for them."""
+    notice: bool = False
+    """The hub judged the database change notice of the head and it did not pass (`check_details.held` with
+    `database_notice.MISSING`, ADR-3826): no check on GitHub is red for it, the text of the pull request lacks the
+    line."""
 
     @property
     def labelled(self) -> bool:
@@ -916,10 +920,14 @@ class Order:
     also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
     refused: tuple[tuple[str, str], ...] = ()
     """The refused rows a `fix_checks` job names (`Facts.refused`); kept only when there are any."""
+    notice: bool = False
+    """A `fix_checks` job names the database change notice the hub judged and that did not pass (`Facts.notice`); kept
+    only when it does."""
 
     def json(self) -> dict[str, Any]:
         return {
             **({"refused": [list(item) for item in self.refused]} if self.refused else {}),
+            **({"notice": True} if self.notice else {}),
             **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
@@ -1015,6 +1023,7 @@ class Order:
             mid=value.get("mid") is True,
             requests=tuple(int(item) for item in value.get("requests") or ()),
             refused=tuple((str(item[0]), str(item[1])) for item in value.get("refused") or ()),
+            notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
             **_overlap_of(value),
         )
 
@@ -2577,11 +2586,13 @@ def _red(
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
     whose session acts on that review's result; the fix job with run 1 ends Review 1. While the hub leads, a fix job
     nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows of the head
-    (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once."""
+    (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once, and so does a
+    database change notice that fails only after it (`Facts.notice`)."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
-        if set(facts.refused) <= set(cast(Order, state.order).refused):
+        before = cast(Order, state.order)
+        if set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice):
             return _unpushed(facts, state, now, make_id)
-        review = review or cast(Order, state.order).run == 1  # the job before may not have ended Review 1 yet
+        review = review or before.run == 1  # the job before may not have ended Review 1 yet
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
         # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
@@ -2608,7 +2619,7 @@ def _red(
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
-    named = {"records": records, "findings": findings, "refused": facts.refused}
+    named = {"records": records, "findings": findings, "refused": facts.refused, "notice": facts.notice}
     fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
 

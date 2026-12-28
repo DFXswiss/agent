@@ -188,12 +188,13 @@ def _refused(kept: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
 
 def _unjudged(kept: Mapping[str, Any]) -> bool:
     """Nobody judged the rows of the heavy runs yet, or an entry of an ignored one did not read (`ignores.UNREAD`) and
-    none is refused."""
+    none is refused. What the hub holds the head for itself under the same key (`check_details.HUB_REASONS`, ADR-3826)
+    is no such entry."""
     if checks.rows_state(kept) == "pending":
         return True
     details = kept.get(DETAILS)
     found = details.get(ignores.KEY) if isinstance(details, Mapping) else None
-    return bool(found) and not _refused(kept)
+    return ignores.unread(found) and not _refused(kept)
 
 
 def _never_ran(facts: conditions.Facts, pull: Pull, kept: Mapping[str, Any]) -> bool:

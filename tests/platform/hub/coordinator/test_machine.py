@@ -547,10 +547,6 @@ def test_where_the_platform_runs_the_light_checks_no_github_run_is_re_run() -> N
     assert "github.get_job_logs" in prompt
     assert texts.PLATFORM_FIX_STEP in prompt
     assert "github.rerun" not in prompt
-    # ADR-3826: the check the hub judges is fixed in the text of the pull request, after the step of the rows
-    assert texts.NOTICE_STEP in prompt
-    assert prompt.index(texts.ROWS_STEP) < prompt.index(texts.NOTICE_STEP)
-    assert texts.NOTICE_STEP not in texts.text(_order("fix_checks"), "DFXswiss/app", 7)
     queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
     assert texts.PLATFORM_RERUN_STEP in queued
     assert "github.rerun" not in queued
@@ -2890,6 +2886,28 @@ def test_the_job_names_the_refused_rows_and_a_later_one_gives_a_new_job_at_once(
     third = step(replace(found, refused=(reason, late)), again, 2 * minute)
     assert cast(machine.Order, third.order).refused == (reason, late)
     assert "refused" not in replace(order, refused=()).json()
+
+
+def test_the_job_names_a_failed_database_change_notice_and_one_failing_later_gives_a_new_job() -> None:
+    """ADR-3826, amendment of 2026-12-28: the step that puts the line into the text follows the failed judgement of the
+    head (`Facts.notice` from the kept facts), never the name of the repository; a judgement that fails only after the
+    job of the head gives a new job at once, one that stays failed gives none."""
+    repo = "DFXswiss/Backend"
+    red = facts(repo=repo, ci="failure", review1=clean(1), records=True, leads=True)
+    plain = delivered(step(red, State()))
+    order = cast(machine.Order, plain.order)
+    assert (order.kind, order.notice) == ("fix_checks", False)
+    assert texts.NOTICE_STEP not in texts.text(order, repo, 7)
+    assert "notice" not in order.json()
+    minute = timedelta(minutes=1)
+    noticed = delivered(step(replace(red, notice=True), plain, minute))
+    renewed = cast(machine.Order, noticed.order)
+    assert (renewed.id != order.id, renewed.notice, noticed.rounds) == (True, True, 2)
+    assert machine.Order.of(json.loads(json.dumps(renewed.json()))) == renewed
+    prompt = texts.text(renewed, repo, 7)
+    assert prompt.index(texts.ROWS_STEP) < prompt.index(texts.NOTICE_STEP)
+    assert step(replace(red, notice=True), noticed, 2 * minute).order == renewed  # still failed: nothing new
+    assert texts.NOTICE_STEP in texts.text(renewed, "DFXswiss/app", 7)  # the job, not the repository, names it
 
 
 def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -> None:
