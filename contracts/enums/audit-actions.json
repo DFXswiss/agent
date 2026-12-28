@@ -2698,6 +2698,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.person_act",
+      "group": "read"
+    },
+    {
       "action": "read.org.release_reviews",
       "group": "read"
     },

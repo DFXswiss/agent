@@ -27,7 +27,11 @@ its rows. So the first request is the first one after a start of the served hub.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
-there. CI never sets the variable. The figures are printed (`pytest -s`)."""
+there. CI never sets the variable. The figures are printed (`pytest -s`).
+
+The bound of 100 ms is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
+proved in every run beside `PLANNED_ENDED` ended sessions, with the planner's thresholds lowered in proportion
+(`PLANNER`)."""
 
 from __future__ import annotations
 
@@ -36,7 +40,8 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, cast
 from uuid import UUID
 
@@ -95,6 +100,18 @@ LIVE_INDEXES = frozenset({"session_device_open"})
 never the index of every live session of the hub."""
 OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
+PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE = 20_000, 2_000, 200
+"""`ENDED`, `TASKS` and `LIVE_ELSEWHERE` of the test of every run."""
+JIT_ABOVE = 10_000
+PLANNER = {
+    "max_parallel_workers_per_gather": "2",
+    "min_parallel_table_scan_size": "0",
+    "parallel_setup_cost": "100",
+    "jit_above_cost": str(JIT_ABOVE),
+}
+"""The planner's thresholds for parallel workers and compilation (JIT) at that volume: the statement the session list
+ran before crosses both, as it does beside `ENDED` sessions at the server's own values, so a plan without them says
+something there too."""
 
 
 def _v7(text: str) -> str:
@@ -155,27 +172,39 @@ FORMER = (
 states, the reference of the answer."""
 
 
-@pytest.fixture
-def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
-    """The volume of the module docstring around a parent on the measured device whose live child runs on the other
-    device, quieted; its bulk inserts are the test's own SQL, reported with the test
+def _seed(ops: Ops, database: HubDatabase, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
+    """`ended` sessions of the device's history in `tasks` tasks and `elsewhere` running children of other devices
+    (module docstring) around a parent on the measured device whose live child runs on the other device, quieted;
+    its bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
     with statement_budget.fixture_setup("seeded"):
         task, parent, _request, child = _remote_child(ops)
         third = _third(ops)
         values = {
             "now": ops.hub.clock(),
-            "tasks": TASKS,
+            "tasks": tasks,
             "other": ops.scene.other_device.id,
             "third": third.id,
         }
         with ops.hub.pool.connection() as connection, connection.transaction():
-            clone(connection, "task", task, TASKS, _TASK)
-            clone(connection, "session", parent, ENDED, _ENDED, **values)
-            clone(connection, "session", parent, 4 * LIVE_ELSEWHERE, _ELSEWHERE, **values)
+            clone(connection, "task", task, tasks, _TASK)
+            clone(connection, "session", parent, ended, _ENDED, **values)
+            clone(connection, "session", parent, 4 * elsewhere, _ELSEWHERE, **values)
             clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
-        quiet(migrated_db, "hub.task", "hub.session")
+        quiet(database, "hub.task", "hub.session")
     return ops, child
+
+
+@pytest.fixture
+def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
+    """The volume the bound is measured beside."""
+    return _seed(ops, migrated_db, ENDED, TASKS, LIVE_ELSEWHERE)
+
+
+@pytest.fixture
+def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
+    """The volume the plans are read beside in every run."""
+    return _seed(ops, migrated_db, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE)
 
 
 @pytest.fixture
@@ -234,7 +263,17 @@ def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, A
     return cast(dict[str, Any], (json.loads(plan) if isinstance(plan, str) else plan)[0])
 
 
-def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> None:
+@contextmanager
+def _planned_with(connection: Any, planner: Mapping[str, str]) -> Iterator[None]:
+    """The settings `planner` on a connection of the pool, which gets it back without them."""
+    for name, value in planner.items():
+        connection.execute(f"SET {name} = {value}")
+    yield
+    for name in planner:
+        connection.execute(f"RESET {name}")
+
+
+def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]], planner: Mapping[str, str]) -> None:
     """The device's session list of the device state (`device_state.provide`, V1): its two reads timed on every call,
     in the plan psycopg prepares and in the generic plan, no parallel workers and no compilation (JIT) in either read,
     the live sessions read by `session_device_open`, and the rows equal to the one statement it ran before."""
@@ -242,7 +281,7 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
     former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
     assert former != device_state.SESSIONS_SQL
     expected = _reference(ops, former, outcome, device)
-    with ops.hub.pool.connection() as connection:
+    with ops.hub.pool.connection() as connection, _planned_with(connection, planner):
         assert expected, "the device lists its live session"
         for mode in ("auto", "force_generic_plan"):
             connection.execute(f"SET plan_cache_mode = {mode}")
@@ -275,30 +314,16 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]]) -> No
         assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
-    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
-) -> None:
-    ops, child = seeded
-    print(
-        "\nE-87 the former session list (for the record, not held): every call ms"
-        f" {[round(value * 1000, 1) for value in former_session_list]}"
-    )
+def _children(
+    ops: Ops, child: str, figures: dict[str, list[float]], planner: Mapping[str, str]
+) -> list[tuple[Any, ...]]:
+    """The children the device lists, as the join listed them before (`FORMER`), from their index in the plan of a
+    single run and in the generic plan, and the device's session list (`_session_list`); the children."""
     device, now = UUID(ops.device.id), ops.hub.clock()
-    [(sessions,)] = _reference(ops, "SELECT count(*) FROM hub.session")
-    [(on_device,)] = _reference(
-        ops,
-        "SELECT count(*) FROM hub.session c LEFT JOIN hub.session p ON p.id = c.parent_session_id"
-        " WHERE c.device_id = %s OR p.device_id = %s",
-        device,
-        device,
-    )
     expected = _reference(ops, FORMER, device, now - remote.RECENT)
     assert len(expected) == 1 + OWN_RECENT, expected
     assert child in {row[0] for row in expected}
-    figures: dict[str, list[float]] = {}
-    with ops.hub.pool.connection() as connection:
+    with ops.hub.pool.connection() as connection, _planned_with(connection, planner):
         found: list[list[dict[str, Any]]] = []
         figures["remote.listing"] = _calls(lambda: found.append(remote.listing(connection, device, now)))
         if not BEFORE:  # the plan names the index of this change
@@ -317,14 +342,53 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
             assert scans == [], nodes
             assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes  # no worker start
             assert any(node.get("Index Name") == "session_remote_child" for node in nodes), nodes
-    with ops.hub.pool.connection() as generic:
+    with ops.hub.pool.connection() as generic, _planned_with(generic, planner):
         generic.execute("SET plan_cache_mode = force_generic_plan")
         figures["remote.listing (generic plan)"] = _calls(lambda: found.append(remote.listing(generic, device, now)))
         generic.execute("RESET plan_cache_mode")
     if not BEFORE:  # the two reads of the device's session list (`device_state.provide`) are of this change
-        _session_list(ops, device, figures)
+        _session_list(ops, device, figures, planner)
     for answer in found:
         assert [(item["session_id"], item["parent_session_id"], item["state"]) for item in answer] == expected
+    return expected
+
+
+def test_the_children_and_the_sessions_of_a_device_are_read_by_their_indexes_and_as_before(
+    planned: tuple[Ops, str],
+) -> None:
+    ops, child = planned
+    former = device_state.SESSIONS_SQL.replace("s.id = ANY(%s::uuid[]) AND ", "")
+    with ops.hub.pool.connection() as connection, _planned_with(connection, PLANNER):
+        plan = _analyzed(connection, former, (device_state.LOGS_READ_OUTCOME, UUID(ops.device.id)))["Plan"]
+    assert any(node["Node Type"].startswith("Gather") for node in _nodes(plan)), plan
+    assert plan["Total Cost"] > JIT_ABOVE, plan
+    expected = _children(ops, child, {}, PLANNER)
+    response = ops.fleet.client(ops.device).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    assert [item["session_id"] for item in response.json()["remote_children"]] == [row[0] for row in expected]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
+) -> None:
+    ops, child = seeded
+    print(
+        "\nE-87 the former session list (for the record, not held): every call ms"
+        f" {[round(value * 1000, 1) for value in former_session_list]}"
+    )
+    device = UUID(ops.device.id)
+    [(sessions,)] = _reference(ops, "SELECT count(*) FROM hub.session")
+    [(on_device,)] = _reference(
+        ops,
+        "SELECT count(*) FROM hub.session c LEFT JOIN hub.session p ON p.id = c.parent_session_id"
+        " WHERE c.device_id = %s OR p.device_id = %s",
+        device,
+        device,
+    )
+    figures: dict[str, list[float]] = {}
+    expected = _children(ops, child, figures, {})
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)

@@ -131,6 +131,9 @@ REASON_TEXTS: dict[str, str] = {
     "github_behind": "GitHub wants the head brought up to date with its base first.",
     "review_missing": "The approving GitHub review of this head is missing.",
     "github_refused": "GitHub refused the merge.",
+    "workflows_permission_missing": (
+        "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
+    ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",

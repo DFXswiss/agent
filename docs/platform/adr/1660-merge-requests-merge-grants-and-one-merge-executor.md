@@ -141,6 +141,7 @@ What existed before this decision:
     A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
+  Amended on 2026-12-28: a refusal for the missing permission `workflows`, and a token of `merge.workflows` the installation does not grant for good for a head whose facts name a workflow change, end it `refused` with `workflows_permission_missing` instead ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
@@ -278,7 +279,7 @@ The reader builds the facts of a pull request a live request names first (ADR-69
 
 ## Amendment (2026-12-28): a person's own act beside the merge request
 
-[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) amends sections 1, 2, 4, 5, 6 and 7 for one case: a person who merges in the browser through their own connected GitHub account.
+[ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) amends sections 1, 2, 4, 5, 6 and 7 for one case: a person who merges through their own connected GitHub account, in the browser or with a confirmed request of their own agent ([ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A merge request of the hub, whoever asked for it, keeps every condition of this decision.
 
 - Section 1: such an act needs no merge grant.

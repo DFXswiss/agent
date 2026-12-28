@@ -25,6 +25,9 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    A test VM lives up to 90 minutes, a drain holds a device at most 20 (`MAX_DRAIN_S`): no wait that fits a release fits a test run.
    Moving the runs away first is no way either, since the VM and its job are on the device.
    So the drain neither waits for nor counts the types of `drain.RESUMABLE`; it waits for every other operation as before.
+   Amended 2026-12-28: a new `test.run` is not held by the drain either (`drain.UNHELD`).
+   The hub gives it a VM on its session's device during a rollout as well, and the restart does not end it, so holding it only made the session wait for up to 20 minutes.
+   A new `subagent.request` or `subagent.instruct` is still held.
 2. **The next process takes them up.**
    The pipeline calls the executor again with `resumed`, on the attempt it was in.
    This serves every restart alike: a release, every restart the runner asks for itself (`Supervisor.restart`: its self-check, new decisions of the hub), a crash.

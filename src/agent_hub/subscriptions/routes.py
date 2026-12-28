@@ -220,6 +220,7 @@ class ClaimBody(BaseModel):
     owner_id: Uuid
     subscription_id: Uuid
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    returned: Literal[True] | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -982,18 +983,19 @@ def _released(
     connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
-    the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
+    the owner's own sessions there among them - and is measured, limited and renewed under its ID like
     every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
-    stays as it is.
+    stays as it is, so the repeat of a write that ended the mark is answered like any repeat. A renewal of the login
+    never holds this write back: the device that made it finds no primary record any more and writes it to this one by
+    its ID (`agent_runner.quota.renewal`, step 8).
 
-    `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
-    (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
-    and the token the provider replaced would be lost. The client repeats the write."""
+    `409 version_conflict` for a repeat of the stored bytes while the record has the mark: `put_identity` answers it
+    before it compares what the client expects, and it stores no version that seals the use."""
     if not found.primary or found.owner.kind != records.USER:
         return change
-    if claims.running(connection, found.id, change.version - int(change.stored), now):
-        raise HubError("conflict", detail={"reason": "in_use"})
+    if not change.stored:
+        raise HubError("version_conflict", detail={"expected": change.version})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))
@@ -1344,6 +1346,7 @@ async def put_device_subscription(
                 required=(owner_id,) if account and org else (),
             )
             if found is not None and not account:
+                claims.carry(connection, [record_id], writer=device)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )
@@ -1364,7 +1367,8 @@ async def put_device_subscription(
 async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
     """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
     asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
-    gone or has another version, or another device holds the claim; the device then asks the provider for nothing."""
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. With
+    `returned` it gives its claim back instead: its request ended without a new login."""
     device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
     record, root = UUID(body.subscription_id), context.config.platform_root_key
     window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
@@ -1375,6 +1379,9 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
         if not writes_for(connection, device, owner, root, share=False):
             raise HubError("forbidden")
         records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
+        if body.returned:
+            claims.give_back(connection, record=record, device=device)
+            return {"claimed": False}
         found = records.load_subscription(connection, record)
         elected = polling.polls_for(
             connection, device, owner, now, window, central=measuring(connection, root), kinds=kinds

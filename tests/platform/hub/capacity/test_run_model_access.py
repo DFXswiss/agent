@@ -258,6 +258,27 @@ def test_a_grant_is_stored_only_for_a_listed_run_its_key_and_once(scene: Moves) 
     assert reasons(central, grant(other, OTHER_KEY, issued["grant_id"])) == ["granted"]
 
 
+def test_one_push_stores_the_grants_of_several_runs_each_for_its_own(scene: Moves) -> None:
+    """Every grant of a push is stored and read by the target of its own run alone; the push writes one audit row."""
+    central = executor(scene)
+    _, first = accepted(scene)
+    scene.desk.hub.clock.advance(1)
+    _, second = accepted(scene)
+    issued = [grant(first, KEY), grant(second, OTHER_KEY)]
+    for answer, entry in zip((first, second), issued, strict=True):
+        found = report(scene, answer, "alive", run_key=entry["run_key"])
+        assert found.json()["relay"] == {"state": "waiting"}
+    assert post(scene, central, *issued) == {"stored": [entry["grant_id"] for entry in issued], "refused": []}
+    for answer, entry in zip((first, second), issued, strict=True):
+        assert report(scene, answer, "alive", run_key=entry["run_key"]).json()["relay"] == {
+            "state": "granted",
+            "grant_id": entry["grant_id"],
+            "sealed": entry["sealed"],
+        }
+    rows = scene.desk.rows("SELECT detail FROM hub.audit WHERE action = 'relay_grant.put'")
+    assert rows == [({"stored": 2, "refused": 0},)]
+
+
 def test_the_grant_of_the_session_is_another_one_and_stays(scene: Moves) -> None:
     """The newest key of a session wins for its own grant: the key and the grant of a run are kept apart from both."""
     central = executor(scene)

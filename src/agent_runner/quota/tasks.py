@@ -8,7 +8,9 @@ poller keeps its own 900 s schedule per owner or key; a tick only checks what is
 After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
 at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10). After a
 login of a subscription one round runs at once as well (`after_login`).
-A failing round is logged and the loop goes on. The task ends at once on a device that is not enrolled.
+A failing round is logged and the loop goes on. The task ends at once on a device that is not enrolled. When it ends or
+is cancelled (the daemon stops), it ends the rounds of `after_limit` and `after_login` too and waits for them, so a
+renewal under way in one of them gets the same time as one of a regular round (`renewal.to_end`).
 
 Tests set `quota_options` (`QuotaOptions`) on the context to inject the HTTP client factory.
 """
@@ -21,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import addresses, after_limit, program_quota, program_renewal, unopened
+from agent_runner.quota import addresses, after_limit, program_quota, program_renewal, renewal, unopened
 from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
@@ -102,12 +104,15 @@ async def run(context: Any) -> None:
     )
     rounds = Round(context=context, subscriptions=subscriptions, wall=sync.wall)
     setattr(context, after_limit.ROUND, rounds)
-    while not context.stopping.is_set():
-        try:
-            await rounds.run()
-        except Exception as exc:
-            _line(context, f"tick_failed error={type(exc).__name__}")
-        await context.host.sleep(TICK_S)
+    try:
+        while not context.stopping.is_set():
+            try:
+                await rounds.run()
+            except Exception as exc:
+                _line(context, f"tick_failed error={type(exc).__name__}")
+            await context.host.sleep(TICK_S)
+    finally:
+        await renewal.to_end(context, after_limit.end(context))
     further = getattr(context, FURTHER, None)
     if isinstance(further, FurtherPoller):
         await further.stop()  # the platform's own logins end with the daemon

@@ -1676,6 +1676,25 @@ def test_a_pass_claims_and_checks_only_the_live_builds_that_are_free_and_unchang
     assert _checked(placing, held)
 
 
+def test_a_pass_checks_the_live_builds_checked_longest_ago_up_to_its_bound(placing: Placing) -> None:
+    """With more live builds than `store.LIVE_LIMIT` each pass checks exactly that many, and the next pass begins with
+    those the first one left, so every live build is reached; none is lost, for its device and its executor serve."""
+    device = placing.devices[0]
+    builds = [
+        _row(placing, states.PLACED, device=device.id, executor=placing.executor.id)
+        for _ in range(store.LIVE_LIMIT + 3)
+    ]
+    for reached in (store.LIVE_LIMIT, len(builds)):
+        placing.hub.clock.advance(1)  # each pass marks the builds it checks with a time of its own
+        done = placing.run()
+        assert done is not None
+        assert done.lost == 0
+        marked = placing.world.rows("SELECT checked_at FROM hub.vm_image_build WHERE id = ANY(%s::uuid[])", builds)
+        assert [at for (at,) in marked].count(placing.hub.clock()) == store.LIVE_LIMIT  # by this pass, no more
+        assert sum(at is not None for (at,) in marked) == reached  # by this pass or the one before
+    assert {placing.row(build_id)[0] for build_id in builds} == {states.PLACED}
+
+
 def test_the_retirement_leaves_a_kind_whose_publications_another_transaction_holds(placing: Placing) -> None:
     """`run_pass` retires a kind only while its lock (`store.PUBLISH_LOCK`) is free, never waiting for it."""
     _retired(placing)
