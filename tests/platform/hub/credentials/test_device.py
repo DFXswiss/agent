@@ -339,9 +339,7 @@ def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(d
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
-def test_the_author_of_the_stored_version_finishes_its_renewal_after_the_election_moved(
-    desk: Desk, kind: str
-) -> None:
+def test_the_author_of_the_stored_version_finishes_its_renewal_after_the_election_moved(desk: Desk, kind: str) -> None:
     """The provider rotated the refresh token, and the election moved before the former device wrote it: its write is
     stored, as for the first program's further subscriptions (`renewal.may_renew`, rule 4). Written late, after the
     elected device's own version, it is a `409 version_conflict` or refused, never a silent overwrite."""
