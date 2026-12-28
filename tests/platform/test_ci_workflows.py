@@ -587,7 +587,7 @@ def test_a_release_pull_request_is_the_label_only_when_every_job_requires_it() -
         # another head beside that of the release
         ("github.head_ref == 'staging' || github.head_ref == 'hotfix'", "PR"),
         ("github.base_ref == 'main' && (github.head_ref == 'hotfix' || github.head_ref == 'staging')", "PR"),
-        ("contains(fromJSON('[\"staging\", \"hotfix\"]'), github.head_ref)", "PR"),
+        ('contains(fromJSON(\'["staging", "hotfix"]\'), github.head_ref)', "PR"),
         # a condition that excludes some heads, or decides by a part of the name or by what is not known, proves nothing
         ("github.head_ref != 'another-branch'", "PR"),
         ("startsWith(github.head_ref, 'staging')", "PR"),
