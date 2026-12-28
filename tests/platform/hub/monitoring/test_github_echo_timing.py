@@ -1,5 +1,8 @@
-"""U-HUB-github-echo (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S1b): the echo of the hub's own writes adds
+"""U-HUB-github-echo (rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S1b): the echo of the hub's own writes adds
 no statement and no route, and its work in memory stays far within the bound at its largest size.
+
+`test_the_relay_makes_the_same_statements_with_the_echo_on_and_off` asserts the statements in every test run, on a few
+deliveries; the test below, marked `timing`, asserts them again at the volume it measures (ADR-3753).
 
 `test_the_relay_keeps_its_statements_and_the_echo_holds_its_bound`: the job `webhooks.relay` over `RELAYED` deliveries
 of `issue_comment` at `STORED` stored deliveries, once with the switch `github_write_echo` off and once on with
@@ -74,6 +77,52 @@ def timed(monkeypatch: pytest.MonkeyPatch, name: str, into: dict[str, list[float
     monkeypatch.setattr(github_echo.ECHO, name, call)
 
 
+def statements(watch: Watch, found: timing.Timings, hook: dict[str, Any], count: int, name: str) -> float:
+    """`count` deliveries sent and relayed: the statements of the relay per delivery."""
+    deliver(watch, hook, range(1, count + 1))
+    start = shapes(found, "webhooks.relay")
+    with timing.attributed("webhooks.relay"):
+        assert relayed(watch) == count
+    made = shapes(found, "webhooks.relay") - start
+    print("relay statements per delivery", name, sum(made.values()) / count, {t: n / count for t, n in made.items()})
+    return sum(made.values()) / count
+
+
+def statements_off(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, found: timing.Timings, hook: dict[str, Any], count: int
+) -> float:
+    """`statements` with the echo off."""
+    with monkeypatch.context() as off:
+        off.setattr(relay, "GITHUB_WRITE_ECHO", "no_such_feature")  # an unknown feature is off
+        made = statements(watch, found, hook, count, "echo off")
+        assert github_echo.ECHO.lines() == []  # off
+    return made
+
+
+def open_writes(watch: Watch, count: int) -> None:
+    """The echo on, with `count` open writes: the comments 1 to `count`."""
+    relayed(watch)  # the switch as the test feature file has it: on
+    assert github_echo.ECHO.on
+    github_echo.ECHO.clock = watch.hub.clock
+    sent_at = watch.hub.clock()
+    for number in range(count):
+        github_echo.ECHO.record("dfx_app", Write(COMMENT, "dfx-org/agent", (f"id:{number + 1}",)), sent_at)
+    assert github_echo.ECHO.open_count() == count
+
+
+def test_the_relay_makes_the_same_statements_with_the_echo_on_and_off(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hook = create(admin(watch), "dfx-org", watch)
+    found, _timer = measured(monkeypatch, watch)
+    off = statements_off(watch, monkeypatch, found, hook, 3)
+    open_writes(watch, 3)
+    watch.hub.clock.advance(5)
+    on = statements(watch, found, hook, 3, "echo on")
+    assert github_echo.ECHO.writes() == {("dfx_app", COMMENT, "echoed"): 3}
+    assert on == off  # the echo reads and writes nothing
+
+
 @pytest.mark.timing
 def test_the_relay_keeps_its_statements_and_the_echo_holds_its_bound(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -82,36 +131,16 @@ def test_the_relay_keeps_its_statements_and_the_echo_holds_its_bound(
     seed(owner, STORED_ROWS, {"now": watch.hub.clock()})
     quiet(migrated_db, "hub.github_delivery_raw")
     found, _timer = measured(monkeypatch, watch)
-    per_delivery: dict[str, float] = {}
-
-    def run(name: str, numbers: range) -> None:
-        deliver(watch, hook, numbers)
-        start = shapes(found, "webhooks.relay")
-        with timing.attributed("webhooks.relay"):
-            assert relayed(watch) == RELAYED
-        made = shapes(found, "webhooks.relay") - start
-        per_delivery[name] = sum(made.values()) / RELAYED
-        print("relay statements per delivery", name, per_delivery[name], {t: n / RELAYED for t, n in made.items()})
-
-    with monkeypatch.context() as off:
-        off.setattr(relay, "GITHUB_WRITE_ECHO", "no_such_feature")  # an unknown feature is off
-        run("echo off", range(1, RELAYED + 1))
-        assert github_echo.ECHO.lines() == []  # off
-    relayed(watch)  # the switch as the test feature file has it: on
-    assert github_echo.ECHO.on
-    github_echo.ECHO.clock = watch.hub.clock
-    sent_at = watch.hub.clock()
-    for number in range(github_echo.MAX_OPEN):
-        github_echo.ECHO.record("dfx_app", Write(COMMENT, "dfx-org/agent", (f"id:{number + 1}",)), sent_at)
-    assert github_echo.ECHO.open_count() == github_echo.MAX_OPEN
+    off = statements_off(watch, monkeypatch, found, hook, RELAYED)
+    open_writes(watch, github_echo.MAX_OPEN)
     spent: dict[str, list[float]] = {}
     for name in ("arrived", "judge", "sent"):
         timed(monkeypatch, name, spent)
     watch.hub.clock.advance(5)
     gc.collect()
-    run("echo on", range(1, RELAYED + 1))
+    on = statements(watch, found, hook, RELAYED, "echo on")
     assert github_echo.ECHO.writes() == {("dfx_app", COMMENT, "echoed"): RELAYED}
-    assert per_delivery["echo on"] == per_delivery["echo off"]  # the echo reads and writes nothing
+    assert on == off  # the echo reads and writes nothing
     for _ in range(50):  # the end of a caught-up pass walks every open write for the overdue ones
         github_echo.ECHO.judge(watch.hub.clock(), True)
     # a client of an exit at the bound: each write is dropped there, after the whole of its classification
