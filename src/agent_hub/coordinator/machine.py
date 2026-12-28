@@ -1729,7 +1729,8 @@ def _named(facts: Facts, state: State, now: datetime) -> State:
 def _named_until(facts: Facts, state: State, reason: str, now: datetime) -> datetime | None:
     """`State.wait_until` of a wait `_reason` names; None where the state tells the end, or no time ends it: the open
     turn of the author of a head without a Review 1 (`_finished_in_turn`), the judgement of an earlier review
-    (`_awaits_carry`, `_awaits_reviewed`), and an unread Review 2, also in the step of a job `rerun` (`_unread_long`)."""
+    (`_awaits_carry`, `_awaits_reviewed`), and an unread Review 2, also in the step of the job `rerun`
+    (`_unread_long`)."""
     since = cast(datetime, state.since)
     if reason == TURN_OPEN:
         own = facts.leads and facts.review1 is None and state.step in (OBSERVE, QUICK) and not facts.unchanged
@@ -2429,7 +2430,7 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
-            return _waiting(state, facts.wait, _began(state) + CHECKS_WAIT)
+            return _waiting(state, facts.wait, _checked_until(facts, state))
         return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
@@ -2442,7 +2443,15 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     if state.step != CHECKS:
         return state
-    return _waiting(state, facts.wait, None if state.fork_wait else _began(state) + CHECKS_WAIT)
+    return _waiting(state, facts.wait, _checked_until(facts, state))
+
+
+def _checked_until(facts: Facts, state: State) -> datetime | None:
+    """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
+    alone names no end. A fork's head waits without one."""
+    if state.fork_wait or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, FORK_HEAD):
+        return None
+    return _began(state) + CHECKS_WAIT
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -2491,7 +2500,7 @@ def _red(
         limited_since = state.limited_since or now
         if now - limited_since <= RERUN_WAIT:
             waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
-            return _waiting(waits, (RERUN_PENDING, None, ()), limited_since + RERUN_WAIT)
+            return _waiting(waits, (RERUN_PENDING, None, ()))
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).
@@ -2506,7 +2515,8 @@ def _red(
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)
     if set(facts.rerun) & set(_awaited(state)) and now - _rerun_began(facts, state) <= RERUN_WAIT:
         # the re-run has not shown yet: the attempts the job named, or the hub re-runs itself, are still the red ones
-        return _waiting(state, (RERUN_PENDING, None, ()), _rerun_began(facts, state) + RERUN_WAIT)
+        until = None if state.rerun_since is None else _rerun_began(facts, state) + RERUN_WAIT  # the hub's own claim
+        return _waiting(state, (RERUN_PENDING, None, ()), until)
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
@@ -2622,11 +2632,12 @@ def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return again
     waits = now - _began(state)
     if waits > FIX_WAIT and waits <= CHECKS_WAIT:
-        until = None if _rests(facts, state) else _pushed_until(facts, state)  # the step's own job rests (`again_at`)
         if facts.checking and not _worked(facts):
-            return _waiting(state, (CHECKS_PENDING, None, ()), until)
+            return _waiting(state, (CHECKS_PENDING, None, ()))
         ends = [at for at in (facts.operated_at, facts.checked_at) if at is not None]
         if _worked(facts) or (ends and now - max(ends) <= DELIVERY_BOUND):
+            # the step's own job comes again earlier (`again_at`), which the field works out itself
+            until = None if _rests(facts, state) else _pushed_until(facts, state)
             return _waiting(state, (WORK_RUNNING, None, ()), until)
     if _rests(facts, state):
         return _waiting(state, NO_WHY)

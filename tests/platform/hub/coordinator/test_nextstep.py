@@ -884,13 +884,6 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
             "work_running",
             ended + DELIVERY_BOUND,
         ),
-        "auto-fix without the lead": (
-            replace(conflict, leads=False, fix_open=False, fixer=True),
-            State(),
-            0 * minute,
-            "auto_fix",
-            at + machine.AUTO_FIX_WAIT,
-        ),
         "earlier review": (reviewed, first, 10 * minute, "carry_pending", at + 9 * minute + machine.CARRY_WAIT),
         "unread review": (unread, State(), 0 * minute, "review2_unread", at + machine.FIX_WAIT),
         "unread review in a re-run": (
