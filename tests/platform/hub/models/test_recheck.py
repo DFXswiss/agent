@@ -7,7 +7,8 @@ without a known end names no release at all - nothing waits until a time that ha
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -20,6 +21,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
+    _candidates,
     _current,
     _decide,
     _further,
@@ -30,6 +32,7 @@ from tests.platform.hub.models.test_access import (
     _task,
 )
 from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.usage.support import window
 
 SECOND = timedelta(seconds=1)
 
@@ -103,6 +106,38 @@ def test_an_own_subscription_no_device_opens_still_asks_for_the_consent(
     assert _decide(keys, session, now) == crossed
 
 
+@pytest.mark.parametrize("cause", ["token_expired", "token_refused", "renewal_failed"])
+@programs.both
+def test_an_own_subscription_that_needs_a_login_leaves_the_session_to_the_organizations(
+    keys: Keys, bound: None, program: programs.Program, cause: str
+) -> None:
+    """`access.LOGIN_CAUSES`, one rule for both programs: an own subscription whose device reported a dead login -
+    expired, refused, or its renewal refused - since its version was stored is no access, and the session takes the
+    organization's without a consent. A login that only ends soon, and a report about an earlier version, leave it in
+    service."""
+    program.own(keys)
+    shared = program.shared(keys)
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, since, fetched_at, device_id)"
+        " SELECT id, owner_id, 'token_expiring', updated_at, updated_at, %s FROM hub.credential"
+        " WHERE owner_id = %s AND kind = %s",
+        keys.device.id,
+        keys.bill.scene.writer.id,
+        program.kind,
+    )
+    own = Order("subscription", "own")
+    assert _decide(keys, session, now) == own
+    keys.execute("UPDATE hub.subscription_need SET cause = %s", cause)
+    assert _decide(keys, session, now) == Order("subscription", SHARED, shared)
+    keys.execute(
+        "UPDATE hub.subscription_need SET since = since - interval '1 hour',"
+        " fetched_at = fetched_at - interval '1 hour'"
+    )
+    assert _decide(keys, session, now) == own
+
+
 def test_two_passes_inside_a_deferral_record_nothing(keys: Keys) -> None:
     """The only candidate of a session is a deferred subscription of the organization: the session waits on it until
     the deferral ends, and a look inside that time keeps that end."""
@@ -161,3 +196,173 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
     assert step() == Step(access.REFUSED, until=retry, lasting=True, probe=True, why=access.BLOCKED)
     keys.execute("DELETE FROM hub.quota_limit WHERE owner_id = %s", writer)
     assert step() == Step(access.REFUSED, why=access.BLOCKED)
+
+
+# --- known and unknown releases, and limits that hold at the same time (Review 2 of #3641) ---
+
+
+UNKNOWN = [window("five_hour", 100, None)]
+"""A reading whose window is used up and names no reset: used up for a time nobody knows."""
+
+
+def _reasons(keys: Keys, session: str) -> dict[str, tuple[str | None, str | None]]:
+    """`(reason, until)` of each candidate of the session's newest decision, as the log keeps them."""
+    return {key: (item["reason"], item["until"]) for key, item in _candidates(keys, session).items()}
+
+
+def _exhausted(keys: Keys, key: str, session: str, now: datetime, until: datetime | None) -> None:
+    _limit(keys, key, "exhausted", session, at=now, until=until)
+
+
+@programs.both
+def test_a_known_release_is_waited_for_before_the_next_try_of_an_unknown_one(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """Two subscriptions of the organization are used up, one for a time nobody knows and one for an hour: the session
+    waits on the second one until its release - the next try of the first one, 15 minutes from now, is no release -,
+    and the log names a release for the second one alone."""
+    unknown, known = program.shared(keys, found=UNKNOWN), program.shared(keys)
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    later = now + timedelta(hours=1)
+    _exhausted(keys, known, session, now, later)
+    assert _decide(keys, session, now) == Order("subscription", SHARED, known, later)
+    assert _reasons(keys, session) == {unknown: (USED_UP, None), known: (USED_UP, format_time(later))}
+
+
+@programs.both
+@pytest.mark.parametrize("released", [True, False], ids=["known", "unknown"])
+def test_of_equal_releases_the_lowest_record_is_waited_on(
+    keys: Keys, bound: None, program: programs.Program, released: bool
+) -> None:
+    """The same record for both programs, whether the subscriptions share a known release or none is known."""
+    records = [program.shared(keys, found=None if released else UNKNOWN) for _ in range(3)]
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    later = now + timedelta(hours=1)
+    if released:
+        for record in records:
+            _exhausted(keys, record, session, now, later)
+    until = later if released else now + limits.PROBE
+    assert _decide(keys, session, now) == Order("subscription", SHARED, min(records), until)
+
+
+@programs.both
+def test_a_used_up_subscription_is_waited_on_before_a_blocked_one(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """`access.HELD`: of two without a known release the session waits on the used-up one, whatever their IDs."""
+    first, second = program.shared(keys), program.shared(keys)
+    blocked, used = sorted((first, second))
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    _limit(keys, blocked, "blocked", session, at=now)
+    _exhausted(keys, used, session, now, None)
+    assert _decide(keys, session, now) == Order("subscription", SHARED, used, now + limits.PROBE)
+    assert _reasons(keys, session) == {blocked: (access.BLOCKED, None), used: (USED_UP, None)}
+
+
+@programs.both
+def test_a_known_release_counts_before_a_next_try_between_the_steps_as_well(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """The owner's own subscription and the organization's, the setting letting the session cross: it waits on the one
+    with the known release and looks again at the next try of the other one; on equal releases on the own one."""
+    program.own(keys)
+    shared, own = program.shared(keys), program.key(keys.bill.scene.writer.id)
+    _settings(keys, "subscription", own_to_dfx=True)
+    now = keys.hub.clock()
+    later, retry = now + timedelta(hours=1), now + limits.PROBE
+    for own_until, shared_until, expected in (
+        (None, later, Order("subscription", SHARED, shared, retry)),
+        (later, None, Order("subscription", "own", None, retry)),
+        (later, later, Order("subscription", "own", None, later)),
+        (None, None, Order("subscription", "own", None, retry)),
+    ):
+        keys.execute("DELETE FROM hub.access_limit")
+        session = program.session(keys)
+        _exhausted(keys, own, session, now, own_until)
+        _exhausted(keys, shared, session, now, shared_until)
+        assert _decide(keys, session, now) == expected, (own_until, shared_until)
+        release = None if shared_until is None else format_time(shared_until)
+        assert _reasons(keys, session) == {shared: (USED_UP, release)}
+
+
+@programs.both
+@pytest.mark.parametrize("own", [True, False], ids=["own", "organization"])
+def test_the_state_of_the_whole_subscription_counts_before_a_refusal_of_the_model(
+    keys: Keys, bound: None, program: programs.Program, own: bool
+) -> None:
+    """A subscription that is used up and also refuses the session's model waits for the end of the first alone, and
+    an unknown end stays unknown beside the refusal's known one - the owner's own subscription as the organization's,
+    in the order and in the log. The refusal decides while the subscription is not used up."""
+    if own:
+        program.own(keys)
+        key, source, named = program.key(keys.bill.scene.writer.id), "own", None
+    else:
+        key = named = program.shared(keys)
+        source = SHARED
+    _settings(keys, "subscription")
+    now = keys.hub.clock()
+    soon, later = now + timedelta(minutes=5), now + timedelta(hours=1)
+    cases: list[tuple[list[datetime | None], datetime, tuple[str, str | None]]] = [
+        ([soon], soon, (USED_UP, format_time(soon))),
+        ([None], now + limits.PROBE, (USED_UP, None)),
+        ([], later, (access.REFUSES_MODEL, format_time(later))),
+    ]
+    for ends, until, logged in cases:
+        keys.execute("DELETE FROM hub.access_limit")
+        session = program.session(keys)
+        _task(keys, session, model_id=program.model)
+        _limit(keys, key, "refused_model", session, at=now, until=later, model=program.model)
+        for end in ends:
+            _exhausted(keys, key, session, now, end)
+        assert _decide(keys, session, now) == Order("subscription", source, named, until), ends
+        assert _reasons(keys, session) == ({} if own else {key: logged}), ends
+
+
+@programs.both
+def test_an_unknown_reset_beside_a_timed_limit_names_no_release(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """The reading names a used-up window without a reset, and the hub keeps a limit of an hour besides: the release
+    stays unknown (`quotas.subscription_state`), in the order and in the log."""
+    record = program.shared(keys, found=UNKNOWN)
+    _settings(keys, "subscription")
+    session, now = program.session(keys), keys.hub.clock()
+    _exhausted(keys, record, session, now, now + timedelta(hours=1))
+    assert _decide(keys, session, now) == Order("subscription", SHARED, record, now + limits.PROBE)
+    assert _reasons(keys, session) == {record: (USED_UP, None)}
+
+
+@programs.both
+def test_the_work_over_a_pool_of_blocked_subscriptions_grows_with_their_number(
+    keys: Keys, bound: None, program: programs.Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every subscription of the organization is blocked: each is logged once, the session gets the time of the next
+    try, and a decision reads the candidates a fixed number of times each - three times as many cost at most three
+    times the reads, where a search of all of them for each one cost nine times."""
+    reads = [0]
+
+    class Counted(access.Candidate):
+        def __getattribute__(self, name: str) -> Any:
+            if name == "key":
+                reads[0] += 1
+            return super().__getattribute__(name)
+
+    monkeypatch.setattr(access, "Candidate", Counted)
+    _settings(keys, "subscription")
+    now = keys.hub.clock()
+    records: list[str] = []
+    counted: list[int] = []
+    for number in (4, 12):
+        session = program.session(keys)
+        while len(records) < number:
+            records.append(program.shared(keys))
+            _limit(keys, records[-1], "blocked", session, at=now)
+        reads[0] = 0
+        assert _decide(keys, session, now) == Order(wait_until=now + limits.PROBE, reason=access.UNAVAILABLE)
+        counted.append(reads[0])
+        assert [item["key"] for item in _log(keys, session)[-1][8]] == sorted(records)
+        assert set(_reasons(keys, session).values()) == {(access.BLOCKED, None)}
+    assert 0 < counted[1] <= 3 * counted[0], counted
