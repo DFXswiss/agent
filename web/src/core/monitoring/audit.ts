@@ -230,6 +230,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.conflict',
   'pr.involved',
   'pr.linked',
+  'pr.merge_held',
   'pr.merge_request',
   'pr.named',
   'pr.note',

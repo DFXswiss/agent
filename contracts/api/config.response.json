@@ -333,7 +333,7 @@
         },
         "fleet_device_hardware": {
           "type": "boolean",
-          "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "contracts/changes/FLEET-HARDWARE.md: the switch of the real hardware in the fleet's table, its values in src/agent_hub/features.json; nothing reads it any more: the fleet page shows the physical RAM, the free disk and the disk sums whatever the switch says, and the hub serves them whatever it says (06-web.md section 7.6); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "warm_vm_pool": {
           "type": "boolean",
@@ -385,7 +385,7 @@
         },
         "work_vm_anywhere": {
           "type": "boolean",
-          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4, ADR-2020 D-2020-13): POST /v1/device/work-start places a start of the kind work of a caller that announced work.placed on the first eligible device with room, the caller's own device one candidate among the others, without moving its session or task, the target lists it in work_placements of GET /v1/device/state and reports it with POST /v1/device/work-placements/report, the source ends it with POST /v1/device/work-placements/cancel; off, no new placement is made and every work start is admitted as before, while the placements made when it was on are settled: their routes and work_placements stay served, an unstarted one is withdrawn at its ticket's next poll or close, and the job workplace.switched_off ends every running one, and an unstarted one whose source fell silent, as cancelled with the reason switched_off; absent from a hub older than the feature, which a client reads as off"
+          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4, ADR-2020 D-2020-13): POST /v1/device/work-start places a start of the kind work of a caller that announced work.placed on the first eligible device with room, the caller's own device one candidate among the others, without moving its session or task, the target lists it in work_placements of GET /v1/device/state and reports it with POST /v1/device/work-placements/report, the source ends it with POST /v1/device/work-placements/cancel; off, no new placement is made and every work start is admitted as before, while the placements made when it was on are settled: their routes and work_placements stay served, an unstarted one is withdrawn at its ticket's next poll or close, and the job workplace.switched_off ends every running or stopped one, and an unstarted one whose source fell silent, as cancelled with the reason switched_off; absent from a hub older than the feature, which a client reads as off"
         },
         "github_hook_kinds": {
           "type": "boolean",
@@ -497,7 +497,7 @@
         },
         "hub_leads_pulls": {
           "type": "boolean",
-          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), orders Review 1 of a finished head and conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "org_kas": {
           "type": "boolean",

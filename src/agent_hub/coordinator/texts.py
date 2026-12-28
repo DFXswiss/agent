@@ -13,6 +13,7 @@ the fix jobs name the record's findings, and no job names the label `ci`; off, e
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
 
@@ -202,6 +203,37 @@ AGAIN = (
     " workspace, your subagents and operations), and go on from there."
 )
 """The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
+
+
+TEXT_MAX = 16_384
+"""The longest text of one prompt a device takes (`contracts/api/device-notices.response.json`)."""
+SEVERAL_HEAD = (
+    "Platform jobs of the working mode coordinator: this prompt holds {count} jobs, each for a pull request of its own."
+)
+PARALLEL = (
+    "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
+    " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
+    " subagent yourself, as the job says. A job `conflict`: do its merge yourself, as the job says. Every other job:"
+    " give it whole and unchanged to a subagent of its pull request, which does it and pushes; while one already works"
+    " on that pull request, to that one, so that two never write one branch. At most one test run of this task runs at"
+    " a time, over all its subagents: who finds one running does everything else first. A review never waits for a"
+    " test run."
+)
+"""What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands
+the jobs over, so its turn is short and no pull request waits for another one's work."""
+MID_TURN = (
+    "This prompt came while you were at work. Once its jobs are handed over, go on with the work you stopped instead of"
+    " ending your turn."
+)
+"""What a prompt adds that a session gets while its turn runs (`prompt`)."""
+
+
+def prompt(jobs: Sequence[str], *, parallel: bool, mid: bool) -> str:
+    """The one prompt of the `jobs` (each a `text`) a session gets now: a single one as it is, several under a common
+    head line; with `parallel` how the jobs of several pull requests are worked on at the same time, with `mid` that the
+    work the prompt interrupted goes on."""
+    head = (SEVERAL_HEAD.format(count=len(jobs)),) if len(jobs) > 1 else ()
+    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *((MID_TURN,) if mid else ())))
 
 
 HAND_BACK_REASON = {
@@ -447,16 +479,20 @@ DIRTY = (
 )
 """What every conflict job says of a workspace that holds other work (same amendment)."""
 PUSH_FIRST = (
-    " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
-    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
-    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
-    " you resolved and repair what the merge broke in a further commit."
+    " Do both at once and before any test: the base moves while a test run waits. A subagent started for this merge"
+    " ends its turn here with the pushed SHA as its answer; the session that started it does the rest of this step and"
+    " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
+    " (subagent.instruct)."
 )
-"""The end of a conflict job's step of the commit and the push (same amendment)."""
+"""What every conflict job says after the commit and the push (same amendment)."""
+TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
+"""The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
+the merge changed."""
+RESOLVED = PUSH_FIRST + TESTS.format(files="you resolved")
 CONFLICT_STEPS = (
-    f"2. {DIRTY}. Else resolve every listed conflict, keeping the intent of both sides.",
-    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST} A refusal (merge_unsupported for a fork"
-    " head): use github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. merge_unsupported (a fork head): use github.rebase of the task's own fork branch, and when that is"
+    " refused too, say so with the refusal. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST}{TESTS.format(files='the merge changed')}",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
@@ -474,7 +510,7 @@ PREPARED_RESOLVE = (
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    f" merge_pending), and push to the same branch.{PUSH_FIRST} merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{RESOLVED} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
@@ -484,7 +520,7 @@ CLEAN = (
     ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{PUSH_FIRST}"
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{RESOLVED}"
     " merge_outdated: call github.merge_base again."
 )
 
@@ -559,21 +595,6 @@ HUB_LABEL = (
 """The step of a `review_2` job whose label `ci` the hub sets (`Order.hub`)."""
 
 
-QUICK_STEPS = (
-    "1. The hub orders Review 1 of this head next. Run the lint, format and type checks the repository's"
-    " CONTRIBUTING.md names{tests} with the operation test.run on exactly this head ({head}; a clean clone of"
-    " github.bundle)."
-    " A check that passed on exactly this head already is not run again: name its run. A pull request that changes only"
-    " Markdown files needs none of them.",
-    "2. Wait inside your turn until every run ended, and name each run and its result in your answer.",
-    "3. When a check is red, compare it with the base branch: a failure the base has too is not this change's; name it"
-    " and leave it; a run or an endpoint of the two lists that fails so is ignored through the script of its list, as"
-    " your rules say, and holds nothing. Fix every other one, then commit and push all fixes in one push: the hub"
-    " starts again with the new head. When all are green, push nothing.",
-    "4. Start no review and no light check: the hub orders both.",
-)
-"""The job `quick_checks` (ADR-1417 addendum "The hub leads every pull request"): the results of the runs are sealed for
-the hub, so the session acts on a red one and a green head simply stays."""
 LEADS = (
     "Right after a clean Review 1 of a head the hub goes on with exactly that head: push nothing to it. Open to-dos and"
     " hints never hold a step; do them in a later pull request of this task. Only a merge blocker, a red check or a"
@@ -583,18 +604,9 @@ LEADS = (
 because its session repaired to-dos of a clean Review 1 instead of going on."""
 
 
-def _quick(order: Order, repo: str) -> list[str]:
-    """The job `quick_checks` (`QUICK_STEPS`) with the repository's own quick tests (`light.quick_tests`)."""
-    tests = light.quick_tests(repo)
-    named = f" and {', '.join(tests)}" if tests else ""
-    return [QUICK_STEPS[0].format(tests=named, head=order.head), *QUICK_STEPS[1:]]
-
-
 def _steps(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     """The steps of the job; while the hub leads, a review and the closing job end with what never holds a step
     (`LEADS`)."""
-    if order.kind == machine.QUICK:
-        return _quick(order, repo)
     steps = _steps_of(order, repo, number, classes)
     led = order.leads and order.kind in (machine.REVIEW_1, machine.REVIEW_2, machine.CLOSING)
     return [*steps, LEADS] if led else steps

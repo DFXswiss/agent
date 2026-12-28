@@ -15,30 +15,33 @@ records show (ADR-1137, no GitHub read) and answers at once:
 - the pull request is open (`409 conflict` `not_open`), `head_sha` is its head (`not_the_head`, the code of the
   comment command's `ci.order_dropped`), the head's Review 1 counts no defect (`review1_missing`, the code of the
   review rule; while the switch `records_decide` is on only from its review record, while it is off only from its
-  comment, `review_source.held`), and no start of the head is open (`duplicate`).
+  comment, `review_source.held`), and no member's start of the head is open (`duplicate`).
 
 Each of these refusals after the rights check is audited `pr.ci_start` with result `denied` and the reason
 (`Refused`, appended by the route in a transaction of its own, `audit_refusal`); a stored start is audited `requested`.
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-oldest first, at most `DEVICE_SHOWN`), and ends each once (`end`, scoped to the same workgroups): `taken` - then it
-starts the checks exactly as for a comment (the same `pending` of `agent_runner.ci.controller`) - or `refused`
-`unknown_check`, the one reason only it can judge (a name the definition it follows the head with does not hold). The
-end is one conditional update of an open row of a current head, so a start is taken at most once, also across the
-controller's restarts and between two controllers; the same end again by the same device answers the same state (a
-lost answer), any other is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
+the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together), and ends each once (`end`,
+scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
+`agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
+follows the head with does not hold). The end is one conditional update of an open row of a
+current head, so a start is taken at most once, also across the controller's restarts and between two
+controllers; the same end again by the same device answers the same state (a lost answer), any other
+is `409 conflict` `ended`. What the hub's records decide is derived when a start is read,
 never written (`view`, no job): an open start whose pull request is no longer open reads `not_open`, one whose head
 was pushed over `not_the_head`, one no controller ended within `OPEN_FOR_S` `expired`; the device list no longer names
 it, its end is `409 conflict` with that reason, and a new start of the head may be asked. The hub deletes no row.
 
 The hub orders a start itself when the controller owes a head its light checks (`order`, `agent_hub.cistart.jobs`,
-ADR-3419): such a start has no actor (`actor_id` null) and is taken like any other.
+ADR-3419): such a start has no actor (`actor_id` null) and is ended like any other, but the device reads it in a list of
+its own (`automatic`) without names. It orders the light checks of the base's definition, which only the controller
+knows, so it never starts a heavy check; a runner or controller from before this list starts nothing for it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -71,7 +74,7 @@ STARTS_TOTAL_MAX = 10_000
 """The starts of a pull request the `total` of a page counts at most, so the count reads at most this many entries of
 one index and one more, whatever the pull request holds; that one more says "more than `STARTS_TOTAL_MAX`"."""
 DEVICE_SHOWN = 20
-"""The oldest open starts the device's read answers; `cut` says when more are open. The answer travels to the
+"""The most open starts the device's read answers in both lists; `cut` says when more are open. It travels to the
 controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
 one start is at most about 1200 bytes as JSON (the ID 36, the repository 140, the number 10, the head 64, 20 names of
 at most 40 characters with their quotes and commas 860, the time 24, the keys and punctuation about 80), so 20 starts
@@ -113,8 +116,10 @@ reads them, with the head's Review 1 and whether a review row of the source the 
 organization, one the hub reads only for the overview (`coordinated` false) or an unknown number."""
 OPEN_HEAD = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
-    " AND created_at > %s LIMIT 1"
+    " AND created_at > %s AND actor_id IS NOT NULL LIMIT 1"
 )
+"""A member's open start of the head, which makes another one a duplicate; the hub's own start is none, since it starts
+the light checks only."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at)"
     f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s) RETURNING {COLUMNS}"
@@ -139,8 +144,11 @@ entries of the index of its pages (`ci_start_newest`), in the index's order; nea
 vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
-    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"
+    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
+    " ORDER BY s.actor_id IS NULL, s.created_at, s.id LIMIT %s"
 )
+"""The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
+so however many of them wait, none keeps a member's start from the list."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -357,13 +365,14 @@ def order(
     head_sha: str,
     checks: Sequence[str],
     now: datetime,
+    owed: Callable[[], bool],
 ) -> bool:
-    """The hub's own start of the light checks `checks` of a head the controller owes them (`agent_hub.cistart.jobs`,
-    whose statement judged the head): stored `open` without an actor and audited `requested` by the hub; False when a
-    start of the head was opened meanwhile."""
+    """The hub's own start of the light checks of a head the controller owes them (`agent_hub.cistart.jobs`): stored
+    `open` without an actor and audited `requested` by the hub, `checks` the names the hub knows them by. `owed` is
+    asked once the lock is held, so it sees every start stored before; False, and nothing is written, when it no longer
+    holds."""
     _lock(connection, org, repo, number)
-    since = now - timedelta(seconds=OPEN_FOR_S)
-    if connection.execute(OPEN_HEAD, (org, repo, number, head_sha, since)).fetchone() is not None:
+    if not owed():
         return False
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(INSERT, (ident, org, wg, repo, number, head_sha, sorted(checks), None, now))
@@ -421,26 +430,25 @@ def _wgs(found: DeviceView) -> list[str]:
 
 
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
-    """`GET /v1/device/ci-starts` (module docstring): the oldest `DEVICE_SHOWN` open starts of the device's workgroups
+    """`GET /v1/device/ci-starts` (module docstring): at most `DEVICE_SHOWN` open starts of the device's workgroups
     whose head is the head of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}],
-    cut}`."""
+    automatic: [{id, repo, number, head_sha, created_at}], cut}`: the members' oldest starts, then the hub's own oldest
+    ones in the places that are left (`OPEN_OF_WGS`)."""
     wgs = _wgs(found)
     if not wgs:
-        return {"starts": [], "cut": False}
+        return {"starts": [], "automatic": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_SHOWN + 1)).fetchall()
-    starts = [
-        {
-            "id": str(row[0]),
-            "repo": row[3],
-            "number": row[4],
-            "head_sha": row[5],
-            "checks": list(row[6]),
-            "created_at": format_time(row[10]),
-        }
-        for row in rows[:DEVICE_SHOWN]
-    ]
-    return {"starts": starts, "cut": len(rows) > DEVICE_SHOWN}
+    starts: list[dict[str, Any]] = []
+    automatic: list[dict[str, Any]] = []
+    for row in rows[:DEVICE_SHOWN]:
+        start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
+        start["created_at"] = format_time(row[10])
+        if row[7] is None:
+            automatic.append(start)
+        else:
+            starts.append({**start, "checks": list(row[6])})
+    return {"starts": starts, "automatic": automatic, "cut": len(rows) > DEVICE_SHOWN}
 
 
 def end(

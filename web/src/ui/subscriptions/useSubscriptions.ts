@@ -169,14 +169,12 @@ const merged = (shown: Summary, other: Summary): Summary => ({
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
  *  arrives after the rows, the range or the view changed, or after that of a later read, is dropped, and so is everything
- *  read before the reader gained or lost that role (`useRead`). `addressed` false: a page that names no
- *  subscription, so no address is opened for it (`loadSummary`). `listError`: why the newest read of the list failed;
+ *  read before the reader gained or lost that role (`useRead`). `listError`: why the newest read of the list failed;
  *  the figures that wait for its rows have failed with it (`failed`). */
 export function useSummary(
   rows: readonly SubscriptionRow[] | null,
   rangeId: string | null,
   only: VariantName | null = null,
-  addressed = true,
   listError: string | null = null,
 ): SummaryState {
   const { app } = useAppEnv();
@@ -219,13 +217,13 @@ export function useSummary(
             : { summary: partial, range: rangeId, cycle },
         );
       };
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live, addressed).then(
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live).then(
         (summary) => {
           if (!live) return;
           run.answer(() => ({ summary, range: rangeId, cycle }));
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live, addressed).then(
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live).then(
             (other) =>
               live &&
               run.amend((known) =>
@@ -243,7 +241,7 @@ export function useSummary(
       live = false;
       if (timer !== null) clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger, only, addressed, begin]);
+  }, [app, basis, rangeId, round, trigger, only, begin]);
   const { value, error } = held;
   return {
     summary: value?.summary ?? null,

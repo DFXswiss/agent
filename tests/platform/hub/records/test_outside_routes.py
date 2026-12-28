@@ -15,8 +15,10 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import features
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.pulls import device_reviews
@@ -174,6 +176,7 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
         "counts": {"open_blockers": 1, "todos_left": 1},
         "created_at": answer["pull"]["created_at"],
         "updated_at": answer["pull"]["updated_at"],
+        "hold": None,
     }
     assert answer["head_records"] == [first.record.api(), second.record.api()]
     # a later page names no row and no head records: the first page did
@@ -199,6 +202,58 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
         assert stranger.browser.get(target, extensions=NOT_CONTRACT).status_code == 404, target
     get(desk, path(desk, number=4) + "/records", status=404)
     get(desk, path(desk, repo="example-org/unknown") + "/todos", status=404)
+
+
+HOLD_SHOWN = (
+    "UPDATE hub.pull_record_pull SET merge_head = %s, merge_base = 'develop', merge_facts = '{}', merge_failure = %s,"
+    " merge_built_at = %s, facts = %s, state = %s"
+)
+"""A build of the hub on the row with its outcome, the hub's read and the state."""
+
+
+@pytest.mark.parametrize(
+    ("failure", "hold"),
+    [
+        ("held:not_admin", ("not_admin", "person")),
+        ("held:asked", ("asked", "person")),
+        ("held:release_base", ("release_base", "person")),
+        ("held:pr_text", ("pr_text", "hub")),
+        ("held:no_checks", ("no_checks", "hub")),
+        ("moved", None),  # a build that failed is no hold
+        (None, None),
+    ],
+)
+def test_the_first_page_names_why_the_hub_does_not_merge_and_who_can(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any], failure: str | None, hold: tuple[str, str] | None
+) -> None:
+    Outside(desk, seed)
+    read = Jsonb({"base_ref": "develop"})
+    owner.execute(HOLD_SHOWN, (SHA_A, failure, seed.now, read, "open"))
+    named = None
+    if hold is not None:
+        named = {"reason": hold[0], "merged_by": hold[1], "at": format_time(seed.now)}
+    assert get(desk, path(desk) + "/records")["pull"]["hold"] == named
+
+
+@pytest.mark.parametrize("kept", [(SHA_B, "develop", "open"), (SHA_A, "main", "open"), (SHA_A, "develop", "closed")])
+def test_the_hold_of_another_head_another_base_or_a_closed_pull_request_is_not_shown(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any], kept: tuple[str, str, str]
+) -> None:
+    head, base, state = kept
+    Outside(desk, seed)
+    owner.execute(HOLD_SHOWN, (head, "held:not_admin", seed.now, Jsonb({"base_ref": base}), state))
+    assert get(desk, path(desk) + "/records")["pull"]["hold"] is None
+
+
+def test_the_hold_is_shown_only_while_the_hub_merges_outside_the_core_repositories(desk: Desk, seed: Seed) -> None:
+    Outside(desk, seed)
+    with desk.hub.pool.connection() as connection:
+        connection.execute(HOLD_SHOWN, (SHA_A, "held:not_admin", seed.now, Jsonb({"base_ref": "develop"}), "open"))
+        row = store.outside_of(connection, UUID(str(desk.scene.org)), REPO.lower(), 3)
+        connection.rollback()
+    assert row is not None
+    assert row.api(acting=False)["hold"] is None
+    assert row.api(acting=True)["hold"]["reason"] == "not_admin"
 
 
 def test_the_head_records_come_from_the_head_beyond_the_first_page(

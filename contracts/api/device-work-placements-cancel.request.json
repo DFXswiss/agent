@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-cancel.request.json",
   "title": "POST /v1/device/work-placements/cancel request",
-  "description": "The source of placed work VMs ends one with its reason (the VM's release or stop, the end of its session or task, or the source's restart), or lists every placement it still holds, so that the hub ends a running one the source no longer knows (03-api.md section 6.1, ML-18).",
+  "description": "The source of placed work VMs ends one with its reason (the VM's release or stop, the end of its session or task, or the source's restart), stops its VM and keeps the disk or starts that disk again, or lists every placement it still holds, so that the hub ends a running one the source no longer knows (03-api.md section 6.1, ML-18).",
   "oneOf": [
     {
       "description": "One placement ends with its reason.",
@@ -29,7 +29,7 @@
       "additionalProperties": false
     },
     {
-      "description": "Every placement the source still holds, also none; sent once a minute per device (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md). A list of more items is refused whole and ends nothing.",
+      "description": "Every placement the source still holds, a stopped one included, also none; sent once a minute per device (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md). A list of more items is refused whole and ends nothing.",
       "type": "object",
       "properties": {
         "held": {
@@ -42,6 +42,38 @@
       },
       "required": [
         "held"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "The VM of one placement stops and its target keeps the disk (stop), or the target starts the kept disk again (resume).",
+      "type": "object",
+      "properties": {
+        "placement_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "stop",
+            "resume"
+          ]
+        },
+        "resumed_at": {
+          "description": "The newest resume the source knows, from the last answer; absent or null before the first one. A request with an older value changes nothing and answers the placement as it is.",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "placement_id",
+        "action"
       ],
       "additionalProperties": false
     }
