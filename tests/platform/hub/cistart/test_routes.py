@@ -22,6 +22,7 @@ from tests.platform.hub.cistart.support import (
     device_open,
     listed,
     other_workgroup,
+    release,
     review_row,
     reviewed,
     starts_path,
@@ -103,6 +104,42 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     results = desk.rows("SELECT result FROM hub.audit WHERE action = %s ORDER BY seq", store.AUDIT)
     assert [row[0] for row in results] == ["denied"] * 5 + ["ok"] + ["denied"] * 2
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(1,)]
+
+
+@pytest.mark.parametrize("proof", ["facts", "branch"])
+@pytest.mark.parametrize(("head", "base"), [("develop", "staging"), ("staging", "main")])
+def test_the_head_of_a_release_starts_without_a_review_1(
+    checkpoints: Checkpoints, head: str, base: str, proof: str
+) -> None:
+    """A release gets no Review 1, and its head counts as reviewed (ADR-1929 point 4): its checks start, whether the
+    facts or the repository's own branch prove whose branch it is. The current head and `duplicate` hold as ever.
+
+    Red on the old state: `review1_missing` for every release, so checks that ended `error` could not start again."""
+    writer = checkpoints.scene.writer
+    release(checkpoints, 70, head, base, fork=False if proof == "facts" else None, branch=HEAD)
+    assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head")
+    status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
+    assert status == 200, body
+    assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
+    assert ask(checkpoints, writer, 70) == _refusal("duplicate")
+
+
+@pytest.mark.parametrize(
+    ("head", "base", "fork", "branch"),
+    [
+        ("staging", "main", True, HEAD),  # a fork's branch of that name
+        ("staging", "main", None, None),  # nothing proves whose branch it is
+        ("staging", "main", None, "e" * 40),  # the repository's own branch stands elsewhere
+        ("develop", "main", False, HEAD),  # no pair of a release
+        ("feature", "staging", False, HEAD),
+    ],
+)
+def test_a_head_that_is_no_proven_release_keeps_the_rule_of_the_review_1(
+    checkpoints: Checkpoints, head: str, base: str, fork: bool | None, branch: str | None
+) -> None:
+    release(checkpoints, 71, head, base, fork=fork, branch=branch)
+    assert ask(checkpoints, checkpoints.scene.writer, 71) == _refusal("review1_missing")
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
 
 
 def test_a_reader_a_session_and_an_unknown_pull_request_are_refused(checkpoints: Checkpoints) -> None:
