@@ -328,6 +328,14 @@ def _ms(values: list[float]) -> str:
     return ", ".join(f"{value * 1000:.1f}" for value in values)
 
 
+def _largest(measured: list[timing.StatementFigures]) -> dict[str, float]:
+    """The slowest run of every statement in seconds, by its owner and the digest of its shape: the job and the worker
+    run the same statements, and two statements may share the beginning the measure keeps of a text."""
+    found = {f"{item.owner} {item.shape.digest} {item.shape.text}": item.largest for item in measured}
+    assert len(found) == len(measured)  # none is hidden behind another
+    return found
+
+
 def _parts(
     desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> dict[str, float]:
@@ -407,7 +415,7 @@ def _parts(
         "the read of the due tasks": max(due_reads),
         "the read of the due tasks from the middle": max(middle_reads),
     }
-    slowest |= {f"mark due: {item.shape.text}": item.largest for item in job + worker}
+    slowest |= {f"mark due: {name}": seconds for name, seconds in _largest(job + worker).items()}
     assert model_retry.catch_up(context) == 0
     raising = _raising(desk, context, sweep, tasks, monkeypatch=monkeypatch, case=case)
     return slowest | {f"one task raising: {name}": seconds for name, seconds in raising.items()}
@@ -511,7 +519,7 @@ def _raising(
     # the mark's read in a transaction of its own: `BEGIN`, `model_retry.OPEN_SQL` and `COMMIT`, which the measure
     # counts as statements (`timing.COMMANDS`)
     assert all(count <= 3 for _owner, count in waiting)
-    return {item.shape.text: item.largest for item in job + worker}
+    return _largest(job + worker)
 
 
 def _fail_again(
