@@ -622,6 +622,8 @@ Where it does not today, that is a bug.
 Every page of agent.dfx.swiss loads within 100 ms.
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 

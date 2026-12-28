@@ -1,0 +1,40 @@
+endpoint,duration_ms,measured_at,ignored_until
+volume route:/community hub,0,0,
+
+volume route:/community visit,0,0,
+
+volume-mobile route:/community hub,0,0,
+
+volume-mobile route:/community visit,0,0,
+
+volume route:/o/:org/t/:task/children hub,0,0,
+
+volume route:/o/:org/t/:task/children visit,0,0,
+
+volume-mobile route:/o/:org/t/:task/children hub,0,0,
+
+volume-mobile route:/o/:org/t/:task/children visit,0,0,
+
+volume route:/o/:org/topics hub,0,0,
+
+volume route:/o/:org/topics visit,0,0,
+
+volume-mobile route:/o/:org/topics hub,0,0,
+
+volume-mobile route:/o/:org/topics visit,0,0,
+
+volume route:/o/:org/topics/:topic hub,0,0,
+
+volume route:/o/:org/topics/:topic visit,0,0,
+
+volume-mobile route:/o/:org/topics/:topic hub,0,0,
+
+volume-mobile route:/o/:org/topics/:topic visit,0,0,
+
+volume route:/o/:org/topics/all hub,0,0,
+
+volume route:/o/:org/topics/all visit,0,0,
+
+volume-mobile route:/o/:org/topics/all hub,0,0,
+
+volume-mobile route:/o/:org/topics/all visit,0,0,
