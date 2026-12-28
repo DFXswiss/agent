@@ -810,7 +810,12 @@ A head is asked once: after a merge, a person's cancel or a refusal of exactly t
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
-That question is asked of the 200 newest fresh finished pull requests at most (`hubdecide.UNLINKED_ASKED_LIMIT`), so a cold read stays within 100 ms; an older one comes up again once its facts are renewed.
+Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
+For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
+So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
+The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
+A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
+A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
 Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
@@ -819,7 +824,7 @@ This path covers the core repositories only: outside them, a pull request withou
 Outside the core repositories, a build of such a person's pull request that is held for a person is built again once when the person was named after the build (`owners.NAMED_SINCE`, `outside_merge.BUILD_DUE`).
 A build held for a person after the naming, such as a fork or a base outside the list, stays with a person and is not built again for its age.
 
-Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bound `SCAN_LIMIT` (ADR-1191).
+Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bounds `SCAN_LIMIT` and `UNLINKED_ASKED_LIMIT` (ADR-1191).
 Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
 There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 

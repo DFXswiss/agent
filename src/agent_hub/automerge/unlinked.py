@@ -32,8 +32,9 @@ account, or whose task ended, has no link auto-merge would still take and so was
   does for links, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
   it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
-- **Bounds**: the hubdecide statements ask whose of at most `hubdecide.UNLINKED_ASKED_LIMIT` pull requests, the
-  newest build first, and read at most `hubdecide.SCAN_LIMIT` pull requests each; at most `PER_PASS` are
+- **Bounds**: each hubdecide statement reads and asks whose of a window of at most `hubdecide.UNLINKED_ASKED_LIMIT`
+  pull requests after its cursor, in the order of their keys, and the cursor never passes one of this path the pass did
+  not go through (`hubdecide._UNLINKED_AFTER`), so none is hidden behind the others; at most `PER_PASS` are
   decided per pass, each with `ROW` by the keys of the pull request, its probes by their indexes. The audit lock is
   taken without waiting (`audit.chain.try_audit_lock`), so the pass ends while another transaction holds it, and the
   executor's queue is asked with a lock timeout of `store.HAND_OVER_LOCK_TIMEOUT` (ADR-1191: a job waits for no lock).
@@ -89,7 +90,9 @@ def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
     of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
     runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended. One range of `merge_request_newest` each."""
+    ended. One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from turning the `EXISTS` into one
+    hashed read of every merge request (it did so in the window of `hubdecide._UNLINKED_PULLS`, 3,000 rows of the
+    measuring run of #3829, growing with all requests)."""
     of_head: LiteralString = (
         "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
         " AND m.head_sha = p.head_sha"
@@ -99,7 +102,7 @@ def head_asked(repo: LiteralString) -> LiteralString:
         + of_head
         + " AND (m.origin <> 'owner' OR m.state IN ('queued', 'running', 'merged', 'cancelled') OR m.reason IN "
         + LASTING
-        + ")) OR (SELECT count(*) "
+        + ") OFFSET 0) OR (SELECT count(*) "
         + of_head
         + " AND m.origin = 'owner') >= "
         + _REFUSALS
@@ -123,20 +126,24 @@ LEFT_OUT: LiteralString = (
 """The pull request `p` (with `repo_id` and `number`, its facts `f` with `built_at`) is not left alone on its build
 (`LEFT`): the selections of `hubdecide` leave it out before their bounds, so pull requests that wait take no place of a
 finished one. `NOT IN` over the list, none of whose values is ever null, is one hashed filter in the read of the
-candidates, before `WHOSE`: as `NOT EXISTS` after that read the planner put its anti join above `WHOSE`, which then
+window, before `WHOSE`: as `NOT EXISTS` after that read the planner put its anti join above `WHOSE`, which then
 read the cold rows of every pull request left alone, up to 153 ms in the measuring run of #3829."""
 WHOSE: LiteralString = (
-    "NOT "
+    "(NOT EXISTS (SELECT 1 FROM "
+    + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
+    + ") AND NOT "
     + head_asked("p.full_name")
     + " AND "
     + owners.CORE
-    + " AND NOT EXISTS (SELECT 1 FROM "
-    + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
     + ")"
 )
 """The pull request `p` (with `org_id`, `repo_id`, `number`, `head_sha` and `full_name`) is one of this path (module
-docstring, "Which"): its head needs a request (`head_asked`), an owner's (`owners.CORE`), and no link auto-merge would
-still take (`merging.requests.OPEN_LINK`, by `core_pull_task_pull`)."""
+docstring, "Which"): no link auto-merge would still take it (`merging.requests.OPEN_LINK`, by `core_pull_task_pull`),
+its head needs a request (`head_asked`) and it is an owner's (`owners.CORE`). Asked in this order, which PostgreSQL
+keeps in one expression and ends at the first false: a finished pull request usually has an open link, so the link path
+decides it and neither the merge requests nor the tasks and memberships of `CORE` are read for it. The links are probed
+by the keys of the pull request (`core_pull_task_pull`); with `OFFSET 0` the planner read them from the open tasks
+instead, twice the blocks in the measuring run of #3829, so only `head_asked` carries it."""
 
 ROW: LiteralString = (
     "SELECT p.org_id, o.default_wg, r.full_name, p.base, p.head_sha, p.id, f.head_sha, "
@@ -330,11 +337,11 @@ def left_alone(now: datetime | None) -> dict[str, list[Any]]:
     }
 
 
-def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]]) -> int:
+def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[tuple[UUID, int]] | None = None) -> int:
     """Decide the pull requests `pulls` the statements of `hubdecide` with `WHOSE` named, at most `PER_PASS`, each in a
     transaction of its own; the number handed to the merge executor. A pull request decided without an order is left
     alone on the same build for `LEFT_SECONDS` (`LEFT`). The pass ends while another transaction holds the audit lock
-    (`AuditHeld`)."""
+    (`AuditHeld`). `seen` gets each pull request the pass went through, decided or not (`hubdecide._advance`)."""
     from agent_hub.audit.chain import AuditHeld  # noqa: PLC0415 - kept beside its one use
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubdecide`
 
@@ -347,7 +354,11 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]]) -> int:
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass
             LOG.exception("automerge.unlinked repo=%s number=%s failed", repo_id, number)
+            if seen is not None:
+                seen.append((repo_id, number))
             continue
+        if seen is not None:
+            seen.append((repo_id, number))
         handed += ordered
         if not ordered and built is not None:
             _leave((repo_id, number), built, now)

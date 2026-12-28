@@ -94,7 +94,7 @@ def selections(hub: Any, now: Any, name: str, measured: dict[str, list[float]], 
         selfmerge._BOUND[0] = on
         with hub.pool.connection() as connection:
             if found is not None:
-                assert bool(hubdecide._unlinked(connection, now, None)) is found
+                assert bool(hubdecide._unlinked(connection, now, None)[0]) is found
             measured[f"{name}, hub_self_merge {on}"] = timed(lambda c=connection: hubdecide._unlinked(c, now, None))
 
 

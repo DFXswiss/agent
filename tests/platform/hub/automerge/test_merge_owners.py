@@ -616,6 +616,67 @@ def test_pull_requests_that_wait_hide_no_finished_older_one(
     assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
 
 
+def nobodys(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], numbers: range) -> None:
+    """A member's task pushed to the pull requests `numbers` of the scene's repository: they are nobody's."""
+    repo, _number = pull_of(checkpoints)
+    task = worker(checkpoints, "member")
+    owner_role.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+    for number in numbers:
+        owner_role.execute(
+            "INSERT INTO hub.core_pull_task SELECT (jsonb_populate_record(NULL::hub.core_pull_task, to_jsonb(t)"
+            " || jsonb_build_object('id', %(id)s::uuid, 'task_id', %(task)s::uuid, 'role', 'pushed'))).*"
+            " FROM hub.core_pull_task t WHERE t.repo_id = %(repo)s AND t.number = %(number)s AND t.role = 'created'",
+            {"id": str(uuid7()), "task": task, "repo": str(repo), "number": number},
+        )
+    owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+
+
+BEHIND = 7
+"""The pull requests after the scene's one: the last of them is the owner's and finished, the others are nobody's."""
+
+
+def test_pull_requests_of_others_hide_no_finished_one_of_the_owner_behind_the_window(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each statement reads a window of `UNLINKED_ASKED_LIMIT` pull requests after its cursor: the owner's pull request
+    behind more pull requests of others than one window holds is reached by the next windows, and the round begins
+    again after a short window. Red on the bound of the newest builds alone: a window never moved, so the owner's
+    pull request behind it was never asked."""
+    monkeypatch.setattr(hubdecide, "UNLINKED_ASKED_LIMIT", 3)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, BEHIND)
+    repo, _number = pull_of(checkpoints)
+    owner_role.execute(  # the last one is finished as the scene's one
+        "UPDATE hub.core_pull_facts SET facts = (SELECT f.facts FROM hub.core_pull_facts f WHERE f.repo_id = %(repo)s"
+        " AND f.number = %(number)s) WHERE repo_id = %(repo)s AND number = %(last)s",
+        {"repo": str(repo), "number": NUMBER, "last": NUMBER + BEHIND},
+    )
+    nobodys(checkpoints, owner_role, range(NUMBER, NUMBER + BEHIND))
+    assert [hub_pass(checkpoints) for _window in range(3)] == [0, 0, 1]  # windows of 3, 3 and 2
+    numbers = [int(row[0]) for row in checkpoints.outbox.desk.rows("SELECT number FROM hub.merge_request")]
+    assert numbers == [NUMBER + BEHIND]
+    assert hubdecide._UNLINKED_AFTER == {}  # the short window ended the round: the next one begins at the start
+
+
+def test_a_pull_request_the_pass_did_not_reach_heads_the_next_window(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More pull requests of the owner in one window than a pass decides (`unlinked.PER_PASS`): the cursor stays before
+    the first one the pass did not go through, so it is decided in the next pass and never skipped."""
+    monkeypatch.setattr(unlinked, "PER_PASS", 1)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, 2)  # built after the scene's one, held by a failed check
+    assert hub_pass(checkpoints) == 0  # the newest build is decided first: it waits
+    assert hubdecide._UNLINKED_AFTER == {}  # the scene's one heads the window: nothing passed
+    assert hub_pass(checkpoints) == 0  # the next one
+    assert hub_pass(checkpoints) == 1  # the scene's one
+    assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
+
+
 def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoints) -> None:
     switched(checkpoints, facts(**PROTECTED, checks="failure"))
     named(checkpoints, creator(checkpoints))
