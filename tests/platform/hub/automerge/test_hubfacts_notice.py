@@ -233,6 +233,23 @@ def test_the_last_read_asks_github_only_where_the_build_judged_the_text(rules: w
     assert app.calls == [path, path]
 
 
+def test_the_deliveries_stand_only_for_an_answer_the_build_read(rules: world.JudgedRules) -> None:
+    """Without `whole` the deliveries stand for the last read only where the build read the pull request before: an
+    answer it never read is asked of GitHub, as before."""
+    first = world.finished().answers[f"/repos/{world.JUDGED}/pulls/{NUMBER}"]
+    app = WorldApp(world.finished(), world.JUDGED, [first])
+    read = hubfacts.AppRead(app, lambda: NOW)  # type: ignore[arg-type]
+    held = world.mirrored_with(world.mirror_status(77))
+    proven = StillMirrored(**{name: getattr(held, name) for name in held.__dataclass_fields__})
+    path = f"/repos/{world.JUDGED}/pulls/{NUMBER}"
+    token = hubfacts.HELD.set(proven)
+    try:
+        assert asyncio.run(hubfacts._last_read(read, path, whole=False))["body"] == "Summary"
+    finally:
+        hubfacts.HELD.reset(token)
+    assert (app.calls, read.held) == ([path], 0)
+
+
 # -- a failed judgement -------------------------------------------------------------------------------------------
 
 

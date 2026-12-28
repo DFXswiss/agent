@@ -441,6 +441,27 @@ def test_the_definition_stands_on_the_base_only_in_a_repository_the_platform_che
 
 
 @pytest.mark.parametrize(
+    ("path", "ref", "good", "stands"),
+    [
+        (f"/repos/{JUDGED}/check-runs/5/annotations", None, True, {}),
+        (f"/repos/{JUDGED}/check-runs/5/annotations", None, False, None),
+        (f"/repos/{JUDGED}/contents/{gate.PATH}", "develop", True, {"develop": TIP}),
+        (f"/repos/{JUDGED}/contents/{gate.PATH}", "feature", True, None),
+    ],
+    ids=["annotations of an ended run", "annotations that may grow", "a file by the base's name", "by another name"],
+)
+def test_the_other_reads_of_a_repository_the_platform_checks_stand_as_before(
+    path: str, ref: str | None, good: bool, stands: dict[str, str] | None
+) -> None:
+    """Beside the definition at a SHA, `_covers` answers as before: the annotations of a check run stand once it ended,
+    a file read by a branch's name stands on that branch's proven tip, and one of a branch without a tip on nothing."""
+    read = cast(hubfacts.AppRead, SimpleNamespace(for_good=lambda _path: good))
+    ask = hubfacts.Ask("one", path, () if ref is None else (("ref", ref),))
+    job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips={"develop": TIP}))
+    assert hubfacts._covers(read, ask, job, "develop", None) == stands
+
+
+@pytest.mark.parametrize(
     "held",
     [
         mirrored_with(mirror_status(77, None)),
@@ -730,7 +751,9 @@ def test_a_list_that_ends_without_the_aggregate_names_it_not_started(rules: Judg
     ],
     ids=["oldest first", "a status that arrived between two pages", "no ID"],
 )
-def test_a_list_whose_order_is_not_newest_first_holds_the_head(rules: JudgedRules, listed: list[dict[str, Any]]) -> None:
+def test_a_list_whose_order_is_not_newest_first_holds_the_head(
+    rules: JudgedRules, listed: list[dict[str, Any]]
+) -> None:
     """The first status of the controller is its newest only in GitHub's order, newest first, with IDs that fall: where
     they do not, also across pages, nothing of the order is proven and nothing counts."""
     facts = build(paged(listed))

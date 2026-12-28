@@ -34,7 +34,8 @@ def seeded() -> dict[str, set[tuple[str, str]]]:
             continue
         statement = source[source.index(SEEDS) : source.index(";", source.index(SEEDS))]
         base, names = _BASE.search(statement), _NAMES.search(statement)
-        assert base is not None and names is not None, f"{path.name}: a seed of another form, count it here"
+        assert base is not None, f"{path.name}: a seed of another form, count it here"
+        assert names is not None, f"{path.name}: a seed of another form, count it here"
         repos = [names.group(1)] if names.group(1) else re.findall(r"'([^']+)'", names.group(2))
         found[path.name] = {(repo, base.group(1)) for repo in repos}
     return found
