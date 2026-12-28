@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -243,12 +243,12 @@ class Scene:
         if self.owner.execute("SELECT 1 FROM hub.core_pull_task").fetchone() is None:
             self.linked()
         job: dict[str, str | int] = {} if kind is None else {"job": kind, "head": head}
-        self.audited("task.mode_driver", at, step=step or STEPS.get(kind, "observe"), **job, **more)
+        self.audited("task.mode_driver", at, {"step": step or STEPS.get(kind, "observe"), **job, **more})
 
     def off(self, at: datetime, mode: str = "coordinator") -> None:
         """A working mode of the task was switched off."""
         more = {"reason": "person", "chosen_by": str(uuid7()), "operation_id": None}
-        self.audited("task.mode_off", at, mode, **more)
+        self.audited("task.mode_off", at, more, mode)
 
     def closed(self, at: datetime) -> None:
         """The task was closed, and its coordinator wrote nothing of it."""
@@ -268,7 +268,9 @@ class Scene:
                 (other, mode, uuid7(), AT, self.wg),
             )
 
-    def audited(self, action: str, at: datetime, mode: str = "coordinator", **detail: str | int | None) -> None:
+    def audited(
+        self, action: str, at: datetime, detail: Mapping[str, str | int | None], mode: str = "coordinator"
+    ) -> None:
         append_audit(
             self.writer,
             AuditRow(
