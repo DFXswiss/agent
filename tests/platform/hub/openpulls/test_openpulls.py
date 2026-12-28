@@ -249,6 +249,7 @@ def test_a_task_is_told_of_a_refused_row_as_soon_as_its_turn_ended(ops: Ops, pub
     [notice] = _notices(ops)
     assert notice["text"] == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     _refused(ops, repo, own)
+    [notice] = _notices(ops)  # refused again before the handover: the handed text names it
     assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
     _session(ops, session, "idle", now + timedelta(minutes=1))
     assert _sweep(ops, now + timedelta(minutes=2)) == {"left": 1}  # the same row at once only one time
