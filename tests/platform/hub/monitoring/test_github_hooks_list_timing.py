@@ -1,4 +1,4 @@
-"""U-HUB-webhooks (timing, rule E-87, ADR-1191 sections 2 and 6): the operator's list of GitHub hooks reads each hook's
+"""U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6): the operator's list of GitHub hooks reads each hook's
 figures by key and stays within 100 ms however long the feed is (the repair of V-PR2114 of
 `docs/platform/hub-call-inventory.md`).
 
@@ -9,8 +9,9 @@ then times `GET /v1/platform/github-hooks` as ADR-1191 section 2 says (`Timer` a
 statement by the hub's own figures, and asserts the list statement's plan: it reads no row of the feed. Before the
 repair the list counted every feed row of each hook (develop 17d7b1eb: 125.8 to 151.6 ms per request at 975,000 rows).
 
-The relay's feed write moves the figures in its own statement (`store.RECORD`): the relay of `RELAYED` deliveries
-makes as many statements per delivery as before, and none of them reaches 100 ms."""
+That measurement is marked `timing` (ADR-3753). In every test run: the relay's feed write moves the figures in its own
+statement (`store.RECORD`), one per delivery and none beside it. The relay's statements are measured against the 100 ms
+in `test_github_webhooks_kinds_timing.py`."""
 
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ HOOKS = 450
 FEED_ROWS = 975_000
 CALLS = 50
 WARM = 10
-RELAYED = 100
+RELAYED = 3
 STEP = re.search(r"(INSERT INTO hub\.github_hook_delivered AS k .*?);", MIGRATION.read_text(), re.S)
 """The migration's fill step: one statement per `seq` range of the feed."""
 STEP_ROWS = fill_step_rows()
@@ -129,12 +130,9 @@ def test_the_hook_list_reads_each_hook_s_figures_by_key_at_a_long_feed(
     assert all(entry.largest < BOUND_SECONDS for entry in statements)
 
 
-@pytest.mark.timing
 def test_the_feed_write_moves_the_figures_without_a_statement_more(
-    watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for kind in limits.PER_MINUTE:
-        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hook = create(admin(watch), "dfx-org", watch)
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
@@ -147,7 +145,6 @@ def test_the_feed_write_moves_the_figures_without_a_statement_more(
     for entry in found.snapshot().statements:
         if "webhooks.relay" in entry.owner:
             made[entry.shape.text[:70]] += entry.count
-            assert entry.largest < BOUND_SECONDS, entry.shape.text
     print("relay statements per delivery", sum(made.values()) / RELAYED, {k: v / RELAYED for k, v in made.items()})
     assert made[store.RECORD[:70]] == RELAYED  # the feed's write and the figures: one statement per delivery
     assert not any(text.startswith("INSERT INTO hub.github_delivery (") for text in made)
