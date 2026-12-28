@@ -3870,6 +3870,9 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`: the provider's endpoint for a subscription login streams without naming one.
+  The program then gets `text/event-stream` for an answered request, the form it asked for.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output.
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
   `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself

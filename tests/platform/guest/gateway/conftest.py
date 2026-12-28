@@ -172,7 +172,8 @@ RESPONSES_USAGE = {
 class ResponsesUpstream:
     """The provider of the second program (a Responses endpoint): answers only a request that carries exactly the
     injected credential - `Authorization: Bearer <secret>`, and for a login exactly one `chatgpt-account-id` of the
-    login - and no session token; `ok` turns False on any other request, as the model double's `state.ok` does."""
+    login - and no session token; `ok` turns False on any other request, as the model double's `state.ok` does. For a
+    login it names no `Content-Type`, as the provider's endpoint for logins does."""
 
     def __init__(self, kind: str) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
@@ -200,7 +201,8 @@ class ResponsesUpstream:
                     self.end_headers()
                     return
                 self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
+                if owner.access == "api_key":
+                    self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(owner.answer)))
                 self.send_header("x-request-id", "req_program_1")
                 self.end_headers()
