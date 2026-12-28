@@ -2,10 +2,10 @@
 job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below 100 ms on each call at the volume of a
 webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
 
-Every test run asserts the plans, on `1 / SHARE` of the volume below
-(`test_the_operator_route_reads_by_key_and_only_bounded_tables`,
-`test_every_gap_statement_reads_only_the_hook_s_own_rows`); a measuring run of the response times (`timing`, ADR-3753)
-asserts them again at the whole volume and times each call there.
+Every test run asserts the plans, on `1 / SHARE` of the volume below: those of the job in
+`test_every_gap_statement_reads_only_the_hook_s_own_rows`, those of the route in `test_delivery_ledger.py`, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it. A measuring run of the
+response times (`timing`, ADR-3753) asserts them again at the whole volume and times each call there.
 
 The volume: 200 000 stored deliveries (`hub.github_delivery_raw`, more than a day at the measured peak of 6 417 an
 hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (three days of refused deliveries at about
@@ -287,19 +287,6 @@ def _route_plans(connection: Any) -> None:
     mirror_timing._uses(connection, mirror_figures.TOTALS, ())
     assert re.findall(r" on (\w+)", plans["figures.TOTALS"]) == ["gh_total"]
     assert mirror_timing._bounded_rows(connection) <= totals.ROWS_MAX
-
-
-def test_the_operator_route_reads_by_key_and_only_bounded_tables(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The plans of the route's statements, and its answer: every hook, the newest gaps and that older ones are left
-    out."""
-    _seed_a_share(watch, owner)
-    with watch.hub.app.state.hub.pool.connection() as connection:
-        _route_plans(connection)
-    body = ok(admin(watch).browser.get("/v1/platform/github-mirror"))
-    assert len(body["hooks"]) == HOOKS
-    assert len(body["gaps"]) == store.MAX_GAPS
-    assert body["truncated"]
-    assert body["mirror"]["behind"] == RAW // SHARE  # the projector has read none of them
 
 
 @pytest.mark.timing
