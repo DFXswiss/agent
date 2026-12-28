@@ -45,7 +45,8 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 
 - While the switch `merge_executor` is on, the reader adds to every build the key `merge_policy` (`agent_hub.mergepolicy.inputs`): the part of the trusted `.github/pr-guard.json` the profile reads, and `release_gate`.
 - `release_gate` is the state on the head of every context a release into the base needs: `success`, `none`, `pending`, `missing` or `failure`, or null when it did not read.
-- Those contexts are the status `release gate` on `main` of every repository the organization's setting names (the overall status of the repository's gate workflow, ADR-1065; [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-28-no-constant-names-a-release-gate)) and every context the `required_status_checks` rules of the base name (`GET /repos/{r}/rules/branches/{base}`, every page).
+- Those contexts are the status `release gate` on `main` of every repository the organization's setting names ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-28-no-constant-names-a-release-gate)) and every context the `required_status_checks` rules of the base name (`GET /repos/{r}/rules/branches/{base}`, every page).
+- That status is the overall status of the repository's gate workflow (ADR-1065).
 - Until 2026-12-28 a constant of the hub (`inputs.DECLARED_GATES`) named agent, app and wallet-api; the setting names packages since 2026-12-27 and these three since 2026-12-28.
 - The setting is the trusted source; a ruleset is only added to it: on 2026-12-18 the ruleset of `main` of this repository requires no status, contrary to ADR-1065, so a gate read from the ruleset alone would be `none` and let a release through.
 - A run and a status of the same context count the worse of the two.

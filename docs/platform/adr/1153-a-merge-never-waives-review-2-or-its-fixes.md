@@ -250,6 +250,7 @@ The constant `inputs.DECLARED_GATES` still named `main` of agent, app and wallet
 
 - **The constant is gone.**
   Migration `20261227235950_release_gates_of_the_constant` writes `release_gate` for `main` of the three repositories, also in place of a stored `both`, which had no effect beside the constant, so no release loses its gate.
+  A repository the organization lists later has no gate until an admin sets it, as every other repository.
 - **What changes for an admin.**
   `both` now takes the gate of these three back as well, as it does for every other repository.
   The approval of the platform's own release then names no missing release gate either ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
