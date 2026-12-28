@@ -745,8 +745,8 @@ class Tree:
     def ignores(self) -> list[Node]:
         """What holds the head among the checks by the facts' list of refused rows (`agent_hub.automerge.ignores`):
         the rows of the list of test runs the pull request ignores and may not, linked to its files, and what the build
-        holds the head for itself (`check_details.HELD`), linked by its stored reason (`HELD_LINKS`): a missing notice of
-        a database change to the pull request's text, an aggregate of the light checks that does not count to its
+        holds the head for itself (`check_details.HELD`), linked by its stored reason (`HELD_LINKS`): a missing notice
+        of a database change to the pull request's text, an aggregate of the light checks that does not count to its
         checks. A fixed lookup of the stored word: nothing is counted, ordered or judged in the request (E-101)."""
         details = self.source.details
         return [

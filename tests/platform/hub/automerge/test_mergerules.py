@@ -582,7 +582,7 @@ def test_the_migration_has_the_hub_judge_the_notice_where_the_code_did(checkpoin
     """ADR-3826, amendment of 2026-12-28: `develop` of the one repository whose workflow the judgement implements, for
     the organization that coordinates it, so the judgement holds from the first start; a rule that exists keeps its
     other values (its row before stays in the history), and no other repository or base gets it. Where it changes the
-    flag the rule names no admin (`set_by` NULL, item 3 of Review 1 of #3884); a rule with the flag set stays as it is."""
+    flag the rule names no admin (`set_by` NULL, item 3 of Review 1 of #3884); a rule with the flag set stays as is."""
     seed, desk, api = seed_of(checkpoints), checkpoints.outbox.desk, "dfxswiss/backend"
     for repo in (AGENT, api):
         seed.repo(repo)
