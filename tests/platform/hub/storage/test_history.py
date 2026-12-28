@@ -1101,6 +1101,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_skip_read",
         # ADR-3726: a re-read of a right that changes nothing but its time (20261228123000_person_acts)
         "github_right",
+        # ADR-3819: a read of a named pull request that changes nothing but its times
+        # (20261228191500_person_acts_any_repository)
+        "person_pull",
         # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
         "pr_fix",
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw

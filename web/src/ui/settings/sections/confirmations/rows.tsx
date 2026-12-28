@@ -2,8 +2,10 @@
 // "Confirmations" and its list page (`ConfirmationsScreen.tsx`) both show them: the requests of the user's agents - a
 // local agent or the hosted orchestrator -, each with the agent, the step in words, its target, the decisive fields of
 // its body (what is decided, for example whether a held message is allowed) and when it expires; the person confirms one
-// with the passkey (a fresh assertion, as before a further passkey) or declines it. The list is read page by page, newest
-// first, and again while it is open, so a request an agent just made appears without a reload.
+// with the passkey (a fresh assertion, as before a further passkey) or declines it. An act on GitHub (ADR-3819) shows
+// whole - what, where, the head, the base and every condition passed over -, and the confirmation seals and signs it
+// here, because an agent never signs for the person. The list is read page by page, newest first, and again while it is
+// open, so a request an agent just made appears without a reload.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {
@@ -17,12 +19,15 @@ import {
 } from '../../../../core/account/stepConfirmations';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
+import { sealAct } from '../../../../core/personacts/acts';
 import { NameWithId } from '../../../calm/NameWithId';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { knownPersonName } from '../../../names/names';
+import { AskedActView } from '../../../personacts/AskedActView';
+import { reasonText } from '../../../personacts/words';
 import { usePagedList } from '../../../screens/members/usePagedList';
 import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
@@ -86,6 +91,7 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
         </NameWithId>
         <span className="break-all">· {row.target}</span>
       </p>
+      {row.act !== null && <AskedActView asked={row.act} />}
       {row.fields.length > 0 && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
           {row.fields.map(([name, value]) => (
@@ -152,8 +158,16 @@ export function useConfirmations(limit: number, active = true) {
       setBusy(true);
       setNotice(null);
       try {
-        if (confirm) await confirmStep(request, credentials, row.id);
-        else await declineStep(request, row.id);
+        if (confirm) {
+          const place = { org: orgOf(row.target) };
+          const sealed = row.act === null ? null : await sealAct(app.tasks, place, row.act.order, row.act);
+          if (row.act !== null && sealed === null) {
+            setNotice(reasonText(t, 'no_device'));
+            setBusy(false);
+            return;
+          }
+          await confirmStep(request, credentials, row.id, sealed);
+        } else await declineStep(request, row.id);
         setNotice(confirm ? t('confirmations.confirmed') : t('confirmations.declined'));
       } catch (caught) {
         setNotice(caught instanceof CeremonyCancelled ? t('confirmations.cancelled') : error(errorCode(caught)).title);

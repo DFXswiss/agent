@@ -3,12 +3,15 @@
     ["user_id", "uuid"],
     ["account_id", "bigint"],
     ["named_at", "timestamp with time zone"],
-    ["confirmed_at", "timestamp with time zone"]
+    ["confirmed_at", "timestamp with time zone"],
+    ["proven_account", "bigint"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the GitHub account of a person's own record (ADR-3726, migration 20261228123000_person_acts)"
+      "the GitHub account of a person's own record (ADR-3726, migration 20261228123000_person_acts)",
+      "proven_account: the account GitHub named for the person's own token (ADR-3819, migration",
+      "20261228191500_person_acts_any_repository)"
     ],
     "writer": [
       "named by the person's client, confirmed by the central executor, never deleted (E-66, migration 20261228123000_person_acts)"

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-person-pulls-post.response.json",
+  "title": "POST /v1/orgs/{org}/person-pulls response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/person-pulls: the page of GET /v1/orgs/{org}/person-acts, whose outside says that the read is awaited.",
+  "$ref": "org-person-acts.response.json"
+}
