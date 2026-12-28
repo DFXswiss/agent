@@ -93,6 +93,8 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "inputs", lambda *_args, **_kwargs: load.Inputs(list(found)))
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
+    # read only while the hub's settings are bound, which a test before this one in the same process may have left
+    monkeypatch.setattr(load, "runtime_of", lambda *_args: None)
     monkeypatch.setattr(load, "with_runtime", with_runtime)
     # room by the hub's own formula without bookings, in the candidates' order: both branches
     # ask `with_room` once per placement

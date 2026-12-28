@@ -602,9 +602,22 @@ Everything else is **ambiguous**:
 | `answered_by` | person, an organization admin | `uuid` | NOT NULL | none | |
 | `answered_at` | time | `timestamptz` | NOT NULL | none | |
 | `replaced_at` | time | `timestamptz` | NULL | none | a later R28 named a repository |
+| `claims_wg_id` | reference | `uuid` | NULL | none | the workgroup whose claims the answer releases |
+| `claims_head` | value | `text` | NULL | none | the head of these claims |
+| `claims_runs` | value | `text[]` | NULL | none | `first`, `second` or both, as in `hub.review_claim.run` |
+| `claims_tags` | value | `text[]` | NULL | none | their tags; NULL: by workgroup, head and run alone |
+| `claims_released_at` | time | `timestamptz` | NULL | none | only for the kind `record`; NULL: the job below still has to release claims |
+
+The columns `claims_*` are the selection of the claims, written once with the answer and never changed or computed again; only `claims_released_at` is set later.
+`claims_wg_id`, `claims_head` and `claims_runs` are filled for a record that is a review, and for a row of `hub.pull_record_pull`.
+For a record of another kind they are NULL, and `claims_released_at` is set with the answer.
+
+Index `(answered_at, key) WHERE kind = 'record' AND claims_released_at IS NULL AND replaced_at IS NULL`, for that job.
 
 An answer applies only while the row it names has `repository_id` NULL; every statement that reads it checks both.
 R28 sets `replaced_at` in the transaction that names the repository; from then on the row is `resolved`, and "none of these" is refused for it.
+"None of these" for a row that has this answer already changes nothing, neither `answered_at` nor the selection.
+`answered_at` is read from the clock after the locks of R28 (below), so it is not older than a claim that was committed while R28 waited.
 History: `hub.keep_row('org','org_id','kind,key','','','')`.
 
 **The key of `hub.core_merge_rule`** is `(org_id, repo, base)` today, so a rule set anew would overwrite the ambiguous row for every candidate.
@@ -613,6 +626,10 @@ History: `hub.keep_row('org','org_id','kind,key','','','')`.
   It also gets `superseded_by`, a reference to a row of the same table, `uuid`, NULL, default none; a bound row without it is **active**.
   Beside the key stand `UNIQUE (org_id, repository_id, base) WHERE repository_id IS NOT NULL AND superseded_by IS NULL` and `UNIQUE (org_id, repo, base) WHERE repository_id IS NULL`.
 - From then on `PUT /v1/orgs/{org}/merge-rules` changes the active row of the repository and base or makes it, and never touches an ambiguous or superseded one.
+  It resolves the name it is given by section 2.3, never by the ID of an entry of `hub.core_repo`, which can be stale (below).
+  It finds that row by `repository_id`, so after a rename it is the row that still carries the old name in `repo`.
+  Every save therefore also writes the present name of the repository, `full_name` of its record, to `repo`, in the same transaction and under the same locks.
+  Where nothing but the name differs, it writes the name alone; `set_by` and `set_at` stay.
 - **A renewal is always stored.**
   Today a save writes nothing when it names the default and no row exists, or when no value changes (`_write` in `src/agent_hub/automerge/mergerules.py`).
   That stays, except where an ambiguous rule, settled or not, holds for the repository and base: there every save writes the active row with a new `set_by` and `set_at`, also with the default or the same values, and is audited.
@@ -635,10 +652,38 @@ History: `hub.keep_row('org','org_id','kind,key','','','')`.
 - **One lock for both.**
   R28 with a merge rule and every save take the organization's advisory lock of new rules first (`_NEW`, key 1153), before they read a rule; today a save takes it only for a first row.
   So no save makes an active row between the check of R28 and its write.
-- Until RA-06 the rules are read by name as today, among the rows that are not superseded.
-  - After a rename and a reuse of the name two bound rows can carry it.
-    Only the one is read whose `repository_id` is that of the current entry of the name in `hub.core_repo` (`unlisted_at IS NULL`).
+- Until RA-06 the readers still start from an entry of `hub.core_repo` or from a name, and find the rule in two steps.
+  - **First the repository ID.**
+    A reader that has only a name resolves it by section 2.3.
+    One that has an entry compares the ID of the entry with the one its name resolves to:
+    - both are the same, or only one of them is there: that ID counts, for the rule alone;
+      it proves nothing about the pull requests the entry holds;
+    - they differ: the ID of the entry is stale, and the entry counts as one without a known ID until GitHub's next read of it.
+  - **Then the rule:** the active row with this `repository_id` and the base, whatever its `repo` says.
+    A bound row of another repository that carries the same name is never read.
   - The ambiguous row of the name is read only where there is no such bound one.
+- **An entry of `hub.core_repo` does not follow a rename**, today and with this rebuild (`src/agent_hub/pulls/sync.py`).
+  It stands for a name of `core_repos.json`, of an alias or of the overview setting, and the reader stores GitHub's ID and facts there, never another name.
+  - Until somebody changes that list, the entry keeps the old name and its `repository_id`, so the rule goes on holding for its pull requests, for example a release gate on `main`.
+  - When the list names the new name, the sync ends the old entry (`unlisted_at`) and makes another one, or lists an earlier one of that name again (below).
+    A new entry has no `repository_id` before its first read; until then its name leads to the rule, because the record has the new name since the rename was observed (section 7.1).
+  - **An earlier entry keeps the ID of the repository that bore the name before**, and today the sync lists the newest entry of a name again whatever its ID is (`_list_repo`).
+    From RA-01 on it lists an earlier entry again only on a proof: the entry has a `repository_id`, and the name resolves to the same one; the newest such entry is taken.
+    In every other case, also when one of the two IDs is missing, it makes a new entry.
+    So pull requests of another repository never come back under the name, and no new one takes the row of an old one with the same number.
+    - An entry unlisted before RA-01 has no ID and is therefore never listed again; its stored `github_id` is no proof, because every read overwrote it.
+      Its rows stay as they are for the history, and the new entry is read from GitHub like any newly listed repository, so a pull request that is still open needs its reviews anew.
+    - An alias without a repository has no name and never held a pull request; its entry is listed again as today.
+    - **What restricts is not lost with the new entry.**
+      Until RA-06 an `off` and an open wait for a person under an earlier entry of the name that has no ID hold for the pull request with the same number too.
+      The executor finds such an `off` already, because `PULL_OFF` in `src/agent_hub/merging/requests.py` reads every entry of the name.
+      RA-01 lets `PULL_OFF` and `_TAKE_BACK` in `src/agent_hub/automerge/store.py`, and `WAITS`, `LOGIN` and `_END` in `src/agent_hub/personwaits.py`, read them as well.
+      So a person ends both in one step at the link, as today; from RA-06 on section 2.14 decides about an `off` without an ID.
+    Where the hub learns of the other repository only later, the comparison above keeps the stale ID from counting.
+  - The old name leads to the same repository until another one takes it.
+    From the time the hub observes that, the comparison above finds the ID of the old entry stale; with its next read GitHub answers another ID, and the hub ends the entry (below).
+  - Where no ID is known, the hub does not know the rule and merges nothing there itself until the read.
+    An admin's own merge and a person's own act on GitHub stay open meanwhile, so nobody has to wait for the read (E-102).
 - From RA-06 on `(org_id, repository_id, base)` of the active rows decides, together with the restrictive parts of ambiguous rows.
 
 **A review that replaces a settled one.**
@@ -672,6 +717,9 @@ From RA-06 on only bound reviews take a place:
     The index `hub.review_claim (wg_id, head, run) WHERE released_at IS NULL` (RA-05) finds them.
     This can release a claim of another pull request with the same head too; the worst case is one more review comment, never a missing one, and no merge rests on a claim.
     The admin has nothing more to do, and no new head is needed.
+  - Head and run are those of the record; for a row of `hub.pull_record_pull` they are its head at the time of the answer and both runs.
+  - R28 decides all of this once, under its locks, and stores it with the answer (`claims_*` above).
+    A later push, link or epoch changes nothing in it.
 
 **A later R28 for a review that was replaced meanwhile.**
 `hub.pull_record` and `hub.pull_record_pull` get `superseded_by`, a reference to a row of the same table, `uuid`, NULL, default none (RA-05).
@@ -681,7 +729,35 @@ From RA-06 on only bound reviews take a place:
   2. one advisory lock for every pull request the request names a repository for, sorted by `(repository_id, number)`;
   3. the claim lock `core_pull_claimed:<repo_id>` of every entry of `hub.core_repo` whose pull requests the next step locks, in the order of the lock keys;
   4. the rows of these pull requests and of those the items hang on now: first `hub.core_pull` by `(repo_id, number)`, of every entry the repository has or had, then `hub.pull_record_pull` by `id`;
-  5. the rows of the items, by kind and key.
+  5. the rows of the items by kind and key, then the organization's advisory lock of stored answers, shared, then these answers in `hub.ambiguous_repository_none` by kind and key;
+  6. the live rows of `hub.review_claim` that any item releases, by tag or without one, all in one statement `ORDER BY operation_id LIMIT 500 FOR UPDATE SKIP LOCKED`; the job below releases what is left.
+- The claims come last because the head and the tag they are found by stand in the rows locked before.
+- **R28 never waits for a claim**, because the order alone would not be enough.
+  The hub also releases claims itself when operations end (`release_ended` in `src/agent_hub/operations/reviews.py`).
+  The job `operations.expire` and the sweep of a failed device (`src/agent_hub/failover/sweep.py`) release several in one transaction, in the order of `created_at` of their operations.
+  - Whoever holds a claim locked is releasing it, so R28 leaves it out.
+    If that transaction is rolled back, the claim is live again, and it is not certain that anybody repeats a request that failed.
+  - **So a stored answer is work until its claims are released.**
+    R28 stores "none of these" for a record with `claims_released_at` NULL, in its own transaction; no second step has to be queued, and a stop of the hub loses nothing.
+    The outbox is no place for it, because it only takes what devices push (`src/agent_hub/outbox/process.py`).
+  - The job `repositories.claims` runs every 5 seconds and reads, without a lock, at most 50 such answers that are not replaced, by `answered_at` and key.
+    Each pass goes on after the last answer of the one before and begins with the oldest again after the newest or a restart of the hub, so answers that cannot be finished yet hold no others up.
+    - **Each answer is a transaction of its own.**
+      It tries the organization's advisory lock of stored answers, exclusive, then locks the one answer `FOR UPDATE SKIP LOCKED` and checks again that it is open and not replaced.
+      Where it does not get one of the two, it leaves the answer to a later pass.
+      It releases at most 100 claims and reads by the indexes of `hub.review_claim`, so it ends within 20 ms; an answer with more claims goes on in the next pass.
+    - It takes the selection from the stored answer alone and reads neither the record, the row of the pull request, a link nor an epoch.
+      So a push after the answer, which moves the head of the row, hides no claim from it.
+    - It releases the live claims of this selection with the statement of step 6 and its own limit, but only those with `created_at` not after `answered_at`.
+      `created_at` is the time the registration of the claim began, not the time it committed.
+      So a claim whose registration began after the answer stays, and one that began before it and committed after it is released too.
+      The harm is at most one more review comment.
+    - It sets `claims_released_at` once a read without a lock finds no live claim of the same selection and time; otherwise a later pass tries again.
+      A claim that began before the answer and commits only after that stays live until its own operation ends, as any claim does.
+    - It waits for no lock, and running it twice changes nothing.
+    - **R28 waits for one such transaction at most**, however many items it has.
+      It can wait only for the shared lock; once it has it, the job takes no further answer of the organization until R28 ends, and two requests R28 share the lock.
+      No cycle can arise, because the job waits for nothing.
 - The claim lock comes before the rows because the close or reopen of a task takes it first and then updates the rows of `hub.core_pull`, as does every writer that goes through `lock_claims` (`src/agent_hub/pulls/tasks.py`).
 - A new record, and a registration or link that makes or changes a bound row of `hub.pull_record_pull`, take the second lock for their one pull request before the row they lock today.
   So they meet R28 there also when the repository has two list entries or the bound row does not exist yet.
@@ -707,13 +783,36 @@ From RA-06 on only bound reviews take a place:
     The merge blockers of all of them count, and so do their open to-dos.
   - The lookup for a duplicate reads the same rows under the lock of the pull request, so a new review at a head and run that already has a deciding one is refused as today.
   - Task and head of a superseded row decide nothing any more; those of the active row do.
+  - **Every reader follows this from RA-06 on**: it leaves superseded rows out (`superseded_by IS NULL`) and reads reviews and blockers of the active row together with those of the rows that name it.
+    - Blockers per run: `BLOCKERS_1` and `BLOCKERS_2` in `src/agent_hub/records/outside.py`.
+      They are the sum over all these rows, carried reviews included, and null only where none of them has a review of the run.
+    - Merge: `BUILD_DUE`, `ROW` and `CANDIDATES` in `records/outside_merge.py`, the blockers in `merging/executor.py` and `OUTSIDE_PULL` in `merging/requests.py`.
+    - Ready and light checks: `_COLUMNS` with `READY` and `HELD` in `records/outside_ready.py`, and the passes of `records/outside_write.py` and `records/outside_light.py`.
+      They start nothing for a superseded row, but still settle what had begun before it was superseded.
+    - The responsible task for the to-dos of a review: `RESPONSIBLE_OUTSIDE` in `records/review.py`, which `_responsible_beyond` reads.
+      It names the task of the active row, never that of a superseded one.
+    - The wait for a person: `WAITS`, `LOGIN` and `_END` in `src/agent_hub/personwaits.py`.
+      A wait hangs on the ID of a row, and one on a superseded row goes on holding the active one.
+      When a person ends the wait, `_END` ends it on the active row and on all rows that name it.
+    - `RESPONSIBLE_OUTSIDE` and `_END` find the row by organization, name and number today; from RA-06 on they find the active row by `(org_id, repository_id, number)`.
+      `_END` has three branches today: the link's row of `hub.pr_link_auto_merge` by `repo_id`, and its row of `hub.pr_link_pull` by name, in a core repository and outside.
+      From RA-06 on each of them goes by the `repository_id` of the row it starts from, and finds nothing where that is NULL.
+      For a link that is ambiguous or answered "none of these" it is NULL in both rows, so a person ends no wait through that link.
+      The page says so and names the new link of the pull request through which the person ends the wait, or offers to make one.
+    - The rest: `BY_NUMBER`, `BY_HEAD` and their forms for several organizations in `records/outside.py`, `records/outside_read.py`, `pulls/review_carry.py`, `automerge/holds.py` and `attention/pulls.py`.
+  - **The counter `open_blockers`** of the active row is the same sum for its head.
+    A new review (`OUTSIDE_COUNTS` in `records/store.py`) and a new head (`NOTE` in `records/outside.py`) compute it over all these rows; today both read only the reviews of the row itself.
+    R28 computes it anew when it supersedes a row, and the migration of RA-06 does so once for every active row that has superseded ones.
 
 **`hub.core_repo.repository_id`** says which repository a list entry means now, and nothing about older rows.
 
 - It is set only from one answer of GitHub that names ID and present name together, never from the stored `github_id` alone.
 - Once set it never changes: when GitHub answers another ID for the name, the hub ends the entry (`unlisted_at`) and makes a new one.
+- The same holds for an entry without `repository_id` whose stored `github_id` is another than the one GitHub answers: it ends, and a new entry gets the ID.
+  The stored `github_id` can only refuse here, never prove: where it is the same, the ID says what the entry means from now on, and its older rows stay NULL.
 - **Every table that refers to an entry by `repo_id` gets a `repository_id` of its own in RA-01**, NULL for every row that exists then.
   A trigger copies it from the entry when a row is inserted or its `repo_id` changes, and at no other update.
+  It copies nothing while the ID of the entry is stale, that is while the name of the entry resolves to another ID by section 2.3; the row then stays NULL.
   So a row from before its entry had the ID stays NULL, also when its setting changes later, and nothing fills it from the entry afterwards.
 - **Only a pure copy of GitHub can be read again.**
   These rows get the ID when the reader replaces all their values from GitHub by one full read whose answer names that ID, in the same statement:
@@ -1940,6 +2039,16 @@ Its first use after the cutover is held and can be released in one step.
 - **Test of the lock order of R28** (section 2.14): at the same time run two requests that name the same pull requests in opposite order, and one request with new reviews of two of them.
   - The same with records of the old and the new list entry of one repository, in a core repository and outside, with a registration that holds the audit lock, and with a save of the merge rule an item names.
   - The same with the close and the reopen of a task whose pull requests the items name, in one repository and in two, and with a read that writes these pull requests.
+  - The same with two requests that answer "none of these" and release overlapping claims in opposite order, by tag and without one, for both runs of a pull request outside the core repositories.
+    Beside them `operations.expire` ends the operations of the same claims, also in the opposite order, and the outbox ends one of them.
+    After the commits and one pass of `repositories.claims` none of these claims is live.
+  - One of the two requests, or `operations.expire`, holds a claim the other request skips, is rolled back and is never repeated: the job releases the claim, also when the hub stops between the commit and the pass.
+    The same when a push moves the head of the pull request, a new link is made or the workgroup gets a new epoch between the commit and the pass: the claims of the old head are released, by the stored selection.
+    `claims_released_at` stays NULL as long as one of them is live.
+    A second R28 replaces the answer while the job holds it, in both orders.
+    An answer with more claims than one transaction releases is finished by later passes, and 50 answers that cannot be finished yet hold no newer one up.
+    A claim whose registration began before the answer and commits between the answer and the pass is released.
+    A claim that began after the answer stays live, a replaced answer releases nothing more, and a second pass changes nothing.
   - No run ends in a deadlock, R28 never waits for the audit lock, and each place has one deciding review and each repository and base one active rule.
 - **Test of the states:** the job is stopped after every single transaction and started again.
   In each state R4, R5, R9, R11, R18, R20, R26 and the registration answer as section 10.3 says, and at the end the assignments are those of a run without a stop.
@@ -1949,6 +2058,8 @@ Its first use after the cutover is held and can be released in one step.
   - R4, R5, R9, R11, R13, R18, R20, R26, a settings save, the publication of constraints and the registration, each single request while the job runs, for the workgroup it works on and for another one: every answer within 100 ms;
   - R27 for each kind, and R28 with 50 items of each kind, once naming a repository and once with "none of these", each single request, also while the job that fills `repository_id` runs: every answer within 100 ms;
   - R28 with 50 rows of `hub.pull_record_pull` that hold 10,000 reviews each, then a new review and every read of the head's reviews and blockers there, with five superseded rows on one pull request: every answer within 100 ms;
+  - two requests R28 with 50 records each and "none of these" at the same time, whose claims overlap in opposite order, by tag and without one, while `operations.expire` ends operations of the same claims: every answer within 100 ms;
+  - R28 with 50 items "none of these" while the job `repositories.claims` holds answers, among them those of the same items, each with 100 claims to release: every answer within 100 ms, and every transaction of the job within 20 ms;
   - the save and every read of the merge rules with 200 active rules, 100 ambiguous and 100 superseded ones, and 100,000 active rows with the default values beside them: every answer within 100 ms.
 - **Measurement of the audit lock:** how often `try_audit_lock` succeeds for `done`, with the audit writers of a busy hub at the same time, because a try can find the lock held nearly every time (`src/agent_hub/audit/chain.py`, `brief_audit_lock`).
   - Recorded are tries and successes, and the time from the last assignment to `done` per workgroup.
@@ -2049,15 +2160,20 @@ Tables, columns and types are those of section 2, routes those of section 8.
 
 - **Goal:** the organization knows every repository its connection reaches, by ID.
 - **Modules:** new area `src/agent_hub/repoaccess/` (`records.py`, `discover.py`, `sync.py`, `routes.py`, `jobs.py`, `signals.py`, `notification_kinds.py`), `src/agent_hub/github_access.py` (IDs of the installed repositories), `src/agent_hub/webhooks/relay.py` (signal).
+  For the entries (section 2.14) also `src/agent_hub/pulls/sync.py`, `src/agent_hub/pulls/store.py`, `src/agent_hub/automerge/store.py` and `src/agent_hub/personwaits.py`.
 - **Tables:** 2.2, 2.3, 2.4; `repository_id` in `hub.core_repo` and in every table that refers to it (2.14).
 - **Routes and rights:** R1 for admins only, R6.
 - **Command line and web:** `repos org`, `repos aside`; the page with "New repositories".
 - **Migration and backfill:** the tables; the first `repositories.sync` fills the records at the start of the hub; `hub.core_repo.repository_id` gets the ID GitHub gives for the listed name in that read, because the list names it by its present name.
-  The stored `github_id` alone sets nothing.
+  The stored `github_id` alone sets nothing; where it is another ID, the entry ends and a new one gets the ID (section 2.14).
   The tables that refer to the entry get their own column and its trigger; of the rows from before, only the pure copies of GitHub are read again, and all others stay NULL (section 2.14).
   Records of the first run are marked as known (`first_seen_at` = time of the migration) and send no notification.
 - **Acceptance:** a repository created at GitHub appears within 10 seconds by the event and within 5 minutes without it; a rename keeps the ID and resolves both names; a deleted and recreated name gets a new record; a partial list marks nothing as unreachable; a fork in the installation gets its owner's ID and no parent; two organizations with the same repository have two records.
-  A listed name that another repository takes over ends its list entry and starts a new one, and no older row moves to it.
+  A listed name that another repository takes over ends its list entry and starts a new one, and no older row moves to it; the same when the entry has only the `github_id` of an earlier read.
+  An entry unlisted before the migration holds pull request 7 of a repository, another repository takes the name, and the list names it again:
+  the name gets a new entry, and its pull request 7 has a row of its own, without a review, responsible task or counter of the old one.
+  An `off` or an open wait for a person at the old row holds the new one until a person ends it in one step.
+  An entry that got its ID after the migration, is unlisted and is named again while the name resolves to the same ID is listed again with its pull requests.
   After a full read of the repository, an `off`, a record, an order and a task link from before the entry had its ID still have none, also after a change of the setting; a pull request, check and right read again have it.
   Responsible task, `claimed`, review counts, blockers, to-dos and every decision about a merge are the same before and after the deployment, with every older row still without an ID.
 - **Depends on:** nothing.
@@ -2150,7 +2266,7 @@ Deployed before RA-05.
   - hub, the reads for an operation (section 6.2): `ghmirror/`, `contexts/`;
   - runner, vault items in `web.request` (`vaultuse/`): refused to the hosts of GitHub;
   - runner: `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
-- **Tables:** 2.12, `hub.repository_cutover_state` (2.9) and `hub.ambiguous_repository_none` (2.14); the kind `repository.cutover_stuck` in `notification_kind_check`; the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
+- **Tables:** 2.12, `hub.repository_cutover_state` (2.9) and `hub.ambiguous_repository_none` with the job `repositories.claims` (2.14); the kind `repository.cutover_stuck` in `notification_kind_check`; the columns of 2.14 marked RA-06, which decide nothing yet; assignments and effective rules by the job of section 10.3.
 - **Routes and rights:** R19, R27, R28; R20 with `enforced: true` and the registration binding, for every workgroup that is `done`.
 - **Command line and web:** the waiting card; `repos list` and `wg settings` read the new place; the release of a vault item into a VM says that a key or a token can open repositories the platform does not decide on.
 - **Migration and backfill:** section 10.3; `repository_id` of older rows by the proof of section 2.14, in batches by a job.
@@ -2167,8 +2283,13 @@ Deployed before RA-05.
   - "none of these" for a record releases the claims of its own pull request, in a core repository and outside; where its tag is known, one of another pull request with the same head and run stays live;
     without a tag, and with one of an older epoch, the claims of the workgroup with that head and run are released, so none holds a new review comment at the same head back;
   - a repository is renamed, another one takes its name, and both have a bound merge rule under it: the rule of the repository listed now is read;
+  - a repository with a release gate on `main` is renamed: the gate holds while the list still names the old name, and right after the list names the new one, before the first read of the new entry;
+    it holds before and after the next save, and that save writes the new name to the row, also when no value changes;
+  - a repository with a loose rule gives up its name, the list drops the name, another repository takes it, and the list names it again: the earlier entry is not listed again, and its rule never holds for the other one;
+    the same when the hub observes the other repository only after the earlier entry was listed again: from then on its ID does not count, and no new row gets it;
+  - an entry whose repository ID is stale, or that neither the entry nor its name gives: the hub merges nothing there itself until the read, while an admin's own merge and a person's own act go through;
   - where an ambiguous rule holds, a save with the default and one with unchanged values each store the active row with a new `set_at`;
-    elsewhere, as today, the default writes nothing where no row exists, and so do unchanged values, while setting an existing other rule back to the default writes;
+    elsewhere, as today, the default writes nothing where no row exists, and so do unchanged values under an unchanged name, while setting an existing other rule back to the default writes;
     the same at the limit of 100 rules: the default is stored, unchanged values are stored, and a further rule with other values is refused;
   - a later R28 that names a repository with an active rule succeeds, also at the limit: the rule with the later `set_at` is active and the other one superseded, in either order and with a save at the same time;
   - every `github.*` type with an unassigned repository sends no request to GitHub that carries a credential able to open it;
@@ -2234,6 +2355,10 @@ Deployed before RA-05.
     then one of another task than the bound row's gets `not_core` too, also when it is the task of the settled row, and stores nothing;
     one of the bound row's task with another head is refused with `stale_head`, also when it is the head of the settled row;
   - a later R28 there writes one row whatever the number of reviews, no review changes its `pull_id`, and those of the current head count through the superseded row;
+    a superseded row is never built, marked ready or merged, and a merge blocker in one of its reviews of the current head holds Ready and the merge of the active row, also after a new review and in `open_blockers`;
+  - an active row and a superseded one with the same name and number but different tasks: a to-do of a new review opens in the task of the active row only;
+    a wait for a person on either row holds the active one, and the person ends it in one step through the link;
+    through a link answered "none of these" nothing ends, and the page names the new link that does;
   - a later R28 that names the repository of the replaced review leaves the new one deciding, marks the old one as superseded and counts its merge blockers; without a new one the old one counts again;
     two old reviews of one place in one request give the same result in either order, and R28 at the same time as a new review leaves exactly one of them in the place;
   - auto-merge follows the rule of the repository, and an `off` set at any place, before or after a link was made, is in the new and in the old table;

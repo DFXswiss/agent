@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import service
@@ -217,6 +218,37 @@ def test_a_wait_during_a_rollout_does_not_count_against_the_queue_time(world: Wo
 
     assert world.run(body)["created"]
     assert answers == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (
+            {"state": "waiting", "held_back": HELD},
+            f"Central VM admission timed out. The hub said last: {DISK_MESSAGE}",
+        ),
+        ("waiting", "Central VM admission timed out."),
+    ],
+    ids=["named", "a hub that names nothing"],
+)
+def test_a_wait_that_times_out_names_what_the_hub_said_last(world: World, answer: Any, message: str) -> None:
+    """Red before: the session read only "Central VM admission timed out." after 15 minutes, although the hub had
+    named the reason and the figures with every judgement (production 2026-12-28)."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            world.now += timedelta(seconds=vms.deps.settings.queue_seconds * 0.6)
+            return answer
+
+        vms.deps.start_request = send
+        with pytest.raises(OperationFailed) as failed:
+            await vms.request(session(), {"cpus": 4})
+        return failed.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("timeout", True, message)
 
 
 def test_the_link_hands_on_that_a_rollout_holds_the_device_closed() -> None:

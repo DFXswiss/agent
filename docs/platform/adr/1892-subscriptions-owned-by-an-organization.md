@@ -355,6 +355,8 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A record no device reported about within two minutes of its last change gets the hub's cause `no_device` (job `subscriptions.outcomes`), so none stays out of sight.
 - A failure never hides a reading: a record that has one keeps showing it with its time, the failure of a later measurement stands beside it, and the next reading ends the failure.
   The state and every count stay by the reading.
+- The reading of a person's own record of the first program is kept with its owner, so a new record deletes what the one before left there: neither its reading nor its refusal is an outcome of the new one (`outcomes.forget`).
+- A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.
 - Rejected: a login that completes only with the first reading.
   It would hold the request of the login on the provider's answer, a failed measurement would fail a login that worked, and records that come by a transfer or an upload have no login that could wait.
 - Rejected: showing the record at once with a state "being measured", which is the removed state under another name.
@@ -405,12 +407,17 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 
 - A record that holds no login and nothing a login left is no subscription (`login_incomplete`): it is in no list from the device's report on.
   The job `subscriptions.unfinished` removes it, with the audit row `credential.delete` of the hub, within seconds once it is 30 minutes old: twice the 15 minutes a login request lives, so no login can fill it any more.
-- The device reports only the fact, in the round it opened the record; the 30 minutes and the removal are the hub's, by its own time ([E-76](../KONZEPT.md#e-76)).
+- The device reports only the fact, in the round it opened the record and every 900 s while it lasts; the 30 minutes and the removal are the hub's, by its own time ([E-76](../KONZEPT.md#e-76)).
+  Before each report it reads the record from the hub again, so a report never rests on a copy of a record that was deleted and stored again since.
 - The removal is a recorded exception to [E-66](../KONZEPT.md#e-66) (addition of 2026-12-27).
 - A login that completed is never one, also after it ended or was refused: nothing it left is ever removed by the platform.
   Only the first version of a record proves that no login completed; one that was written again since - for example by the withdrawal of a pool secret - stays.
 - `login_incomplete` holds for every record, not only a marked one, and names the ID and the version of the record the device opened: the hub removes that version alone, so a login stored meanwhile stays.
   A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
+- An owner may remove a record and store a login under the same ID and version again, so a late report may be about the record before.
+  A report changes nothing (`agent_hub.subscriptions.need.counts`) when it is not later than the last write of the record, not newer than a reading that worked, or stamped more than 120 s in the hub's future.
+  The job checks that again under its lock and also needs a report more than 120 s later than the last write.
+  120 s is the most a device's clock is off, since the hub refuses its requests beyond that (`agent_hub.auth.gate`), so no clock makes an old report remove a new login.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 
 **Rejected.**

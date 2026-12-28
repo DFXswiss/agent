@@ -298,7 +298,9 @@ Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, a
 
 Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), sent by the central executor only.
 
-- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, its only request to GitHub: once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
+- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, since 2026-12-28 with the App `dfx-agent` in place of the person's account.
+  It is the only request about the pull request; beside it is one `POST /app/installations/{id}/access_tokens` per write, for the installation the App's record names; nothing is read.
+  It happens once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
 - It reads nothing at GitHub: whether the release is unmoved and whether the review stands comes from the hub's database (`POST /v1/device/requests/{id}/release-review`), which H-61 of [hub.md](hub.md) fills.
 
 Added by #3726 (2026-12-28, after this inventory and outside its counts): the device request `github.person_act` ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), `src/agent_runner/github/person_act.py`), sent by the central executor only, with the person's own account.

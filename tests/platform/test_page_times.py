@@ -158,6 +158,46 @@ def test_fed_lines_enter_the_slowest_value_with_the_newest_time(
     assert rows(path)["volume route:/community visit"] == ("0.0", "2026-12-27T17:00:00.000Z", "")
 
 
+def test_a_known_overrun_of_an_incomplete_visit_enters_and_a_value_within_the_bound_proves_nothing(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`hub=61+` (`pageTimeLine`): a request of the visit named no hub time, another took 61 ms. The overrun is known
+    and enters the row, so an older passing value does not stay; `hub=9+` is no proof that the page keeps the bound and
+    renews no row, neither alone nor beside a complete line."""
+    path, _ = files
+    assert run(files, "--pages") == 0
+    passing = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=41 hub=9"
+    assert run(files, stdin=passing) == 0
+    capsys.readouterr()
+    assert run(files, stdin="PAGE-TIME 2026-12-27T16:05:00.000Z volume route:/community visit=40 hub=61+") == 0
+    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)["volume route:/community visit"] == ("40", "2026-12-27T16:05:00.000Z", "")
+    assert "over its bound: volume route:/community hub: 61 ms > 50 ms" in capsys.readouterr().err
+    # within the bound, the incomplete value renews nothing: the overrun stays with its time
+    assert run(files, stdin="PAGE-TIME 2026-12-27T16:10:00.000Z volume route:/community visit=30 hub=9+") == 0
+    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)["volume route:/community visit"] == ("30", "2026-12-27T16:10:00.000Z", "")
+    # beside a complete line of the same feed it neither adds its time nor its value
+    lines = "\n".join(
+        [
+            "PAGE-TIME 2026-12-27T16:20:00.000Z volume-mobile route:/community visit=300 hub=12",
+            "PAGE-TIME 2026-12-27T16:25:00.000Z volume-mobile route:/community visit=310 hub=40+",
+            "PAGE-TIME 2026-12-27T16:30:00.000Z volume-mobile route:/community visit=- hub=+",
+        ]
+    )
+    assert run(files, stdin=lines) == 0
+    assert rows(path)["volume-mobile route:/community hub"] == ("12", "2026-12-27T16:20:00.000Z", "")
+    assert rows(path)["volume-mobile route:/community visit"] == ("310", "2026-12-27T16:25:00.000Z", "")
+    assert "0 PAGE-TIME lines skipped" in capsys.readouterr().err
+    # a lower bound just over the bound is over it, one at the bound is within it
+    _, bounds = pages.budget(BUDGET)
+    assert pages.value_of("50.4+", "volume route:/community hub", bounds) == "50.4"
+    assert pages.value_of("50+", "volume route:/community hub", bounds) is None
+    assert pages.value_of("401+", "volume-mobile route:/community visit", bounds) == "401"
+    assert pages.value_of("61+", "other route:/community visit", bounds) == "61"  # no row: left out by `update`
+    assert pages.value_of("-", "volume route:/community hub", bounds) is None
+
+
 def test_a_value_within_its_bound_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
     path, _ = files
     assert run(files, "--pages") == 0

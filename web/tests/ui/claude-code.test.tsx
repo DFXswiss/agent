@@ -27,6 +27,7 @@ async function taskPage(
   t: TaskWorld,
   options: {
     session?: Record<string, unknown> | null;
+    transitions?: readonly Record<string, unknown>[];
     task?: Record<string, unknown>;
     search?: string;
     locale?: 'en' | 'de';
@@ -37,7 +38,12 @@ async function taskPage(
     sessions:
       options.session === null
         ? []
-        : [{ session: sessionRow(t, { state: 'working', ...options.session }), transitions: [] }],
+        : [
+            {
+              session: sessionRow(t, { state: 'working', ...options.session }),
+              transitions: options.transitions ?? [],
+            },
+          ],
   }));
   const targets: string[] = [];
   t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
@@ -706,6 +712,79 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     act(() => putEvents(t.store, t.wg, outputs(t, 3, 20)));
     await settle();
     expect(protocol.scrollTop).toBe(LINE * 2.5);
+  });
+
+  it('keeps the lines in view when older ones come in below and between several rows above the loaded lines', async () => {
+    const t = await taskWorld();
+    // the header and two stops of the session stand above the loaded lines, whatever page is loaded
+    const stop = (seq: number, state: string, at: string) => ({ seq, state, reason: null, at, received_at: at });
+    await taskPage(t, {
+      transitions: [stop(1, 'suspended', '2026-11-21T12:00:01.000Z'), stop(2, 'stopped', '2026-11-21T12:00:03.000Z')],
+    });
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    expect(itemsOf(protocol)[3]).toHaveTextContent('Line 0');
+    // the header is half in view, both stops and the first line are wholly in view
+    scrollTo(protocol, LINE * 1.5);
+    const top = topOf(protocol, 'Line 0');
+    expect(top).toBe(LINE * 2.5);
+    const earlier = (text: string, seq: number, ts: string) =>
+      verified(t, 'session.output', { text }, { session: MAIN, seq, ts });
+    act(() =>
+      putEvents(t.store, t.wg, [
+        earlier('Between the stops', 1, '2026-11-21T12:00:02.000Z'),
+        earlier('Below the stops', 2, '2026-11-21T12:00:04.000Z'),
+      ]),
+    );
+    expect(itemsOf(protocol)[2]).toHaveTextContent('Between the stops');
+    expect(itemsOf(protocol)[4]).toHaveTextContent('Below the stops');
+    await waitFor(() => expect(protocol.scrollTop).toBe(LINE * 3.5));
+    expect(topOf(protocol, 'Line 0')).toBe(top);
+  });
+
+  it.each([
+    [
+      'an answer above a prompt written during its turn',
+      (t: TaskWorld) => [
+        verified(t, 'session.output', { text: 'First answer', turn: 1 }, { session: MAIN }),
+        verified(t, 'prompt', { text: 'Below it' }),
+      ],
+      (t: TaskWorld) => verified(t, 'session.output', { text: 'Came in', turn: 1 }, { session: MAIN }),
+      'Came in',
+      'Below it',
+    ],
+    [
+      'the line of a finished turn above a later row',
+      (t: TaskWorld) => [
+        verified(t, 'prompt', { text: 'A question' }),
+        verified(t, 'session.output', { text: 'Its answer' }, { session: MAIN }),
+        verified(t, 'session.status', { state: 'failed' }, { session: MAIN }),
+      ],
+      (t: TaskWorld) => verified(t, 'prompt', { text: 'The next question' }),
+      'Worked for',
+      'failed',
+    ],
+  ])('keeps the lines in view when newer ones come in between them: %s', async (_name, rows, next, came, below) => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, [...outputs(t, 20), ...rows(t)]));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const last = itemsOf(protocol).length - 1;
+    expect(itemsOf(protocol)[last]).toHaveTextContent(below);
+    // away from the end, and the last row still in view
+    scrollTo(protocol, contentHeight(protocol) - geometry.client - 30);
+    const place = protocol.scrollTop;
+    expect(protocol).toHaveAttribute('data-follow', 'away');
+    expect(itemsOf(protocol)[last]!.getBoundingClientRect().top).toBeLessThan(geometry.client);
+    act(() => putEvents(t.store, t.wg, [next(t)]));
+    await settle();
+    expect(itemsOf(protocol)[last]).toHaveTextContent(came);
+    expect(itemsOf(protocol)[last + 1]).toHaveTextContent(below);
+    expect(protocol.scrollTop).toBe(place);
   });
 
   it('lets go of a line that is no longer shown, and of none when no line is in view', async () => {

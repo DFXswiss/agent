@@ -266,10 +266,11 @@ Review 1, is queued or runs, `failure`/`error` as soon as one check ended other 
 check that ran passed and every light check of the definition has a run that passed (`Head.summary`), and `error`
 "superseded by a newer head" when its head is superseded while a check was open or while its checks had ended but a
 light check never ran (`_end_head`); any other superseded head whose checks had ended gets its final aggregate if
-GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. That last word of
-a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
-most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
-commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
+GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. The own status
+of a check follows the same rule: `error` for an open check, the final status GitHub had not taken for an ended one.
+Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not
+stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
+good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
 reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
@@ -856,7 +857,7 @@ class Head:
 
 
 LEFTOVER_KEEP_S = 3600.0
-"""How long the last aggregate of a superseded head is posted again at most (`Controller._flush`). Not `ENDING_KEEP_S`:
+"""How long a last status of a superseded head is posted again at most (`Controller._flush`). Not `ENDING_KEEP_S`:
 that bounds asking the runner for the reports of an ended head (by the runner's keep of a check's log); this bounds
 posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once the head is followed
 again."""
@@ -2657,13 +2658,18 @@ class Controller:
         well, while a `failure` or `error` of its ended checks stays its final word. Each of these statuses carries the
         head's digest (`definition.stamped`). A check whose `error` end waits for the hub's retry decision
         (`Run.awaiting`) had ended and was audited already: nothing is cancelled, the decision is dropped (the schedule
-        no longer applies to a head that is not checked any more), and its status is that of an open check."""
+        no longer applies to a head that is not checked any more), and its status is that of an open check. An ended
+        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A status GitHub
+        refuses here is posted again on later ticks (`_last_word`)."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             waited, run.awaiting = run.awaiting is not None, None
             if run.state in FINAL and not waited:
+                word = run.want if run.want != run.posted else None  # the final status GitHub had not taken
+                if reason == "superseded" and word is not None and posts_check(repository, run):
+                    await self._last_word(head, run.check.context, word)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -2671,31 +2677,12 @@ class Controller:
                 run.state, run.reason = "cancelled", reason
                 self.metrics.ended["cancelled"] += 1
             if superseded and posts_check(repository, run):
-                with contextlib.suppress(GitHubUnavailable):
-                    await self.github.status(
-                        repository,
-                        head.sha,
-                        state="error",
-                        context=run.check.context,
-                        description=stamped(head.version, note),
-                        target_url=self.target(head),
-                    )
+                await self._last_word(head, run.check.context, ("error", note))
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)  # once: an ended run is audited already
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
-            # last word, again on later ticks until GitHub takes it (`_flush`)
-            state, description = last
-            item = Leftover(
-                repository,
-                head.sha,
-                aggregate.CONTEXT,
-                state,
-                stamped(head.version, description),
-                self.target(head),
-                self.clock(),
-            )
-            self._leave(item)
-            await self._flush(item)
+            # last word, again on later ticks until GitHub takes it
+            await self._last_word(head, aggregate.CONTEXT, last)
         if not await self._report(head):
             self.ending.append((head, self.clock()))  # its last reports are asked again (`advance`)
         self._drop_archive(head)
@@ -3576,6 +3563,22 @@ class Controller:
                 head, aggregate.CONTEXT, summary[0], stamped(head.version, summary[1]), page
             ):
                 head.summary_posted = summary
+
+    async def _last_word(self, head: Head, context: str, word: tuple[str, str]) -> None:
+        """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
+        the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`)."""
+        state, description = word
+        item = Leftover(
+            head.repository,
+            head.sha,
+            context,
+            state,
+            stamped(head.version, description),
+            self.target(head),
+            self.clock(),
+        )
+        self._leave(item)
+        await self._flush(item)
 
     def _leave(self, item: Leftover) -> None:
         """Keep a last word of a head no longer followed until GitHub takes it (`leftovers`, `_flush`); beyond
