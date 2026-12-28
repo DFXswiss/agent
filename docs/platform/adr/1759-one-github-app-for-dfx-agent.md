@@ -8,6 +8,7 @@ Supersedes the separate merge App of [ADR-1660](1660-merge-requests-merge-grants
 It weakens no condition of [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) or [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
 Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), and ADR-1316 D-7 stays as it is.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the organization's scope is the outer bound of the provider; a token for a task or a workgroup is minted only for a repository assigned to that workgroup.
+The wide tokens of the hub's reader App are narrowed to the repository read, except for the list of repositories (package RA-11), and devices stop minting tokens of the App themselves (package RA-12, after the steps P4 to P6 of [ADR-538](538-a-runner-is-only-hardware.md)).
 The App stays the organization's, and the provider goes on serving one organization.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-87](../KONZEPT.md#e-87)

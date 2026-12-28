@@ -4719,18 +4719,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **What follows:**
   - An empty list means nothing, no longer everything.
   - The hub holds the assignments in the clear and enforces them before every access, on every path and for every GitHub identity, the App of the organization and a person's own account alike.
-    A check on a device is a second line only.
+    A check on a device is a second line only, and in the end no device mints a token of the App itself.
+  - A session has the reach of its workgroup, also when the task owner is an admin.
   - A task that needs a repository that is not assigned waits; the hub asks the admins for its workgroup, and the task goes on by itself after the assignment.
+    A refusal, or 14 days without a decision, ends that operation and not the task.
   - An admin sees every repository with its workgroups and people, every workgroup with its repositories, and on every admission of a person what that person gains.
-    An admin is never locked out: they can make a missing assignment in one step.
+    An admin is never locked out: they can make a missing assignment in one step, and a merge they ask for in person needs none ([E-102](#e-102)).
   - Every page and every read route shows a repository and what the platform knows about it only to members of a workgroup it is assigned to and to admins; a count follows the same bound.
   - Rules that belong to a repository, such as its protected branches and merge criteria, are kept once per repository, carried over with today's values and, where several workgroups differ, with the strictest.
+    Where no value is the stricter one, or the strictest would stop the merges of a workgroup, an admin settles it before the cutover.
+  - At the cutover a workgroup with an empty list gets what the installations reach and what it verifiably used, and one with a list gets that list.
+    The hub cannot read the sealed list, so a person of the workgroup publishes it; a list nobody published counts as unknown, never as empty, and holds the cutover back.
 - **What stays with the workgroup:** its members and keys, tasks and their contents, the session VM, the releases of sensitive access (production data, logs, mailboxes, vault, host bridge, support), whiteboard, milestones, reports and costs.
   They belong to the people, not to a repository.
   Many small workgroups cost more: each has its own session VM, and a Mac is booked per workgroup ([E-86](#e-86)).
 - **Open for the owner's confirmation** (decided by the coordinating agent, not by the owner; the reasons are in [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) section 9):
   - **Public repositories:** reading the public content needs no assignment, because anybody can read it without the platform; every write, and everything the platform knows about the repository, needs one.
   - **Deploy targets:** a target belongs to the repository at the level of the organization, with an explicit release per workgroup that may roll out, because an assignment must not by itself allow a rollout.
+    Each released workgroup gets a copy sealed with its own key, never one with the key of the organization, which every member can open.
   - **Contents that exist already:** what a workgroup holds in its histories stays readable for its members, because it cannot be taken back.
   - **The default workgroup:** it reaches exactly what is assigned to it, and at the cutover what it reaches today, because a special reach would be a second rule beside the assignment.
     Every member of the organization belongs to it ([§8 Punkt 3](#k-8-b3)), so what is assigned to it is open to the whole organization.
@@ -4752,9 +4758,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [A17](#a-17) (the own list of protected branches belongs to the repository) and [A22](#a-22) (repository suggestions of a captured task stay within the reach).
   Narrows [E-60](#e-60) and [E-88](#e-88) in one point: the hub merges and coordinates for a workgroup only in repositories assigned to it.
   Keeps [E-64](#e-64) and [E-72](#e-72): they say which identity acts, and this rule says where.
-  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads prepared data), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
+  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
   Keeps [E-102](#e-102): an admin can make every assignment at once, so nothing GitHub allows the owner is refused for good.
-- **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-10 of [repository-access/specification.md](repository-access/specification.md).
+- **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
   What is built today stands under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
@@ -5109,8 +5115,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 09c2b48): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
     Geschützte Branches, Merge-Kriterien und die übrigen Regeln eines Repositorys liegen je Workgroup, und ein Deploy-Ziel gehört einer Workgroup.
+    Geräte öffnen den Schlüssel der GitHub App und stellen Tokens selbst aus, und die Tokens der Lese-App des Hubs und des CI-Controllers sind nicht auf ein Repository begrenzt.
     Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
-  - Schließt: die Pakete RA-01 bis RA-10 von [repository-access/specification.md](repository-access/specification.md); ab RA-05 setzt der Hub die Zuweisung bei Zugriffen durch, mit RA-07 folgen die Lese-Routen
+  - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md); ab RA-05 setzt der Hub die Zuweisung bei Zugriffen durch, mit RA-07 folgen die Lese-Routen, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

@@ -1,7 +1,7 @@
 # ADR-3765: The platform decides who reaches a repository, by an admin's assignment to workgroups
 
 Status: Proposed (2026-12-28), on the owner's five decisions of that day (rule [E-103](../KONZEPT.md#e-103)); nothing of it is built.
-It changes no code, no runtime behaviour and no right by itself; the packages RA-01 to RA-10 of the [specification](../repository-access/specification.md) build it.
+It changes no code, no runtime behaviour and no right by itself; the packages RA-01 to RA-12 of the [specification](../repository-access/specification.md) build it.
 Lifts the owner's decision of 2026-11-23 in [ADR-054](054-repository-list-optional.md): an empty repository list means nothing, no longer everything.
 Section 9 names the points that are not the owner's decisions and wait for the owner's confirmation.
 
@@ -52,6 +52,9 @@ Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inve
 - **Which rules multiply.**
   Protected branches, the draft default, unsigned commits, the merge criteria, separate duties and the fixed task of a repository are settings of a workgroup.
   With a repository in several workgroups each of them would exist several times, and the weakest would win.
+- **Who mints tokens.**
+  The hub's provider mints for exactly one repository, but a runner device opens the organization's App record as well and mints tokens itself (`src/agent_runner/github/app.py`).
+  The tokens of the hub's reader App (`src/agent_hub/pulls/github_app.py`) and of the controller of checks (`src/agent_runner/ci/github.py`) are not narrowed to a repository.
 
 ## Decision
 
@@ -72,26 +75,31 @@ Read in the code at `develop` 09c2b48; the [inventory](../repository-access/inve
 - The reach of a **person** is the union over the workgroups the person can read by explicit or default access.
 - An **admin** reaches every repository record of the organization.
 - An empty list means nothing.
-- Subagents and every other session of the task have the task's reach.
+- Every session has the reach of its task's workgroup, a subagent included, also when the task owner is an admin and also on the routes of the organization.
 
 ### 3. The hub decides, before every access and on every path
 
 - The assignments lie in the hub's database in the clear, because the hub must decide and cannot open sealed settings.
   The field `repositories` of `settings.workgroup` stops deciding.
-- The hub asks one access decision (organization, workgroup of the task, repository) before each of these:
-  - the registration of an operation that names a repository;
-  - the minting of a GitHub token, also for the central executor ([ADR-538](538-a-runner-is-only-hardware.md)), whose tokens name exactly the repositories that passed;
-  - git transport and every call of GitHub's API for a task;
+- One access decision of the hub (organization, workgroup of the task, repository) comes before each of these:
+  - every call of GitHub's API and every git transport for a task: the device asks before its first request to GitHub, and the hub decides again, binding, when the operation is registered;
+  - the minting of a GitHub token for a task, which names exactly the repositories that passed;
   - an answer from the hub's own copy of GitHub's state;
   - the hub's own readers and executors that act for a task or a workgroup, merge and release included;
   - attachments and context objects that carry a repository's content;
-  - links of pull requests, repository watches and the start of checks.
+  - links of pull requests and the start of checks.
+- **At the source of tokens.**
+  As long as devices hold the App's key, a manipulated device can mint a token without asking the hub.
+  The hub cannot mint for the device instead, because no raw token leaves its provider ([ADR-1759](1759-one-github-app-for-dfx-agent.md)).
+  So the minting on devices ends once the central executor of [ADR-538](538-a-runner-is-only-hardware.md) runs the sessions' GitHub operations (its steps P4 to P6); it asks the hub's decision before every token (RA-12).
+- **No wide tokens.**
+  The tokens of the hub's reader App and of the controller of checks are narrowed to the repository they are used for; only the list of repositories is read with a wide one, limited to metadata (RA-11).
 - The hub's readers that act for the organization alone (the pull reader, webhooks, the lists of test runs) go on reading every repository of the organization's scope.
   What they store is shown and used only within the reach.
 - A device may keep its check as a second line, never as the only one.
 - Without a readable answer the decision is no.
 
-The tables, whose columns the specification fixes:
+The main tables; the specification fixes their columns and the helper tables beside them:
 
 | Table | Holds |
 |---|---|
@@ -103,10 +111,13 @@ The tables, whose columns the specification fixes:
 | `hub.repository_cutover_proposal` | what admins see before the cutover |
 
 **Within 100 ms.**
-The decision reads only prepared data of the hub's database, `hub.repository_reach`, and never asks GitHub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
-The hub rebuilds the rows in the background on every change of a membership, an admin role, an assignment or a record, as [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) does for its candidates.
-As there, a stale row is never trusted: the statement that reads a row also proves that it was built from the current state, and a row that was not is judged from the assignments and memberships themselves.
+The decision reads only the hub's own database and never asks GitHub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+The decision about **one repository** reads the live assignment by key, so it cannot be stale; a write that relies on it locks the assignment, so none commits after its removal.
+**Lists and counts** read the prepared reach, `hub.repository_reach`, which the hub rebuilds in the background on every change of a membership, an admin role, an assignment or a record, as [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) does for its candidates.
+Every such change raises a revision of the organization in its own transaction.
+As in ADR-1963, a stale row is never trusted: the statement that reads a row compares its revision with the organization's in the same snapshot, and where they differ it judges from the assignments and memberships themselves.
 A withdrawal therefore holds from its own commit on, not from the next rebuild.
+Only what GitHub already received finishes, and a token already minted lives for at most one hour.
 
 ### 4. New repositories
 
@@ -118,11 +129,12 @@ A withdrawal therefore holds from its own commit on, not from the next rebuild.
 ### 5. Requests, and tasks that wait
 
 - Any member of a workgroup may ask for a repository, for that workgroup only.
-  Admins of the organization decide; a request and its decision are audited.
-- An operation of a task on a repository that is not assigned is held, not failed.
+  Admins of the organization decide in person, never a session; a request and its decision are audited.
+  They can also release a repository the hub has no record of, such as one only a person's own account reaches; its record is made from the ID GitHub gives.
+- An operation of a task on a repository that is not assigned is held, not failed; a read tries the public content first (section 9).
   The hub creates a request of the task's workgroup or joins the open one, and lets the operation go on by itself once the repository is assigned.
-  The 15 minutes of [ADR-066](066-held-github-operations.md) do not bound this wait, because a person decides.
-- A refusal ends the wait with a plain text: the repository is not released to this workgroup, and the admins of the organization decide that.
+  The 15 minutes of [ADR-066](066-held-github-operations.md) do not bound this wait, because a person decides; after 14 days without a decision the wait and its request lapse.
+- A refusal or a lapse ends the operation, never the task, with a plain text: the repository is not released to this workgroup, and the admins of the organization decide that.
 - The task gets the same answer whether or not the organization has a record of the name, so neither the wait nor the refusal reveals that a repository exists ([ADR-1778](1778-github-access-is-the-organizations-decision.md) section 1.5).
   Whether a record exists is shown to admins alone.
 - The request is the hub's record and no question of a session, so [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) stays as it is.
@@ -132,6 +144,8 @@ A withdrawal therefore holds from its own commit on, not from the next rebuild.
 - An admin sees and manages every record, every assignment and every request.
 - A task of an admin is bound to the assignments of its workgroup like any other, because its contents are visible to all members of that workgroup.
 - The admin makes a missing assignment in one step, also directly from the waiting task, which then goes on.
+- A merge request of a session is judged for its task's workgroup, and one a person makes by that person's reach.
+  So a merge an admin asks for in person needs no assignment.
   So the platform refuses an admin nothing for good that GitHub allows ([E-102](../KONZEPT.md#e-102)).
 
 ### 7. What people see
@@ -144,6 +158,7 @@ A withdrawal therefore holds from its own commit on, not from the next rebuild.
   Everybody else gets the answer of an unknown repository.
   Lists leave out what the reader does not reach, and a count, a total or a chart counts only what its reader reaches, because a number can reveal a repository.
 - The same holds for every other way out of the hub: notifications, reports, audit views, search and the Telegram bridge.
+  The export of one organization holds only the hashes of other organizations' audit rows, so its chain stays provable without their contents.
 
 ### 8. Rules that belong to the repository
 
@@ -154,20 +169,27 @@ A withdrawal therefore holds from its own commit on, not from the next rebuild.
 | `fixed_tasks` | a rule of the repository; the named task must belong to a workgroup the repository is assigned to |
 | `hub.wg_merge_constraints` with its publication and its dispute | ends: the hub holds the rules themselves |
 | auto-merge switch and merge account (`hub.auto_merge_release`) | rules of the repository |
-| merge grants and merge orders | name person, repository and base; the workgroup no longer decides |
+| auto-merge of one pull request, kept per link | one setting and one state per pull request; "off" on any link wins |
+| merge grants and merge orders | name person, repository and base; the workgroup only says where they came from |
 | release requests, approvals and exceptions (`hub.release_*`) | belong to the repository; who sees them follows the reach |
 | start of checks (`hub.ci_start`) | belongs to the repository; the workgroup that asked stays named |
+| the claim of a review (`hub.review_claim`) | one per repository, so two workgroups do not review the same head twice |
+| watched repositories (`hub.repo_watch`) | end; the organization's overview setting took their place ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md)) |
 
 - An admin sets the rules of a repository.
 - They are carried over with today's values.
   Where exactly one workgroup reaches the repository, nothing changes.
   Where several do with different values, the strictest value is carried over, and the proposal of section 10 names each difference to the admins before the cutover.
+- The verdict profile, the fixed task and the merge account have no order of strictness: where they differ, an admin chooses in the proposal, and the hub never picks one.
+- The hub's merge executor refuses every merge while passed verdicts are asked for or separate duties are on, because it can judge neither ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)).
+  Where the workgroups differ and one of them has neither rule, the strict value would stop that workgroup's merges; the proposal marks it, and an admin chooses before the cutover.
+- Every open merge grant and merge order is kept, because it is a permission; the proposal names each whose effect gets wider.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.
 - The **link of a pull request to its task** stays with the workgroup and sealed, because the task belongs to it.
   A pull request may have links of several workgroups, and a reader sees only those of their own.
-- The **enablement of the organization's GitHub record** (`hub.github_enablement`) and the **agent default** (`hub.wg_agent_default`) stay per workgroup: they say with which account and which model a workgroup works.
-  Neither gives access to a repository.
+- The **enablement of the organization's GitHub record** (`hub.github_enablement`), the **default GitHub identity** (`hub.github_default`) and the **agent default** (`hub.wg_agent_default`) stay per workgroup: they say with which account and which model a workgroup works.
+  None gives access to a repository.
 
 ### 9. Open for the owner's confirmation
 
@@ -177,11 +199,14 @@ They hold until the owner decides otherwise.
 1. **Public repositories.**
    Reading the public content (clone, fetch and public data of GitHub) needs no assignment.
    Every write needs one, and so does everything the platform knows about the repository: links to tasks, pull request records, reviews, to-dos, check starts and the views.
+   A read of an unassigned repository first tries the public content, whatever the hub knows of the name, and with a credential that opens no private content, never with a person's own account; only then is it held.
+   So a private repository and a name that does not exist look the same.
    Reason: anybody reads the public content without the platform, and tasks read foreign public repositories all the time; what the platform adds is not public.
 2. **Deploy targets.**
    A target belongs to the repository at the level of the organization, with an explicit release per workgroup that may roll out.
    Reason: with the target in one workgroup ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 4), a second workgroup with the same repository would need a copy, and every member who writes there can create one.
    Assigning a repository must not by itself allow a rollout.
+   Each released workgroup gets a copy of the target's record sealed with its own key, never one sealed with the key of the organization, because every member of the organization can open that.
 3. **Contents that exist already.**
    What today's workgroups hold in task messages, whiteboards, checkpoints and reports stays readable for their members.
    Reason: it is sealed with a key the members already have, and it is their own work.
@@ -200,15 +225,25 @@ They hold until the owner decides otherwise.
 
 ### 10. The rollout restores today's state
 
-1. The records, the assignments, the views and the requests come first and enforce nothing.
+1. The records, the assignments, the views, the rules and the requests come first and enforce nothing.
+   For at least 14 days the devices also report which repositories each workgroup uses.
 2. The hub builds a **proposal** per workgroup:
-   - with an empty list, every repository the GitHub connection reaches at that moment;
-   - with a list, exactly that list, which a client that holds the workgroup key publishes, as it publishes the merge constraints today ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-19).
-   A list nobody published is shown as unknown, never taken as empty: taking it as empty would open every repository to the workgroup.
-3. Admins see the proposal with every difference of rules, and can take single repositories out.
-4. The package RA-05 applies the proposal in its migration on deployment.
-   From then on the hub enforces, and empty means nothing.
-5. Every repository that appears afterwards follows section 4.
+   - with an empty list, every repository the organization's installations reach at that moment, and the repositories the workgroup verifiably used, because a person's own account can reach more than the installations;
+   - with a list, exactly that list.
+3. The hub cannot open the sealed list, so a client publishes it.
+   Any person with `wg:write` who holds the workgroup key may do that for exactly the newest settings event, and so may an admin.
+   This differs from the merge constraints of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), which only the author of the event can set: a workgroup whose author left could never publish.
+   Two different publications of one event make the list disputed, and an admin's publication settles it.
+4. A list nobody published is **unknown**, never empty: taking it as empty would open every repository to the workgroup.
+5. Admins see the proposal with every difference of rules, choose where section 8 asks them to, and can take single repositories out.
+6. The package RA-05 is released only when no list is unknown or disputed, no rule waits for an admin's choice or would stop merges unsettled, and every active device runs the runner that asks the hub.
+7. RA-05 applies the proposal in its migration on deployment.
+   Should a list be unknown or disputed even then, its workgroup gets only the repositories it verifiably used, and the admins are told.
+   From then on the hub enforces, empty means nothing, and the devices no longer read the sealed list.
+8. Every repository that appears afterwards follows section 4.
+
+A repository that only a person's own account reaches and that no task used in those days is not in the proposal, because listing it would show the organization that person's other repositories.
+Its first use after the cutover waits for an admin's release.
 
 There is no feature switch: the owner ordered none, and the rollout is a sequence of deployed pull requests and migrations.
 The order, the check of each step and the way back are in the specification.
@@ -259,15 +294,16 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - [ADR-084](084-fix-conflicts-by-merge-commit.md), [ADR-352](352-base-into-task-branches-in-seconds.md): the repository check of a merge into a branch is the hub's.
 - [ADR-094](094-rights-profiles-and-agent-roles.md), [ADR-670](670-fixed-task-in-the-workgroup-settings.md): merge criteria, separate duties and the fixed task belong to the repository.
 - [ADR-107](107-captured-tasks.md): suggestions name only repositories within the reach.
-- [ADR-538](538-a-runner-is-only-hardware.md): the hub decides on the assignment before the central executor gets a token.
+- [ADR-538](538-a-runner-is-only-hardware.md): the hub decides on the assignment before every token, and its steps P4 to P6 also end the minting of the App's tokens on devices.
 - [ADR-695](695-auto-merge-per-task-and-pull-request.md), [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-7: the merge rules are those of the repository.
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md): the level of a deploy target (open for confirmation).
 - [ADR-1035](1035-central-repository-overview.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), [ADR-2895](2895-the-overview-page-of-a-github-owner.md), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md), [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md): who reads.
+- [ADR-1145](1145-one-review-comment-per-head.md): the claim of a review is unique per repository, no longer per workgroup.
 - [ADR-1759](1759-one-github-app-for-dfx-agent.md), [ADR-1778](1778-github-access-is-the-organizations-decision.md), [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): the scope of the organization is the outer bound, and the assignment decides within it.
 
 **Kept unchanged**
 
-- [ADR-014](014-pull-request-model-deferred.md), [ADR-1145](1145-one-review-comment-per-head.md): the model of a pull request and the reviews of a head.
+- [ADR-014](014-pull-request-model-deferred.md): the model of a pull request.
 - [ADR-058](058-admins-read-every-workgroup.md): the rights in the organization and its workgroups; the reach follows them.
 - [ADR-072](072-session-context-resume.md): checkpoints; a restored session checks its repositories out again and passes the decision again.
 - [ADR-113](113-github-account-private-org-and-company.md), [ADR-628](628-github-identity-of-the-task-owner.md), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [ADR-681](681-github-app-company-identity.md): which identity acts.
@@ -289,7 +325,9 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - Members see fewer pull requests and smaller numbers where a repository is not theirs.
 - The hub knows in the clear which workgroup works with which repository, and the merge rules of each; until now both were sealed.
   A hub that cannot read them cannot enforce them.
-- A device that still reads the sealed list may only be stricter than the hub until RA-10 retires the field, so the cutover must leave no device with an older, narrower answer for an assigned repository.
+- Until RA-12 the bound holds for every device that runs the platform's runner, and not for a manipulated one, which could mint a token with the App's key.
+  That is a known gap of high effect; it needs control over a device of the organization.
+- From RA-05 on a runner that does not ask the hub is refused, and no current one reads the sealed list, so an old, narrower list never refuses an assigned repository.
 
 ## Alternatives considered
 

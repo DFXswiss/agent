@@ -14,7 +14,7 @@ The hub orders no device to merge; an attempt goes only to this executor, and a 
 Where this decision says a link "keeps the device's way" or "the device gets the order", read since then: it waits with one of these reasons.
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
 The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
-Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the repository is assigned to the request's workgroup (amendment at the end).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the session's workgroup or the asking person reaches the repository (amendment at the end).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -278,12 +278,17 @@ The reader builds the facts of a pull request a live request names first (ADR-69
 [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) assigns repositories to workgroups and moves the rules of a repository out of the workgroup.
 Nothing of it is built yet; until its packages are deployed, the sections above describe the built state.
 
-- **Grants** (section 1): a merge grant names person, repository and base; the workgroup is no longer part of it.
+- **Grants** (section 1): a merge grant names person, repository and base; the workgroup only says where it came from.
+  It covers only repositories the person reaches.
   Who sets and revokes one stays as decided on 2026-12-18.
+  Every open grant is kept; two of the same person, repository and base become one with the later end, and admins see each whose effect gets wider.
 - **Constraints** (amendment of 2026-12-19): the merge criteria, separate duties and protected branches are rules of the repository, which an admin of the organization sets and the hub holds in the clear.
-  The publication by a member, its binding to the sealed settings event and the dispute end with it, because there is no sealed original any more.
+  The publication by a member, its binding to the sealed settings event and the dispute decide nothing from the cutover (package RA-05) on and are removed afterwards, because there is no sealed original any more.
   What each criterion checks and how it refuses stays as it is.
-- **The executor** (section 4) also checks right before the write that the repository is still assigned to the workgroup of the request's task.
-  A request without a task is checked against the reach of the person who asked; an admin reaches every repository.
+- **The executor** (section 4) also checks the reach when it takes a request and again right before the write.
+  A request of a session is judged for the workgroup of its task, and a request a person makes by that person's reach, whichever link it was opened from.
+  An admin reaches every repository, so an admin's own merge needs no assignment.
 - **Carried over**: today's values stay.
   Where several workgroups with a repository differ, the strictest value holds, and admins see each difference before the cutover.
+  The verdict profile has no stricter value, so an admin chooses it.
+  Because this executor refuses every merge while passed verdicts are asked for or separate duties are on, an admin also chooses where the strict value would stop the merges of another workgroup.

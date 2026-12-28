@@ -65,5 +65,6 @@ This lifts the owner's decision of 2026-11-23 for repositories.
 - Concept §9 ("released repositories") holds as written again.
 - The reading above that admins narrow the list only if they want to is no longer valid.
 
-Nobody loses access by the change itself: at the cutover a workgroup with an empty list is assigned every repository the GitHub connection reaches at that moment, and one with a list exactly that list.
+The cutover restores today's state: a workgroup with an empty list is assigned every repository the organization's installations reach at that moment and those it verifiably used in the days before, and one with a list exactly that list.
+A list the hub does not know counts as unknown, never as empty; the cutover waits for it.
 Until the package RA-05 of the [specification](../repository-access/specification.md) is deployed, the built state is the one of the sections above.
