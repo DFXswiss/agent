@@ -490,16 +490,20 @@ Size limits from `04-crypto.md` E8.
     While the switch is off the job `runplace.switched_off` (`agent_hub.runplace.jobs`) ends every live attempt `cancelled` with the reason `switched_off` and closes its ticket: no device can report or cancel it then.
 - Table: `work_placement` (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), second part, hub migration `20261222222426_work_placement`, `contracts/changes/ML-18-WORK-PLACED.md`)
   - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `session_id` FK `session`, `task_id` FK `task`, `source` and `target` FK `device` (the caller and the device that holds the VM), `cpus` 1-64, `memory_mib` and `disk_mib` > 0 (the size in the target's class).
-  - Columns `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` text NULL (lower-case word of at most 64 characters), `created_at`, `expires_at` (the target's lease), `accepted_at`, `started_at` (set before `running`) and `ended_at` (set exactly when the state is not live).
-  - Column `missing_since` NULL (hub migration `20261227132217_work_placement_missing`): the time of the first report in a row of its source that did not name the running placement; NULL again once a report names it.
+  - Columns `state` CHECK in (`placed`,`accepted`,`running`,`stopped`,`ended`,`refused`,`lost`,`cancelled`), `reason` text NULL (lower-case word of at most 64 characters), `created_at`, `expires_at` (the target's lease), `accepted_at`, `started_at` (set before `running`, the first start) and `ended_at` (set exactly when the state is neither live nor `stopped`).
+  - Column `missing_since` NULL (hub migration `20261227132217_work_placement_missing`): the time of the first report in a row of its source that did not name the running or stopped placement; NULL again once a report names it.
     The next such report, at least 45 seconds later, ends the placement `cancelled` with the reason `source_forgot` (`agent_hub.workplace.store.held`).
-  - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live (one live placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live (`work_placements` of the desired state).
+  - Columns `kept_until` and `resumed_at` NULL (hub migration `20261227192456_work_placement_stopped`): until when the target keeps the disk of a stopped VM, set at the stop and NULL again once the VM runs, and the time of the last resume, which names the attempt in orders, reports and requests and never repeats.
+    `stopped` always has `kept_until`; a `placed` or `accepted` placement with it is a resume.
+  - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live or `stopped` (one such placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live or `stopped` (`work_placements` of the desired state).
     Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
-  - History trigger `work_placement_history`: every change of `state` or `missing_since` keeps the old value in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
+  - History trigger `work_placement_history`: every change of `state`, `missing_since`, `kept_until`, `resumed_at` or `reason` keeps the old value in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: a placement is made only while the switch `work_vm_anywhere` is on; one made then is settled after it went off (an unstarted one ends `cancelled` with the reason `withdrawn` at its ticket's next poll or close, `store.withdraw`).
-    While the switch is off the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, and an unstarted one whose source fell silent, `cancelled` with the reason `switched_off`: no session can call such a VM then.
+    While the switch is off the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running or stopped placement, and an unstarted one whose source fell silent, `cancelled` with the reason `switched_off`: no session can call such a VM then.
+    While it is on the job `workplace.kept` ends a stopped placement `cancelled` once `kept_until` passed (`keep_expired`), its session ended or its task closed.
+    It also puts a resume back to `stopped` whose target fell silent (`device_lost`) or whose VM does not run 5 minutes after `resumed_at` (`start_timeout`).
     Written by `POST /v1/device/work-start` (the placement), `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` (`agent_hub.workplace.store`, 03-api.md §6.1); audited by the generic `request.write` and this history.
 - Table: `launcher_order` (ML-03, hub migration `20261222201830_launcher_orders`, `contracts/changes/ML-03.md`)
   - Columns: `id` uuid PK (the order's ID and its idempotency key), `device_id` FK `device` (a platform device), `kind` CHECK in (`start`,`stop`,`delete`), `spec` jsonb object of at most 4,096 bytes (the order's parameters without the boot data).
@@ -2660,7 +2664,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `fleet_device_step`
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `measurements` integer (≥ 1), `figures` integer (0..`measurements`), `cpu_use_sum`, `memory_use_sum`, `disk_use_milli_sum`, `use_milli_sum` bigint (≥ 0), `cores` integer NULL (≥ 1); index `fleet_device_step_ts` (`step`, `ts`)
   - Notes: the sums of a runner device's load measurements (`device_load`) per step of the fleet's charts (ADR-3035, hub migration `20261226213000_fleet_steps`).
-    A row holds how many there are and how many carry a free figure, the sums of the CPU and memory use in percent and of the disk share's use (1000 - `free_disk_milli`) and the load figure's (1000 - `free_milli`) in thousandths, and the cores the device reported when the step was computed.
+    A row holds how many there are and how many carry a free figure, the sums of the CPU and memory use in percent and of the disk share's use (1000 - `free_disk_milli`) and the load figure's in thousandths, and the cores the device reported when the step was computed.
+    The load figure's use is 1000 - `free_milli`, each measurement's rounded up to a whole percent as the device table rounds it (hub migration `20261227221157_fleet_step_late_and_redo`).
     Written by the job `monitoring.fleet_steps` (`agent_hub.platform.fleet_steps`): the 300-s steps from the measurements, the longer ones from the 300-s steps; a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted; the central executors' hosts have none; exported with the device's samples
 - Table: `fleet_platform_step`
   - Columns: (`step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `devices`, `measured` (0..`devices`), `cores` integer (≥ 0), `use_core_milli` numeric (≥ 0), `core_seconds` numeric NULL (≥ 0)
@@ -2668,8 +2673,10 @@ The backup exports none of them: a restored hub projects its audit again.
     A row holds the runner devices with a measurement, those with a figure and known cores and their cores, the sum of each one's averaged load figure times its cores (the platform's load is that sum over `cores`), and the CPU core-seconds the sessions and work VMs measured (`metric_rollup`, the term of the runner usage, ADR-477; NULL when none measured CPU).
     Written by the same job from `fleet_device_step` and `metric_rollup`; a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted; no organization's data, so no export carries it, and a restored hub computes it again
 - Table: `fleet_step_cursor`
-  - Columns: `id` smallint PK (= 1), `computed_through` timestamptz NULL, `backfill_before` timestamptz NULL, `backfill_done` boolean (default false)
-  - Notes: how far the job `monitoring.fleet_steps` computed (the end of the newest 300-s step; NULL before its first pass) and how far its back-fill reached backwards (the start of the oldest step computed; `backfill_done` once it reached the oldest measurement or the start of the rollups' 90 days); seeded by its migration, not exported (hub migration `20261226213000_fleet_steps`)
+  - Columns: `id` smallint PK (= 1), `computed_through` timestamptz NULL, `backfill_before` timestamptz NULL, `backfill_done` boolean (default false), `received_through` timestamptz NULL, `redo_before` timestamptz NULL
+  - Notes: how far the job `monitoring.fleet_steps` computed (the end of the newest 300-s step; NULL before its first pass) and how far its back-fill reached backwards (the start of the oldest step computed; `backfill_done` once it reached the oldest measurement or the start of the rollups' 90 days); seeded by its migration, not exported (hub migration `20261226213000_fleet_steps`).
+    `received_through`: the newest `metric_sample.received_at` whose work of sessions and work VMs the pass has taken in, so work that a rollup took in after its steps were computed reaches them (late work, read by `received_at`'s index in bounded slices).
+    `redo_before`: the stored steps from there backwards to `backfill_before` are recomputed once more, one longest step per pass, then NULL - set to `computed_through` so the steps stored before take the load figure rounded per measurement (hub migration `20261227221157_fleet_step_late_and_redo`)
 - Table: `workvm_assignment`
   - Columns: (`vm_id`,`session_id`) PK, `device_id` uuid, `ts`, `role` CHECK in (`task`,`session`,`run`,`ci`,`browser`,`login`), `image` text NULL, `executing` boolean, `check_id` text NULL, `check_name` text NULL, `head_sha` text NULL (a check only on a VM of role `ci`)
   - Notes: what each work VM carries now as the `assignment` of its newest `metric_sample` that named one (hub migration `20261221090000_workvm_assignment`, contracts/changes/FLEET-ASSIGNMENT.md), kept by the outbox handler of `metrics` (`agent_hub.outbox.handlers_metrics.ASSIGNMENT`); an older sample never replaces it; never deleted (E-66), a change of what it carries kept in `row_history`;
@@ -3568,7 +3575,8 @@ wipe never changes the identity (legacy rule).
 - Table: `credential_cache`
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
-    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
+    `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
     `orchestrator_state`, `central_kept_copy`, `central_kept_params`, `central_ended`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
 - Table: `auto_merge_attempt` (ADR-695 §10, runner migrations `20261211125621_auto_merge_attempt`, `20261212064007_auto_merge_attempt_settled`, `20261215135430_auto_merge_attempt_unclear`, `20261215223519_auto_merge_attempt_head_sha`)
@@ -3604,7 +3612,12 @@ wipe never changes the identity (legacy rule).
 - Table: `program_renewal` (ADR-1882 as amended on 2026-12-24, runner migration `20261224224035_program_renewal`)
   - Columns: `id` uuid PK (the record), `owner_id`, `base_version`, `base_record` jsonb, `record` jsonb, `created_at`
   - Notes: the same for an organization's further logins of the second program, one row per record, so two renewals of one organization never overwrite each other (ciphertext only).
-    The pending renewal of a primary record stays in `credential_renewal` (runner migration `20261214101500_credential_renewal`, one row per owner and kind), so a rollback of the runner finds it.
+    The pending renewal of a primary record, of either program, stays in `credential_renewal` (runner migration `20261214101500_credential_renewal`, one row per owner and kind), so a rollback of the runner finds it.
+- Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migration `20261227214605_login_refusal`)
+  - Columns: `id` uuid PK (the record), `renewed_version` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`)
+  - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
+    A reading with windows ends the marks up to the version it read and deletes a row without any; the mark of a renewal that still waits for its write stays.
+    The row of a deleted record stays, it holds only an ID, versions and a time.
 - Table: `github_identity_cache`, `github_selection`, `github_default` (KOR-47)
   - Columns: identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to
   - Notes: the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3)

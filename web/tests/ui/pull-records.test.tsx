@@ -197,6 +197,41 @@ describe('the records of the head', () => {
     expect(screen.getByTestId('records.counts')).toHaveTextContent('Open merge blockers: 1 · To-dos left: 0');
     expect(screen.getAllByTestId('records.review').map((item) => item.getAttribute('data-record'))).toEqual([R1]);
     expect(screen.queryByTestId('records.decision')).toBeNull();
+    expect(screen.queryByTestId('records.hold')).toBeNull();
+  });
+
+  it.each([
+    ['not_admin', 'person', 'A person merges it', 'not from an admin: the hub merges only the pull requests'],
+    ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
+    ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
+    ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],
+  ])('names why the hub does not merge outside the core repositories: %s', async (reason, by, who, words) => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => {
+      throw new HubError('not_found', 404);
+    });
+    t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      records: [],
+      next: null,
+      pull: {
+        repo: REPO.toLowerCase(),
+        number: NUMBER,
+        head_sha: HEAD,
+        task_id: TASK,
+        counts: { open_blockers: 0, todos_left: 0 },
+        created_at: AT,
+        updated_at: AT,
+        hold: { reason, merged_by: by, at: AT },
+      },
+      head_records: [reviewRecord(R1, 1, {})],
+    }));
+    features(t, { pull_records: true, pull_records_all_repositories: true });
+    show(t);
+    const hold = await screen.findByTestId('records.hold');
+    expect(hold).toHaveAttribute('data-reason', reason);
+    expect(hold).toHaveAttribute('data-merged-by', by);
+    expect(within(hold).getByTestId('records.hold.merged_by')).toHaveTextContent(who);
+    expect(within(hold).getByTestId('records.hold.reason')).toHaveTextContent(words);
   });
 
   it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {
