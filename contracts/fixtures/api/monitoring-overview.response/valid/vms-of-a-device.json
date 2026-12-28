@@ -1,0 +1,37 @@
+{
+  "devices": [],
+  "vms": [
+    {
+      "vm_id": "vm-0a1b2c3d",
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "running",
+      "latest": {
+        "ts": "2026-11-21T12:00:00.000Z",
+        "cpu_ratio": 0.75,
+        "mem_used_bytes": 1073741824,
+        "mem_limit_bytes": 8589934592,
+        "disk_used_bytes": null,
+        "disk_limit_bytes": null,
+        "net_rx_bytes": 1000,
+        "net_tx_bytes": 2000,
+        "uptime_seconds": 120,
+        "reachable": true,
+        "state": "running",
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
+      },
+      "sessions_total": 1
+    }
+  ],
+  "sessions": [],
+  "workvms": [],
+  "truncated": false,
+  "total": 12,
+  "next_before": "eyJhdCI6MTc5NTE3NjAwMDAwMDAwMCwiaWQiOiJ2bS0wYTFiMmMzZCJ9"
+}

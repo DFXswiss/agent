@@ -307,12 +307,11 @@ class Reading(guest_gateway.UsageMeter):
         read = self.said and "input_tokens" in self.tokens and not self.unread
         return read and (self.ended or not self.streaming)
 
-    def _event(self, raw: bytes) -> None:
-        if not any(name.encode() in raw for name in METERING):
+    def _event(self, name: bytes, data: bytes | None) -> None:
+        if not any(kind.encode() in name or kind.encode() in (data or b"") for kind in METERING):
             return
-        lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
         try:
-            event = parse_json(b"\n".join(lines))
+            event = parse_json(data or b"")
         except ValueError:
             event = None
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):

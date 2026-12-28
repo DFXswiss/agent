@@ -44,6 +44,7 @@ import ssl
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -289,9 +290,8 @@ class Relay:
             return
         reading = None
         if call is not None:
-            streaming = (upstream.getheader("Content-Type") or "").strip().lower().startswith("text/event-stream")
             call.status = upstream.status
-            call.reading = reading = runs.Reading(streaming=streaming)
+            call.reading = reading = runs.Reading()
         try:
             kept = self._stream(handler, upstream, served.record_id, reading)
         finally:
@@ -337,13 +337,18 @@ class Relay:
             gone = True
         with contextlib.suppress(OSError, http.client.HTTPException):  # the provider broke off: counted as far as read
             while chunk := upstream.read1(CHUNK):
-                meter.feed(chunk)
+                guest_gateway.guarded(meter, partial(meter.feed, chunk), say=self._say)
                 if upstream.status >= 400 and len(kept) < ERROR_BYTES:
                     kept.extend(chunk[: ERROR_BYTES - len(kept)])
                 if not gone:
                     gone = not self._sent(handler, chunk)
-        meter.finish()
+        guest_gateway.guarded(meter, meter.finish, say=self._say)
         return bytes(kept)
+
+    def _say(self, text: str) -> None:
+        """A line about a run's meter; one that cannot be written fails nothing."""
+        with contextlib.suppress(Exception):
+            self.log(f"relay.meter {text}")
 
     def _sent(self, handler: BaseHTTPRequestHandler, chunk: bytes) -> bool:
         """Whether the client took the chunk."""

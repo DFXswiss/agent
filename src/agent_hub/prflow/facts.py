@@ -15,8 +15,11 @@ The mapping:
   "The record decides"); the rest of the facts stays as built.
 - `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
   (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
-- `heavy_rows_open`: the check of the rows of the heavy runs is not green (`checks.LIGHT_ALONE`, ADR-3478). It is no
-  light check, so `light` is judged without it.
+- `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
+  check, so `light` is judged without it.
+- `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
+  (`agent_hub.automerge.heavyrows`). No proof that nothing is missing, so light checks that passed are `pending` until
+  it is there, and Ready waits.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -154,21 +157,19 @@ def _review(value: object) -> ReviewState:
     return "clean" if value == "clean" else "defects" if value == "defects" else "missing"
 
 
-def _rows_open(kept: Mapping[str, Any]) -> bool:
-    """`Assessment.heavy_rows_open` from the kept facts."""
-    return isinstance(kept.get(checks.LIGHT_ALONE), Mapping)
-
-
 def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
-    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`)."""
-    red, state = facts.red_checks, facts.checks
-    if _rows_open(kept):
-        red, state = kept[checks.LIGHT_ALONE].get("red"), kept[checks.LIGHT_ALONE].get("checks")
+    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`), but
+    `passed` waits until somebody judged them."""
+    red: Any = facts.red_checks
+    state: Any = facts.checks
+    alone = kept.get(checks.LIGHT_ALONE)
+    if isinstance(alone, Mapping):
+        red, state = alone.get("red"), alone.get("checks")
     if red is True:
         return "failed"
     if facts.light_missing is True:
         return "missing"
-    return "passed" if state == "success" else "pending"
+    return "passed" if state == "success" and checks.rows_state(kept) != "pending" else "pending"
 
 
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
@@ -277,7 +278,8 @@ def assessment_of(
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        heavy_rows_open=_rows_open(kept or {}),
+        heavy_rows_open=checks.rows_state(kept or {}) == "failure",
+        heavy_rows_unjudged=checks.rows_state(kept or {}) == "pending",
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,

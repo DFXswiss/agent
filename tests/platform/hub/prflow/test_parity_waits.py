@@ -59,6 +59,7 @@ GOING: tuple[tuple[dict[str, Any], timedelta], ...] = (
     *((work, machine.FIX_WAIT + 60 * MINUTE) for work in ({"checking": True}, {"operating": True})),
 )
 """What still goes a minute and hours after a fix was given."""
+AGAIN: dict[str, Any] = {"ci": "pending", "light_ran": True}
 
 
 class Wait(NamedTuple):
@@ -99,6 +100,11 @@ WAITS: tuple[Wait, ...] = (
     *(
         Wait(delivered(_given("fix_checks")), {"ci": "failure", **more}, later, ("review_1", "fix_checks", RETRY))
         for more, later in GOING
+    ),
+    # the checks of the head are pending again while the fix of a red one runs, or cannot be read
+    *(
+        Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": why}, MINUTE, ("review_2", "fix_checks", RETRY))
+        for why in (("checks_pending", None, ()), ("light_missing", None, ()), ("read_failed", "http_502", ()))
     ),
     *(Wait(delivered(_given("conflict")), {"mergeable": "unknown", **more}, later) for more, later in GOING[1:]),
 )
@@ -150,6 +156,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 assert held is not True, (at, reason, own, kind)
     named = {"person_wait", "no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
+    named |= {"light_missing", "read_failed"}
     assert seen >= named
 
 
@@ -172,8 +179,8 @@ def test_a_running_fix_holds_the_orders_the_state_of_the_head_says(reason: str) 
             lifted = one.held(kind, HEAD, lambda name: False)
             assert lifted is (None if (reason, kind) == ("work_running", "review_1") else False)
         assert Drive((one,)).waited(kind, HEAD, NOW, None) is (True if fact is None and sure else None)
-    # the fix waits in a step of its own only while the check is red: once it is green the Review 2 comes
-    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is False
+    # while the checks are pending again the Review 2 waits; once they are green it comes, the fix or not
+    assert Standing(NOW, "fixing", reason, own="fix_checks").held("review_2", HEAD) is (reason == "checks_pending")
 
 
 @pytest.mark.parametrize("kind", WANTS)

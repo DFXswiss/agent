@@ -299,13 +299,13 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
 ) -> None:
     calls: list[str] = []
 
-    def run(command: list[str], **_: object) -> SimpleNamespace:
+    def run(command: list[str], _: object) -> str:
         calls.append(f"{Path(command[4]).name} {command[-1]}")
         if command[4].endswith("psql") or command[-1] == "stop":
             raise vm.subprocess.CalledProcessError(1, command[4], stderr=f"{command[-1]} refused")
-        return SimpleNamespace(stdout="")
+        return ""
 
-    monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm, "call", run)
     monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
     small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}", "--seconds=1")
@@ -331,7 +331,7 @@ def test_signals_at_any_moment_leave_no_cluster_behind(
 ) -> None:
     calls: list[str] = []
 
-    def run(_: object, program: str, *more: str) -> str:
+    def run(_: object, program: str, *more: str, **_released: object) -> str:
         name = more[-1] if program.endswith("pg_ctl") else Path(program).name
         told(name)
         calls.append(name)
@@ -368,11 +368,12 @@ def test_a_measurement_told_to_stop_removes_its_cluster(
 ) -> None:
     calls: list[str] = []
 
-    def run(_: object, program: str, *more: str) -> str:
+    def run(_: object, program: str, *more: str, released: Any = contextlib.nullcontext) -> str:
         name = more[-1] if program.endswith("pg_ctl") else Path(program).name
-        if name in during.split():
-            for number in (signal.SIGTERM, signal.SIGINT):
-                os.kill(os.getpid(), number)
+        with released():
+            if name in during.split():
+                for number in (signal.SIGTERM, signal.SIGINT):
+                    os.kill(os.getpid(), number)
         calls.append(name)
         return "on"
 
@@ -400,7 +401,8 @@ def test_a_signal_while_a_process_starts_leaves_none_behind(
     (programs / "bpftrace").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PROGRAM", str(tmp_path / "program"))
-    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    # longer than the test may take: the signal does not wait for the probes
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 60.0 if starting == "tracer" else 0.5)
     tracers: list[subprocess.Popen[bytes]] = []
 
     class Tracer(subprocess.Popen):  # type: ignore[type-arg]
@@ -459,6 +461,60 @@ def test_a_signal_while_the_end_of_a_worker_is_collected_ends_the_script(
     assert len(calls) == 4  # three probes and the one that sleeps, each collected once
 
 
+@pytest.mark.usefixtures("stoppable")
+def test_a_signal_ends_a_running_measurement_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    small(monkeypatch, tmp_path, "--seconds=60")
+    script = threading.main_thread().ident
+    assert script is not None
+    told = threading.Timer(1.0, signal.pthread_kill, (script, signal.SIGTERM))
+    # outside of the measurement the signal fails this test and does not end the process of the tests
+    signal.signal(signal.SIGTERM, lambda *_: pytest.fail("the signal came outside of the measurement"))
+    began = time.monotonic()
+    told.start()
+    try:
+        with pytest.raises(SystemExit) as raised:
+            vm.main()
+    finally:
+        told.cancel()
+        told.join()
+    assert raised.value.code == 2
+    assert 1 <= time.monotonic() - began < 20
+    assert vm.multiprocessing.active_children() == []
+    assert list((tmp_path / "files").iterdir()) == []
+
+
+def ended(pid: str) -> bool:
+    """The kernel ends a process, and init collects it a moment later, also between two looks at it."""
+    try:
+        return "\nState:\tZ" in Path("/proc", pid, "status").read_text(encoding="utf-8")
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
+@pytest.mark.usefixtures("stoppable")
+def test_a_stopped_call_ends_what_its_program_started(tmp_path: Path) -> None:
+    # the program itself sends the signal, a second after its start: by then the script waits for its end
+    program = f"sleep 60 & echo $! > {tmp_path / 'pid'}; sleep 1; kill -TERM $PPID; wait"
+    began = time.monotonic()
+    with pytest.raises(SystemExit) as raised, vm.held() as released:
+        vm.call(["bash", "-c", program], released)
+    assert raised.value.code == 2
+    pid = (tmp_path / "pid").read_text(encoding="utf-8").strip()
+    while not (gone := ended(pid)) and time.monotonic() < began + 20:
+        time.sleep(0.01)
+    assert gone
+    assert 1 <= time.monotonic() - began < 20  # and not at the planned end of the program
+
+
+def test_a_call_says_how_its_program_ended() -> None:
+    sid, pid = vm.call(["bash", "-c", "ps -o sid= -p $$; echo $$"], contextlib.nullcontext).split()
+    assert sid == pid  # a session of its own
+    with pytest.raises(vm.subprocess.CalledProcessError) as failed:
+        vm.call(["bash", "-c", "echo refused >&2; exit 3"], contextlib.nullcontext)
+    assert (failed.value.returncode, failed.value.stderr) == (3, "refused\n")
+
+
 def test_a_worker_that_misses_the_first_signal_is_told_again(tmp_path: Path) -> None:
     def deaf() -> None:
         told: list[int] = []
@@ -470,8 +526,7 @@ def test_a_worker_that_misses_the_first_signal_is_told_again(tmp_path: Path) -> 
 
         signal.signal(signal.SIGTERM, listen)
         (tmp_path / "ready").touch()
-        while True:
-            time.sleep(0.01)
+        time.sleep(20)
 
     def measured() -> None:
         with vm.working({"deaf": worker}, contextlib.nullcontext):
@@ -544,13 +599,12 @@ def test_a_line_the_tracer_prints_late_is_not_lost(tmp_path: Path, monkeypatch: 
 def test_a_program_a_signal_ended_before_it_began_runs_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ends = iter([-signal.SIGTERM, -signal.SIGINT, 0, 1])
 
-    def run(command: list[str], *, start_new_session: bool, **_: object) -> SimpleNamespace:
-        assert start_new_session
+    def run(command: list[str], _: object) -> str:
         if code := next(ends):
             raise vm.subprocess.CalledProcessError(code, command)
-        return SimpleNamespace(stdout="done")
+        return "done"
 
-    monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm, "call", run)
     cluster = vm.Cluster(tmp_path)
     assert cluster.run("pg_ctl", "stop") == "done"
     with pytest.raises(vm.subprocess.CalledProcessError):
@@ -601,8 +655,9 @@ def test_one_insert_over_the_bound_makes_the_measurement_red(
         def sql(self, _: str) -> str:
             return "on"
 
-        def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
+        def inserts(self, seconds: float, rate: int, released: object) -> list[tuple[int, int]]:
             assert (seconds, rate) == (1, 100)
+            assert released is not contextlib.nullcontext  # a signal ends the wait for the client
             return [(0, MS), (0, slow_ms * MS)]
 
     monkeypatch.setattr(vm, "Cluster", Cluster)
@@ -685,22 +740,28 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
 def test_the_cluster_keeps_the_defaults_and_reads_every_insert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def run(command: list[str], **_: object) -> SimpleNamespace:
+    @contextlib.contextmanager
+    def released() -> Iterator[None]:
+        yield
+
+    def run(command: list[str], given: object) -> str:
         assert command[:4] == ["runuser", "-u", "postgres", "--"]
+        # a signal ends the measuring client, and nothing that makes or stops the cluster
+        assert given is (released if command[4].endswith("pgbench") else contextlib.nullcontext)
         calls.append(command[4:])
         if command[4].endswith("pgbench"):
             # client, transaction, latency in us with the lag, script, second, microsecond, lag in us
             lines = "0 1 1500 0 1000 500000 500\n0 2 101000 0 1001 0 0\n"
             prefix = command[command.index("--log-prefix") + 1]
             Path(f"{prefix}.1").write_text(lines, encoding="utf-8")
-        return SimpleNamespace(stdout="on\n")
+        return "on\n"
 
-    monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm, "call", run)
     monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
     with vm.Cluster(tmp_path) as cluster:
         assert cluster.sql("SHOW fsync") == "on"
-        inserts = cluster.inserts(2.0, 100)
+        inserts = cluster.inserts(2.0, 100, released)
     assert [ended - began for began, ended in inserts] == [MS, 101 * MS]
     assert inserts[1][1] - inserts[0][1] == 500 * MS
     assert [Path(call[0]).name for call in calls] == ["initdb", "pg_ctl", "psql", "psql", "pgbench", "pg_ctl"]
@@ -713,7 +774,7 @@ def test_the_cluster_keeps_the_defaults_and_reads_every_insert(tmp_path: Path, m
 def test_a_missing_or_empty_log_of_the_database_is_no_measurement(
     log: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def run(cluster: object, *command: str) -> str:
+    def run(cluster: object, *command: str, **_: object) -> str:
         if command[0].endswith("pgbench") and log is not None:
             Path(f"{command[command.index('--log-prefix') + 1]}.1").write_text(log, encoding="utf-8")
         return "on"

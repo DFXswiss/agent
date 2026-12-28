@@ -118,17 +118,17 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     ),
     # a second start of a light run whose time limit ended it; in the step of the job `rerun` a red run ends the wait
     machine.RERUN_PENDING: (_held("fix_checks"), {machine.RERUN: _held(unsure={"fix_checks"})}),
-    # in the step `checks`: the checks the coordinator read are not green, or it could not read them
+    # in the step `checks`: the checks the coordinator read are not green, or it could not read them; the same while the
+    # fix of a red check stays the head's job and its checks are pending again (`_checking`)
     **dict.fromkeys(
         (
             *(machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.FORK_HEAD),
             *("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"),
         ),
-        (_held("review_2"), dict[str, Held]()),
+        (_held("review_2"), {machine.FIXING: _held("review_2", OWN)}),
     ),
-    # and the same reason names a check run that goes hours after a fix was given, which holds what the fix does
-    # (`_unpushed`)
-    machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held(OWN), machine.CONFLICT: EVERY}),
+    # this one also names a check run that goes hours after any fix was given (`_unpushed`)
+    machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
     # a finished head, a wait without a named reason, and what is no wait of a pull request the coordinator drives
     **dict.fromkeys(
         (machine.READY_PENDING, machine.MERGE_PENDING, machine.SILENT, "not_named", *ABOUT_JOB, *BESIDE),

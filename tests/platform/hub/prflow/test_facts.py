@@ -73,6 +73,9 @@ def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, li
     assert not facts.assessment_of(replace(draft, draft=False), NOW, kept).merge_allowed
     assert facts.assessment_of(replace(draft, light_missing=True), NOW, kept).light == ("failed" if red else "missing")
     assert facts.assessment_of(draft, NOW).heavy_rows_open is False
+    unjudged = facts.assessment_of(draft, NOW, {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "pending"}})
+    assert unjudged.light == ("failed" if red else "pending")  # a missing verdict lets nothing pass
+    assert (unjudged.heavy_rows_open, unjudged.heavy_rows_unjudged) == (False, True)
 
 
 def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None:

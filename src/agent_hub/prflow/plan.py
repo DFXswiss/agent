@@ -70,8 +70,9 @@ them:
   its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
-  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. An
-  unreadable light state asks a person (`ask`, `light_unreadable`).
+  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. While
+  nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
+  An unreadable light state asks a person (`ask`, `light_unreadable`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -223,8 +224,11 @@ class Assessment:
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
-    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is on the head and not
-    green: a heavy run the change touches has no renewed row yet that passed or is ignored. No light check."""
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
+    change touches has no renewed row yet that passed or is ignored. No light check."""
+    heavy_rows_unjudged: bool = False
+    """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
+    meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""
     light_timed_out: bool = False
     """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False

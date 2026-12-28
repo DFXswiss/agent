@@ -37,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.credentials.routes import user_author
+from agent_hub.db import snapshot
 from agent_hub.deploy import attention, entries, targets
 from agent_hub.deploy.targets import NewTarget, Target
 from agent_hub.device.tasks import decode_cursor, encode_cursor
@@ -184,7 +185,7 @@ async def list_targets(
             answer["total"] = targets.total(connection, wg_id) if more else len(found)
         return answer
 
-    return await _in_transaction(context, work)
+    return await asyncio.to_thread(snapshot.read, context.pool, work)  # the page and its total see the same targets
 
 
 @router.get("/v1/deploy-targets/{id}", auth="browser", right="wg:read", read_resource="deploy_target")
