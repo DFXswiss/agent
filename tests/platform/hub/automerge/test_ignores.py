@@ -484,6 +484,7 @@ def test_a_hold_of_the_budget_ends_the_build(
 def test_a_judged_build_is_never_taken_as_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     kept: list[Any] = []
     monkeypatch.setattr(hubfacts, "_seen", lambda *_args, **_named: "seen")
+    monkeypatch.setattr(hubfacts, "_drafted", lambda *_args: None)  # what a Ready carries keeps its build's time
     monkeypatch.setattr(unchanged.UNCHANGED, "keep", lambda _key, seen: kept.append(seen))
     job: Any = SimpleNamespace(pull=SimpleNamespace(repo_id=uuid7(), number=NUMBER))
     for facts in (built(), ignores.with_reasons(built(), [])):

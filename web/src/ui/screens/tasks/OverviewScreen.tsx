@@ -81,9 +81,9 @@ import { PickerSelect } from '../../lists/PickerSelect';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
-import { DeployApprovalList } from '../home/DeployApprovals';
+import { DeployApprovalsLink } from '../home/DeployApprovals';
 import { CaptureForm } from './CaptureForm';
-import { FirstTask, workgroupLabel } from './FirstTask';
+import { FirstTask } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { useRangeMode } from './useRangeMode';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
@@ -270,8 +270,6 @@ export function OverviewScreen() {
   const directories = useDirectories(all);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
-  // the open deploy requests that lead "Waiting for me" (ADR-849 section 7), as `DeployApprovalList` read them
-  const [deploys, setDeploys] = useState(0);
   // the state of the list in its address (module comment)
   const { values: keyed, write } = useUrlFilters(KEYS);
   const columnParams = useColumnParams();
@@ -718,20 +716,18 @@ export function OverviewScreen() {
           <label htmlFor={situationId} className={FIELD_LABEL}>
             {t('tasks.filter.situation')}
           </label>
-          <select
+          <PickerSelect
             id={situationId}
             className={`${FIELD_CONTROL} truncate pr-10`}
+            options={[
+              { value: '', label: t('tasks.filter.all') },
+              ...SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
+            ]}
             value={situation ?? ''}
-            onChange={(event) => write({ [SITUATION]: event.target.value === '' ? null : event.target.value })}
-            data-testid="tasks.filter.situation"
-          >
-            <option value="">{t('tasks.filter.all')}</option>
-            {SITUATIONS.map((name) => (
-              <option key={name} value={name}>
-                {t(`attention.counter.${name}`)}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => write({ [SITUATION]: next === '' ? null : next })}
+            testId="tasks.filter.situation"
+            overlay
+          />
         </span>
         {/* the table orders by its columns instead */}
         {mode !== 'table' && <OrderSelect sorts={sorts} />}
@@ -931,32 +927,23 @@ export function OverviewScreen() {
       {list !== null && situation !== null ? (
         // a situation of the start page: its tasks as the hub's attention list of the route's organization, searched
         // by the title of the filter card
-        <AttentionGroup
-          org={org}
-          category={list.category}
-          filter={list.filter}
-          title={t(`attention.counter.${situation}`)}
-          empty={t(`tasks.situation.empty.${situation}`)}
-          state={state}
-          userId={userId}
-          directory={directory}
-          now={now}
-          query={search}
-          // "Waiting for me" starts with the open deploy requests that wait for the reader (ADR-849 section 7), which
-          // the hub counts in it
-          // and stands for them, so once they were read the list says nothing waits only while neither waits
-          {...(situation === MINE && {
-            lead: (
-              <DeployApprovalList
-                org={org}
-                wgName={(id) => workgroupLabel(t, directory, state, id)}
-                onCount={setDeploys}
-                testId="tasks.situation.deploys"
-              />
-            ),
-            leading: deploys,
-          })}
-        />
+        <>
+          {/* what waits for the reader and is no task: the open deploy requests (ADR-849 section 7), which the hub counts
+              in "Waiting for me", at their own page */}
+          {situation === MINE && <DeployApprovalsLink org={org} testId="tasks.situation.deploys" />}
+          <AttentionGroup
+            org={org}
+            category={list.category}
+            filter={list.filter}
+            title={t(`attention.counter.${situation}`)}
+            empty={t(`tasks.situation.empty.${situation}`)}
+            state={state}
+            userId={userId}
+            directory={directory}
+            now={now}
+            query={search}
+          />
+        </>
       ) : (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}

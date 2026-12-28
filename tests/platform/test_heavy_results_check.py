@@ -1348,6 +1348,9 @@ def test_a_missing_entry_and_one_of_a_shared_file_are_found(repository: Reposito
             "web/src/ui/screens/home/Home.tsx",
             {"web e2e devices/dashboard and home", "web e2e volume/home and overview"},
         ),
+        # a pull request that adds a hub column owes the run that compares the columns with their map (ADR-046)
+        ("src/agent_hub/db/migrations/20991231235959_a_new_column.sql", {"hub/crypto and db"}),
+        ("tests/platform/hub/db/test_column_map.py", {"hub/crypto and db"}),
         ("pyproject.toml", set()),
     ],
 )

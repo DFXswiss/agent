@@ -201,6 +201,7 @@ export function RepoPullsScreen() {
       searchLabel={t('repos.open.repo.search')}
       sorts={sorts}
       filters={filters}
+      filteredByHub
       intro={
         <>
           {/* the filter stands in every state of the read, also while a new age is read or after a failed read */}

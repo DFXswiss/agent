@@ -20,7 +20,8 @@ Beside them `bpftrace` reports each step that took over `--trace-ms`:
 - `disk`: a request of the virtual disk from its issue to its completion - the time below the VM.
 - `layer`: the same of a device the VM makes itself, such as the loop device of the task volume - time inside the VM,
   which holds the time of the requests of the virtual disk it waits for.
-- `queue`: a request before its issue - the time in the VM's own queue.
+- `queue`: a request before its last issue - the time in the VM's own queue, also of one the device had refused, as
+  one value however often it did.
 - `journal`: a commit of a file system's journal.
 - `sync`: a file's `fsync` in ext4, with the process that called it (the loop device's worker is `kworker` or `loop`).
 
@@ -48,6 +49,7 @@ import datetime
 import json
 import math
 import multiprocessing
+import multiprocessing.connection
 import os
 import re
 import shutil
@@ -68,38 +70,56 @@ LOAD_BLOCKS = 512
 POSTGRES = Path("/usr/lib/postgresql/16/bin")
 ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
+LINES_SECONDS = 1.0
+"""`bpftrace` has printed the lines of the measurement by then: told to end, it drops those that still wait."""
 END_SECONDS = 60.0
-"""`bpftrace` has written its last lines by then."""
+"""`bpftrace` has written its figures and ended by then."""
 LOST = re.compile(r"@lost\[(\d+), (\d+)\]: (\d+)|Lost (\d+) events")
+STOPS = (signal.SIGTERM, signal.SIGINT)
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
 rawtracepoint:block_rq_insert { @insert[arg0] = nsecs; }
-rawtracepoint:block_rq_merge { delete(@insert[arg0]); }
+rawtracepoint:block_rq_merge { delete(@insert[arg0]); delete(@wait[arg0]); }
 rawtracepoint:block_rq_requeue { delete(@issue[arg0]); }
 rawtracepoint:block_rq_issue
 {
   $rq = (struct request *)arg0;
   $disk = $rq->q->disk;
-  if (@issue[arg0]) { @lost[$disk->major, $disk->first_minor] = count(); }
-  @issue[arg0] = nsecs;
-  $queued = @insert[arg0];
-  if ($queued && nsecs - $queued > LIMIT) {
-    printf("queue %lld %lld %d:%d %d %d %s\n", $queued, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
-      $rq->__data_len, comm);
+  if (@issue[arg0]) {
+    @lost[$disk->major, $disk->first_minor] = count();
+    delete(@wait[arg0]);
+  }
+  $now = nsecs;
+  @issue[arg0] = $now;
+  // a request the device refuses is issued again: it has waited since its first insert or issue, with its first size
+  if (!@wait[arg0]) {
+    @wait[arg0] = @insert[arg0] ? @insert[arg0] : $now;
+    @bytes[arg0] = $rq->__data_len;
+    @by[arg0] = comm;
   }
   delete(@insert[arg0]);
 }
-rawtracepoint:block_rq_complete /@issue[arg0]/
+// a device may answer a request in parts: `arg2` bytes now, and it ends with the last of them
+rawtracepoint:block_rq_complete /@issue[arg0] && arg2 >= ((struct request *)arg0)->__data_len/
 {
   $rq = (struct request *)arg0;
   $disk = $rq->q->disk;
   $began = @issue[arg0];
+  $queued = @wait[arg0];
+  if ($began - $queued > LIMIT) {
+    printf("queue %lld %lld %d:%d %d %d %s\n", $queued, $began, $disk->major, $disk->first_minor, $rq->cmd_flags,
+      @bytes[arg0], @by[arg0]);
+  }
   if (nsecs - $began > LIMIT) {
-    printf("disk %lld %lld %d:%d %d %d -\n", $began, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags, arg2);
+    printf("disk %lld %lld %d:%d %d %d -\n", $began, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
+      @bytes[arg0]);
   }
   @requests[$disk->major, $disk->first_minor, $rq->cmd_flags & 0xff] = count();
   delete(@issue[arg0]);
+  delete(@wait[arg0]);
+  delete(@bytes[arg0]);
+  delete(@by[arg0]);
 }
 tracepoint:jbd2:jbd2_start_commit { @commit[args->dev] = nsecs; }
 tracepoint:jbd2:jbd2_end_commit /@commit[args->dev]/
@@ -118,8 +138,14 @@ kretprobe:ext4_sync_file /@sync[tid]/
   delete(@sync[tid]);
 }
 kprobe:ksys_sync { printf("syncall %lld %lld - - 0 %s\n", nsecs, nsecs, comm); }
-END { clear(@insert); clear(@issue); clear(@commit); clear(@sync); }
+END
+{
+  clear(@insert); clear(@issue); clear(@wait); clear(@bytes); clear(@by); clear(@commit); clear(@sync);
+}
 """
+
+
+Released = Callable[[], contextlib.AbstractContextManager[None]]
 
 
 class Failed(Exception):
@@ -134,25 +160,27 @@ def moment(boot_ns: int) -> str:
 
 def probe(directory: Path, seconds: float, every: float, out: Path) -> None:
     path = directory / f"disk-probe-{os.getpid()}"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        block = os.urandom(BLOCK)
-        for offset in range(0, FILE_BYTES, BLOCK):
-            os.pwrite(fd, block, offset)
-        os.fsync(fd)
-        values = []
-        until = time.monotonic() + seconds
-        offset = 0
-        while time.monotonic() < until:
-            began = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-            os.pwrite(fd, block, offset)
-            os.fdatasync(fd)
-            values.append((began, time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
-            offset = (offset + BLOCK) % FILE_BYTES
-            time.sleep(every)
-    finally:
-        os.close(fd)
-        path.unlink()
+    values = []
+    with held() as released:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with released():
+                block = os.urandom(BLOCK)
+                for offset in range(0, FILE_BYTES, BLOCK):
+                    os.pwrite(fd, block, offset)
+                os.fsync(fd)
+                until = time.monotonic() + seconds
+                offset = 0
+                while time.monotonic() < until:
+                    began = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+                    os.pwrite(fd, block, offset)
+                    os.fdatasync(fd)
+                    values.append((began, time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
+                    offset = (offset + BLOCK) % FILE_BYTES
+                    time.sleep(every)
+        finally:
+            os.close(fd)
+            path.unlink()
     out.write_text(json.dumps(values), encoding="utf-8")
 
 
@@ -175,21 +203,23 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
     path = directory / f"disk-load-{os.getpid()}"
     block = os.urandom(1024**2)
     until = time.monotonic() + seconds
-    with path.open("xb", buffering=0) as file:
+    with held() as released, path.open("xb", buffering=0) as file:
         try:
-            began, written = time.monotonic(), 0
-            while time.monotonic() < until:
-                file.write(block)
-                written += 1
-                if written % LOAD_BLOCKS == 0:
-                    file.seek(0)
-                time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
+            with released():
+                began, written = time.monotonic(), 0
+                while time.monotonic() < until:
+                    file.write(block)
+                    written += 1
+                    if written % LOAD_BLOCKS == 0:
+                        file.seek(0)
+                    time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
         finally:
             path.unlink()
 
 
 @contextlib.contextmanager
-def tracing(out: Path, limit_ms: int) -> Any:
+def tracing(out: Path, limit_ms: int, released: Released = contextlib.nullcontext) -> Any:
+    """The trace runs beside the body. Signals are held outside `released`, so none can leave the tracer behind."""
     if shutil.which("bpftrace") is None:
         yield
         return
@@ -198,9 +228,12 @@ def tracing(out: Path, limit_ms: int) -> Any:
     with out.open("wb") as file:
         tracer = subprocess.Popen(["bpftrace", "-q", "-e", program], stdout=file, stderr=file, env=environment)
         try:
-            time.sleep(ATTACH_SECONDS)
+            with released():
+                time.sleep(ATTACH_SECONDS)
             running(tracer, out)
             yield
+            with released():
+                time.sleep(LINES_SECONDS)
             running(tracer, out)
         finally:
             tracer.send_signal(signal.SIGINT)
@@ -280,18 +313,83 @@ def explained(value: tuple[int, int], events: list[dict[str, Any]]) -> list[str]
     ]
 
 
+def stop(*_: object) -> None:
+    """The first signal ends the program; a later one may not interrupt what it then stops and removes."""
+    for number in STOPS:
+        signal.signal(number, signal.SIG_IGN)
+    sys.exit(2)
+
+
+@contextlib.contextmanager
+def held() -> Iterator[Released]:
+    """SIGTERM and SIGINT wait for the end of the body: a program stopped in the middle of making or removing a cluster,
+    of starting a process or of creating a file, would leave a part behind. Only below `with released():` they end the
+    program at once."""
+    came: list[int] = []
+
+    def hold(number: int, _: object) -> None:
+        came.append(number)
+
+    @contextlib.contextmanager
+    def released() -> Iterator[None]:
+        try:
+            for number in STOPS:
+                signal.signal(number, stop)
+            if came:
+                stop()
+            yield
+        finally:
+            for number in STOPS:
+                signal.signal(number, hold)
+
+    before = {number: signal.getsignal(number) for number in STOPS}
+    try:
+        for number in STOPS:
+            signal.signal(number, hold)
+        yield released
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+        if came:
+            stop()
+
+
+def call(command: list[str], released: Released) -> str:
+    """What a program says that ended well. It gets a session of its own: a Ctrl-C of the terminal reaches this program
+    alone, which then ends the whole process group, for `runuser` would leave the program it started behind."""
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd="/", start_new_session=True
+    ) as process:
+        try:
+            with released():
+                out, error = process.communicate()
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, out, error)
+    return out
+
+
 class Cluster:
     """A cluster with PostgreSQL's defaults, as the test setup makes it, in a new directory of its own below
-    `directory`. PostgreSQL refuses root, so root runs it as `postgres`."""
+    `directory`. PostgreSQL refuses root, so root runs it as `postgres`. Signals are the caller's to hold (`held`)."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.data = directory
         self.root = os.geteuid() == 0
 
-    def run(self, *argv: str) -> str:
+    def run(self, *argv: str, released: Released = contextlib.nullcontext) -> str:
         command = ["runuser", "-u", "postgres", "--", *argv] if self.root else [*argv]
-        return subprocess.run(command, check=True, capture_output=True, text=True, cwd="/").stdout
+        while True:
+            try:
+                return call(command, released)
+            except subprocess.CalledProcessError as error:
+                # the Ctrl-C came just before the new process had its own session: it ended without having begun
+                if -error.returncode not in STOPS:
+                    raise
 
     def own(self, path: Path) -> None:
         if self.root:
@@ -299,15 +397,9 @@ class Cluster:
 
     def __enter__(self) -> Cluster:
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
         try:
-            self.own(self.data)
-            self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-U", "postgres", "-A", "trust", "-E", "UTF8",
-                     "--locale=C")  # fmt: skip
-            options = f"-p 55999 -k {self.data} -c listen_addresses="
-            self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
-                     "start")  # fmt: skip
-            self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+            self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
+            self.start()
         except BaseException:
             # nothing may be left, and the first failure is the one to report: a cluster that never ran cannot stop
             with contextlib.suppress(subprocess.CalledProcessError, OSError):
@@ -315,26 +407,38 @@ class Cluster:
             raise
         return self
 
+    def start(self) -> None:
+        self.own(self.data)
+        self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-U", "postgres", "-A", "trust", "-E", "UTF8",
+                 "--locale=C")  # fmt: skip
+        options = f"-p 55999 -k {self.data} -c listen_addresses="
+        self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
+                 "start")  # fmt: skip
+        self.sql("CREATE TABLE t (id bigserial PRIMARY KEY, v text)")
+
     def __exit__(self, *_: object) -> None:
+        if self.data == self.directory:
+            return  # no directory of its own was made, and the one given is not this program's to remove
         try:
             self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
         finally:
             shutil.rmtree(self.data, ignore_errors=True)
 
-    def client(self, program: str, *argv: str) -> str:
-        return self.run(str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
+    def client(self, program: str, *argv: str, released: Released = contextlib.nullcontext) -> str:
+        command = (str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
+        return self.run(*command, released=released)
 
     def sql(self, text: str) -> str:
         return self.client("psql", "-At", "-c", text).strip()
 
-    def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
+    def inserts(self, seconds: float, rate: int, released: Released = contextlib.nullcontext) -> list[tuple[int, int]]:
         """Began and ended of every transaction, each the INSERT of one row with its commit."""
         script = self.data / "insert.sql"
         script.write_text("INSERT INTO t (v) VALUES (repeat('x', 200));\n", encoding="utf-8")
         self.own(script)
         self.client(
             "pgbench", "-n", "-c", "1", "-R", str(rate), "-T", str(int(seconds)), "-f", str(script), "-l",
-            "--log-prefix", f"{self.data}/inserts", "postgres",
+            "--log-prefix", f"{self.data}/inserts", "postgres", released=released,
         )  # fmt: skip
         offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         values = []
@@ -360,27 +464,35 @@ def steal() -> int:
 
 def work(target: Callable[..., None], *args: object) -> None:
     """The body of a worker: told to stop, it still removes its file."""
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    for number in STOPS:
+        signal.signal(number, stop)
     target(*args)
 
 
 @contextlib.contextmanager
-def working(workers: dict[str, multiprocessing.Process]) -> Iterator[None]:
+def working(workers: dict[str, multiprocessing.Process], released: Released) -> Iterator[None]:
     """All of them run beside the body and have ended after it, whatever fails. One that failed measured nothing, or
-    left the others without the load."""
+    left the others without the load. Signals are held but for the wait for the end."""
     started = []
     try:
         for worker in workers.values():
             worker.start()
             started.append(worker)
         yield
+        with released():
+            for worker in started:
+                multiprocessing.connection.wait([worker.sentinel])
+        # a signal while the end of a worker is collected would leave it as running for good
         for worker in started:
             worker.join()
     except BaseException:
         for worker in started:
             worker.terminate()
         for worker in started:
-            worker.join()
+            worker.join(1)
+            while worker.is_alive():  # it was told before it listened
+                worker.terminate()
+                worker.join(1)
         raise
     failed = [f"{name} ended with {worker.exitcode}" for name, worker in workers.items() if worker.exitcode]
     if failed:
@@ -393,7 +505,12 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     inserts: list[tuple[int, int]] = []
     trace = shutil.which("bpftrace") is not None
     cluster = Cluster(database) if database else None
-    with cluster or contextlib.nullcontext(), tracing(out / f"{name}.trace", options.trace_ms):
+    trace_file = out / f"{name}.trace"
+    with (
+        held() as released,
+        cluster or contextlib.nullcontext(),
+        tracing(trace_file, options.trace_ms, released),
+    ):
         settings = {key: cluster.sql(f"SHOW {key}") for key in SETTINGS} if cluster else {}
         started, stolen = time.clock_gettime_ns(time.CLOCK_BOOTTIME), steal()
         for target, directory in targets.items():
@@ -403,11 +520,11 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         workers["pause"] = multiprocessing.Process(target=work, args=(pauses, seconds, out / f"{name}.pause.json"))
         if options.load:
             workers["load"] = multiprocessing.Process(target=work, args=(load, options.load_dir, seconds, options.load))
-        with working(workers):
+        with working(workers, released):
             if cluster:
-                inserts = cluster.inserts(seconds, options.rate)
+                inserts = cluster.inserts(seconds, options.rate, released)
         stolen = steal() - stolen
-    events, rest = traced(out / f"{name}.trace") if trace else ([], [])
+    events, rest = traced(trace_file) if trace else ([], [])
     lost: dict[str, int] = {}
     for at in filter(None, map(LOST.fullmatch, rest)):
         what = "lines" if at[4] else f"{at[1]}:{at[2]}"
@@ -481,8 +598,8 @@ def main() -> int:
         parser.error("--load must not be under 0")
     if options.no_idle and not options.database:
         parser.error("--no-idle without --database measures nothing")
-    if options.database and options.seconds < 1:
-        parser.error("--database needs --seconds of 1 or more")
+    if options.database and (options.seconds < 1 or options.seconds % 1):
+        parser.error("--database needs whole --seconds of 1 or more")
     targets = {"volume": options.volume, "root": options.root, "boot": options.boot}
     slow = 0
     try:
@@ -504,6 +621,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # told to stop, it still stops its workers, its tracer and its cluster
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     sys.exit(main())

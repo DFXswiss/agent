@@ -24,11 +24,14 @@ def _id(ms: int) -> str:
     return ids.uuid7(1_795_000_000_000 + ms)
 
 
-def _charge(bill: Bill, *, task: str, session: str, amount: int, at: datetime, kind: str = "tokens") -> None:
+def _charge(
+    bill: Bill, *, task: str, session: str, amount: int, at: datetime, kind: str = "tokens", person: str | None = None
+) -> None:
     quantity = TOKENS if kind == "tokens" else {"runtime_ms": 1000}
     bill.execute(
         "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
-        " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, 1, %s)",
+        " amount_micro_usd, price_version, quantity, triggered_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, 1, %s, %s)",
         ids.uuid7(),
         bill.org,
         bill.meter.desk.wg,
@@ -39,6 +42,7 @@ def _charge(bill: Bill, *, task: str, session: str, amount: int, at: datetime, k
         at,
         amount,
         Jsonb(quantity),
+        person,
     )
 
 
@@ -112,6 +116,42 @@ def test_task_charges_page_by_page(bill: Bill, charged_task: tuple[str, list[str
     assert len(_get(bill, f"/v1/tasks/{task}/charges?before={page['next_before']}")["sessions"]) == 1
     newest = _get(bill, f"/v1/tasks/{task}/charges?limit=200")
     assert (len(newest["sessions"]), newest["next_before"], newest["total_micro_usd"]) == (4, None, 611)
+
+
+def test_the_people_of_a_task_s_charges_page_by_page(bill: Bill) -> None:
+    """LISTS-HUB-PARTS: the pages count the sessions and the people; `people` stays whole unless `people=<n>` asks for
+    its first ones, and its own route goes on behind them."""
+    task, _session = bill.meter.session("platform")
+    now = bill.hub.clock()
+    first, second, third = _id(1), _id(2), _id(3)
+    small, large = sorted(ids.uuid7() for _ in range(2))
+    for session, person, amount in ((first, small, 110), (second, large, 200), (third, None, 300)):
+        _charge(bill, task=task, session=session, amount=amount, at=now - timedelta(minutes=1), person=person)
+    path = f"/v1/tasks/{task}/charges"
+    whole = _get(bill, path)
+    assert {"total", "people_total"} & set(whole) == set()
+    amounts = [(row["user_id"], row["total_micro_usd"]) for row in whole["people"]]
+    assert amounts == [(None, 300), (large, 200), (small, 110)]
+    # the largest amount first, the consumption without a person last
+    ordered = [whole["people"][1], whole["people"][2], whole["people"][0]]
+    page = _get(bill, f"{path}?limit=2")
+    assert (page["total"], page["people_total"], page["people"]) == (3, 3, whole["people"])
+    for count in (1, 2, 3, 200):
+        asked = _get(bill, f"{path}?people={count}")
+        assert (asked["people"], asked["people_total"], asked["total_micro_usd"]) == (ordered[:count], 3, 610)
+        assert _sessions(asked) == [third, second, first]
+    found, before = [], ""
+    while True:
+        rows = _get(bill, f"{path}/people?limit=1{before}")
+        assert rows["total"] == 3
+        found += rows["people"]
+        if rows["next_before"] is None:
+            break
+        before = f"&before={rows['next_before']}"
+    assert found == ordered
+    # two people with the same amount: by their ID
+    _charge(bill, task=task, session=first, amount=90, at=now, person=small)
+    assert [row["user_id"] for row in _get(bill, f"{path}/people")["people"]] == [small, large, None]
 
 
 def test_workgroup_charges_without_paging_and_cut(bill: Bill, monkeypatch: pytest.MonkeyPatch) -> None:

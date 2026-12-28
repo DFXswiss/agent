@@ -3,13 +3,15 @@
     ["id", "smallint"],
     ["computed_through", "timestamp with time zone"],
     ["backfill_before", "timestamp with time zone"],
-    ["backfill_done", "boolean"]
+    ["backfill_done", "boolean"],
+    ["received_through", "timestamp with time zone"],
+    ["redo_before", "timestamp with time zone"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "UPDATE"],
   "notes": {
     "columns": [
-      "the cursor of the pass of the fleet's steps and of its back-fill (20261226213000_fleet_steps)"
+      "the cursor of the pass of the fleet's steps and of its back-fill (20261226213000_fleet_steps); how far it took in late work and how far its redo still goes back (20261227221157_fleet_step_late_and_redo)"
     ],
     "writer": [
       "one row the migration seeds; the pass moves it and never inserts or deletes one (20261226213000_fleet_steps)"

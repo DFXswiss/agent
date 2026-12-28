@@ -13,7 +13,7 @@ import { Fragment } from 'react';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { axisPlace, sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
-import { seriesColor, useChartColors } from './colors';
+import { seriesColor, seriesDash, seriesMark, useChartColors } from './colors';
 import type { ChartPreview, ChartProps } from './types';
 
 /** The coordinates a sparkline is drawn in. */
@@ -158,6 +158,8 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   // the colours of the page's theme (`colors.ts`)
   const colors = useChartColors(props.palette);
+  const dash = (index: number) =>
+    props.palette === undefined || props.bars !== undefined ? undefined : seriesDash(colors, index);
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
   // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
   // named as now, and the preview by its caption, so the dashes are not its only sign
@@ -222,6 +224,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
           fill="none"
           stroke={seriesColor(colors, index)}
           strokeWidth="2"
+          strokeDasharray={dash(index)?.join(' ')}
           {...stroke}
         />,
         // with `isolated`, a point between two gaps is a dot: a path of one point draws nothing
@@ -298,7 +301,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
               <span
                 aria-hidden="true"
                 className="mr-1 inline-block h-2.5 w-2.5"
-                style={{ backgroundColor: seriesColor(colors, index) }}
+                style={{ background: seriesMark(seriesColor(colors, index), dash(index)) }}
               />
               {value}
             </Fragment>

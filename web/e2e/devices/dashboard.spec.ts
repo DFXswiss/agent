@@ -108,7 +108,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await expect(count(page, 'overview.answer')).toHaveAttribute('data-count', '0');
   await count(page, 'overview.todo').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('tickets.filter.overview')).toHaveValue('todo');
+  await expect(page.getByTestId('tickets.filter.overview')).toHaveAttribute('data-value', 'todo');
   await count(page, 'overview.working').click();
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await count(page, 'overview.working').click();

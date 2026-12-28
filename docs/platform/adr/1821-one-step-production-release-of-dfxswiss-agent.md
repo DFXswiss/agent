@@ -353,9 +353,9 @@ A person may release with checks that did not pass where a GitHub admin could me
   Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
   A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
+  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them and no other list, and the approval carries the names and the states that page showed.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
-    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
+    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else gets no such button, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
     A skipped check is named only where no other check is open, because GitHub takes it as passed.
@@ -413,6 +413,7 @@ The hub starts none by itself: without a person's counting approval of the reque
 - **Who.**
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
   The hub already answers whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`), and the page says a missing one in one sentence before the click.
+  It judges the agent program and access kind the canary gets as a new task without a choice of its own - the workgroup's default, else the person's current access - by the same rule for both programs (`agent_hub.release.canary.access`).
 - **Never a second one, and never a harm to the approval.**
   The page keeps the prepared task and sends the same bytes again after a lost answer, so the hub answers the task it created.
   After a reload the page reads from the same answer which requests have their canary (`canary.created`); a second creation in any other way is refused by the hub (`exists`), which the page takes as created.

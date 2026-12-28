@@ -15,6 +15,7 @@ export const nav: NavEntry[] = [
     labelKey: 'pullnav.nav',
     category: 'work',
     also: [
+      '/o/:org/pulls/open',
       '/o/:org/pulls/repos',
       '/o/:org/pulls/repos/:owner/:name',
       '/o/:org/open-pulls',

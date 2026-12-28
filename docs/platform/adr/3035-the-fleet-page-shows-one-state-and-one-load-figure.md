@@ -21,12 +21,17 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 1. **One state.**
    The hub computes `status.state` of every device in one pure function (`platform/fleet_state.py`) with the precedence `offline` > `paused` > `restricted` > `online`.
    `status.reasons` names every reason that applies, each with its code and, where known, the time since it holds.
-   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `start_failures`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
+   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
    The existing fields of a device stay as they are.
-   The page says what lies behind a reason from those fields: the failed starts with their count and window and what they mean for the placement (`start_failures`), and the device state behind `not_active`, waiting for certification apart from decertified.
+   The page says what lies behind a reason from those fields: the device state behind `not_active`, waiting for certification apart from decertified.
 2. **The states add up.**
    `summary.states` counts the devices per state and always adds up to `summary.devices`, also in an answer cut by the bound of the list.
-   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, start failures, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
+   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
+   Failed starts are no reason of a state (amended after Review 2 of #3035, contracts/changes/FLEET-STATE-STARTS.md): 08-monitoring.md section 1.2 says that VM lifecycle failures are no host health, and the hub's count (`agent_hub.scheduler.health`) also counts starts without a model access because of the device.
+   The first version named them as the code `start_failures`, which made a device `restricted`; now they change neither `status` nor `summary.states` and never make a device "needs attention".
+   The page shows `start_failures` as a detail of the scheduling apart from the state: an i symbol beside the row's active work while the hub counted any, and a value on the device's page, each with the count, the window and what they mean for new work, in neutral words.
+   A client reads the code `start_failures` of an older hub as another reason.
+   Two figures the page had before the one state, the devices low on capacity and the test VMs together, are the hub's `summary.capacity_low` and `summary.test_vms_total` (contracts/changes/FLEET-SUMMARY-TOTALS.md), counted beyond the bound of the list like the states, and lines of the tiles "Restricted" and "VMs in total", without a tile of their own.
 3. **One load figure.**
    `load_use` is `{pct, binding, measured_at, fresh}` or null.
    `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
@@ -47,6 +52,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
    "Show all" takes the chosen search, state, kind and order along, so each filtered match is reached on the full list.
    The full list keeps the filter "needs attention" and the orders by hardware and by CPU, memory and disk use it had before, under their old address values; no row shows a column of them, and the landing page offers neither.
+   So the landing page always links the full list: with fewer devices than rows it reads "Open the full list" in the place of "Show all" (Review 2 of #3035).
    Measured in the volume gate (`web/e2e/volume/calm.ts`, volume data and the app shell, desktop 1470 × 923, limit 1 385 px; phone 390 × 844, limit 2 532 px):
 
    | Tree | Desktop | Phone | Run |
@@ -75,6 +81,15 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 6. **Background work.**
    A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
    A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.
+   A step adds up each measurement's load figure rounded up to a whole percent, as the device table rounds it, and averages those exactly; a steady 39.9 % free reads 61 % in the table and in the chart (Review 2 of #3035, point 5).
+   Work that a 5-minute rollup takes in after its steps were computed reaches them: the rollup pass marks every longest step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`, migration `20261228004001_fleet_work_mark`), last in the transaction that writes them and prunes their raw samples.
+   It records up to which cursor it marked (`metric_rollup_cursor.fleet_marked_through`, migration `20261228015409_fleet_marked_through`); a pass that finds it NULL or other than the cursor it locked follows a pass of the release before without marks and marks every longest step of the rollups' 90 days once more (Review 2 of #3583, point 1; Review 2 of #3610, hint).
+   Each pass takes at most eight open marks: first those whose step reaches the retention edge within 24 hours, oldest first, then the others, newest first, so a mark near the edge is not taken in without its work while the marks of a gap are worked off (Review 2 of #3610, point 1).
+   It recomputes the platform steps of each marked step it computed before that ends after the rollups' retention (Review 2 of #3583, point 3).
+   It takes each mark in up to the count it read right before it moves its cursor, so a mark set again meanwhile stays open; the rest wait for the next passes and no mark is deleted (Review 2 of #3523, points 3 and 4).
+   The cursor's column `received_through`, with which the passes before read the raw samples by `received_at`, is no longer used: the rollup pass could prune those samples in the transaction that took them in.
+   Migration `20261227221157_fleet_step_late_and_redo` sets `redo_before`, so the pass recomputes the steps stored before with the rounded figure, one longest step per pass backwards; every step stays computed meanwhile and no row is deleted.
+   The redo recomputes only the load and leaves the stored work of a step and the cores of its device steps of every length exactly as they are, also none (Review 2 of #3583, point 2); no pass replaces the work of a step whose rollups may be pruned in part, one that starts less than 300 s after the start of their retention (Review 2 of #3523, point 1).
    The requests only read stored steps; a step not yet computed is marked `computed: false` and is never computed in the request path.
    The steps are only inserted and updated, never deleted (E-66); the cursor `hub.fleet_step_cursor` is one row.
 7. **Rights.**

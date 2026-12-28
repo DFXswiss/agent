@@ -22,11 +22,12 @@ from agent_hub.platform.fleet_state import (
     REASONS,
     RESTRICTED,
     RESTRICTIONS,
-    START_FAILURES,
 )
 
 COMBINATIONS = list(itertools.product((False, True), repeat=len(REASONS)))
-"""Every combination of the seven reasons: 128."""
+"""Every combination of the six reasons: 64."""
+FAILING = {"count": 5, "failing": True, "threshold": 3, "window_seconds": 1800}
+"""Start failures that take a device out of the placement: a detail of the scheduling, never a reason of its state."""
 
 
 def expected(codes: set[str]) -> str:
@@ -41,14 +42,15 @@ def expected(codes: set[str]) -> str:
 
 
 def row(codes: set[str]) -> dict[str, Any]:
-    """A device row of the fleet's answer for which exactly the reasons `codes` apply."""
+    """A device row of the fleet's answer for which exactly the reasons `codes` apply; each one also fails to start,
+    which is no reason (`FAILING`)."""
     return {
         "online": OFFLINE not in codes,
         "last_seen_at": "2026-12-26T10:00:00.000Z",
         "pause": {"at": "2026-12-26T09:00:00.000Z", "by": None, "reason": None} if PAUSED in codes else None,
         "capacity_low": CAPACITY_LOW in codes,
         "runner_version": {"state": BELOW_MINIMUM_VERSION if BELOW_MINIMUM_VERSION in codes else "current"},
-        "start_failures": {"failing": START_FAILURES in codes, "count": 3 if START_FAILURES in codes else 0},
+        "start_failures": FAILING,
         "state": "draining" if NOT_ACTIVE in codes else "active",
         "latest": {"ts": "2026-12-26T10:00:05.000Z", "reachable": NOT_REACHABLE not in codes},
     }
@@ -67,8 +69,20 @@ def test_every_combination_has_exactly_the_state_of_the_table(flags: tuple[bool,
 
 def test_the_table_covers_every_state_and_every_combination() -> None:
     states = {expected({code for code, on in zip(REASONS, flags, strict=True) if on}) for flags in COMBINATIONS}
-    assert len(COMBINATIONS) == 2 ** len(REASONS) == 128
+    assert len(COMBINATIONS) == 2 ** len(REASONS) == 64
     assert states == set(fleet_state.STATES)
+
+
+def test_failed_starts_change_no_state_and_no_count() -> None:
+    """08-monitoring.md section 1.2: failed starts are no host health. A device whose starts fail is online while
+    nothing else applies, names no reason, and counts as online."""
+    assert "start_failures" not in REASONS
+    calm = {"online": True, "state": "active"}
+    failing = {**calm, "start_failures": FAILING}
+    assert fleet_state.status_of(failing) == fleet_state.status_of(calm) == {"state": ONLINE, "reasons": []}
+    assert fleet_state.counts_of([failing]) == {ONLINE: 1, PAUSED: 0, RESTRICTED: 0, OFFLINE: 0}
+    with pytest.raises(ValueError, match="unknown reasons"):
+        fleet_state.state_of({"start_failures"})
 
 
 def test_since_is_named_where_the_hub_knows_it() -> None:
@@ -79,7 +93,6 @@ def test_since_is_named_where_the_hub_knows_it() -> None:
         PAUSED: "2026-12-26T09:00:00.000Z",
         CAPACITY_LOW: None,
         BELOW_MINIMUM_VERSION: None,
-        START_FAILURES: None,
         NOT_ACTIVE: None,
         NOT_REACHABLE: "2026-12-26T10:00:05.000Z",
     }
@@ -133,7 +146,16 @@ def test_the_counts_of_the_states_add_up_to_the_devices() -> None:
         device["status"] = fleet_state.status_of(device)
     found = fleet_state.counts_of(devices)
     assert list(found) == [ONLINE, PAUSED, RESTRICTED, OFFLINE]
-    assert sum(found.values()) == len(devices) == 128
-    # offline: every combination with offline (64); paused: with paused, not offline (32); online: none (1)
-    assert found == {ONLINE: 1, PAUSED: 32, RESTRICTED: 31, OFFLINE: 64}
+    assert sum(found.values()) == len(devices) == 64
+    # offline: every combination with offline (32); paused: with paused, not offline (16); online: none (1)
+    assert found == {ONLINE: 1, PAUSED: 16, RESTRICTED: 15, OFFLINE: 32}
     assert fleet_state.counts_of([]) == {ONLINE: 0, PAUSED: 0, RESTRICTED: 0, OFFLINE: 0}
+
+
+def test_the_devices_low_on_capacity_are_counted_whatever_their_state() -> None:
+    """FLEET-SUMMARY-TOTALS: `summary.capacity_low` is no count of `restricted`: a paused or offline device low on
+    capacity counts, a device restricted for another reason does not."""
+    devices = [row({CAPACITY_LOW}), row({CAPACITY_LOW, PAUSED}), row({CAPACITY_LOW, OFFLINE}), row({NOT_ACTIVE})]
+    assert fleet_state.capacity_low_of(devices) == 3
+    assert fleet_state.counts_of(devices)[RESTRICTED] == 2
+    assert fleet_state.capacity_low_of([]) == 0
