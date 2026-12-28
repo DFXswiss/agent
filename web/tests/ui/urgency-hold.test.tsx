@@ -3,7 +3,7 @@
 // subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
 // a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
 // off. Every number is the hub's.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
