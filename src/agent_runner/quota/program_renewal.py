@@ -470,11 +470,20 @@ class ProgramRenewer:
                 async with subscriptions.opened(self.context, item) as body:
                     known = (item.version, need.facts(body))
             except cache.CredentialUnavailable:
+                self._replaced(item.id, item.version)
                 return  # perhaps a key not synced yet: read again at the next tick
             self.facts[item.id] = known
         found = known[1]
         if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
+
+    def _replaced(self, record_id: str, version: int) -> None:
+        """Forget what was judged of another version of the record than the stored one, also when that one does not open
+        here: a need of the login before, reported after the new one was stored, would count for the new one. The first
+        program's pollers judge no record that does not open either (`subscription.facts_of`, `further.facts_of`)."""
+        known = self.facts.get(record_id)
+        if known is not None and known[0] != version:
+            del self.facts[record_id]
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs (module docstring)."""
@@ -604,6 +613,7 @@ class ProgramRenewer:
                 if slot.record is None:
                     self.unnamed.pop(slot.owner, None)
                 return False
+            self._replaced(_record_id(record), int(record["header"]["version"]))
             for waiting, _own in await _rows(self.context):
                 if waiting.id == _record_id(record):  # stored under another slot: its token is used up at the provider
                     return await self._flush(replace(waiting, slot=slot), now)

@@ -18,6 +18,7 @@ Line numbers refer to the head of #1907 that adds this file.
 ### AP-01  The admission of an order of an admin's private organization
 - where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116), read by `served_for` (130) for the runner's check of an order.
   The device's direct path of the organization's subscription of the second program: `src/agent_runner/model/ordered.py` `_program_org` (171), which asks `_served_opened` (221) after the session's own organization.
+  Since pull request #3389 `_served_opened` asks `hosted.of_desired`, the one check of the first program's entries, so the hosted orchestrator's organizations (ADR-320) count for the second program's subscription as well.
   The relay: `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (81), used in `ExecutorResolver._ordered_shared` (149) for the organization's subscription of the second program and in `ExecutorResolver._shared` (199) for a further subscription; `src/agent_runner/relay/tasks.py` (88) binds `served` to `private_served`.
 - names: none the guard's scan flags (`admin_member`, `admin_private_on`, `admin_orgs`, `private_served`, `_served_opened` and `served` have no shape of a decision).
   So `tests/platform/runner_decisions/stays.json` holds no entry for them, and the module table names AP-01 for the five modules.

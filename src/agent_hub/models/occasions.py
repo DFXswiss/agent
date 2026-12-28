@@ -88,7 +88,7 @@ LOG = logging.getLogger("agent_hub.scheduler")
 SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
-the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.own_step`)."""
 PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 """The subscription kinds of the further programs by their family."""
 SUBSCRIPTIONS = frozenset({SUBSCRIPTION, *PROGRAM_SUBSCRIPTIONS})

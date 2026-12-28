@@ -25,17 +25,20 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.models import access
+from agent_hub.subscriptions import verdict
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys, own_record
-from tests.platform.hub.models.test_access import _current
+from tests.platform.hub.models.test_access import _current, _log, _settings, org_credential
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _put
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -52,13 +55,6 @@ pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("estate")]
 
 RECORDS = 200
 """The further records of the organization beside its primary one."""
-_FURTHER = """
-INSERT INTO hub.credential
-SELECT (jsonb_populate_record(c, jsonb_build_object('id', overlay(gen_random_uuid()::text placing '7' from 15 for 1),
-  'is_primary', false))).*
-FROM hub.credential c, generate_series(1, %(count)s) WHERE c.id = %(record)s
-"""
-"""Copies of the primary record; their IDs are of version 7, as the contract of an access order wants them."""
 _LIMITS = """
 INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id, created_at)
 SELECT gen_random_uuid(), c.id::text, 'exhausted', %(now)s - interval '1 hour', %(now)s + interval '3 days',
@@ -117,11 +113,28 @@ def free(keys: Keys, estate: None, migrated_db: HubDatabase) -> str:  # noqa: F8
         return found
 
 
+def _checked(keys: Keys, org: str) -> None:
+    """The signature checks of the organization's records made before the first timed call, as production has them made
+    by the write of each record and by the job `subscriptions.warm_signatures` before the hub serves: the records are
+    stored with SQL here. Every timed decision still asks the verdict of each one (`access._program_reads`)."""
+    found = keys.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", org)
+    records = [record for (record,) in found]
+    judged = verdict.check(
+        lambda: transaction(keys.hub.pool),
+        keys.hub.config.platform_root_key,
+        UUID(org),
+        records,
+        sleep=lambda _seconds: None,
+    )
+    assert judged == len(records) == RECORDS + 1
+
+
 def _records(keys: Keys) -> str:
     assert RECORDS == MAX_SUBSCRIPTIONS
     org = _desk(keys).org
-    primary = _org_record(keys)
-    _load(keys, _FURTHER, count=RECORDS, record=primary)
+    _org_record(keys)
+    for _ in range(RECORDS):
+        org_credential(keys, org, "openai_subscription")
     [(free,)] = keys.rows(
         "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
         " AND id <> hub.subscription_unnamed(owner_id, kind)"
@@ -142,6 +155,7 @@ def _records(keys: Keys) -> str:
         "SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", org
     ) == [(RECORDS + 1,)]
     _holds_key(keys)
+    _checked(keys, org)
     return str(free)
 
 
@@ -193,7 +207,7 @@ def devices_elsewhere(keys: Keys, alone: str, migrated_db: HubDatabase) -> list[
 
 
 def _own_used_up(keys: Keys) -> None:
-    """The writer's own subscription of the family, which the walk takes after the organization's, is used up."""
+    """The writer's own subscription of the family, which the walk takes first, is used up."""
     now = keys.hub.clock()
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
@@ -214,6 +228,8 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
     desk = _desk(keys)
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)
     assert _put(keys, CODEX_LOGIN).status_code == 200
+    # the writer's setting lets the session cross from the own subscription, so the decision reads every one
+    _settings(keys, own_to_dfx=True)
     _task, session = desk.started()
     assert _current(keys, session)[1:4] == ("subscription", "shared", free)
     hub = keys.hub
@@ -230,13 +246,8 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
                 root_key=hub.config.platform_root_key,
             )
 
-    def steps() -> None:
-        with hub.pool.connection() as connection:
-            facts = access.facts_of(connection, session, hub.clock(), hub.config.platform_root_key)
-            assert facts is not None
-            assert len(list(access.org_program_steps(connection, facts))) == RECORDS + 1
-
-    figures = {"access.decide (201 records)": _slowest(again), "org_program_steps (201 records)": _slowest(steps)}
+    figures = {"access.decide (201 records)": _slowest(again)}
+    assert len(_log(keys, session)[-1][8]) >= RECORDS + 1  # every record was a candidate
     assert _current(keys, session)[1:4] == ("subscription", "shared", free)
     # every record is used up, and so is the owner's own subscription: the decision reads the same and waits
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)

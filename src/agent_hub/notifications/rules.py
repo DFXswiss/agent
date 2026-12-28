@@ -583,7 +583,7 @@ _TOLD = (
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
 without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
-candidates of a decision (`agent_hub.models.access._shared`, `_files`, `org_program_steps`) read the same
+candidates of a decision (`agent_hub.models.access._shared`, `_files`, `_program_reads`) read the same
 whole-subscription rule (`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of
 the organization (`agent_hub.models.access.org_outage`; a token file on several devices by its newest reading in both,
 `agent_hub.subscriptions.summary.newest_files`), and a used-up or blocked candidate gives no such order. So while

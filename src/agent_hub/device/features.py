@@ -295,7 +295,7 @@ PROGRAM_RECORDS = "model.program_records"
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
 An older runner keeps one per organization, the one a request that names only the owner means
 (`hub.subscription_unnamed`), so the hub judges and orders another record only for a session on a device that announced
-this (`agent_hub.models.access.org_program_steps`). While no device of the
+this (`agent_hub.models.access._program_reads`). While no device of the
 organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device

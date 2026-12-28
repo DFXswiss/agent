@@ -367,7 +367,7 @@ def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(sce
 def test_several_records_of_an_organization_count_where_the_runner_opens_them(scene: Desk) -> None:
     """Review 2 of #2397 at 008f614: X holds two records of the second program (ADR-1882). Every runner opens the one a
     form without an ID means, so the device in X counts it; the other one counts only where the runner opens every
-    record by its ID (`model.program_records`, `access.org_program_steps`). The same holds for the private
+    record by its ID (`model.program_records`, `access._program_reads`). The same holds for the private
     organization's own records."""
     org, device, other_device = admin_org(scene), scene.scene.device.id, scene.scene.other_device.id
     holds_key(scene, org, other_device)
