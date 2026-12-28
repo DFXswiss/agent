@@ -106,6 +106,7 @@ from uuid import UUID
 
 from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
+from agent_hub.credentials import records
 from agent_hub.errors import HubError
 from agent_hub.github_budgets import defects
 from agent_hub.models import access, dfx, limits, pending, quotas
@@ -206,7 +207,7 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     # the list the usage area's handler of this item read already (kept on the item context, read once)
     if body.family is not None and binding.family_refused(body.family, item.device, binding.measuring(item)):
         raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
-    owner, kind = UUID(str(body.owner_id)), f"{body.family or store.PROVIDER}_subscription"
+    owner, kind = UUID(str(body.owner_id)), records.subscription_kind(body.family)
     named = ownuse.unnamed(item.connection, owner, kind) if body.subscription_id is None else UUID(body.subscription_id)
     keys = [] if named is None else store.record_keys(item.connection, owner, kind, named)
     if body.unavailable:

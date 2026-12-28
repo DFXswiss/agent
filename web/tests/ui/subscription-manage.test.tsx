@@ -4,6 +4,7 @@
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
@@ -49,11 +50,11 @@ async function seed(hub: SubHub) {
   await hub.add(id(11), body(), { owner: ORG });
 }
 
-async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed) {
+async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed, pages = PAGES) {
   const { t, hub } = await world();
   await fill(hub);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
-  const mounted = mount(t, PAGES, path);
+  const mounted = mount(t, pages, path);
   return { t, hub, ...mounted };
 }
 
@@ -358,6 +359,99 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
     await counted(2);
     expect(figure('logged_in')).toHaveTextContent(/2$/);
+  });
+
+  /** A subscription of either provider as the row `id(0)`, beside one of the first provider, `id(1)`; `primary`: both
+   *  serve the own sessions. */
+  const further =
+    (provider: string, primary = false) =>
+    async (hub: SubHub) => {
+      const login = { token: 'not-real', kind: 'oauth_login', name: 'Open', email: 'open@example.com' };
+      await hub.add(id(0), provider === 'claude' ? body({ name: 'Open' }) : login, {
+        ...(provider === 'openai' && { kind: 'openai_subscription' }),
+        primary,
+      });
+      await hub.add(id(1), body({ name: 'Beside' }), { primary });
+    };
+
+  it.each([
+    { provider: 'claude', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'openai', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'claude', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+    { provider: 'openai', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+  ])('names no number from the first render of a new read on ($provider, $path)', async (view) => {
+    // what each render of the page has put into the document
+    let seen: (string | null)[] = [];
+    const number = () => screen.queryByTestId(view.count)?.textContent ?? null;
+    const watched = PAGES.map(({ path, element }) => ({
+      path,
+      element: (
+        <Profiler id={path} onRender={() => seen.push(number())}>
+          {element}
+        </Profiler>
+      ),
+    }));
+    const fill = async (hub: SubHub) => {
+      await further(view.provider)(hub);
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+    };
+    const { t, hub } = await page(view.path, fill, watched);
+    await waitFor(() => expect(number()).toMatch(/2/));
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    const retry = await screen.findByTestId('submanage.retry');
+    seen = [];
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(new Set(seen)).toEqual(new Set([view.none]));
+    hub.failGet.clear();
+    release();
+    await waitFor(() => expect(number()).toMatch(/2/));
+  });
+
+  // the second provider's record holds no use, so it has no such form
+  it('keeps the form "Use" and its choices when the record cannot be read again', async () => {
+    const { t, hub } = await page('/subscriptions/manage', further('claude'));
+    await screen.findByTestId('submanage.list');
+    await counted(2);
+    const card = choose(0, 'use');
+    fireEvent.click(card.getByTestId('subuse.shared'));
+    fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+    const chosen = () => {
+      expect(card.getByTestId('subuse.shared')).toBeChecked();
+      expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+    };
+    chosen();
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    chosen();
+    hub.failGet.clear();
+    fireEvent.click(await screen.findByTestId('submanage.retry'));
+    await counted(2);
+    await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+    chosen();
+    fireEvent.click(card.getByTestId('subcard.use.close'));
+    expect(card.getByTestId('subcard.actions')).toBeVisible();
+  });
+
+  it.each([
+    { provider: 'claude', use: 'measure' },
+    { provider: 'claude', use: 'own' },
+    { provider: 'openai', use: 'own' },
+  ])('keeps an open card in the filtered full list ($provider, $use)', async ({ provider, use }) => {
+    const path = `/subscriptions/manage/all?state=logged_in&use=${use}`;
+    const { hub } = await page(path, further(provider, use === 'own'));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));
+    const open = choose(0, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // without its record neither its state nor its use is known
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(open.getByTestId('subcard.cancel'));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1)]));
   });
 
   it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {

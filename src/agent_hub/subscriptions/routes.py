@@ -265,9 +265,10 @@ def _continue_tasks(
         model_retry.after_credential(connection, owner.id, kind, now, effects)
 
 
-def _set_own(connection: Any, owner: records.Owner, record_id: UUID, *, kind: str, own: bool, now: datetime) -> None:
-    """`use.own` of a browser write (module docstring): the use for the owner's own sessions begins or ends."""
-    if owner.kind != records.USER or kind != KIND:
+def _set_own(connection: Any, owner: records.Owner, record_id: UUID, *, own: bool, now: datetime) -> None:
+    """`use.own` of a browser write (module docstring) whose kind takes a `use` (`put_subscription`): the use for the
+    owner's own sessions begins or ends."""
+    if owner.kind != records.USER:
         raise HubError("request_invalid", detail={"pointers": ["/use/own"]})
     if own:
         ownuse.give(connection, record_id, now)
@@ -811,7 +812,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
             if body.use.own is not None:
-                _set_own(connection, owner, record_id, kind=kind, own=body.use.own, now=now)
+                _set_own(connection, owner, record_id, own=body.use.own, now=now)
         _continue_tasks(connection, effects, owner, record_id, kind=kind, now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)

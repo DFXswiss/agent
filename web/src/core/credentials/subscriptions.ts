@@ -241,7 +241,7 @@ export const servesOwn = (meta: { readonly own_use?: unknown; readonly primary?:
 
 /** Whether an older device may log a record in without its ID (module comment): the one the forms without an ID
  *  mean (`unnamed`, the hub's `primary`) while such a login loses nothing of it (`losesWithoutId`). */
-export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>, provider: Program): boolean =>
+export const loginIsPlain = (unnamed: boolean, body: Readonly<Record<string, unknown>>): boolean =>
   unnamed && !losesWithoutId(body);
 
 const numberOr = (value: unknown): number | null => (typeof value === 'number' ? value : null);
@@ -395,8 +395,7 @@ export async function entryFrom(
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     // an organization's first-provider login always names its ID
-    plainLogin:
-      (org === undefined || opened.provider === 'openai') && loginIsPlain(meta.primary, body, opened.provider),
+    plainLogin: (org === undefined || opened.provider === 'openai') && loginIsPlain(meta.primary, body),
     status,
     code: null,
     ...(unread !== null && { needCode: unread, needVersion: opened.header.version as number }),

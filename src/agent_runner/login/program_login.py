@@ -286,7 +286,7 @@ async def _asked(flow: Flow) -> tuple[str | None, dict[str, object]]:
     if record_id is None or named:
         raise Failed("upstream_error")
     try:
-        found = await subscriptions.fetch(flow.context, record_id, KIND)
+        found = await subscriptions.fetch(flow.context, record_id, str(flow.body["kind"]))
     except HubTransportError:
         raise Failed("upstream_unreachable") from None
     except (RecordRefused, HubRefusal):

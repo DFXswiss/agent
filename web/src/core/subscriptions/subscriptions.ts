@@ -445,7 +445,7 @@ export function openedBody(body: unknown, provider: Program = 'claude'): Opened 
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
     mailbox: isRecord(body.mailbox),
-    plain: loginIsPlain(true, body, provider),
+    plain: loginIsPlain(true, body),
   };
 }
 

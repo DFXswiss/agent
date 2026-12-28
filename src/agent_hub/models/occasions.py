@@ -79,6 +79,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import ownuse
 from agent_hub.subscriptions.shared import admin_orgs_of, admin_private_of, released_in
 
@@ -89,11 +90,6 @@ SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
-PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
-"""The subscription kinds of the further programs by their family."""
-SUBSCRIPTIONS = frozenset({SUBSCRIPTION, *PROGRAM_SUBSCRIPTIONS})
-"""The subscription kinds of either program: a stored one ends the blocks (`limits.renewed`) and the marks
-(`limits.renewed_marks`) of its record."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -183,7 +179,7 @@ def new_version(
     audit chain and the same rows in either order (`agent_hub.outbox.process`, rule 2), so the credential routes run a
     write PostgreSQL aborts as a deadlock victim once more, as the outbox route does
     (`agent_hub.credentials.routes._in_transaction`)."""
-    if same_account or kind not in SUBSCRIPTIONS:
+    if same_account or kind not in SUBSCRIPTION_KINDS:
         return
     records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
     written = ownuse.unnamed(connection, owner, kind) if record is None else record
@@ -230,7 +226,7 @@ def credential_sessions(
     `pending.credential` leaves no row for any other kind. A stored subscription that serves its owner's own sessions
     ends its blocks here, in the caller's transaction, before any of the sessions is decided."""
     bound.bind(config)
-    if record is None and kind in SUBSCRIPTIONS and not removed:
+    if record is None and kind in SUBSCRIPTION_KINDS and not removed:
         record = ownuse.unnamed(connection, owner, kind)
     found = set(_sessions(connection, _OF_OWNER, owner))
     if record is not None:

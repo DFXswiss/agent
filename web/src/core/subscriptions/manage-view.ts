@@ -47,7 +47,9 @@ export const USE_KINDS: readonly UseKind[] = ['own', 'shared', 'measure'];
 /** The uses of a subscription, one or both; none where the page cannot read them (a record that does not open). The own
  *  login of the second provider holds no use: it serves the own sessions. */
 export function usesOf(item: Pick<Subscription, 'ownSessions' | 'use' | 'provider'>): readonly UseKind[] {
-  if (item.use === null) return !hasUse(item.provider) && item.ownSessions ? ['own'] : [];
+  if (item.use === null) {
+    return item.provider !== null && !hasUse(item.provider) && item.ownSessions ? ['own'] : [];
+  }
   const found: UseKind[] = [
     ...(item.ownSessions ? (['own'] as const) : []),
     ...(item.use.pool || item.use.orgs.length > 0 ? (['shared'] as const) : []),

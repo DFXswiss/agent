@@ -2,6 +2,6 @@
   "source": "src/agent_hub/subscriptions/history.py",
   "why": "The history of readings has a path of its own for each kind.",
   "found": {
-    "alias": 4
+    "alias": 3
   }
 }

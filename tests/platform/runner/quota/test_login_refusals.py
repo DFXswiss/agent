@@ -790,8 +790,8 @@ def test_a_failed_own_login_is_kept_when_it_ends_and_not_with_the_next_round(
 
 
 PRIMARY_LOGIN = pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
-"""The primary records of a person: they alone are read and written without their ID, so another one can take their
-place."""
+"""The records of a person a form without an ID means, of either program: they alone are read and written without their
+ID, so another one can take their place."""
 
 
 async def replace_login(scene: Scene) -> None:

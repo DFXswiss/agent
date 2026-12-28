@@ -171,11 +171,32 @@ def test_a_needed_login_comes_before_the_refusal_by_the_runner_for_both_programs
 
 @pytest.mark.parametrize("count", [1, 2])
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
-    keys: Keys, program: str, count: int
+def test_a_needed_login_comes_before_a_block_for_both_programs(keys: Keys, program: str, count: int) -> None:
+    """A subscription its provider refused and whose current version needs a login needs the login, without any refusal
+    by a runner: the log names it for one subscription as for several."""
+    _settings(keys, "subscription")
+    _announce(keys, keys.device)
+    records = [_held(keys, program, 5) for _ in range(count)]
+    session = _session(keys)
+    if program == PROGRAM:
+        pin(keys, session)
+    for record in records:
+        _limit(keys, record, limits.BLOCKED, session)
+        _needs_login(keys, record)
+    assert _decide(keys, session, T0) == access.Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    logged = {key: (item["eligible"], item["reason"]) for key, item in _candidates(keys, session).items()}
+    assert logged == dict.fromkeys(records, (False, access.TOKEN))
+
+
+@pytest.mark.parametrize("needs_login", [False, True])
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_running_session_leaves_a_refused_subscription_its_runner_refused(
+    keys: Keys, program: str, count: int, needs_login: bool
 ) -> None:
-    """The hold of a session on a subscription its provider refuses (`access._holds_organization`) ends once the runner
-    of its device refused that subscription as well: it could not go on there."""
+    """The hold of a session on a subscription its provider refuses or that needs a login
+    (`access._holds_organization`) ends once the runner of its device refused that subscription as well: it could not go
+    on there."""
     _settings(keys, "subscription")
     records = [_held(keys, program, 5) for _ in range(count)]
     session = _session(keys)
@@ -187,7 +208,10 @@ def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
     assert order is not None
     assert order.key in records
     for record in records:
-        _limit(keys, record, limits.BLOCKED, session)
+        if needs_login:
+            _needs_login(keys, record)
+        else:
+            _limit(keys, record, limits.BLOCKED, session)
         _refused_by_the_runner(keys, record, session)
     _decide(keys, session, T0, trigger=access.REFUSAL, again=True)
     wait = {"until": format_time(T0 + limits.PROBE), "dfx_choice": False}

@@ -452,7 +452,8 @@ class Step:
     """The limits that hold for a subscription of a further program's family the runner of the session's device refused
     (`_judged`), from which `_unbarred` tells what an organization's record is besides; empty for every other one."""
     login: bool = field(default=False, repr=False, compare=False)
-    """The current version of such a refused subscription needs a login besides (`NEEDS_LOGIN`), for `_unbarred`."""
+    """The current version of a refused subscription of a further program's family needs a login (`NEEDS_LOGIN`), also
+    where `why` names another reason (`_record_step`, `_unbarred`)."""
 
 
 @dataclass
@@ -1732,7 +1733,11 @@ def _record_step(connection: Connection, facts: Facts, record: UUID, released: b
     key = str(record)
     if not released:
         return Step(UNUSABLE, source=SHARED, key=key, until=recheck(facts.now, RECHECK, facts.waiting))
-    return replace(_subscription_steps(connection, facts, [record])[key], source=SHARED, key=key)
+    step = _subscription_steps(connection, facts, [record])[key]
+    # a needed login comes before a block, as among several records (`_ranked_steps`) and for the first program
+    # (`candidates`)
+    why = TOKEN if step.login and step.state == REFUSED else step.why
+    return replace(step, source=SHARED, key=key, why=why)
 
 
 def _admin_records(
@@ -1810,7 +1815,9 @@ def _ranked_steps(
     for record, key in zip(records, keys, strict=True):
         held = active.get(key, [])
         reading = readings.get(record)
-        step = Step(REFUSED, why=TOKEN) if key in stale else _unbarred(facts, _judged(facts, held, reading), reading)
+        step = _judged(facts, held, reading)
+        # a needed login comes first, and the refusal by the runner of the device stays known beside it (`Step.barred`)
+        step = Step(REFUSED, why=TOKEN, barred=step.barred) if key in stale else _unbarred(facts, step, reading)
         reason, until = _RECORD_REASON.get(step.state, step.why), _release(step)
         if step.state == USED_UP and not _spent(held, reading, facts.now):
             reason = REFUSES_MODEL
@@ -1999,7 +2006,8 @@ def _subscription_steps(connection: Connection, facts: Facts, records: Sequence[
         if key in stale and step.state == UNUSABLE:
             step = replace(step, login=True)
         elif key in stale:
-            step = Step(REFUSED, until=step.until, lasting=step.probe, probe=step.probe, why=step.why or TOKEN)
+            why = step.why or TOKEN
+            step = Step(REFUSED, until=step.until, lasting=step.probe, probe=step.probe, why=why, login=True)
         if step.state == FREE:
             figures, read_at = _read_at(readings.get(record))
             rank = product(figures, facts.now)

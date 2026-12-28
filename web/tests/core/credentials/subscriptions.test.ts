@@ -98,10 +98,10 @@ describe('bodies', () => {
     ]);
     // an older hub names no `own_use`: there the record it marks serves them
     expect([servesOwn({ primary: true }), servesOwn({ primary: false }), servesOwn({})]).toEqual([true, false, false]);
-    expect([loginIsPlain(true, body(), 'claude'), loginIsPlain(false, body(), 'claude')]).toEqual([true, false]);
+    expect([loginIsPlain(true, body()), loginIsPlain(false, body())]).toEqual([true, false]);
     // what a login without the ID would lose
     for (const held of [{ name: 'N' }, { note: 'n' }, { use: {} }, { mailbox: {} }, { own_sessions: true }])
-      expect(loginIsPlain(true, body(held), 'claude')).toBe(false);
+      expect(loginIsPlain(true, body(held))).toBe(false);
   });
 
   it('reads the weekly and the five-hour window of a reading', () => {

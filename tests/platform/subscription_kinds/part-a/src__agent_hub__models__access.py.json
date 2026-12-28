@@ -2,7 +2,7 @@
   "source": "src/agent_hub/models/access.py",
   "why": "The order of accesses has steps and reasons of their own for each kind.",
   "found": {
-    "kind": 3,
+    "kind": 2,
     "alias": 2,
     "term": 1
   }

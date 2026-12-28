@@ -2,6 +2,6 @@
   "source": "web/src/core/subscriptions/orgmanage.ts",
   "why": "The records of an organization are managed by a path of their own for each kind.",
   "found": {
-    "provider": 4
+    "provider": 3
   }
 }

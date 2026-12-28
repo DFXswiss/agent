@@ -66,8 +66,6 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
-  /** The organization holds a subscription of the second provider. */
-  readonly programHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -121,12 +119,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     }
     items.push({ ...item, owned: { org, sameAs } });
   }
-  return {
-    org,
-    items,
-    programHeld: rows.some((row) => row.provider === 'openai'),
-    rotationDue: body.rotation_due,
-  };
+  return { org, items, rotationDue: body.rotation_due };
 }
 
 // --- changes ---

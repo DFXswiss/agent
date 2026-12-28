@@ -137,8 +137,7 @@ subscriptions the organization holds, whose ownership is their release) and the 
 a list row) with the number of rows the list was written with and its MAC (`list_mac_of`). `n`: the one row's place, by
 which it joins the first candidate (`READ`)."""
 UNNAMED = (
-    "CASE WHEN c.owner_kind = 'org' THEN (c.id = hub.subscription_unnamed(c.owner_id, c.kind)) IS TRUE"
-    " ELSE false END"
+    "CASE WHEN c.owner_kind = 'org' THEN (c.id = hub.subscription_unnamed(c.owner_id, c.kind)) IS TRUE ELSE false END"
 )
 """SQL over a record `c`: whether it is the subscription of an organization that a form without a record ID means
 (`shared.Shared.unnamed`)."""
