@@ -1010,6 +1010,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
         "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
+        "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
+        "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
+        "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",

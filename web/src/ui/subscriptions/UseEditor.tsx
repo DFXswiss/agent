@@ -16,7 +16,7 @@ import { useAppEnv } from '../shell/context';
 import { useFocusReturn } from './focusReturn';
 import { OrgChecks } from './OrgChecks';
 import { failureCode, useRefusal } from './refusal';
-import type { Writes } from './writes';
+import { type Doubt, NO_DOUBT, unanswered, type UseStart, type Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -84,20 +84,33 @@ function Choices({
   );
 }
 
+/** The orgs that stand in one of the two lists only. */
+const apart = (one: readonly string[], other: readonly string[]): string[] => [
+  ...one.filter((org) => !other.includes(org)),
+  ...other.filter((org) => !one.includes(org)),
+];
+
+/** The use a save of `mine` counts as seen: of a choice in `doubt` the opposite of the present one, so it is written as
+ *  the form shows it, whether or not the hub holds it. */
+const assumed = (seen: SubscriptionUse, doubt: Doubt, mine: SubscriptionUse): SubscriptionUse => ({
+  pool: doubt.pool ? !mine.pool : seen.pool,
+  orgs: [
+    ...seen.orgs.filter((org) => !doubt.orgs.includes(org)),
+    ...doubt.orgs.filter((org) => !mine.orgs.includes(org)),
+  ],
+});
+
 export function UseEditor({
   id,
-  use,
+  from: { use, doubt: open },
   writes,
-  onSaved,
 }: {
   readonly id: string;
-  /** The use the form opens with; a later one changes nothing the person sees or chose. */
-  readonly use: SubscriptionUse;
+  /** The use the form opens with, and what of it is in doubt; a later one changes nothing the person sees or chose. */
+  readonly from: UseStart;
   /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
    *  told there, as the form itself can say it no more. */
   readonly writes: Writes;
-  /** Told when the record holds another use than before: a saved one, or one another device set meanwhile. */
-  readonly onSaved: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -108,6 +121,8 @@ export function UseEditor({
   const operator = isPlatformOperator(platform, userId);
   // what the choices started from: only a choice changed against it is written (`setSubscriptionUse`)
   const [seen, setSeen] = useState(use);
+  // the choices whose write got no answer: the hub may hold them
+  const [doubt, setDoubt] = useState(open);
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off
   const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs])];
   const showPool = operator || seen.pool;
@@ -122,6 +137,7 @@ export function UseEditor({
   /** Starts the choices anew from what the record holds now. */
   const start = (now: SubscriptionUse) => {
     setSeen(now);
+    setDoubt(NO_DOUBT);
     setShared(now.pool || now.orgs.length > 0);
     setPool(now.pool);
     setChosen(now.orgs);
@@ -139,20 +155,27 @@ export function UseEditor({
     const returnFocus = holdFocus();
     setState({ kind: 'saving' });
     writes.start();
+    const wanted = shared ? { pool, orgs: chosen } : null;
+    const mine = wanted ?? { pool: false, orgs: [] };
+    const sent: Doubt = {
+      pool: doubt.pool || mine.pool !== seen.pool,
+      orgs: [...new Set([...doubt.orgs, ...apart(mine.orgs, seen.orgs)])],
+    };
+    const from = assumed(seen, doubt, mine);
     try {
-      const wanted = shared ? { pool, orgs: chosen } : null;
-      start(await writes.inTurn(app.tasks, (context) => setSubscriptionUse(context, id, seen, wanted)));
+      start(await writes.chooseUse(app.tasks, sent, (context) => setSubscriptionUse(context, id, from, wanted)));
       setState({ kind: 'saved' });
       returnFocus();
-      onSaved();
     } catch (error) {
       if (shown.current) setState({ kind: 'error', code: failureCode(error) });
       else writes.failed('use', error);
       returnFocus();
+      if (unanswered(failureCode(error))) setDoubt(sent);
+      // refused for what another device set meanwhile, which the list does not say yet
       if (error instanceof UseChanged) start(error.use);
       // too many with what another device added: the choices stay, and the form opens with the current use next time
       else if (failureCode(error) !== 'invalid_argument') return;
-      onSaved();
+      writes.reload();
     }
   };
   return (

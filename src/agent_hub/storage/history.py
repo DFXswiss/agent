@@ -820,6 +820,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
+        # the acts of a person on GitHub (20261228123000_person_acts): the write and the outcome are set once each; the
+        # account when the person names another or an executor confirms it; the read time of a right alone keeps nothing
+        "person_act": (Kept(ORG, ("id",)),),
+        "github_account": (Kept(_user(), ("user_id",)),),
+        "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing

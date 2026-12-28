@@ -535,6 +535,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    # the acts of a person on GitHub, the named accounts and their rights (20261228123000_person_acts)
+    TableRule("person_act", ORG_ROWS),
+    TableRule("github_account", USER_ROWS),
+    TableRule("github_right", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),

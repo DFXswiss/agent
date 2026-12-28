@@ -721,7 +721,7 @@ def _answer(
 
 CHILD_PROGRAM_SQL = (
     "SELECT COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family, c.provider_family),"
-    f" {access.PROGRAM_MODELS}"
+    f" {access.PROGRAM_MODELS}, COALESCE(sc.access_kind, c.access_kind)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
@@ -736,10 +736,10 @@ def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> 
     child's entry of the next device state names as `agent_program` and `program`; with `with_model` the `child_model`
     of that program, which the family's list decides and no default model of the first program
     (`programs.session_model`). Empty for a child of the first program, which the runner starts without a name."""
-    program, family, models = _one(connection, CHILD_PROGRAM_SQL, (child,))
+    program, family, models, kind = _one(connection, CHILD_PROGRAM_SQL, (child,))
     if programs.PROGRAM_TOOLS.get(program) is None:
         return {}
-    decision = programs.state_entry(program, family, *models)
+    decision = programs.state_entry(program, family, *models, kind=kind)
     found: dict[str, Any] = {"child_program": {"agent_program": program, "program": decision}}
     if with_model:
         named = decision["model_id"]

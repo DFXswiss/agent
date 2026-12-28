@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
 from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public_key_valid, valid_key_id
 from agent_hub import features as feature_file
+from agent_hub.agents import programs
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
@@ -816,6 +817,15 @@ def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]
             raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
 
 
+def _further_program_defaults() -> None:
+    """The same rule for the further programs' platform defaults as `_first_program_defaults` for the first program's
+    (ADR-1027 amendment of 2026-12-28): each named default (`agent_hub.agents.programs.FAMILY_DEFAULTS`) runs on every
+    access kind of its family, so the hub does not start with a default an access refuses."""
+    for family in sorted(programs.FAMILY_DEFAULTS):
+        if not programs.default_runs_everywhere(family, programs.BOTH):
+            raise CatalogInvalid(f"the default of the family {family} must run on api_key and subscription")
+
+
 def _guest_change(entry: Mapping[str, Any]) -> None:
     """`requires_guest_change` of one model entry (decisions/CLI-355.md decision 9, amendment of 2026-12-23): absent, or
     the name of a guest contract change."""
@@ -928,6 +938,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         if set(top["withheld"]) & listed:
             raise CatalogInvalid("a withheld model must not be a default or an allowed model")
     _first_program_defaults(top.get("first_program_defaults", _ABSENT), allowed)
+    _further_program_defaults()
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),

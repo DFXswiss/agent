@@ -53,6 +53,32 @@ An administrator of the organization on the platform may release although checks
   A draft, a conflict with `main`, a requested change, a failing migration check or a rule of the workgroup still holds.
 - It is not possible for a check GitHub itself requires on `main`, nor for one the hub cannot name; the page says so.
 - A person who is no administrator gets no such button: "only an admin of this organization on the platform may release anyway".
+- Where this exception does not reach, section 3a may.
+
+## 3a. The release through the person's own GitHub account
+
+A person whose GitHub account may merge into `main` releases with any open condition, without a release grant and without section 3 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
+
+- It needs the right to write in the workgroup of the target, a GitHub account connected in the settings, a role on `DFXswiss/agent` that may write, and a passkey on the device's allowlist.
+  What GitHub's own rules hold needs the role `admin` there.
+- The page names every open condition, for example a failed check, a missing review or the merge freeze.
+  The person reads them, confirms them and approves with the passkey as in section 4.
+- The central executor merges with the person's account, and the rollout follows by itself.
+  When GitHub refuses the merge, the page says so, and the same release text may be approved again while it is valid.
+- Not possible while the pull request has a conflict with `main`, is closed or has no fresh facts, or while no central executor is online.
+
+**A release that was merged on GitHub** is rolled out from the same page, without SSH.
+
+1. Open the page of the merged release pull request and approve its release request with the passkey; the one condition to confirm is that it was merged on GitHub.
+2. The hub takes it when the pull request was merged at exactly the head the release text names, and orders the rollout of that merge.
+
+Its limits:
+
+- The device must have proposed the release text before, and the text is valid for 24 hours.
+  After that its gate outside this repository would have to propose the merged release again, which it does not do today; the release then goes the way of [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step).
+- Without a merge grant of `main` the person's GitHub account must be confirmed by an earlier act on the platform, for example an approval of a pull request; the page says so otherwise.
+- One merge after the other: the device deploys only the merge whose parents and tree the text names.
+  Roll out one release before the next one is merged.
 
 ## 4. The one approval
 
@@ -64,6 +90,7 @@ An administrator of the organization on the platform may release although checks
 ## 5. When the page does not offer the approval
 
 The page names one reason at a time; each entry begins with the words of the page and says who removes the reason.
+For a person whose GitHub account may merge into `main`, each of these reasons but a conflict, a missing deploy target, a missing proposal and missing facts is a condition to confirm (section 3a).
 
 - No section "Release to production": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
   A merge manager gives the grant in the workgroup's settings.
