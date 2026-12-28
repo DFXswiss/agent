@@ -3601,6 +3601,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.state": {"properties": {}, "required": []},
     "read.device.subscription": {"properties": {}, "required": []},
     "read.device.subscriptions": {"properties": {}, "required": []},
+    "read.device.subscription_addresses": {"properties": {}, "required": []},
     "read.device.task.ci": {"properties": {}, "required": []},
     "read.device.task": {"properties": {}, "required": []},
     "read.device.workgroup.audit": {"properties": {}, "required": []},

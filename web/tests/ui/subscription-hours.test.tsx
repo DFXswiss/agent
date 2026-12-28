@@ -111,8 +111,8 @@ async function world(): Promise<CredWorld> {
   const body = { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } };
   const record = await storedRecord(t, KIND, body, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  // the hub's figures of the page: the one subscription, not measured yet
-  const figures = variant(NOW, [account(SUB)], { sections: [section('workspace', [part(SUB, null, 'unmeasured')])] });
+  // the hub's figures of the page: the one subscription, whose measurement failed
+  const figures = variant(NOW, [account(SUB)], { sections: [section('workspace', [part(SUB, null, 'failed')])] });
   // kept as it was, no answer the hub sends (`unchecked`): the section counts the verified record not (`counted` 0),
   // which these charts of the course and the hours do not read; written before the check of `answer`
   t.client.on(SUMMARY, () => unchecked(NOW, figures));
@@ -208,7 +208,7 @@ describe('the token use per hour', () => {
     const times = Array.from({ length: 289 }, (_, index) => from + index * day.step * 1000);
     const to = NOW + day.seconds * 1000;
     const figures = variant(NOW, [account(SUB)], {
-      sections: [section('workspace', [part(SUB, null, 'unmeasured')])],
+      sections: [section('workspace', [part(SUB, null, 'failed')])],
       ahead: preview(NOW, [{ ...line, values: [50, 50], milestones: null }], [NOW, to], day.seconds * 1000),
       history: {
         since: iso(from),
@@ -239,7 +239,7 @@ describe('the token use per hour', () => {
     const from = NOW - day.step * 1000;
     const line = { category: 'workspace', provider: 'claude' };
     const figures = variant(NOW, [account(SUB)], {
-      sections: [section('workspace', [part(SUB, null, 'unmeasured')])],
+      sections: [section('workspace', [part(SUB, null, 'failed')])],
       ahead: preview(
         NOW,
         [{ ...line, values: [50, 50], milestones: null }],

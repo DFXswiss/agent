@@ -100,14 +100,14 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
   const org = useStore((state) => state.session.activeOrg, app.store);
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
-  const names = useUsageNames(rows);
+  const names = useUsageNames(rows, usage.answer?.subscriptions);
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(
-    () => (answer === null ? NO_ITEMS : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    () => (answer === null ? NO_ITEMS : personItems(answer.people, names.listed, names, state.query, range)),
     [answer, names, state.query, range],
   );
-  const counts = usageCounts(answer?.subscriptions ?? []);
+  const counts = usageCounts(answer === null ? [] : names.listed);
   const total = answer?.peopleTotal ?? null;
   const count = (value: number) => formatNumber(value, locale);
   const top = items[0];
@@ -163,7 +163,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
           </Disclosure>
         </Overview>
       )}
-      {answer !== null && answer.subscriptions.length > 0 && (
+      {answer !== null && names.listed.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-x-6" data-testid="subusage.secondary">
           <Link className={SECONDARY} to={bySubscription} data-testid="subusage.by-subscription">
             {t('subusage.by-subscription')}

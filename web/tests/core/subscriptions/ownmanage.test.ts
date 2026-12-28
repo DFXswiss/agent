@@ -21,6 +21,7 @@ import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../..
 import { manageWorld, MINE, programBody, SEAT } from '../credentials/manage-hub';
 import { A, B, body, ORG, reading, world } from '../credentials/sub-hub';
 import { actor, TS } from '../log/world';
+import { ownedEntry } from '../../ui/addresses-world';
 import { SUMMARY } from './answer';
 
 const LIST = 'GET /v1/me/subscriptions';
@@ -284,6 +285,7 @@ describe('the own subscriptions of both providers in one list', () => {
         windowPercent: null,
         windowResetsAt: null,
       },
+      failure: null,
     });
     // no token leaves the module
     expect(JSON.stringify(items)).not.toContain('not-real');
@@ -428,6 +430,32 @@ describe('the state of the own login of the second provider', () => {
     await second(hub);
     t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, need })) }));
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ status, code: null, email: 'own@example.com' }]);
+  });
+
+  it('is named by the address the hub holds when its record names none, and is in no list without any', async () => {
+    const { t, hub } = await world();
+    await second(hub, { token: LOGIN.token, kind: LOGIN.kind });
+    const serve = async (email: string | null) => {
+      const entry = await ownedEntry(t.me.id, t.credKey, SECOND, email, { kind: 'openai_subscription' });
+      t.client.on(LIST, () => ({ ...hub.list(), own_addresses: [entry] }));
+    };
+    await serve('stored@example.com');
+    expect((await loadOwnManaged(t.context)).items).toMatchObject([
+      { id: SECOND, status: 'logged_in', email: 'stored@example.com' },
+    ]);
+    await serve(null);
+    expect(await loadOwnManaged(t.context)).toEqual({ items: [], whole: true, failed: null });
+  });
+
+  it('carries why its newest measurement failed', async () => {
+    const { t, hub } = await world();
+    await second(hub);
+    const failure = { cause: 'provider_error', at: TS };
+    t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, failure })) }));
+    expect((await loadOwnManaged(t.context)).items[0]!.failure).toEqual({
+      cause: 'provider_error',
+      at: Date.parse(TS),
+    });
   });
 
   it.each([

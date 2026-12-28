@@ -54,7 +54,7 @@ from agent_hub.analysis.reads import MAX_DAYS, period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.subscriptions import usagedays
+from agent_hub.subscriptions import outcomes, usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import STILL_USABLE, usable_by, usable_names
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of
@@ -252,6 +252,9 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
     """The subscriptions the page lists for the caller (module docstring)."""
     released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
     stored = owner_records(connection, caller)
+    # in no list before its measurement has an outcome (ADR-1892 section 6d)
+    waiting = outcomes.pending(connection, [identity.id for identity in stored])
+    stored = [identity for identity in stored if identity.id not in waiting]
     # the hub's own verdict of every record, as `summary._records` judges it (`verdict_rule`)
     verdicts = verdict_rule.verdicts(connection, caller, stored, platform)
     own = {

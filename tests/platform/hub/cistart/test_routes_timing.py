@@ -276,7 +276,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
         "OF_PULL_BEFORE": (store.OF_PULL_BEFORE, (wg, REPO, NUMBER, at, ident, store.SHOWN + 1)),
         "TOTAL": (store.TOTAL, (wg, REPO, NUMBER, store.STARTS_TOTAL_MAX + 1)),
-        "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_SHOWN + 1)),
+        "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_READ)),
         "END": (store.END, ("taken", None, now, device, ident, [wg], since)),
         "ONE": (store.ONE, (ident, [wg])),
     }

@@ -154,13 +154,20 @@ test('the history of the open pull requests spans its card below the wide breakp
   page,
   baseURL,
 }) => {
-  test.skip(test.info().project.name !== 'devices', 'the test sets the viewport itself');
   test.setTimeout(120_000);
   const user = await freshUser(page, baseURL!);
   // two days of snapshots with a gap and a count between two gaps (a fresh organization has none)
   seedOpenHistory(user.org);
   await visit(page, `/o/${user.org}/pulls?person=all&age=all`);
   const chart = page.getByTestId('open-pulls.history');
+  if (test.info().project.name !== 'devices') {
+    // a phone keeps its own width: the drawing spans its card there (a skipped case would leave the run without a
+    // result, scripts/due_tests.py)
+    await expectSpansItsCard(chart);
+    await expect(chart.getByTestId('monitoring.chart.scale.values')).toHaveText(/^0.+[0-9]+$/);
+    expect(await layoutProblems(page)).toEqual([]);
+    return;
+  }
   // below 861 px the drawing spans its card with its value range above and its time range below (ADR-3670), on a
   // phone and on a tablet
   for (const width of [360, 735]) {

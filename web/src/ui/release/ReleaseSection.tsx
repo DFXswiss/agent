@@ -81,6 +81,7 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
  *  release action, else every link. */
 export const LIST_KEY = 'list';
 export const RELEASE_LIST = 'release';
+export const REVIEWS_LIST = 'reviews';
 
 /** One workgroup of the release action. */
 export interface ReleasePlace {
