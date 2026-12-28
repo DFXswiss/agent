@@ -2,8 +2,8 @@
 
 The owner asks for a VNC connection to the screen of a sandbox that waits for a human; the root body names it:
 
-- `{kind: "login", id}` - the check for humans of the `claude.login` request `id` (offered by its `HumanCheck` while
-  it waits, `agent_runner.vnc.screens`);
+- `{kind: "login", id}` - the check for humans of the `claude.login` or `program.login` request `id` (offered by its
+  `HumanCheck` while it waits, `agent_runner.vnc.screens`);
 - `{kind: "session", id, browser_id?}` - the platform browser of the session `id`, whose task owner is the requester
   (the browser VM of ADR-085, while it is open); `browser_id` names the one browser session the person saw when asking,
   so a browser that took its place meanwhile is `no_screen` (the web always sends it, ADR-106 section 3a);

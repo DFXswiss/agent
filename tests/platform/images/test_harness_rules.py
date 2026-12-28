@@ -221,9 +221,12 @@ MANDATORY = [
     # ADR-3374: a new ignore of a test run of this repository names its repair task and lasts at most 3 days
     '`--ignore "<name>" <time> <task ID>`, at most 3 days ahead.',
     "The task repairs the row, is open, and is yours only if `task.capture` assigned it this row",
-    'no task: `--ignore "<name>" <time> "106.2 ms: <statement or call>"`, at most 30 days.',
+    # ADR-3753: a test run is never red for a time over a bound, and such a time never ignores one of its rows
+    "A time over a bound never makes a test run red and is never the reason to ignore one of its rows (docs/a38.md).",
 ]
 FORBIDDEN = [
+    # ADR-3753: no ignore of a test run names an overrun any more
+    '"106.2 ms: <statement or call>"',
     # ADR-902, decision D1: the label `ci` comes before the Review 1 comment, never after it
     "Set the label `ci` on your draft after its",
     # ADR-902: the light checks wait for Review 1 as well; the label `ci` no longer starts them by itself

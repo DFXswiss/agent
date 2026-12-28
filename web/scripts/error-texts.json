@@ -1058,12 +1058,12 @@
   "login_automation_failed": {
     "en": {
       "title": "Automatic login failed",
-      "body": "The automatic Claude login via your mailbox did not succeed.",
+      "body": "The automatic login via your mailbox did not succeed.",
       "action": "Use the manual login instead."
     },
     "de": {
       "title": "Automatische Anmeldung fehlgeschlagen",
-      "body": "Die automatische Claude-Anmeldung über dein Postfach hat nicht funktioniert.",
+      "body": "Die automatische Anmeldung über dein Postfach hat nicht funktioniert.",
       "action": "Verwende stattdessen die manuelle Anmeldung."
     }
   },

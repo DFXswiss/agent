@@ -368,6 +368,32 @@ def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_ds
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_login_no_person_chose_never_replaces_another_account(store_dsn: str, kind: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        request = _login_request(env)
+        record_id = hub.add(subscription_body(email="team@example.com", name="Team"), owner=ALICE, kind=kind)
+        other = {"token": "double-other-token", "email": "other@example.com", "kind": "oauth_login"}
+        for fields in (other, {**other, "email": None}):
+            with pytest.raises(CredentialUnavailable) as caught:
+                await subscriptions.store_login(
+                    env.context, ALICE, record_id, fields, request, kind=kind, same_account=True
+                )
+            assert (caught.value.reason, caught.value.code) == ("refused", subscriptions.OTHER_ACCOUNT)
+        assert hub.puts == []
+        same = {**other, "email": "Team@example.com"}
+        found = await subscriptions.store_login(
+            env.context, ALICE, record_id, same, request, kind=kind, same_account=True
+        )
+        assert found == 2
+        # the login of a person may change the account
+        assert await subscriptions.store_login(env.context, ALICE, record_id, other, request, kind=kind) == 3
+        assert hub.opened(record_id) == {**other, "name": "Team"}
+
+    run(store_dsn, body)
+
+
 def test_a_login_never_writes_the_primary_or_anothers_record(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
