@@ -368,7 +368,7 @@ contracts/changes/ADR-1027-child-program.md) and starts the child on that agent 
 to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
 only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
 first program on the other one's access."""
-MAX_FEATURES = 64
+MAX_FEATURES = 68
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -403,8 +403,7 @@ hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`.
 
 Since `review.ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md) `agent_runner.sync.ws.FEATURES` holds 36, so the
 largest valid announcement is 52 tokens and 56 still leaves room for four; a hub of 52 keeps all 52 whole as well, and
-a hub of 48 cuts the last four sorted tokens (`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole`
-names them).
+a hub of 48 cuts the last four sorted tokens (`tests/platform/hub/device/test_features.py` names them).
 
 Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
 tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
@@ -451,10 +450,14 @@ cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a
 hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
 only of a fully configured central executor.
 
-Since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md) `agent_runner.sync.ws.FEATURES` holds 45,
-so the largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts early and stays; a hub
-of 60, 56, 52 or 48 cuts one more token each, `vnc`, `terminal`, `subscriptions` and `run.placed`, only of a fully
-configured central executor."""
+68 since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md): the largest valid announcement grows
+by one token with every feature of a release, and 64 has no room for all of those that come with it. 68 takes at most
+2,243 bytes of header value, and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 68). A hub that
+is still on a smaller bound keeps the first sorted tokens. `child.program` sorts early and stays in each of them. The
+first token such a hub cuts is `wait.self_pull`: without it the hub sends the device every hint, as before ADR-1191, so
+an announcement of one token more than 64 loses no function on a hub of 64. A hub of 60 or less may cut further ones of
+a fully configured device (`tests/platform/hub/device/test_features.py` names them in their order) until it is
+updated."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
