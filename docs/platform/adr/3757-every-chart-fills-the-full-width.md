@@ -16,6 +16,7 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
 - ADR-3670 requires a chart to span its card or container, but a card at half the width of the page met that rule, and so did a cell of a table from 861 px on.
 - The cost overview sets its course card beside the models card from `lg` on (`PAIR` of `CostsScreen.tsx`), so its charts stand at half the width as well.
 - Earlier decisions already took single pages back to charts one below the other: [ADR-796](796-calm-pages.md) section 8 point 6 and [ADR-1189](1189-start-page-net-free.md) section 11 for the two charts of the subscriptions.
+- Review 1 of this pull request asked what spacing narrows a chart: only horizontal margin and padding count, the own horizontal padding of a container of point 3 is allowed, and a margin or the padding of a plain wrapper is not (points 3 and 6.8).
 - The decision of 2026-12-28 makes this a complete prohibition for the whole web client: every chart fills the full width, and two charts never stand side by side.
 
 ## Decision
@@ -32,8 +33,10 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, the bars of its tasks over dates beside the names of the tasks) is no chart in the sense of this rule: it draws no series of values but a plan of tasks, consistent with ADR-3670 point 11, which names the drawing of that screen (the arrows between the bars of its tasks) as no time series.
 3. **The content area.**
    The content area of a chart is the content box of the page's content column (the column beside the navigation, inside the page's own padding and its own maximum width).
-   Where the chart stands in a card, section, disclosure or panel, its content area is the content box of that container, and only when that container itself fills the full width of its own content area, up to the content column.
-   The inset of a card (16 px left and right, ADR-3670 point 2 for `LineChart`) and the page's padding are part of the content area's edge, not a narrowing of it.
+   Where the chart stands in a container, its content area is the content box of the innermost container it stands in, where that container itself spans the full width of its own content area up to the page's content column.
+   Such a container is a card, a section, the panel of a disclosure, a dialog, a drawer or a popover, or a row of a table that spans every column of its table.
+   The own horizontal padding of each such container is allowed and is part of the content area's edge, not a narrowing of it.
+   That is the inset of a card (16 px left and right, ADR-3670 point 2 for `LineChart`), the page's padding, the indentation `pl-6` of the panel of the shared `Disclosure` (`web/src/ui/calm/Disclosure.tsx`), allowed by name, and the padding of a row of a table that spans every column (such as `md:px-4`).
    In a dialog, a drawer or a popover the content area of a chart is the full content box of that dialog, drawer or popover, in place of the content column: the chart fills it, points 4 to 7 hold inside it as on a page, and two charts never stand side by side in it.
 4. **Full width.**
    At every viewport width the left and right edge of a chart's box are the left and right edge of its content area.
@@ -54,8 +57,10 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    7. a width that does not stretch: a fixed width (ADR-3670 point 13), `w-fit`, `w-min`, `w-max`, `inline-block`, `float-left` or `float-right`, `mx-auto` with a width below the full, a `justify-self-…` other than `stretch` in a grid,
       and in a flex column (`flex-col`) or a grid an alignment that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`);
       in a flex row these alignments only align vertically and narrow nothing, so they are no finding there, and the phone row of `ResponsiveTable` with its full-width cell `line` stays allowed;
-   8. a margin or a padding between the chart and its content area, also an indentation such as `ml-4 sm:ml-8 pl-4`, with or without a variant, in a class or a style (`margin`, `padding`, `marginLeft`, `paddingInline` and the like);
-      the only allowed ones are the card's inset and the page's padding of point 3, and a chart in an indented row of a chat (such as a test run card with its memory timeline in a subagent's row of the chat, `web/src/ui/task-tabs/chat/Timeline.tsx`) falls under this point.
+   8. a horizontal margin or padding that narrows the chart, with or without a variant, in a class or a style; only left and right count (`mx-…`, `ml-…`, `mr-…`, `ms-…`, `me-…`, `px-…`, `pl-…`, `pr-…`, `ps-…`, `pe-…`, `space-x-…`, and `margin` or `padding` to the left, right or inline in a style), and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed:
+      a horizontal margin on any element between the chart and the page's content column is forbidden, because that element then does not span the full width, such as `ml-4 sm:ml-8` of an indented row of a chat;
+      a horizontal padding is forbidden on an element between the chart and the content box of its container that is no container of point 3 (a plain wrapper), while the own horizontal padding of a container of point 3 is allowed;
+      a chart in an indented row of a chat (such as a test run card with its memory timeline in a subagent's row of the chat, `web/src/ui/task-tabs/chat/Timeline.tsx`) falls under this point.
    Grids and flex rows that hold no chart stay allowed, also on the same page: figures, tiles, lists and cards without a chart may stand side by side.
 7. **What stays allowed.**
    The chart's own parts are no content beside it:
@@ -63,7 +68,7 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    - its legend, its value-range and time-range rows (ADR-3670 points 4 and 8) and its axis labels;
    - one row of shared controls above several charts one below the other (one range switch and one switch "Preview", ADR-1189 section 11);
    - its data table and its notes below or above it, each in the full width.
-   A chart may stand in a collapsible section, a disclosure, a card or a panel that itself fills the full width of the content column; text, figures and other content stand above or below it, never beside it.
+   A chart may stand in a container of point 3 (a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column) that itself spans the full width up to the content column, with that container's own horizontal padding; text, figures and other content stand above or below it, never beside it.
 8. **Heights.**
    The heights of ADR-3670 continue to hold unchanged: the shared `Chart` below 861 px 128 px and 64 px in a compact card, from 861 px a plot of 200 px and at least 80 px where a caller gives it a `height`; `LineChart` 220 px and 180 px below `md`, at least 180 px where a caller gives it a `height`.
    Filling the full width never lowers a chart below these heights.
@@ -91,6 +96,6 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
 
 - Every page with more than one chart gets higher on a wide screen; point 9 decides what happens to C2.
 - This pull request brings the rule and the amendments of the texts alone, and #3758 brings the web client and the check.
-  The sentence of CONTRIBUTING.md, REVIEW.md and 06-web.md that names the mechanical check of this rule and what it enforces is carried by #3758, not by this pull request, so that neither pull request is red alone and neither is stacked on the other.
+  The sentence of [06-web.md](../spec/06-web.md) section 12.1 that names the mechanical check of this rule and what it enforces is carried by #3758, not by this pull request, so that neither pull request is red alone and neither is stacked on the other.
   Until #3758 is merged, the places it changes are known open work and no defect of another change (point 10).
 - No feature switch: the rule and its implementation hold wherever their state is deployed.

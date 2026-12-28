@@ -319,7 +319,8 @@ Not a defect: a chart that a change does not touch and that met the rule before;
 ## Every chart fills the full width (web client)
 
 This is a binding rule ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart fills the full width").
-A chart is every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values; its content area is the page's content column, or a card, section or disclosure that itself fills the full width up to it (ADR-3757 points 2 and 3).
+A chart is every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values (ADR-3757 point 2).
+Its content area is the page's content column, or the innermost container it stands in that itself spans the full width up to it: a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
 In a dialog, a drawer or a popover the content area is the full content box of that dialog, drawer or popover: a chart there fills it, and two charts never stand side by side in it.
 The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, bars of tasks over dates beside their names) is no chart of this rule: it draws a plan of tasks, no series of values, as ADR-3670 already holds for that screen.
 Each of these is a finding of the class `merge_blocker` with the harm `rule`, for the chart and for every element between it and the content column, at any viewport width:
@@ -334,7 +335,9 @@ Each of these is a finding of the class `merge_blocker` with the harm `rule`, fo
 - A maximum width that keeps the chart below the full width of its content area (`max-w-…` of any size, `max-w-[…]`, `maxWidth` in a style), other than the page's own maximum width of its content column.
 - A width that does not stretch: a fixed width, `w-fit`, `w-min`, `w-max`, `inline-block`, a float, `mx-auto` with a width below the full, a `justify-self-…` other than `stretch` in a grid, or in a flex column (`flex-col`) or a grid an alignment that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`).
   In a flex row these alignments only align vertically and are no finding, so the phone row of `ResponsiveTable` with its full-width cell `line` stays allowed.
-- A margin or a padding between the chart and its content area, also an indentation such as `ml-4 sm:ml-8 pl-4`, in a class or a style; only the card's inset and the page's padding (ADR-3757 point 3) are allowed.
+- A horizontal margin (`mx-…`, `ml-…`, `mr-…`, `ms-…`, `me-…`, `space-x-…`, or a left, right or inline margin in a style) on any element between the chart and the page's content column, such as `ml-4 sm:ml-8` of an indented row of a chat.
+- A horizontal padding (`px-…`, `pl-…`, `pr-…`, `ps-…`, `pe-…`, or a left, right or inline padding in a style) on a plain wrapper between the chart and the content box of its container.
+  The own horizontal padding of a container of ADR-3757 point 3 is no finding: the card's inset, the page's padding, `pl-6` of the panel of the shared `Disclosure` and the padding of a row of a table across every column (such as `md:px-4`); vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is none either.
   A chart in an indented row of a chat, such as a test run card with its memory timeline in a subagent's row of the chat (`web/src/ui/task-tabs/chat/Timeline.tsx`), is such a finding.
 - The same placement through a wrapper in a component of its own or in another file, or a width from a prop, a function or a computation, which no check sees.
 - A text of this repository (an ADR, the specification, a design acceptance or a code comment) that a change adds or changes and that sets charts side by side or below the full width, or grants an exception to this rule.
