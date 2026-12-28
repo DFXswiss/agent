@@ -795,6 +795,24 @@ def test_a_review_a_red_check_left_running_counts_like_its_own_job() -> None:
     assert (review.step, review.until) == ("review_1", cases.NOW + machine.REVIEW_WAIT)
 
 
+def test_work_beside_a_rerun_without_a_job_ends_with_the_wait_for_it() -> None:
+    """The machine itself waits for the hub's second start of a light run its time limit ended, without a job. Red
+    before: running work was shown without an end (Review 2 of #3788)."""
+    red = cases.facts(leads=True, review1=cases.clean(1), ci="failure", timed_out=(41, 42))
+    kept = cases.step(red, State())
+    assert (kept.order, kept.wait_reason, kept.limited_since) == (None, machine.RERUN_PENDING, cases.NOW)
+    pull, value = Pull(red.head, hub=True), kept.json(cases.NOW)
+    works = derive(pull, value, Live(nextstep.REVIEW, REVIEW, cases.NOW), cases.NOW)
+    assert (works.kind, works.step, works.id) == ("running", "work", REVIEW)
+    assert works.until == cases.NOW + machine.RERUN_WAIT
+    late = machine.RERUN_WAIT
+    orders = [cases.step(red, kept, late + timedelta(seconds=second)).order for second in (0, 1)]
+    assert [order is None for order in orders] == [True, False]
+    # the end of the hub's own re-run is unknown
+    own = state("checks", NOW, wait_reason="rerun_pending", rerun_since=format_time(NOW))
+    assert derive(Pull(HEAD), own, LIVE, NOW).until is None
+
+
 def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() -> None:
     """The machine itself holds the first job for a subagent created since the step began (`machine._review_running`).
     Red before: the field named the test run of another pull request, with the bound of the review (Review 2 of
