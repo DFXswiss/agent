@@ -233,13 +233,14 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
     page of it is written and not committed yet: the job holds its transaction until the list was read once. Every row
     of the list has a whole answer then, the old one or a new one."""
     keep = nextstore.keep
-    written, answered = threading.Event(), threading.Event()
+    written, answered, failed = threading.Event(), threading.Event(), threading.Event()
 
     def held(*args: Any, **named: Any) -> list[UUID]:
         found = keep(*args, **named)
-        written.set()
-        assert answered.wait(30), "the list was not read"
-        answered.clear()
+        if not failed.is_set():  # after a failed read nobody answers any more: the pass ends at once
+            written.set()
+            assert answered.wait(30), "the list was not read"
+            answered.clear()
         return found
 
     monkeypatch.setattr(nextstore, "keep", held)
@@ -253,10 +254,13 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
             written.clear()
             try:
                 rows, total, times = whole()
+                assert len(rows) == total
+                assert {row["work"]["kind"] for row in rows} <= set(nextstep.KINDS)
+            except BaseException:
+                failed.set()
+                raise
             finally:
                 answered.set()
-            assert len(rows) == total
-            assert {row["work"]["kind"] for row in rows} <= set(nextstep.KINDS)
             took += times
             reads += 1
         assert passed.result() == REPOS * OPEN

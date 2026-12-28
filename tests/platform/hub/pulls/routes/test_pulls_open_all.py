@@ -551,7 +551,7 @@ def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, see
 def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives_it(desk: Desk, seed: Seed) -> None:
     """Review 2 of #3368: two tasks in the mode have a link to number 6, and the responsible one handed it back. Red
     before: the row still showed its hand-back, not what holds for the task the machine drives it for (`store.SOLE`).
-    Without another task the hand-back is what the row says."""
+    Without another task the hand-back is what the row says, however many links the task has."""
     world = work_world(desk, seed)
     since = format_time(seed.now - timedelta(minutes=5))
     back = {"step": "handed_back", "repo": "example-org/app", "number": 6, "head": None, "since": since}
@@ -568,7 +568,7 @@ def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives
     )
     desk.fleet.rows("UPDATE hub.core_pull SET responsible_task = %s WHERE number = 6 RETURNING id", other)
     row = {"org_id": seed.org, "repo_id": world["app"], "number": 6, "role": "created", "source": "operation"}
-    for task, step in ((other, "hand_back"), (world["led"], "not_seen")):
+    for task, step in ((other, "hand_back"), (other, "hand_back"), (world["led"], "not_seen")):
         seed.insert(
             "core_pull_task", {**row, "id": seed.id(), "operation_id": seed.id(), "task_id": task, "at": seed.now}
         )

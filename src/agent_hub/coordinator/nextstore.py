@@ -76,9 +76,9 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
 
 
 def _lost(error: Exception) -> bool:
-    """Whether the connection broke or none is to be had, so no other page can be worked out either. An operational error
-    is that without a state of the server, with one of the class 08 or with one of `GONE`; a deadlock, a lock or a
-    statement that timed out concerns its own page alone."""
+    """Whether the connection broke or none is to be had, so no other page can be worked out either. An operational
+    error is that without a state of the server, with one of the class 08 or with one of `GONE`; a deadlock, a lock or
+    a statement that timed out concerns its own page alone."""
     if not isinstance(error, psycopg.OperationalError):
         return False
     return error.sqlstate is None or error.sqlstate.startswith("08") or error.sqlstate in GONE

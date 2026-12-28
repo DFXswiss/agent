@@ -600,16 +600,19 @@ _LEADS = (
     f" LEFT JOIN hub.task_mode m ON m.task_id = t.id AND m.mode = '{store.MODE}'"
     " WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND t.state <> 'closed'"
     " AND (ct.source = 'title' OR ct.role = ANY(%(roles)s))"
-    f" ORDER BY CASE WHEN count(*) OVER () > 1 THEN {_LEADING} AND NOT {_HANDED} END DESC, 3 DESC, coalesce(t.id = p.responsible_task, false) DESC, t.id DESC LIMIT 1) l ON true"
+    " ORDER BY CASE WHEN min(t.id::text) OVER () <> max(t.id::text) OVER ()"
+    f" THEN {_LEADING} AND NOT {_HANDED} END DESC,"
+    " 3 DESC, coalesce(t.id = p.responsible_task, false) DESC, t.id DESC LIMIT 1) l ON true"
     " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
     " AND d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
     " LEFT JOIN hub.merge_request q ON q.org_id = p.org_id AND q.repo IN (r.full_name, lower(r.full_name))"
     " AND q.number = p.number AND q.state IN ('queued', 'running') AND q.head_sha = p.head_sha AND q.base = p.base"
 )
 """The given pull requests with the task that works on each - the one the machine leads it for first, in the order
-of `store.SOLE`, before one that handed it back (`_HANDED`, asked only where several tasks share it: it unpacks the
-kept states) -, whether the hub leads that task's workgroup, whether the pull request waits for a person, the hub's
-decision on exactly its present state and its live merge request, which merges exactly its head into its base."""
+of `store.SOLE`, before one that handed it back (`_HANDED`, asked only where several tasks share it, however many
+links one task has: it unpacks the kept states) -, whether the hub leads that task's workgroup, whether the pull
+request waits for a person, the hub's decision on exactly its present state and its live merge request, which merges
+exactly its head into its base."""
 _DROPPED = ("carry", "scope", "writes", "wait_read", "start_read", "reran", "limited")
 """The parts of a kept state this module does not read."""
 _STATES = (
