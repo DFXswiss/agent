@@ -209,8 +209,14 @@ The overview setting is the one of [ADR-1516](1516-open-pull-request-overview-fr
 - The verdict profile, the fixed task and the merge account have no order of strictness: where they differ, the rule is marked undecided, and the hub never picks a value.
 - The hub's merge executor refuses every merge while passed verdicts are asked for or separate duties are on, because it can judge neither ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)).
   Where the workgroups differ and one of them has neither rule, the strict value would stop that workgroup's merges, so this rule is marked undecided too.
+- Merge constraints of a workgroup that are missing, stale or disputed give no value: the rules stay undecided, and the hub refuses its merges in the repository, as it does today for that workgroup.
+  Reason: a carried-over guess could be weaker than what the workgroup set.
+  The publication ends it, or an admin in one step by setting the rules, so it never locks an admin out ([E-102](../KONZEPT.md#e-102)).
 - An undecided rule waits for an admin's choice, and RA-05 is not released before it is made.
 - Every open merge grant and merge order is kept, because it is a permission; the proposal names each whose effect gets wider.
+- **A stored name is no proof of the repository**, because another repository can take the name after a rename.
+  An older row gets its repository only by GitHub's ID proven at the time of the row.
+  Without that proof it grants nothing until an admin names the repository, and an "off" on it still holds.
 - **Whether the hub leads** the pull requests (`hub.wg_hub_leads`) stays a setting of the workgroup.
   The owner ordered that level on the same day ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum of 2026-12-28); it says how the tasks of a workgroup work and opens no repository.
 - The **link of a pull request to its task** stays with the workgroup and sealed, because the task belongs to it.
@@ -270,14 +276,15 @@ They hold until the owner decides otherwise.
    The proposal has a version: the settings event it comes from, the repository IDs its names resolved to, and the exclusions.
    The confirmation records the version the admin saw, and it stays usable when the proposal changes later; a newer confirmation takes its place.
    Reason: every assignment is made by an admin (the owner's decision 4), and a publication by a member of the workgroup alone must not open a repository.
-6. The package RA-05 is released only when every workgroup that is not archived has a confirmation, no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
+6. The package RA-05 is released only when every workgroup that is not archived has a confirmation, no list is unknown or disputed, the merge constraints of every contributing workgroup are current and undisputed or an admin set the rules, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
 7. After the deployment of RA-05 the hub applies, workgroup by workgroup, the **newest confirmation** of each:
-   - It leaves out what an admin excluded since, and what the newest published list no longer names; an empty list still names everything.
+   - It leaves out what an admin excluded or removed from the workgroup since, and what the newest published list no longer names; an empty list still names everything.
    - What is new since the confirmation is never assigned, only reported to the admins; its use waits for their release (section 5).
    - So a save of the settings or a new use of a repository between confirmation and cutover takes no other confirmed repository from the workgroup, and nobody's work on those is interrupted.
    - Only a workgroup that was never confirmed gets nothing, and the release condition of point 6 excludes that case.
    - One short transaction per workgroup checks the newest list, the confirmation and the exclusions under their lock and fixes the set, so no change falls between check and decision.
-   - The set is then assigned in small batches, and the last one switches the workgroup over; until then its operations are decided as today, so nobody meets a half-assigned workgroup.
+   - The set is then assigned in small batches.
+     A last transaction checks under the lock of a settings save that the rules rest on the present settings, and switches the workgroup over; until then its operations are decided as today, so nobody meets a half-assigned workgroup.
    - From then on empty means nothing for this workgroup, and the devices no longer read its sealed list.
    - Reason for the short transactions: one transaction over all workgroups would make every request about repositories wait for the whole cutover, against the 100 ms of [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
 8. The protection comes package by package, and the [threat model](../repository-access/threat-model.md) names the package that closes each detour:

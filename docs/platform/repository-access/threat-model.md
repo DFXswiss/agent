@@ -162,6 +162,9 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T70 | A revert of RA-07 shows every member everything | the filters are no part of a revert; a faulty route answers `404` to everybody but admins until it is repaired |
 | T71 | A revert of RA-09 lets a workgroup without a release roll out again | the check stays, and the migration of the revert retires such a target (section 10.5) |
 | T74 | One writer of a workgroup publishes a list with more repositories before the cutover | only what an admin confirmed in person is assigned (RA-03, RA-05; below) |
+| T75 | The cutover brings back an assignment an admin removed after the confirmation | a removal is an exclusion by the repository's ID (RA-02, RA-05) |
+| T76 | An old grant, order or use names a repository whose name another one bears today | resolved only by the ID proven at its time (RA-05, RA-06; below) |
+| T77 | The cutover replaces unknown or outdated merge constraints by weaker rules | the rules stay undecided and block the hub's merges (RA-04, RA-05; below) |
 
 - **T50:** a registration under way excludes the removal (section 3.5 of the specification).
   A request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification).
@@ -174,6 +177,10 @@ All of these are closed by RA-07 unless another package is named; until then the
   The cutover applies the newest confirmation and can only narrow it: what was added since is reported to the admins and never assigned (sections 2.9 and 10.3 of the specification).
   So a later change by a writer neither opens a repository nor takes the confirmed ones from the workgroup.
   Without the confirmation the severity would be high.
+- **T76:** a row without that proof grants nothing until an admin names the repository; an "off" on it still holds (section 2.14 of the specification).
+- **T77:** constraints that are missing, stale or disputed stop the hub's merges of a workgroup today, and a published list does not prove them.
+  They are checked before the release and again when a workgroup is switched over, under the lock a settings save takes (sections 2.10, 10.2 and 10.3 of the specification).
+  An admin ends the block in one step by setting the rules.
 - **T56:** GitHub keeps the objects of a fork network together.
 
 ## 6. What cannot be closed, and why
@@ -221,6 +228,9 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-05: an account that may only read writes through a fork whose parent is not assigned, a fork of another account, a fork made during the operation and a record of the connection reported as a fork.
 - RA-05: `github.rebase` without `upstream` on a fork whose private parent is not assigned, with a person's account and with a company account's App; nothing of the parent is asked for, also not through the fork.
 - RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the cutover; it is not assigned.
+- RA-05: an admin removes an assignment before, during and after the cutover of the workgroup; it does not come back without an explicit assignment.
+- RA-05: a repository is renamed and another one takes its name before older rows are resolved; no grant, order or use moves to the new one.
+- RA-05: a settings save protects a branch between the check of the constraints and the switch-over; no merge passes on the older values.
 - RA-05: while the cutover of a workgroup is not done, its operations are decided as today; from its last step on the sealed list opens nothing more, and a workgroup without a stored state is decided by its assignments.
 - RA-05: the registration names another fork than the ask did, one that is not allowed; it is refused.
 - RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
