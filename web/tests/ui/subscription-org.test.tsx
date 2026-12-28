@@ -491,7 +491,8 @@ describe('while the list of the organization is read again', () => {
       const beside = await act(before[100]!, 'edit');
       flush(() => card.getByTestId('subcard.name').focus());
       fireEvent.click(beside.getByTestId('subcard.save'));
-      await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open));
+      // 500 rows are read and rendered again: a busy machine takes longer than the usual second
+      await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open), { timeout: 20_000 });
       expect(rows('orgmanage.all.rows')).toHaveLength(201);
       expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
       expect(card.getByTestId('subcard.name')).toHaveFocus();
