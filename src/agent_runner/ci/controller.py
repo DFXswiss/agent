@@ -268,9 +268,9 @@ check that ran passed and every light check of the definition has a run that pas
 light check never ran (`_end_head`); any other superseded head whose checks had ended gets its final aggregate if
 GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. The own status
 of a check follows the same rule: `error` for an open check, the final status GitHub had not taken for an ended one.
-Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
-most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
-commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
+Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not
+stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
+good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
 reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
