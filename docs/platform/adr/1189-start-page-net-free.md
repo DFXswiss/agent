@@ -215,6 +215,7 @@ The start page sets the compact form of `NetFreeChart` (`compact`, `lead`), whic
 ### 11. Amendment 2026-12-26: the token use per hour below the course
 
 The charts "Net free over time" and "Token use per hour" never stand side by side, and the start page shows both.
+Since 2026-12-28 [ADR-3757](3757-every-chart-fills-the-full-width.md) makes this the rule of every chart of the web client: each fills the full width of its content area, and no two charts stand side by side.
 
 - **One below the other, everywhere.**
   On "My subscriptions" and on the start page the charts "Net free over time" and "Token use per hour" stand one below the other at every width, each over the full width of its section (this restores [ADR-796](796-calm-pages.md) section 8 point 6 where the page had set them side by side from `lg`).

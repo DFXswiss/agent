@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { newHeader, sealCredential } from '../../../web/src/core/crypto/credential';
+import { sealOwnerAddress } from '../../../web/src/core/crypto/subaddress';
 import { unwrapKey } from '../../../web/src/core/crypto/wrap';
 import { uuid7 } from '../../../web/src/core/encoding/ids';
 import { bodyJson } from '../../../web/src/core/encoding/json';
@@ -40,7 +41,8 @@ export type CredentialKind = 'claude_subscription' | 'anthropic_api_key' | 'gith
 /**
  * Stores `body` as the user's credential `kind` (version 1) like the web core's `putCredential` (04-crypto.md section
  * 4.4): sealed in Node under the newest own credential key `CK` (the self-wrap from the registration), signed by the
- * user; the page only signs the request that carries the sealed record.
+ * user; the page only signs the request that carries the sealed record. A subscription's `body` names the address of its
+ * account, which goes sealed beside the record (ADR-1892 section 6e).
  */
 export async function depositCredential(
   page: Page,
@@ -56,8 +58,9 @@ export async function depositCredential(
   if (own === undefined) throw new Error('the test user has no credential key');
   const slot = { scope: 'cred', scope_id: user.userId, epoch: own.epoch, recipient: user.userId };
   const key = await unwrapKey(user.identity.kem, slot, own.wrap);
+  const recordId = uuid7(Date.now());
   const header = newHeader({
-    id: uuid7(Date.now()),
+    id: recordId,
     owner: user.userId,
     kind,
     version: 1,
@@ -66,7 +69,11 @@ export async function depositCredential(
     ts: formatTime(Date.now()),
   });
   const record = await sealCredential(key, header, bodyJson(body), user.identity.sig.privateKey);
-  await user.request('PUT', `/v1/me/credentials/${kind}`, { record, expected_version: 0 });
+  const binding = { ownerId: user.userId, epoch: own.epoch, recordId };
+  const address = kind === 'claude_subscription' && {
+    address: { epoch: own.epoch, sealed: await sealOwnerAddress(key, binding, String(body.email)) },
+  };
+  await user.request('PUT', `/v1/me/credentials/${kind}`, { record, expected_version: 0, ...address });
   return user.userId;
 }
 

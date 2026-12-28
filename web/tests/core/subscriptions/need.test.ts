@@ -140,6 +140,8 @@ describe('the need of a subscription', () => {
     ];
     // an older hub names none: the statuses that ask
     expect(rows.filter(ownerAsks(null)).map((found) => found.key)).toEqual(['b', 'a', 'e', 'f']);
+    // never one of another owner: only its owner can log it in (ADR-1892 section 6f)
+    expect(ownerAsks(null)(row('g', 'login_needed', 0, { source: 'shared' }))).toBe(false);
     // else exactly the rows the hub names (`owner_requests`), whatever their status
     expect(rows.filter(ownerAsks(['b', 'c', 'gone'])).map((found) => found.key)).toEqual(['b', 'c']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);

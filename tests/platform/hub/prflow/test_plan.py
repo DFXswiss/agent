@@ -284,11 +284,21 @@ def test_a_live_write_has_a_key_no_shadow_record_stands_for() -> None:
     assert kinds(fork, verdict, done=shadow) == []
     assert "ci_approve" in kinds(fork, verdict, done=replace(shadow, live=True))
     assert "ci_approve" not in kinds(fork, verdict, done=Done(live=True, keys=frozenset({_key("ci_approve")})))
-    # a marked start and the planner's own `ready` keep their keys: each has a path of its own
+    # a marked start keeps its key: it has a path of its own
     missing = assessment(light="missing", review2="missing")
     marked = [plan(view(), missing, FULL, Done(records=True, live=live), now=NOW, budget=9) for live in (False, True)]
     starts = [[intent.key for intent in found.intents if intent.kind == "ci_dispatch"] for found in marked]
     assert starts[0] == starts[1] != []
+
+
+def test_a_draft_hold_is_a_record_with_one_key_whether_or_not_the_hub_writes() -> None:
+    """Review 2 of #3240: no write of a hold is bound to the Ready it was judged on, so `prflow.live` carries out none:
+    the record of before stands while the hub writes, and none gets a further attempt."""
+    held = assessment(holds=("draft_hold:held",))
+    assert "draft_hold" not in planner.CARRIED
+    plans = [plan(view(draft=False), held, FULL, Done(live=live), now=NOW, budget=9) for live in (False, True)]
+    [plain, live] = [[i.key for i in found.intents if i.kind == "draft_hold"] for found in plans]
+    assert plain == live == [intent_key(REPO, 7, HEAD, "draft_hold", "0")]
 
 
 def test_a_lost_live_write_gets_its_next_attempt_and_the_attempts_end() -> None:
@@ -349,7 +359,6 @@ def test_the_wait_after_attempts_that_never_left_the_hub_grows_to_its_bound() ->
     [
         ("ci_approve", assessment(fork_approval_allowed=True, light="pending"), view(fork=True)),
         ("status", assessment(light="pending"), view()),
-        ("draft_hold", assessment(holds=("draft_hold:held",)), view(draft=False)),
         ("ci_rerun", assessment(light="failed", review2="missing"), view()),
         ("ci_dispatch", assessment(light="missing", review2="missing"), view()),
     ],

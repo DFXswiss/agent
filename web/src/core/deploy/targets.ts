@@ -148,7 +148,10 @@ export interface DeployTarget {
   readonly deviceKey: Uint8Array;
   readonly deviceKem: Uint8Array;
   readonly readerKem: Uint8Array;
+  /** The people to ask, only the first ones where the read asked for so many (`targetsPage`). */
   readonly ask: readonly string[];
+  /** How many people the target asks, as the hub counts them. */
+  readonly asked: number;
   readonly version: number;
   readonly createdBy: string;
   readonly createdAt: string;
@@ -310,8 +313,10 @@ function rowOf(value: unknown, wg: string) {
   const { id, device_sig: sig, device_kem: kem, reader_kem: reader, ask, version } = value;
   const { created_by: by, created_at: at, updated_by: changer, updated_at: changed } = value;
   const retired = value.retired_at ?? null;
+  const asked = value.ask_total ?? (Array.isArray(ask) ? ask.length : null);
   if (!isUuid7(id) || value.wg !== wg || typeof sig !== 'string' || !DEVICE_LINE.test(sig)) return invalid();
   if (!isUuid7(by) || !isUuid7(changer) || !validAsk(ask)) return invalid();
+  if (!Number.isSafeInteger(asked) || (asked as number) < ask.length) return invalid();
   if (!Number.isSafeInteger(version) || (version as number) < 1) return invalid();
   let deviceKey: Uint8Array;
   let deviceKem: Uint8Array;
@@ -330,6 +335,7 @@ function rowOf(value: unknown, wg: string) {
     id,
     sig,
     ask,
+    asked: asked as number,
     version: version as number,
     by,
     at: at as string,
@@ -358,6 +364,7 @@ export async function openTarget(
     deviceKem: row.deviceKem,
     readerKem: row.readerKem,
     ask: row.ask,
+    asked: row.asked,
     version: row.version,
     createdBy: row.by,
     createdAt: row.at,
@@ -434,21 +441,28 @@ const TARGETS_PAGE = 20;
 /** The most targets the hub counts exactly (`agent_hub.deploy.targets.TOTAL_MAX`): one more says that there are more. */
 export const TARGETS_COUNTED = 200;
 
-/** One page of the workgroup's targets, newest first, from the place `before`
- *  (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` -> `{targets, more, total?}`). */
+/** One page of the workgroup's targets, newest first, from the place `before`, with at most `people` people to ask of
+ *  each (every one without it)
+ *  (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=&people=` -> `{targets, more, total?}`). */
 export async function targetsPage(
   context: RequestsContext,
   org: string,
   wg: string,
-  page: { readonly before?: string | null; readonly limit?: number; readonly total?: boolean },
+  page: {
+    readonly before?: string | null;
+    readonly limit?: number;
+    readonly total?: boolean;
+    readonly people?: number;
+  },
 ): Promise<TargetPage> {
   // the limit is always named, so the address never ends with a bare `?`: the signature covers the address, and the hub
   // sees one without a query without that mark
-  const { before = null, limit = TARGETS_PAGE, total = false } = page;
+  const { before = null, limit = TARGETS_PAGE, total = false, people } = page;
   const query = new URLSearchParams({
     limit: String(limit),
     ...(before !== null && { before }),
     ...(total && { total: 'true' }),
+    ...(people !== undefined && { people: String(people) }),
   });
   const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets?${query}`);
   if (!isPlainObject(answer) || !Array.isArray(answer.targets) || typeof answer.more !== 'boolean') return invalid();

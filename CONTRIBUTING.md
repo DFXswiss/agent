@@ -168,12 +168,30 @@ The review does not change files.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
 - **Every chart spans its card** ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): every chart of a time series in `web/src` is drawn with the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), never with an own SVG path, polyline, canvas or import of uPlot.
-  At every viewport width it spans the content width of its card or container, at a height that makes its course readable: below 861 px the drawing is 128 px high, 64 px in a compact card, with its value range above and its time range below, both naming the real ends of its scale.
+  At every viewport width it spans the content width of its card or container, at a height that makes its course readable.
+  The shared `Chart`: below 861 px its drawing is 128 px high, 64 px in a compact card, with its value range above and its time range below, both naming the real ends of its scale, and its accessible name holds its names with their values and both ranges;
+  from 861 px its uPlot plot is 200 px high and at least 80 px where a caller gives it a `height`, named by its title with its data table as the accessible alternative.
+  `LineChart` has one form at every width: across the card body less the card's inset of 16 px left and right, 220 px high and 180 px below `md`, at least 180 px where a caller gives it a `height`;
+  its largest value with its unit and 0 stand in a gutter at its left, its first, middle and last x label below it, its accessible name is its title alone, and the table of its figures in a disclosure of the same card is its accessible alternative.
   Below 861 px its container gives it the card's width: a table cell, a grid column or a flex item that shrinks takes a line of its own across the card.
-  From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
+  From 861 px too, a chart that a row of a table opens takes a row of its own across every column of the table, never a cell beside other cells ("Every chart fills the full width" below), so the course stays readable without sideways scrolling of the page.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and names what it finds: uPlot or a part of the shared chart imported outside `web/src/ui/charts`, another chart library, a polyline, polygon, `points={…}`, `<rect>` sized from values, `Path2D` or 2D canvas outside the shared charts, and the commands of an SVG path built from values in the forms ADR-3670 point 11 lists.
-  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, or a path built by a helper of another name: the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+  From the parsed tree of each file it also names every `<Chart>` or `<LineChart>` given a lower `height` than above (a number, a constant of the file, an object spread into it or either side of a condition), or standing in an element of the same file with a fixed width or a maximum width below 18 rem in its classes or its style (ADR-3670 point 13);
+  `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant fills the rest of its line and passes.
+  It cannot see a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name, a narrow wrapper in a component of its own or in another file, or a height or width that comes from a prop or a function or is computed (arithmetic, a call):
+  the review finds those, and what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
+- **Every chart fills the full width** ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): at every viewport width every chart of `web/src` fills the full width of its content area, and two charts never stand side by side.
+  A chart is every use of the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), every component that renders one, and anything else that draws a series of values.
+  Its content area is the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column: a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
+  Several charts stand one below the other, each in the full width; two charts whose boxes share any horizontal line of the page at any width stand side by side.
+  Between a chart and the content column there is no grid with more than one column at any breakpoint, no CSS columns, no flex row with other content beside the chart, no table cell or column shared with other content, no fraction or percentage of the width below the full, no maximum width but the page's own, and no width that does not stretch (ADR-3757 point 6).
+  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed.
+  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding; the own horizontal padding of a container (the card's inset, the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table) is allowed.
+  The chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows, one row of controls shared by charts one below the other, and text above or below it stay allowed.
+  The heights of "Every chart spans its card" stay as they are.
+  The rule has no exception by page, breakpoint or feature, and it takes precedence over the height of calm-page criterion C2 as ADR-3757 point 9 says.
+  What counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-fills-the-full-width-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
@@ -212,6 +230,7 @@ The review does not change files.
   It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
   The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
+  The entries of [KONZEPT](docs/platform/KONZEPT.md) part B are an exception as well: each keeps its date and, under `Wortlaut`, the words of the decision in their language, as part D point 1 there requires.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
@@ -562,6 +581,10 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Move longer work out of the request path and expose its status through the Agent API.
   Treat any overrun as a priority 1 defect.
   Never conceal it with a timeout, an error response or a raised limit.
+- The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
+  Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  Until the platform is built to this rule, what it still refuses is an open deviation, and no session and no agent goes around such a refusal.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
@@ -700,8 +723,9 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) meets the requirement of ADR-1191 section 7 in part: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
-Missing for the whole requirement: a workflow that runs it in CI on a dedicated runner, the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms; under ADR-3753 it is a test that fails for a slow request, so it is an open deviation of this repository until its check moves into the measurement of the response times.
+Under ADR-3753 the separate measurement of the response times, not a run of this test, is planned for a dedicated CI runner.
+Missing for the whole requirement of ADR-1191 section 7: the other routes (it measures 10 of the inventory's 519 route rows), a failure for the listed calls (`KNOWN_OVER` decides no verdict), cold cells with an empty page cache, and the tables its scene leaves empty.
 A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
 A listed call never decides the verdict: every run measures it with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
 The reason: its violations are rare stalls of single statements, and under the earlier rule "a listed call that holds fails" the same head was red in one run and green in the next.

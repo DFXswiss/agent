@@ -4,7 +4,7 @@
 // list of its own, `/o/:org/people/:person` (`PersonAgentsScreen.tsx`), which takes the reading and the row from this
 // file (`useAgents`, `AgentRow`). The titles of the loaded agents are pulled once the list rests for `TITLES_MS`.
 import { useCallback, useEffect, useMemo } from 'react';
-import { loadMainAgents, selectAgentIds } from '../../../../core/agents/ofPerson';
+import { loadMainAgents, type Refresh, selectAgentIds } from '../../../../core/agents/ofPerson';
 import { agentList } from '../../../../core/agents/state';
 import { selectTaskRows } from '../../../../core/attention/view';
 import { type OrgState, WG } from '../../../../core/log/state';
@@ -44,8 +44,12 @@ export interface AgentsRead {
   readonly load: (more: boolean) => void;
 }
 
-/** The open main agents of `owner`, `limit` per page, kept current. */
-export function useAgents({ org, owner, state, userId, directory, now }: AgentsProps, limit: number): AgentsRead {
+/** The open main agents of `owner`, `limit` per page, kept current: after a reconnect `refresh` is read again. */
+export function useAgents(
+  { org, owner, state, userId, directory, now }: AgentsProps,
+  limit: number,
+  refresh: Refresh,
+): AgentsRead {
   const { app } = useAppEnv();
   const list = useStore((store) => agentList(store.mainAgents, org, owner), app.store);
   const select = useMemo(() => selectAgentIds(org, owner), [org, owner]);
@@ -60,7 +64,7 @@ export function useAgents({ org, owner, state, userId, directory, now }: AgentsP
   useEffect(() => {
     void loadMainAgents(app.tasks, org, owner, limit);
   }, [app, org, owner, limit]);
-  useLiveReload(app.store, () => void loadMainAgents(app.tasks, org, owner, limit, false, true));
+  useLiveReload(app.store, () => void loadMainAgents(app.tasks, org, owner, limit, false, refresh));
   const load = useCallback(
     (more: boolean) => void loadMainAgents(app.tasks, org, owner, limit, more),
     [app, org, owner, limit],
@@ -116,7 +120,8 @@ export interface AgentListProps extends AgentsProps {
 
 export function AgentList({ person, total, ...props }: AgentListProps) {
   const { t } = useI18n();
-  const { items, list, load } = useAgents(props, OVERVIEW_LIMIT);
+  // never more than its ten rows, whatever the person's own list left in the store
+  const { items, list, load } = useAgents(props, OVERVIEW_LIMIT, 'first');
   return (
     <div className="flex flex-col gap-2 sm:pl-4" data-testid="agents.list" data-owner={props.owner}>
       {list.code !== null && <AgentsError code={list.code} onReload={() => load(false)} />}

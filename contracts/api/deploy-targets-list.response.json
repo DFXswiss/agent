@@ -56,6 +56,12 @@
             "$ref": "../common.json#/$defs/uuid"
           }
         },
+        "ask_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "only with people: how many people the target asks, of whom ask holds the first"
+        },
         "version": {
           "$ref": "../common.json#/$defs/positive"
         },

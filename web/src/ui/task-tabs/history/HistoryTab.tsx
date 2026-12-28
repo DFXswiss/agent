@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { AGENT, DEVICE } from '../../../core/log/state';
-import { COUNTED_MAX, countedTotal } from '../../../core/org/pages';
+import { COUNTED_MAX } from '../../../core/org/pages';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
   type HistoryChange,
@@ -136,13 +136,8 @@ export function useTaskHistory(orgId: string, taskId: string, limit: number): Ta
   const row = tasks[taskId];
   const change = `${round} ${row?.last_activity_at ?? ''} ${row?.state ?? ''} ${row?.status ?? ''}`;
   const [version, setVersion] = useState<string | null>(null);
-  const [total, setTotal] = useState<number | null>(null);
   const read = useCallback(
-    async (before: string | null) => {
-      const page = await loadHistoryPage(app.tasks, orgId, wg, taskId, before, limit);
-      setTotal(countedTotal(page.total));
-      return page;
-    },
+    (before: string | null) => loadHistoryPage(app.tasks, orgId, wg, taskId, before, limit),
     [app, orgId, wg, taskId, limit],
   );
   const list = usePagedList(read, recordKey, version, version !== null);
@@ -252,7 +247,7 @@ export function useTaskHistory(orgId: string, taskId: string, limit: number): Ta
         });
   return {
     list,
-    total,
+    total: list.total,
     items: entries.map((entry) => ({
       entry,
       now,

@@ -37,10 +37,9 @@ function useDetail(): (summary: Summary) => string | null {
   const { t } = useI18n();
   return (summary) => {
     if ('origin' in summary) {
-      // a subscription, never without the account: a record whose origin names no address (a setup token) says so
-      return summary.email === null
-        ? t('credentials.list.email.unknown')
-        : t('credentials.list.email', { email: summary.email });
+      // a subscription's account address (the stored one when the body names none); one that is not opened here has no
+      // detail, and a login without any address is not listed at all (`loadCredentials`, ADR-1892 section 6e)
+      return summary.email === null ? null : t('credentials.list.email', { email: summary.email });
     }
     switch (summary.kind) {
       case 'github':
