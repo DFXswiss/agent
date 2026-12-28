@@ -282,8 +282,9 @@ MIGRATIONS_UNREAD = "migrations_unread"
 migration series of the base did not read, not because a migration failed: the status of a resting task
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
 CHANGES_BY = "changes_by"
-"""The kept fact with GitHub's IDs of the reviews that request changes now, absent while none does: the coordinator orders
-each request once (`agent_hub.coordinator.finish`). No part of auto-merge's facts key or decision (`facts_of`)."""
+"""The kept fact with GitHub's IDs of the reviews that request changes now, absent while none does: the coordinator
+orders each request once (`agent_hub.coordinator.finish`). No part of auto-merge's facts key or decision
+(`facts_of`)."""
 CHANGES_UNREAD = "changes_unread"
 """The kept fact, only ever `True`, of a build whose `changes_requested` is true because the reviews did not read, not
 because someone requests changes. No part of auto-merge's facts key or decision (`facts_of`)."""
