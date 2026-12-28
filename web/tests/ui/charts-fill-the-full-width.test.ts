@@ -13,9 +13,11 @@
 // a prop that takes it), in an element of the same file that puts it beside other content:
 //
 // - a grid of more than one column: `grid-cols-<n>` with n > 1, `grid-cols-[…]` with more than one track (also
-//   `repeat(auto-fit, …)`), `grid-flow-col` - whatever the element between them spans (`col-span-full`, a span over
-//   every column), since a span exempts nothing;
-// - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`;
+//   `repeat(auto-fit, …)`), `grid-cols-subgrid`, `grid-flow-col`, `auto-cols-…`, the style `gridTemplateColumns` with
+//   more than one track - whatever the element between them spans (`col-span-full`, a span over every column), since a
+//   span exempts nothing;
+// - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`, the style `columnCount`, `columnWidth` or
+//   `columns`;
 // - a row: `flex-row` or `flex-row-reverse`, `inline-flex`, or `flex` without a `flex-col` of no variant or of the same
 //   variant, once the row holds the chart beside a sibling (an element, text or an expression that renders JSX) or
 //   holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that takes the whole line
@@ -23,12 +25,15 @@
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
-// - an alignment that narrows it: in a flex column `items-start|center|end|baseline` of the column or `self-…` of the
-//   child the chart stands in, in a grid `justify-items-…`/`place-items-…` or `justify-self-…`/`place-self-…`, unless
-//   that child takes the full width (`w-full`, or `self-stretch` in a column); in a row `items-*` and `self-*` align
-//   heights only and are allowed;
+// - an alignment that does not stretch it: in a flex column `items-start|center|end|baseline` of the column or
+//   `self-…` of the child the chart stands in, in a grid these and `justify-items-…`/`place-items-…` or
+//   `justify-self-…`/`place-self-…`, unless that child takes the full width (`w-full`, or `self-stretch` in a column,
+//   `justify-self-stretch` in a grid); in a row `items-*` and `self-*` align heights only and are allowed;
+// - a width that does not stretch: a maximum width of any size (`max-w-3xl`, `max-w-[40rem]`, the style `maxWidth` of
+//   a length; `max-w-full` and `max-w-none` pass), `w-fit`, `w-min`, `w-max`, `inline-block`, a float;
 // - an indentation between the chart and the page's content column: a horizontal margin (`ml-*`, `mr-*`, `ms-*`,
-//   `me-*`, `mx-*`, also `auto`) on any element around it. Only horizontal spacing counts. Horizontal padding is not
+//   `me-*`, `mx-*`, also `auto`, `space-x-*` of the element whose children it spaces, and the style `marginLeft`,
+//   `marginRight` or `marginInline…`) on any element around it. Only horizontal spacing counts. Horizontal padding is not
 //   read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's `pl-6`,
 //   a dialog, a table row across every column) is allowed, padding on a plain wrapper is not, and telling them apart is
 //   left to the review.
@@ -40,6 +45,9 @@
 // The rows of the chat timeline render their items through the chat-item registry (another file): an item that can
 // show a chart declares it (`ChatItem.charts`) and its row is never indented, also a subagent's (`Timeline.tsx`,
 // covered by `testrun.test.tsx`).
+//
+// The maximum width of the page's own content column, which ADR-3757 point 6.6 allows, stands in the page's file, not
+// in a file that renders a chart; such a file is not read (it holds no `<Chart>`), so it needs no exception here.
 //
 // It leaves to the review: a wrapper in another file (a page that puts a
 // chart component of another file into a grid, as the costs overview did), a class that comes from a prop, a function
@@ -255,7 +263,8 @@ function columnsOf(base: string): string | null {
   if (counted !== null) return Number(counted[1]) > 1 ? 'a grid of several columns' : null;
   const template = /^grid-cols-\[(.+)\]$/.exec(base);
   if (template !== null) return tracks(template[1]!) > 1 ? 'a grid of several columns' : null;
-  if (/^grid-flow-col(?:-dense)?$/.test(base)) return 'a grid that adds columns';
+  if (base === 'grid-cols-subgrid') return 'a grid of several columns (a subgrid)';
+  if (/^grid-flow-col(?:-dense)?$/.test(base) || /^auto-cols-/.test(base)) return 'a grid that adds columns';
   const columns = /^columns-(.+)$/.exec(base);
   if (columns !== null) return columns[1] === '1' ? null : 'columns';
   return null;
@@ -350,7 +359,7 @@ function chartTags(file: ts.SourceFile): ReadonlySet<string> {
 }
 
 /** The kinds of place that put a chart beside other content or narrow it (module comment). */
-type Kind = 'columns' | 'row' | 'cell' | 'fraction' | 'narrow' | 'inset';
+type Kind = 'columns' | 'row' | 'cell' | 'fraction' | 'narrow' | 'width' | 'inset';
 
 /** A flex column (`flex`/`inline-flex` with `flex-col`) or a grid: the containers whose alignment can narrow a child. */
 const container = (classes: readonly Token[]): 'column' | 'grid' | null => {
@@ -360,22 +369,34 @@ const container = (classes: readonly Token[]): 'column' | 'grid' | null => {
   return flex && column ? 'column' : null;
 };
 
-/** The alignments that make a child narrower than its container across its width: in a flex column the cross axis
- *  (`items-*`, `self-*`), in a grid the inline axis (`justify-items-*`, `justify-self-*`, `place-*`). */
+/** The alignments that do not stretch a child (ADR-3757 point 6.7): in a flex column `items-*` and `self-*`, in a grid
+ *  these and `justify-items-*`, `justify-self-*`, `place-*`. */
 const NARROWS = {
   column: { container: /^items-(start|center|end|baseline)$/, child: /^self-(start|center|end|baseline)$/ },
   grid: {
-    container: /^(justify-items|place-items)-(start|center|end)$/,
-    child: /^(justify-self|place-self)-(start|center|end)$/,
+    container: /^(items|justify-items|place-items)-(start|center|end|baseline)$/,
+    child: /^(self|justify-self|place-self)-(start|center|end|baseline)$/,
   },
 } as const;
+
+/** A width that does not stretch (ADR-3757 points 6.6 and 6.7): a maximum width of any size (a percent below 100 is
+ *  a fractional width already), `w-fit`, `w-min`, `w-max`, `inline-block` and a float. `max-w-full` and `max-w-none`
+ *  narrow nothing. */
+const UNSTRETCHED = (base: string): boolean =>
+  (/^max-w-/.test(base) && base !== 'max-w-full' && base !== 'max-w-none' && !fractional(base)) ||
+  /^(w-fit|w-min|w-max|inline-block|float-(left|right|start|end))$/.test(base);
 
 /** A horizontal margin (`ml-4`, `sm:ml-8`, `mx-4`, `ms-2`, `mr-auto`): an indentation between a chart and the page's
  *  content column, forbidden on every element between them. A negative margin indents nothing. Horizontal padding is
  *  not read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's
  *  `pl-6`, a dialog, a table row across every column) is allowed, and whether a padded wrapper is such a container is
  *  left to the review. */
-const INDENT = /^(ml|mr|ms|me|mx)-(?!0$)/;
+const INDENT = /^(?:(ml|mr|ms|me|mx)-(?!0$)|space-x-(?!0$|reverse$))/;
+
+/** The style properties of a horizontal margin (point 6.8), of several columns (points 6.1 and 6.2) and of a maximum
+ *  width (point 6.6). */
+const STYLE_MARGIN = ['marginLeft', 'marginRight', 'marginInline', 'marginInlineStart', 'marginInlineEnd'] as const;
+const STYLE_COLUMNS = ['gridTemplateColumns', 'columnCount', 'columnWidth', 'columns'] as const;
 
 /** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
  *  chart stands in (null when the chart is given to `outer` as a prop), `repeated` whether a callback between them
@@ -442,7 +463,9 @@ function placeOffences(
     const own = opening === null ? [] : tokens(opening, consts);
     const full = own.some(
       (token) =>
-        token.variant === '' && (token.base === 'w-full' || (box === 'column' && token.base === 'self-stretch')),
+        token.variant === '' &&
+        (token.base === 'w-full' ||
+          token.base === (box === 'column' ? 'self-stretch' : 'justify-self-stretch')),
     );
     const narrow = full
       ? undefined
@@ -453,9 +476,54 @@ function placeOffences(
       found.push({ kind: 'narrow', what: `${what} that narrows it (${narrow.name})` });
     }
   }
+  // a width that does not stretch, in a class or the style `maxWidth` of a length (a percent is a fraction above)
+  const unstretched = classes.find((token) => UNSTRETCHED(token.base));
+  const maxWidth = styleOf(outer, ['maxWidth'], consts).find(
+    ([, plain]) => typeof plain === 'number' || (plain !== 'none' && plain !== '100%' && share(plain) === null),
+  );
+  if (unstretched !== undefined)
+    found.push({ kind: 'width', what: `a width that does not stretch (${unstretched.name})` });
+  else if (maxWidth !== undefined)
+    found.push({ kind: 'width', what: `a width that does not stretch (maxWidth: ${String(maxWidth[1])})` });
+  // several columns in the style: a template of more than one track, CSS columns
+  if (columns === undefined) {
+    const styledColumns = styleOf(outer, STYLE_COLUMNS, consts).find(([name, plain]) =>
+      name === 'gridTemplateColumns'
+        ? typeof plain === 'string' && tracks(plain.trim().replace(/\s+/g, '_')) > 1
+        : plain !== 1 && plain !== '1',
+    );
+    if (styledColumns !== undefined) {
+      const [name, plain] = styledColumns;
+      found.push({ kind: 'columns', what: `several columns (${name}: ${String(plain)})` });
+    }
+  }
   const indent = classes.find((token) => INDENT.test(token.base));
+  const margin = styleOf(outer, STYLE_MARGIN, consts).find(
+    ([, plain]) => plain !== 0 && plain !== '0' && plain !== '0px' && !String(plain).startsWith('-'),
+  );
   if (indent !== undefined) found.push({ kind: 'inset', what: `an indentation (${indent.name})` });
+  else if (margin !== undefined)
+    found.push({ kind: 'inset', what: `an indentation (${margin[0]}: ${String(margin[1])})` });
   return found;
+}
+
+/** The plain values (a string or a number) of the style properties `names` of an element, with their names. */
+function styleOf(
+  element: ts.JsxOpeningLikeElement,
+  names: readonly string[],
+  consts: ReadonlyMap<string, ts.Expression>,
+): [string, string | number][] {
+  return attribute(element, 'style', consts).flatMap((value) => {
+    const object = objectOf(value, consts);
+    if (object === null) return [];
+    return names.flatMap((name) =>
+      properties(object, name, consts).flatMap((expression) =>
+        plainValues(expression, consts).flatMap((plain): [string, string | number][] =>
+          typeof plain === 'string' || typeof plain === 'number' ? [[name, plain]] : [],
+        ),
+      ),
+    );
+  });
 }
 
 /** Every place of the file at `path` (relative to `web/src`) of content `text` that puts a chart beside other content
@@ -632,6 +700,24 @@ describe('every chart fills the full width (ADR-3757)', () => {
         'an indentation (ml-4)',
       ],
       ['<div className="sm:mx-4"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (sm:mx-4)'],
+      ['<div className="flex flex-col space-x-4"><Chart id="a" {...props} /></div>', 'an indentation (space-x-4)'],
+      ["<div style={{ marginLeft: 16 }}><Chart id=\"a\" {...props} /></div>", 'an indentation (marginLeft: 16)'],
+      // the alignment of a grid that does not stretch (ADR-3757 point 6.7)
+      ['<div className="grid items-center"><Chart id="a" {...props} /></div>', 'a grid that narrows it (items-center)'],
+      // a width that does not stretch: a maximum width of any size, a width of its content, an inline block, a float
+      ['<div className="w-full max-w-3xl"><Chart id="a" {...props} /></div>', 'a width that does not stretch (max-w-3xl)'],
+      ['<div className="md:w-fit"><Chart id="a" {...props} /></div>', 'a width that does not stretch (md:w-fit)'],
+      ['<span className="inline-block"><Chart id="a" {...props} /></span>', '(inline-block)'],
+      ['<div className="lg:float-left"><Chart id="a" {...props} /></div>', '(lg:float-left)'],
+      ["<div style={{ maxWidth: '40rem' }}><Chart id=\"a\" {...props} /></div>", '(maxWidth: 40rem)'],
+      // a subgrid, columns added by `auto-cols-*`, several columns in the style
+      ['<div className="grid grid-cols-subgrid"><Chart id="a" {...props} /></div>', 'a subgrid'],
+      ['<div className="grid auto-cols-fr"><Chart id="a" {...props} /></div>', 'a grid that adds columns'],
+      [
+        "<div style={{ display: 'grid', gridTemplateColumns: '1fr 20rem' }}><Chart id=\"a\" {...props} /></div>",
+        'several columns (gridTemplateColumns: 1fr 20rem)',
+      ],
+      ["<div style={{ columnCount: 2 }}><Chart id=\"a\" {...props} /></div>", 'several columns (columnCount: 2)'],
     ];
     for (const [text, what] of offenders) {
       const found = placeFindings(path, text);
@@ -667,7 +753,10 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="flex flex-col items-start"><button type="button">Open</button><div className="w-full"><Chart id="a" {...props} /></div></div>',
       '<div className="flex flex-col items-start"><button type="button">Open</button><div className="self-stretch"><Chart id="a" {...props} /></div></div>',
       '<div className="flex items-center"><Chart id="a" {...props} /></div>',
-      '<div className="grid items-center"><Chart id="a" {...props} /></div>',
+      '<div className="grid grid-cols-1 items-start"><div className="w-full"><Chart id="a" {...props} /></div></div>',
+      '<div className="w-full max-w-full max-w-none"><Chart id="a" {...props} /></div>',
+      "<div style={{ maxWidth: '100%', gridTemplateColumns: 'minmax(0,1fr)', marginLeft: 0 }}><Chart id=\"a\" {...props} /></div>",
+      '<div className="flex flex-col"><span className="inline-block w-5" /><Chart id="a" {...props} /></div>',
       '<section className="rounded-lg border border-gray-200 px-4 py-2"><Chart id="a" {...props} /></section>',
       '<div className="-ml-4 pl-0"><Chart id="a" {...props} /></div>',
       '<div className="min-w-0 pb-2 pl-6"><Chart id="a" {...props} /></div>',
