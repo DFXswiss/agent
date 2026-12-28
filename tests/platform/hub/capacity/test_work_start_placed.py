@@ -15,7 +15,8 @@ kind `work` that waited more than 60 s or got no grant while another device had 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
@@ -38,7 +39,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
-from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_moves import ROOM, Moves, _examined
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import (
     NEW_MINI,
@@ -50,6 +51,7 @@ from tests.platform.hub.capacity.test_work_start_disk import (
     sized,
 )
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
+from tests.platform.hub.capacity.test_work_start_placed_timing import _first_rows, _probes, _waiting
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -59,6 +61,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 REPORT = "/v1/device/work-placements/report"
 CANCEL = "/v1/device/work-placements/cancel"
 STATE = "/v1/device/state"
+ANSWERED_S = 20
+"""Ends a test whose request waits for a lock the test holds: no bound of the request's time."""
 GIB = 1024
 FULL = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: 60 * GIB}
 """The session's device of #4234 (the scene of #1776): two work VMs of 50 GiB took its quota; no work VM fits now."""
@@ -674,6 +678,66 @@ def ticket_of(scene: Moves, session: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
+def test_no_path_of_a_placed_work_vm_that_judges_nothing_waits_for_a_lock(scene: Moves) -> None:
+    """The reports of the target, the source's polls of its placed and its closed ticket (also while the session is
+    suspended), its cancel and the close of a ticket that waits behind the placement, all while another transaction
+    holds the global audit lock and the placement lock (`occupancy.lock`) from the first of them to the last. A call
+    that waited for either would not answer (`ANSWERED_S`). The first `accepted`, `started`, `alive` and cancel of a
+    window store the first row of the write log to wait for its place (`readwait.WORK_PLACEMENT_ROUTES`), a repeat
+    stores none."""
+    hub = scene.desk.hub
+    task, session, placement = placed_on_room(scene)
+    waiting = child(scene, task, session)
+    assert waits(poll(scene, waiting, 2)) == ("waiting", starts.BUSY)
+    release = {"placement_id": placement, "reason": "released"}
+
+    def told(event: str) -> Any:
+        return report(scene, scene.room, placement, event).json()
+
+    def cancelled() -> Any:
+        return scene.fleet.client(scene.short).post(CANCEL, json=release).json()
+
+    with ThreadPoolExecutor(max_workers=1) as asks, hub.pool.connection() as holder, holder.transaction():
+        occupancy.lock(holder)
+        stored = _waiting(hub)
+
+        def answered(ask: Callable[..., Any], *args: Any, first: bool = False, **options: Any) -> Any:
+            if first:
+                _first_rows(hub.app.state.hub.read_log)
+            return asks.submit(ask, *args, **options).result(timeout=ANSWERED_S)
+
+        assert answered(told, "accepted", first=True) == {"state": "accepted"}
+        assert answered(poll, scene, session)["placement_state"] == "accepted"
+        assert answered(told, "started", first=True) == {"state": "running"}
+        assert answered(told, "alive", first=True) == {"state": "running"}
+        assert answered(told, "alive") == {"state": "running"}
+        assert answered(poll, scene, session)["placement_state"] == "running"
+        scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+        assert answered(poll, scene, session)["placement_state"] == "running"
+        assert answered(cancelled, first=True) == {"state": "cancelled"}
+        assert answered(cancelled) == {"state": "cancelled"}
+        assert answered(poll, scene, waiting, 2, action="close") == {"state": "closed"}
+        assert _waiting(hub) - stored == 4
+    assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
+
+
+def test_the_orders_of_a_target_read_only_the_live_placements(scene: Moves) -> None:
+    """`store.ORDERS_SQL` reads `hub.work_placement` by a partial index of the live placements: of an estate's history
+    of ended ones it examines no row (`_examined`)."""
+    task, session, ended = placed_on_room(scene)
+    release = {"placement_id": ended, "reason": "released"}
+    assert scene.fleet.client(scene.short).post(CANCEL, json=release).json() == {"state": "cancelled"}
+    live = child(scene, task, session)
+    placed = poll(scene, live, 2)
+    assert (placed["state"], placed["device_id"]) == ("placed", scene.room.id)
+    read = work.orders_read(UUID(scene.room.id))
+    indexes, examined = _examined(scene, read.query, read.params, "work_placement")
+    assert indexes
+    assert indexes <= {"work_placement_live", "work_placement_target"}
+    assert examined == 1
+    assert listed(scene, scene.room) == [(placed["placement_id"], "placed")]
+
+
 def test_a_placement_reserves_its_disk_on_its_target_not_on_its_caller(scene: Moves) -> None:
     """Review 2, 2: the ticket of a placement names its target but has no `granted_at`, so its caller `A` reserves
     nothing for it; its target `B` reserves the placement's disk through the live placement (`diskroom.RESERVED_SQL`)
@@ -864,6 +928,39 @@ def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene
     assert placements(scene, session) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
     target, _granted, closed, reason, _retry = ticket_of(scene, session)
     assert (target, closed, reason) == (None, True, starts.DISK)
+
+
+@pytest.mark.parametrize("lock_held", [False, True])
+@pytest.mark.usefixtures("work_start_tries")
+def test_the_poll_of_an_unoffered_size_asks_once_whether_the_hub_placed_it(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, lock_held: bool
+) -> None:
+    """The switch off and the placement of 16 cores ended: the poll sends `starts.PLACED_SQL` exactly once and ends the
+    ticket `impossible` (reason `disk`), judged under the placement lock, or without it while another transaction holds
+    it and the audit lock (`agent_hub.capacity.later`)."""
+    session = placed_unoffered(scene)
+    now = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.work_placement SET state = 'cancelled', reason = 'switched_off', ended_at = %s"
+        " WHERE session_id = %s",
+        now,
+        session,
+    )
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL, retry_at = %s WHERE session_id = %s", now, session)
+    probes = _probes(monkeypatch)
+    client = scene.fleet.client(scene.short)
+    with (
+        switched_off(scene),
+        ThreadPoolExecutor(max_workers=1) as asks,
+        scene.desk.hub.pool.connection() as holder,
+        holder.transaction(),
+    ):
+        if lock_held:
+            occupancy.lock(holder)
+        answer = asks.submit(client.post, PATH, json=sized(session, 7, 16)).result(timeout=ANSWERED_S).json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
+        assert len(probes) == 1
+    assert ticket_of(scene, session)[2] is True
 
 
 @pytest.mark.parametrize("switches", [True], indirect=True)
