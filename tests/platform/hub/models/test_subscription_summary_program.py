@@ -290,6 +290,10 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
+    # the reports below are newer than the scene's readings: a refusal older than a reading that worked asks nobody
+    keys.hub.clock.advance(60)
+    meter.desk.online(meter.low)
+    announce(keys, meter.low)
 
     def report(ago: int, need: Json | None) -> str:
         at = str(meter.time(-ago))

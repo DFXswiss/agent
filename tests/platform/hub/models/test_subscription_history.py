@@ -347,6 +347,9 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         _reading(meter, writer, record, fetched, window("seven_day", 5))
         _snapshot(keys, fetched, _subscription("seat-a", "usable", fetched_at=fetched))
     assert [job.name for job in jobs.JOBS] == [
+        "subscriptions.addresses",
+        "subscriptions.unfinished",
+        "subscriptions.outcomes",
         "subscriptions.prune_history",
         "subscriptions.prune_steps",
         "subscriptions.fill_steps",
@@ -357,7 +360,8 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.prune_rotations",
         "subscriptions.check_newest",
     ]
-    assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
+    [pruning] = [job for job in jobs.JOBS if job.name == "subscriptions.prune_history"]
+    assert pruning.interval_seconds == history.SAMPLE_SECONDS
     # the new samples came more than the retention after the old ones: their steps wait for the job
     # subscriptions.fill_gaps, which writes them from the old samples, so the pruning keeps those until its pass
     assert jobs.prune_history(keys.hub) == 0

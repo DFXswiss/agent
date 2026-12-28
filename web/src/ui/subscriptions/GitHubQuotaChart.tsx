@@ -25,7 +25,8 @@ import { REFRESH_MS } from './useSubscriptions';
 const TOP = 100;
 /** The colours the other charts cycle: with more lines the chart names its own (`QUOTA_PALETTE`). */
 const SERIES = 4;
-/** The colours of many identities, each distinct from the others and none of a status. */
+/** The colours of many identities, each distinct from the others and none of a status; more lines than these are dashed
+ *  (`seriesDash`). */
 export const QUOTA_PALETTE: readonly SeriesToken[] = [
   { name: 'chart-series-1', light: '#1d4ed8' },
   { name: 'chart-series-2', light: '#b45309' },
@@ -53,13 +54,19 @@ export function useGitHubQuota(on: boolean, range: string) {
           setFound({ range, quota });
           setError(null);
         },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
+        (failure: unknown) => {
+          if (!live) return;
+          // figures of an earlier read never stand as the current ones, above all not after the right is gone
+          setFound(null);
+          setError(requestErrorCode(failure));
+        },
       );
     void read();
     const timer = setInterval(() => void read(), REFRESH_MS);
     return () => {
       live = false;
       clearInterval(timer);
+      setFound(null);
     };
   }, [app, on, range, round]);
   const reload = useCallback(() => {

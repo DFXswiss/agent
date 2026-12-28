@@ -449,8 +449,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
     # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
     "/v1/platform/github-capacity/breakdown": "capped:1800",
-    # ADR-1914: at most 50 identities (quota.MAX_IDENTITIES) with one value in each of at most 360 steps
-    "/v1/platform/github-quota": "structural: at most 50 GitHub identities with 360 steps each",
+    # ADR-1914: a page of at most 16 identities (quota.PAGE) with one value in each of at most 360 steps
+    "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

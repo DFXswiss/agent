@@ -82,9 +82,9 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/o/:org (start_net_free)':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
   // the same page with `start_net_free` off (`HomeScreen`, without the devices): the card "Model availability" shows the
-  // same two charts
+  // same two charts, and for a platform admin the GitHub quota below them
   'route:/o/:org':
-    'ADR-1189 section 11: the start page shows the two charts of the subscriptions open, one below the other in the full width',
+    'ADR-1189 section 11: the start page shows the two charts of the subscriptions and the GitHub quota open, one below the other in the full width',
 };
 /** Why the title of a subscription may be an ID (C9). */
 const NAMELESS =

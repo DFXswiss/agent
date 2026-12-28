@@ -501,7 +501,8 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     # verified log, which the device state reads)
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
     assert "admin_private" not in subscriptions
-    assert set(subscriptions) == {"api", "shared", "duplicates", "outcomes", "addresses", "usage_unknown"}
+    named = {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "outcomes", "addresses"}
+    assert set(subscriptions) == named
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)

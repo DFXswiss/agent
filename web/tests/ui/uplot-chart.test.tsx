@@ -571,6 +571,18 @@ describe('what the chart draws and names', () => {
     expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([LIGHT.line[0], LIGHT.line[1]]);
   });
 
+  it('dashes the lines past the end of its own palette, in the drawing and in the legend', () => {
+    plots.length = 0;
+    const palette = [{ name: 'none', light: '#123456' }];
+    const [line] = data([0, 60]).series;
+    const two = { x: [0, 60], series: [line!, { ...line!, metric: 'workspace:other' }] };
+    render(<UPlotChart {...props(two)} labels={['First', 'Second']} palette={palette} />);
+    const { legend, series } = plots[0]!.options as unknown as Options & { series: { dash?: number[] }[] };
+    expect(series.map((line) => line.dash)).toEqual([undefined, undefined, [8, 4]]);
+    expect(legend.markers.fill(null, 1)).toBe('#123456');
+    expect(legend.markers.fill(null, 2)).toMatch(/^linear-gradient\(90deg, #123456 /);
+  });
+
   it('draws the preview of the chart above on the time axis it shares, and nothing without one', () => {
     plots.length = 0;
     const found = props(data([0, 60]));
