@@ -294,7 +294,7 @@ function SituationScope({
   readonly requests: number;
   /** The user is an active admin of an organization with subscriptions. */
   readonly admin: boolean;
-  /** The read of the own ones has ended, also by a failure of it or of the list it waits for. */
+  /** The read of the hub's figures of the own ones (`useSummary`) has ended, also by a failure. */
   readonly settled: boolean;
 }) {
   const { t, locale } = useI18n();

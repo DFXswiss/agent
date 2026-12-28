@@ -67,7 +67,6 @@ from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
-from agent_hub.subscriptions import shared
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
@@ -264,11 +263,11 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     """Whether the canary `user` would create in the workgroup `wg` of `org` now has a model access to run on. It runs
     what every new task without a choice of its own runs (`agents.defaults.within`: the workgroup's default, else the
     person's current access), of either agent program: a subscription the placement counts for that program
-    (`reach.subscriptions`) or the operator's of the first one, the person's own API key of that program, or DFX access
-    while the organization has credit. While the feature `multi_agent` is off the person's access setting decides, as
-    for every task then. An own subscription its provider refused or that needs a login is none, by the rule of the
-    access walk. It says nothing of a limit that is used up right now, and nothing of one device: that the access
-    decision answers at the start."""
+    (`reach.subscriptions`; for the first one the released ones of the operator's pool too - the grant of the pool alone
+    is none), the person's own API key of that program, or DFX access while the organization has credit. While the
+    feature `multi_agent` is off the person's access setting decides, as for every task then. An own subscription its
+    provider refused or that needs a login is none, by the rule of the access walk. It says nothing of a limit that is
+    used up right now, and nothing of one device: that the access decision answers at the start."""
     admin_on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
     if config.features.enabled(MULTI_AGENT):
         pinned, _model = defaults.within(connection, wg, user, config.platform_root_key, None, admin_on=admin_on)
@@ -276,23 +275,13 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     else:
         walk = reach.walked(connection, None, user)
     if walk.reaches():
-        if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on).owners():
-            return True
-        if walk.program is None and _operators(connection, config, user, org, admin_on=admin_on):
+        platform = platform_state(connection, config.platform_root_key) if walk.program is None else None
+        if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on, platform=platform).owners():
             return True
     elif walk.kind == combinations.API_KEY:
         kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind
         return connection.execute(OWN_KEY, (user, kind)).fetchone() is not None
     return walk.kind in (reach.AUTO, combinations.PLATFORM) and not credit.exhausted(connection, org, now)
-
-
-def _operators(connection: Connection, config: HubConfig, user: UUID, org: UUID, *, admin_on: bool) -> bool:
-    """The verified platform log grants the organization - or one an admin's private organization is served for - the
-    operator's subscriptions, which are the first program's."""
-    platform = platform_state(connection, config.platform_root_key)
-    if platform is None:
-        return False
-    return any(platform.operator_subscribed(item) for item in shared.serving(connection, org, user, on=admin_on))
 
 
 def created(connection: Connection, wg: UUID, requests: list[str]) -> list[str]:

@@ -30,7 +30,15 @@ open none of it (`reach.lacking`) and the whole check with the switch on (`load.
 the figures above are taken, so those keep timing the estate they always timed. Each admin organization also holds one
 further record of the second program's subscription and every candidate opens such records (`model.program_records`),
 so a task pinned to it reads them as well (`reach._records`, Review 2 of #2397 at 008f614); the releases and
-those records are the volume bound together."""
+those records are the volume bound together.
+
+#3664 adds the operator's pool over the same candidates (`_pool_measured`), seeded last for the same reason: every
+second candidate is a platform device, the verified platform log grants the organization the pool, and the writer, an
+operator, puts the `RECORDS` further subscriptions of the first program into it that the refusals above name. Measured
+as well: the platform state the placement reads (`orgs.logs.platform_state`), the platform devices among the candidates
+(`reach._PLATFORM_DEVICES`, its plan printed), the rule with the pool (`shared.released_in`), what a session may run on
+by device (`reach.subscriptions`), the devices that open none of it (`reach.lacking`) and the whole check
+(`load.with_reach`)."""
 
 from __future__ import annotations
 
@@ -44,6 +52,7 @@ import pytest
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.models import limits
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
@@ -265,6 +274,17 @@ ADMIN_SEEDED = (
     "hub.subscription_use",
 )
 """The tables `_admin_private` writes to, analysed before its figures are taken."""
+_POOL_DEVICES = "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = ANY(%(platform)s::uuid[])"
+_POOL_RELEASES = """
+INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
+SELECT c.id, c.owner_id, true, '[]'::jsonb, %(now)s FROM hub.credential c
+WHERE c.owner_id = %(writer)s AND c.kind = 'claude_subscription' AND NOT c.is_primary
+  AND NOT EXISTS (SELECT 1 FROM hub.subscription_use u WHERE u.credential_id = c.id)
+"""
+"""The writer's further subscriptions of `_seed` (`RECORDS`; those of `_admin_private` have a use) in the operator's
+pool."""
+POOL_SEEDED = ("hub.device", "hub.subscription_use", "hub.platform_entry")
+"""The tables `_pool_measured` writes to, analysed before its figures are taken."""
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
@@ -429,6 +449,61 @@ def _admin_measured(
         return _admin_figures(desk, connection, candidates, private, private_wg)
 
 
+def _pool_figures(
+    desk: Desk, connection: psycopg.Connection[Any], candidates: list[Any], platform: Sequence[str]
+) -> dict[str, list[float]]:
+    """#3664: the reach of a new session of the writer over `candidates`, of which the devices `platform` are platform
+    devices, with the operator's pool granted and filled (`_pool_measured`); each figure the `TRIES` calls of
+    `_slowest`. The whole check runs with the hub's configuration bound, by which it reads the platform state."""
+    writer, now, walk = desk.scene.writer.id, desk.hub.clock(), reach.Walk(reach.AUTO)
+    root, devices = desk.hub.config.platform_root_key, [item.device_id for item in candidates]
+    state = platform_state(connection, root)
+    assert state is not None
+    assert state.operator_subscribed(desk.org)
+    found = reach.subscriptions(connection, desk.org, writer, walk, devices, now=now, platform=state)
+    assert len(found.released) == RECORDS
+    # each of them on the platform devices alone
+    assert {device for device in devices if found.counts(device, found.released[0][0])} == set(platform)
+    plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {reach._PLATFORM_DEVICES}", (devices,)).fetchall()
+    print("\n".join(["reach._PLATFORM_DEVICES:", *(str(line[0])[:200] for line in plan)]))
+    figures = {
+        "orgs.logs.platform_state": _slowest(lambda: platform_state(connection, root)),
+        "reach._PLATFORM_DEVICES": _slowest(lambda: connection.execute(reach._PLATFORM_DEVICES, (devices,)).fetchall()),
+        "shared.released_in (operator's pool)": _slowest(
+            lambda: shared.released_in(connection, [desk.org], state, private=desk.org)
+        ),
+        "reach.subscriptions (operator's pool)": _slowest(
+            lambda: reach.subscriptions(connection, desk.org, writer, walk, devices, now=now, platform=state)
+        ),
+        "reach.lacking (operator's pool)": _slowest(lambda: reach.lacking(connection, devices, found, now)),
+    }
+    settings.bind(desk.hub.config)
+    try:
+        figures["load.with_reach (operator's pool)"] = _slowest(
+            lambda: load.with_reach(connection, candidates, desk.wg, writer, task=None, now=now)
+        )
+    finally:
+        settings.unbind()
+    return figures
+
+
+def _pool_measured(
+    desk: Desk, fleet: Fleet, owner: psycopg.Connection[Any], database: HubDatabase, candidates: list[Any]
+) -> dict[str, list[float]]:
+    """#3664: every second candidate made a platform device and the writer's records put into the operator's pool
+    through the test's own owner connection, the pool granted by an entry of the platform log (the writer is an operator
+    since `grant_operator`), all after the other figures; then `_pool_figures` on a connection of the hub's pool."""
+    platform = [item.device_id for item in candidates[::2]]
+    values: dict[str, Any] = {"platform": platform, "writer": desk.scene.writer.id, "now": desk.hub.clock()}
+    with owner.transaction():
+        assert owner.execute(_POOL_DEVICES, values).rowcount == len(platform)
+        assert owner.execute(_POOL_RELEASES, values).rowcount == RECORDS
+    fleet.platform.post({"type": "org_operator_subscriptions", "org": desk.org, "granted": True})
+    quiet(database, *POOL_SEEDED)
+    with desk.hub.pool.connection() as connection:
+        return _pool_figures(desk, connection, candidates, platform)
+
+
 def _reach_figures(
     desk: Desk, connection: psycopg.Connection[Any], devices: Sequence[str], found: reach.Subscriptions, name: str
 ) -> dict[str, list[float]]:
@@ -535,8 +610,11 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     )
     built(browser)  # the stored answer of the estate (`agent_hub.platform.fleet_store`)
     figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
-    # #2397, seeded after the figures above so their statements read the estate they always read
-    figures.update(_admin_measured(desk, owner, migrated_db, candidates))
+    # #2397 and #3664, each seeded after the figures before it so their statements read the estate they always read
+    figures.update(
+        _admin_measured(desk, owner, migrated_db, candidates)
+        | _pool_measured(desk, fleet, owner, migrated_db, candidates)
+    )
     print(
         "\n".join(
             f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"

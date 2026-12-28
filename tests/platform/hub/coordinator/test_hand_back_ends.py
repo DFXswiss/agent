@@ -12,7 +12,6 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
 from agent_hub.coordinator import machine, store, texts
 from agent_hub.db.pool import transaction
 from agent_hub.openpulls import store as openpulls
@@ -50,10 +49,7 @@ __all__ = ["core_org"]
 MINUTE = timedelta(minutes=1)
 
 
-@pytest.fixture
-def switches() -> features.Switches | None:
-    """Every feature on, `hub_leads_pulls` too (`tests/platform/feature_switches.py`)."""
-    return None
+pytestmark = pytest.mark.usefixtures("leads")
 
 
 def _order(ops: Ops, task: str) -> dict[str, Any]:

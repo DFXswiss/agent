@@ -256,9 +256,9 @@ describe('model access and quotas', () => {
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
-    // released: said in one sentence, the shared ones themselves are rows of the list
+    // the permission alone: the grant says nothing of a released subscription, which is a row of the list
     expect(await screen.findByTestId('model-quotas.operator.granted')).toHaveTextContent(
-      /^Shared subscriptions are released for this organization; the list of the subscriptions shows them\.$/,
+      /^This organization may use the operator's pool\. The list of the subscriptions shows whether any are released\.$/,
     );
     expect(screen.queryByTestId('model-quotas.operator.not-granted')).toBeNull();
     // the subscriptions with what is left, the own one included, are on their list only (rule E-61, ADR-796 section
@@ -277,7 +277,7 @@ describe('model access and quotas', () => {
     expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
     expect(screen.getByTestId('model-quotas.platform')).toHaveTextContent('DFX access over OpenRouter: available');
-    // no own limit, none released, DFX access down
+    // no own limit, no operator's pool (others may still share theirs), DFX access down
     answer = () => ({
       own: { windows: [], unreadable: { since: AT }, limited: null },
       operator: { granted: false },
@@ -285,7 +285,7 @@ describe('model access and quotas', () => {
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
     expect(await screen.findByTestId('model-quotas.operator.not-granted')).toHaveTextContent(
-      /^No shared subscriptions are released for this organization\.$/,
+      /^This organization may not use the operator's pool\. Subscriptions shared with the organization itself are in/,
     );
     expect(screen.queryByTestId('model-quotas.operator.granted')).toBeNull();
     expect(screen.queryByTestId('model-quotas.own')).toBeNull();
@@ -300,8 +300,16 @@ describe('model access and quotas', () => {
   });
 
   it.each([
-    [true, 'granted', 'Für diese Organisation sind gemeinsame Abos freigegeben; die Liste der Abos zeigt sie.'],
-    [false, 'not-granted', 'Für diese Organisation sind keine gemeinsamen Abos freigegeben.'],
+    [
+      true,
+      'granted',
+      'Diese Organisation darf den Pool des Betreibers nutzen. Ob Abos freigegeben sind, zeigt die Liste der Abos.',
+    ],
+    [
+      false,
+      'not-granted',
+      'Diese Organisation darf den Pool des Betreibers nicht nutzen. Abos, die mit der Organisation selbst geteilt sind, stehen in der Liste der Abos.',
+    ],
   ])('says it in German too, and shows no token file an older hub still lists: granted %s', async (...found) => {
     const [granted, name, text] = found;
     const t = await taskWorld();
@@ -316,7 +324,7 @@ describe('model access and quotas', () => {
     act(() => setActiveOrg(t.store, t.org));
     expect((await screen.findByTestId(`model-quotas.operator.${name}`)).textContent).toBe(text);
     const shown = screen.getByTestId('model-quotas.operator');
-    expect(shown.textContent).toBe(`Abos der Organisation${text}`);
+    expect(shown.textContent).toBe(`Pool des Betreibers${text}`);
     expect(screen.getByTestId('model-quotas.section')).not.toHaveTextContent('team-a');
   });
 

@@ -264,7 +264,7 @@ describe('changing a managed subscription', () => {
     for (const change of [
       () => setSubscriptionMailbox(w.t.context, P2, null, w.t.org),
       () => setSubscriptionMailbox(w.t.context, MINE, null),
-      () => setSubscriptionUse(w.t.context, MINE, { pool: true, orgs: [] }),
+      () => setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] }),
     ])
       await expect(change()).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(w.hub.puts).toEqual([]);

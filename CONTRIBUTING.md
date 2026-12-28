@@ -542,6 +542,11 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   This applies to every view, including live dashboards.
   Never call GitHub, other external services, a local proxy or an alternative data source from the frontend.
   The hub performs external synchronization in the background and serves the results through the Agent API.
+- agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  Nothing a page shows is computed when the page asks for it, neither by the client nor by the hub.
+  Nothing a page shows is fetched from another system when the page asks for it, neither by the client nor by the hub.
+  The hub computes and fetches in the background, stores the result, and the Agent API answers with the stored result alone.
+  A place that does not hold this is a priority 1 defect; no exception exists that the owner did not decide.
 - Every Agent API endpoint must always respond within 100 ms on every individual request.
   Every underlying database statement must also stay within 100 ms.
   Measure at the hub per ADR-1191.
@@ -565,6 +570,14 @@ Where it does not today, that is a bug.
   The loopback handover of the agent pairing is the open deviation named there.
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
+- The value lies in the database exactly as the page shows it, before the page asks for it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  The hub computes no figure, total, count, order or state while it answers a request.
+  Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
+  A value derived from other data is computed by the hub in the background when that data changes and stored; the request reads the stored result.
+- The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
+  It fetches such data in the background and stores it with the time and the outcome of the fetch.
+  A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
+- Only what [E-58](docs/platform/KONZEPT.md#e-58) already leaves there stays in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
   The hub decides such states itself from stored data.
@@ -894,7 +907,7 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person.
-The one exception, while the switch `hub_leads_pulls` is on: a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` every head keeps its own light run, also in a burst of merges, and no merge waits for one; the budget counts per push, so it holds for each head.
 The release PR takes both results from its current head.

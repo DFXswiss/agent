@@ -47,6 +47,7 @@ from tests.platform.hub.scheduler.test_reach import (
     program_record,
     released,
 )
+from tests.platform.hub.scheduler.test_reach_pool import granting, pooled
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 RUNNING = cli.EXIT_RUNNING
@@ -327,16 +328,20 @@ def test_an_own_subscription_that_needs_a_login_is_no_access_for_the_canary(
 def test_the_operators_subscriptions_are_an_access_of_the_first_program_only(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
 ) -> None:
+    """A subscription in the operator's pool is one while the platform log grants the organization the pool and its
+    owner is an operator. Red before the follow-up of #3401: the grant alone, with nothing in the pool, was one."""
     desk = checkpoints.outbox.desk
     scene_release(checkpoints)
     by_default(desk, _walk(program, family, "subscription"))
-    granted: list[Any] = [None]
+    operator = desk.scene.admin.id
+    granted: list[Any] = [granting(desk.org, operator)]
     monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
-    assert _says(checkpoints)["model_access"] is False  # no platform log
-    granted[0] = SimpleNamespace(operator_subscribed=lambda _org: False)
-    assert _says(checkpoints)["model_access"] is False
-    granted[0] = SimpleNamespace(operator_subscribed=lambda org: org == str(desk.org))
+    assert _says(checkpoints)["model_access"] is False  # granted, but the pool is empty
+    pooled(desk, operator)
     assert _says(checkpoints)["model_access"] is (program == combinations.CLAUDE_CODE)
+    for state in (None, granting(new_id(), operator), granting(desk.org)):  # no platform log, no grant, no operator
+        granted[0] = state
+        assert _says(checkpoints)["model_access"] is False
 
 
 def test_without_the_agent_programs_the_persons_setting_decides(
