@@ -166,11 +166,12 @@ def test_a_push_stores_the_rows_its_items_stored_one_by_one(priced: Outbox, vm_c
         wanted: list[dict[str, list[tuple[Any, ...]]]] = []
         for apart in (False, True):
             with outbox.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-                if apart:  # the push itself, each item writing its own rows
-                    raw = [RawItem.model_validate(found) for found in items]
+                if apart:  # the push itself, a part of its own for each item
                     root = outbox.hub.config.platform_root_key
                     now = outbox.hub.clock()
-                    process.process(connection, UUID(device), raw, now=now, root_key=root, together=False)
+                    for found in items:
+                        raw = [RawItem.model_validate(found)]
+                        process.process(connection, UUID(device), raw, now=now, root_key=root)
                 else:
                     for found in items:
                         _one_by_one(connection, device, vm_class, RuntimeBody.model_validate(found["body"]))
@@ -290,11 +291,11 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
         session,
         full,
     )
-    runs: list[bool] = []
+    runs: list[tuple[bool, int | None, tuple[int, ...]]] = []
     original = process.process
 
     def counted(*args: Any, **kwargs: Any) -> Any:
-        runs.append(kwargs["together"])
+        runs.append((kwargs["apart"], kwargs["limit"], kwargs["refused"]))
         return original(*args, **kwargs)
 
     monkeypatch.setattr(routes, "process", counted)
@@ -306,21 +307,22 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
         (3, "rejected", "request_invalid"),
         (4, "ok", None),
     ]
-    # all of them in one part, then shorter: the first item, the event (tried beside the items behind it) and these,
-    # which write their rows together and then item by item
-    assert runs == [True, True, True, True, True, False]
+    # four parts, each tried with all that is left first: the first item; the event; the item at fault, with the last
+    # one, alone and then refused; the last one
+    whole, apart = (False, None, ()), (True, None, ())
+    assert runs == [whole, apart, whole, apart, whole, (False, 1, ()), (False, 1, (3,)), whole]
     assert (held(outbox, session), held(outbox, other)) == (full + 5_000, 5_000)
     # the refused item left nothing in the hour rows either
     hours = "SELECT sum(quantity) FROM hub.cost_hour WHERE session_id = %s AND source = 'held'"
     assert outbox.desk.rows(hours, session) == [(5_000,)]
     assert outbox.desk.rows("SELECT count(*) FROM hub.event WHERE origin_seq = 2") == [(1,)]
-    # the next push writes its rows together again
+    # the next push takes all it can again
     assert outbox.statuses(made(5, other)) == [(5, "ok", None)]
-    assert runs[6:] == [True]
+    assert runs[8:] == [whole]
 
 
 def test_a_failure_of_the_common_write_fails_the_push(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only a refusal of data runs the push item by item; any other failure is the hub's and stores nothing."""
+    """Only a refusal of data runs the push again with fewer items; any other failure is the hub's, nothing stored."""
     _task, session = outbox.session()
 
     def lost(*_args: Any) -> None:
