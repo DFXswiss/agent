@@ -9,6 +9,12 @@ part of it:
   the one `device`, in the order of `sort` and `dir`.
 - `part=vms`: one page of the VMs, by `device`, `group`, `state` and `q`, with the reader's `ci_pulls` of them.
 - `part=summary`: the figures alone, with the numbers of the devices, of those low on capacity and of the VMs.
+- `part=overview`: what the first page of the overview shows: the figures as with `limit`, the first `limit` devices of
+  one `state` (`fleet_state.STATES`) and `kind` in the order of `sort` with their `total`, and the first `limit` devices
+  that central work starts wait for, the oldest wait first (`waiting`, `waiting_total`). It names no VM.
+- `part=device`: what the page of one `device` shows: the figures as with `limit`, the device, and the first `limit` VMs
+  of each of its groups in one `state`; `groups` names of each group the `total` in that state and whether one of its
+  VMs needs `attention`, whatever its state.
 - `part=queue`: one page of the starts that wait on `device` for a VM. The stored answer holds only their numbers, so
   this part reads the device's newest report itself, with the right in one statement (`queue`).
 
@@ -48,13 +54,22 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.monitoring.read import is_stale, share, stale_at
 from agent_hub.platform import fleet, fleet_state
 
-DEVICES, VMS, QUEUE, SUMMARY = PARTS = ("devices", "vms", "queue", "summary")
+DEVICES, VMS, QUEUE, SUMMARY, OVERVIEW, DEVICE = PARTS = (
+    "devices",
+    "vms",
+    "queue",
+    "summary",
+    "overview",
+    "device",
+)
 _PARAMETERS = {
     None: (),
     DEVICES: ("device", "presence", "kind", "attention", "sort", "dir", "q"),
     VMS: ("device", "group", "state", "q"),
     QUEUE: ("device", "kind"),
     SUMMARY: (),
+    OVERVIEW: ("state", "kind", "sort", "dir"),
+    DEVICE: ("device", "state"),
 }
 """The parameters each part takes beside `limit` and `before`."""
 PRESENCES = ("online", "paused", "offline")
@@ -90,10 +105,13 @@ class Asked:
 
 
 ONLINE, PAUSED, PLATFORM, ACTIVE, TROUBLE, LOW = (1 << place for place in range(6))
-"""The marks of a device in the section `flags`: what the filters, the order `state` and `low_total` compare. `TROUBLE`:
-it needs attention whatever its `state` (`_trouble`)."""
-_FLAGS = range(64)
+"""The marks of a device in the section `flags`: what the filters, the orders `state` and `status` and `low_total`
+compare. `TROUBLE`: it needs attention whatever its `state` (`_trouble`). Above them stands the place of its one state
+(`status`) in `fleet_state.STATES` (`_status_rank`)."""
+_STATUS = 1 << 6
+_FLAGS = range(_STATUS * len(fleet_state.STATES))
 _NEWEST = "newest"
+WAITING = "waiting"
 _SEPARATOR = "\0"
 """Between the texts of a row that `q` compares; no text of the database holds it and `asked` refuses it."""
 
@@ -109,10 +127,12 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
     is named by its number in its list.
 
     - `rest`: the answer's members beside its lists; `devices`, `vms`, `orgs`: where the rows begin;
-    - per device `flags`, the `names` that `q` compares and its rank in each of `SORTS` (`by_...`) but `state`, which
-      follows from the flags; `newest`: the devices, the newest first;
+    - per device `flags`, the `names` that `q` compares and its rank in each of `SORTS` (`by_...`) but `state` and
+      `status`, which follow from the flags; `newest`: the devices, the newest first; `waiting`: those that central work
+      starts wait for, the oldest wait first;
     - `vm_order`: the VMs in the order of the pages; `vm_owned`: those of one device after the other, those of device
       `n` from `vm_from[n]`;
+    - `vm_alarmed`: the VMs that need attention (`_alarmed`);
     - per VM `vm_groups`, `vm_states`, the `vm_names` that `q` compares, its `vm_images` and its organization
       (`vm_orgs`, a number as well);
     - per CI check the JSON of its entry in `ci_pulls` (`pulls`), its organization's ID (`pull_orgs`) and its VM
@@ -125,9 +145,13 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
         "flags": [_flags(device) for device in devices],
         "names": [_joined(device.get("host_name"), device.get("name_hint"), device["device_id"]) for device in devices],
         _NEWEST: newest,
+        WAITING: sorted(
+            (number for number in newest if devices[number].get("work_starts")),
+            key=lambda number: devices[number]["work_starts"]["oldest_since"],
+        ),
     }
     for sort, (value, _) in SORTS.items():
-        if sort != "state":
+        if sort not in _BY_FLAGS:
             values = [value(device) for device in devices]
             ranks = {found: rank for rank, found in enumerate(sorted(set(values)))}
             sections[f"by_{sort}"] = [ranks[found] for found in values]
@@ -138,6 +162,7 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
     sections["vm_order"] = order
     sections["vm_owned"] = list(chain.from_iterable(owned.values()))
     sections["vm_from"] = list(accumulate(map(len, owned.values()), initial=0))
+    sections["vm_alarmed"] = [number for number, vm in enumerate(vms) if _alarmed(vm)]
     sections["vm_groups"] = [vm["group"] for vm in vms]
     sections["vm_states"] = [vm["state"] for vm in vms]
     sections["vm_names"] = [_joined(vm["vm_id"], vm.get("session_id"), vm.get("task_id")) for vm in vms]
@@ -311,6 +336,15 @@ def _invalid(name: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [f"/{name}"]})
 
 
+def _search(text: str | None) -> str | None:
+    """The text of `q` as the names are compared, None without one (`400 request_invalid` for one out of its form)."""
+    if text is None:
+        return None
+    if len(text) > SEARCH_MAX or not text.strip() or _SEPARATOR in text:
+        raise _invalid("q")
+    return text.strip().casefold()
+
+
 def asked(*, part: str | None, before: str | None, limit: str | None, **given: str | None) -> Asked | None:
     """The request of the query parameters, None without one. `400 request_invalid` at the first parameter its part does
     not take (`_PARAMETERS`) or whose value is none of its own."""
@@ -325,9 +359,12 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
             raise _invalid(name)
     if page.part == SUMMARY and (before is not None or limit is not None):
         raise _invalid("limit" if before is None else "before")
+    if page.part in (OVERVIEW, DEVICE) and before is not None:
+        raise _invalid("before")
     known = {
         "presence": PRESENCES,
         "kind": fleet.QUEUE_KINDS if page.part == QUEUE else DEVICE_KINDS,
+        **({"state": fleet_state.STATES} if page.part == OVERVIEW else {}),
         "attention": ("1",),
         "sort": tuple(SORTS),
         "dir": DIRECTIONS,
@@ -340,14 +377,12 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         raise _invalid("dir")
     if "state" in named and _STATE.fullmatch(named["state"]) is None:
         raise _invalid("state")
-    search = named.get("q")
-    if search is not None and (len(search) > SEARCH_MAX or not search.strip() or _SEPARATOR in search):
-        raise _invalid("q")
+    search = _search(named.get("q"))
     try:
         device = parse_uuid(named.get("device"))
     except ValueError:
         raise _invalid("device") from None
-    if page.part == QUEUE and device is None:
+    if page.part in (QUEUE, DEVICE) and device is None:
         raise _invalid("device")
     return Asked(
         page,
@@ -357,7 +392,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         attention="attention" in named,
         sort=named.get("sort"),
         descending=named.get("dir") == "desc",
-        search=None if search is None else search.strip().casefold(),
+        search=search,
         group=named.get("group"),
         state=named.get("state"),
     )
@@ -391,7 +426,7 @@ def _flags(device: dict[str, Any]) -> int:
         TROUBLE: _trouble(device),
         LOW: device["capacity_low"],
     }
-    return sum(mark for mark, held in marks.items() if held)
+    return sum(mark for mark, held in marks.items() if held) + _STATUS * _status(device)[0]
 
 
 def _attention(flags: int) -> bool:
@@ -421,7 +456,34 @@ def _state_rank(flags: int) -> int:
     return 4 * (not _attention(flags)) + 2 * (not flags & ONLINE) + bool(flags & PAUSED)
 
 
-_STATE_RANKS = [_state_rank(flags) for flags in _FLAGS]
+def _status(device: dict[str, Any]) -> tuple[int]:
+    """The one state of the device in its precedence: offline, paused, restricted, online."""
+    return (fleet_state.STATES.index((device.get("status") or fleet_state.status_of(device))["state"]),)
+
+
+def _status_rank(flags: int) -> int:
+    return flags // _STATUS
+
+
+_BY_FLAGS = {
+    "state": [_state_rank(flags) for flags in _FLAGS],
+    "status": [_status_rank(flags) for flags in _FLAGS],
+}
+"""The orders whose value follows from the flags, so also from what an operator changed since the build: the rank of
+each value of the flags."""
+
+
+def _load(device: dict[str, Any]) -> tuple[int]:
+    """The one load figure in percent; a device without one comes before every other."""
+    used = device.get("load_use")
+    return (-1 if used is None else int(used["pct"]),)
+
+
+def _alarmed(vm: dict[str, Any]) -> bool:
+    """The VM needs attention (the rule of the web's `vmNeedsAttention`): it was set aside after a failed restart, or
+    its newest memory sample raised an alarm (08-monitoring.md section 1.1)."""
+    latest = fleet.view(vm["latest"])
+    return bool(vm["broken"] or (latest is not None and latest.get("mem_alarms")))
 
 
 def _share(value: float | None) -> tuple[float]:
@@ -444,6 +506,8 @@ def _vms_of(device: dict[str, Any]) -> int:
 SORTS: dict[str, tuple[Callable[[dict[str, Any]], ordered.Key], tuple[type[ordered.Scalar], ...]]] = {
     "name": (_name, (str,)),
     "state": (_state, (int,)),
+    "status": (_status, (int,)),
+    "load": (_load, (int,)),
     "memory": (lambda device: _used(device, "mem"), (float,)),
     "cpu": (lambda device: _share(device["cpu_share"]), (float,)),
     "disk_use": (lambda device: _used(device, "disk"), (float,)),
@@ -462,6 +526,8 @@ def _flags_kept(flags: int, wanted: Asked) -> bool:
             return False
     if wanted.kind is not None and bool(flags & PLATFORM) is not (wanted.kind == "platform"):
         return False
+    if wanted.state is not None and fleet_state.STATES[_status_rank(flags)] != wanted.state:
+        return False
     return not wanted.attention or _attention(flags)
 
 
@@ -470,13 +536,14 @@ def _devices(view: View, wanted: Asked) -> ordered.Page[int]:
     index, sort, descending = view.index, wanted.sort, wanted.descending
     numbers = index[_NEWEST]
     if sort is not None:  # devices of one value stay the newest first in both directions
-        ranks = list(map(_STATE_RANKS.__getitem__, view.flags)) if sort == "state" else index[f"by_{sort}"]
+        by_flags = _BY_FLAGS.get(sort)
+        ranks = index[f"by_{sort}"] if by_flags is None else list(map(by_flags.__getitem__, view.flags))
         numbers = sorted(numbers, key=ranks.__getitem__, reverse=descending)
     if wanted.device is not None:
         numbers = [index.numbers[wanted.device]] if wanted.device in index.numbers else []
     if view.dropped:
         numbers = [number for number in numbers if number not in view.dropped]
-    if wanted.presence or wanted.kind or wanted.attention:
+    if wanted.presence or wanted.kind or wanted.attention or wanted.state:
         kept = {flags for flags in _FLAGS if _flags_kept(flags, wanted)}
         numbers = [number for number in numbers if view.flags[number] in kept]
     if wanted.search is not None:
@@ -539,22 +606,56 @@ def _cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> b
         page = _vms(view, wanted)
         lists, named = _vm_lists(view, page.rows, orgs)
         return _object({**lists, "orgs": _orgs(view, named)}, {"part": VMS, **page.extra(), **own})
+    rest = {key: value for key, value in view.rest.items() if key != "images"}
+    totals = {"devices_total": devices_total, "vms_total": vms_total}
+    if part == DEVICE:
+        return _one(view, wanted, orgs, {"part": DEVICE, **rest, **totals, **own})
     found = _devices(view, wanted)
+    devices, named = _device_list(view, found.rows)
+    if part == DEVICES:
+        lists = {DEVICES: devices, "orgs": _orgs(view, named)}
+        return _object(lists, {"part": DEVICES, **found.extra(), **own})
+    if part == OVERVIEW:
+        waiting = [number for number in view.index[WAITING] if number not in view.dropped]
+        first, more = _device_list(view, waiting[:limit])
+        lists = {DEVICES: devices, WAITING: first, VMS: b"[]", "orgs": _orgs(view, named | more)}
+        counted = {"total": found.total, "waiting_total": len(waiting)}
+        return _object(lists, {"part": OVERVIEW, **rest, **totals, **counted, **own})
+    lists, more = _vm_lists(view, [vm for number in found.rows for vm in view.index.owned(number)[:limit]], orgs)
+    return _object({DEVICES: devices, **lists, "orgs": _orgs(view, named | more)}, {**rest, **totals, **own})
+
+
+def _device_list(view: View, rows: Iterable[int]) -> tuple[bytes, set[int]]:
+    """The devices of `rows` as JSON, each with the number of its VMs, and the organizations they name."""
     texts: list[bytes] = []
-    named = set()
+    named: set[int] = set()
     numbers = view.index.orgs
-    for number in found.rows:
+    for number in rows:
         device = view.device(number)
         named.update(numbers[org] for org in (device["owner_org"], *device["org_ids"]) if org in numbers)
         texts.append(_json({**device, "vms_total": _vms_of(device)}))
-    if part == DEVICES:
-        lists = {DEVICES: _list(texts), "orgs": _orgs(view, named)}
-        return _object(lists, {"part": DEVICES, **found.extra(), **own})
-    first = [vm for number in found.rows for vm in view.index.owned(number)[:limit]]
+    return _list(texts), named
+
+
+def _one(view: View, wanted: Asked, orgs: Set[str], members: dict[str, Any]) -> bytes:
+    """`part=device`: the device (none when the answer does not list it), the first VMs of each of its groups and what
+    `groups` says of all of them (module docstring)."""
+    index = view.index
+    number = index.numbers.get(wanted.device or "")
+    rows: list[int] = [] if number is None or number in view.dropped else [number]
+    devices, named = _device_list(view, rows)
+    group_of, state_of, alarmed = index["vm_groups"], index["vm_states"], set(index["vm_alarmed"])
+    held: dict[str, list[int]] = {group: [] for group in fleet.GROUPS}
+    attention = dict.fromkeys(fleet.GROUPS, False)
+    for vm in chain.from_iterable(index.owned(row) for row in rows):
+        group = group_of[vm]
+        attention[group] = attention[group] or vm in alarmed
+        if wanted.state is None or state_of[vm] == wanted.state:
+            held[group].append(vm)
+    first = [vm for found in held.values() for vm in found[: wanted.page.limit]]
     lists, more = _vm_lists(view, first, orgs)
-    rest = {key: value for key, value in view.rest.items() if key != "images"}
-    totals = {"devices_total": devices_total, "vms_total": vms_total}
-    return _object({DEVICES: _list(texts), **lists, "orgs": _orgs(view, named | more)}, {**rest, **totals, **own})
+    groups = {group: {"total": len(found), "attention": attention[group]} for group, found in held.items()}
+    return _object({DEVICES: devices, **lists, "orgs": _orgs(view, named | more)}, {**members, "groups": groups})
 
 
 def _vm_lists(view: View, numbers: list[int], orgs: Set[str]) -> tuple[dict[str, bytes], set[int]]:

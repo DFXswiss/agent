@@ -351,7 +351,7 @@ def _fleet_body(stored: fleet_store.Stored, asked: fleet_pages.Asked | None, now
     if asked is None:
         return _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
     own: dict[str, Any] = {"built_at": format_time(stored.built_at), "outdated": outdated}
-    if asked.page.part in (None, fleet_pages.SUMMARY):
+    if asked.page.part in (None, fleet_pages.SUMMARY, fleet_pages.OVERVIEW):
         own["hub_starts"] = restarts.STATE.served(now)
     return fleet_pages.cut(stored.view, asked, stored.orgs, own)
 
@@ -381,7 +381,7 @@ async def get_fleet(
     hub builds once when it starts serving, and a platform admin's read asks the app's builder for the next build and
     keeps the answer current for `fleet_store.KEEP_SECONDS` (`fleet_store.Builds.ask`): a reader who polls every 15 s
     gets an answer at most `fleet_store.REFRESH_SECONDS` and one build old; without a reader nothing is built. While no
-    answer of a form this release reads is stored (`fleet_store.READABLE`), the
+    answer of this release's form is stored (`fleet_store.FORM`), the
     reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the first
     build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once per stored answer -
     when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading

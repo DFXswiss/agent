@@ -14,6 +14,8 @@
    of the release
    or a further writer during the queue wait is honoured (the run ends `error`, `vault_refused`, unstarted, the
    reason as its tail); a run VM whose helper cannot place them ends `error`, `vault_helper`, with `OLD_HELPER`.
+   A run VM on a device that may not read them (`WorkVms.credentials_allowed`) ends the run `vault_refused` before its
+   volume is opened and the workspace is sent, and that is asked again right before the items are opened.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
    content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `cpus`, `timeout_seconds` and `vault`
    (the items as named, ADR-904 stage S1c) is the
@@ -1214,7 +1216,13 @@ class TestRuns:
         except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
             raise OperationFailed("workvm_unavailable", message=lifetime.MISSING, cause="decision_missing") from None
         begun = self.clock()
-        vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
+        vm = await self.workvms.obtain(
+            session,
+            scope=RUN_SCOPE,
+            cpus=cpus,
+            triggered_by=ctx.operation.actor_id,
+            credentials=lambda: bool(vault),
+        )
         got = self.clock()
         ready_ms = int((got - begun) * 1000)
         life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.store.now())
@@ -1492,18 +1500,25 @@ class TestRuns:
             retryable = refused.code == "hub_unreachable"
             raise OperationFailed(refused.code, retryable=retryable, message=refused.message) from None
 
+    def _device_may_read(self, vm: WorkVm, run: Run, outcome: Outcome) -> bool:
+        """Whether the VM's device may read a vault item (`WorkVms.credentials_allowed`); else the run ends unstarted,
+        `vault_refused`, with the sentence as its tail."""
+        if self.workvms.credentials_allowed(vm):
+            return True
+        self.store.log(f"runner.testrun vault_refused run_id={run.run_id} error=platform_device")
+        outcome.end("error", reason="vault_refused")
+        outcome.note = PLATFORM_DEVICE
+        return False
+
     async def _open_vault(
         self, vm: WorkVm, session: LocalSession, run: Run, outcome: Outcome, vault: Items
     ) -> list[vault_vm.Placed] | None:
         """The items of the run, opened in its VM's turn (module docstring step 1): the VM's device may read them
-        (`WorkVms.credentials_allowed`, else `vault_refused` before the hub is asked), the helper must place them
+        (`_device_may_read`, before the hub is asked, as before the workspace was sent), the helper must place them
         (`vault_helper`, `manager.OLD_HELPER`), and the hub decides each use again now (`vault_refused` with its
         reason: a revocation, the end of the release or a further writer during the queue wait is honoured). None:
         the run ends unstarted with the reason and the sentence as its tail."""
-        if not self.workvms.credentials_allowed(vm):
-            self.store.log(f"runner.testrun vault_refused run_id={run.run_id} error=platform_device")
-            outcome.end("error", reason="vault_refused")
-            outcome.note = PLATFORM_DEVICE
+        if not self._device_may_read(vm, run, outcome):
             return None
         shell = self.workvms.deps.shell_for(vm)
         found = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
@@ -1531,6 +1546,22 @@ class TestRuns:
         outcome.note = resultfiles.OLD_HELPER
         return False
 
+    async def _send_workspace(
+        self, vm: WorkVm, session: LocalSession, run: Run, outcome: Outcome, *, exported: Path, items: bool
+    ) -> bool:
+        """The exported workspace mirrored into the run's VM; else the run ends unstarted. A run that names vault items
+        (`items`) sends nothing to a device that may not read them (`_device_may_read`)."""
+        if items and not self._device_may_read(vm, run, outcome):
+            return False
+        try:
+            if items:  # `obtain` left the volume closed when the device was not proven an own one by then
+                await self.workvms.volume_ready(vm, session.task_id)
+            await self.workvms.push_export(vm, session, ".", exported)
+        except (WorkVmError, CallFailed):
+            outcome.end("error", reason="transfer_failed")
+            return False
+        return True
+
     async def _execute_job(
         self,
         vm: WorkVm,
@@ -1551,10 +1582,8 @@ class TestRuns:
             outcome.end("error", reason="start_failed")
             outcome.note = relay
             return
-        try:
-            await self.workvms.push_export(vm, session, ".", exported)
-        except (WorkVmError, CallFailed):
-            outcome.end("error", reason="transfer_failed")
+        items = vault is not None and bool(vault.entries)
+        if not await self._send_workspace(vm, session, run, outcome, exported=exported, items=items):
             return
         shell = self.workvms.deps.shell_for(vm)
         if run.files.ask is not None and not await self._packs_files(shell, run, outcome):

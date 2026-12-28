@@ -144,9 +144,8 @@ function withdrawn(queue: TaskQueue, event: string, state: 'withdrawn' | 'withdr
           prompt.eventId === event ? { ...prompt, state: 'withdrawing' as const } : prompt,
         );
   const rest = queue.withdrawals.filter((item) => item.eventId !== event);
-  // the number of the hub until the next read, which follows at once: one less when the prompt left the queue
-  const gone = queue.prompts.length - prompts.length;
-  const total = queue.total === null ? null : queue.total - gone;
+  // the hub's number counts the prompt that left; how many wait now only the next read says, which follows at once
+  const total = prompts.length === queue.prompts.length ? queue.total : null;
   return { prompts, next: queue.next, total, withdrawals: [{ eventId: event, state, requestedAt: at }, ...rest] };
 }
 

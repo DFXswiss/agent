@@ -193,7 +193,21 @@ const EXPIRING: Readonly<Record<SubscriptionKind, { login: object; control: stri
     login: PROGRAM_LOGIN,
     control: 'openai-login.connect',
     origin: 'Login on an execution device',
-    why: 'The platform renews this login by itself',
+    why: 'The platform renews such a login by itself when the login can be renewed',
+  },
+};
+
+/** A login of each provider whose token names another address than its record. */
+const TWO_ADDRESSES: Readonly<Record<SubscriptionKind, { login: object; shown: string; other: string }>> = {
+  claude_subscription: {
+    login: { ...SUBSCRIPTION, token: PROGRAM_LOGIN.token, email: 'own@example.com' },
+    shown: 'own@example.com',
+    other: 'program@example.com',
+  },
+  openai_subscription: {
+    login: { ...PROGRAM_LOGIN, email: 'own@example.com' },
+    shown: 'program@example.com',
+    other: 'own@example.com',
   },
 };
 
@@ -381,6 +395,29 @@ describe('credentials list', () => {
     },
   );
 
+  it.each(SUBSCRIPTION_KINDS)('shows of a %s the address of the source its provider names it in', async (kind) => {
+    const { login, shown, other } = TWO_ADDRESSES[kind];
+    const t = await programWorld();
+    await seed(t, kind, login);
+    credentialsPage(t);
+    const detail = await screen.findByTestId(`credentials.item.${kind}.detail`);
+    expect(detail).toHaveTextContent(shown);
+    expect(detail).not.toHaveTextContent(other);
+    noSecrets();
+  });
+
+  it('promises no renewal for an expired login that cannot be renewed', async () => {
+    const t = await programWorld();
+    const { refresh_token: _none, ...partial } = PROGRAM_LOGIN;
+    await seed(t, 'openai_subscription', { ...partial, expires_at: '2000-01-01T00:00:00.000Z' });
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.openai_subscription.why')).toHaveTextContent(
+      'The platform renews such a login by itself when the login can be renewed. If it stays expired, use “Log in again” under “ChatGPT subscription”.',
+    );
+    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Log in again');
+    noSecrets();
+  });
+
   it.each(
     SUBSCRIPTION_KINDS.flatMap((kind) => [
       { kind, relogin: 'renewal_refused' as const, words: 'The provider refused to renew this login.' },
@@ -420,6 +457,8 @@ describe('credentials list', () => {
     await seed(t, 'openai_subscription', { relogin, email: 'own@example.com' });
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.openai_subscription.why')).toHaveTextContent(words);
+    // the record keeps no word of where the login came from, and no token is stored
+    expect(screen.queryByTestId('credentials.item.openai_subscription.origin')).toBeNull();
     expect(screen.getByTestId('credentials.item.openai_subscription.detail')).toHaveTextContent('own@example.com');
     expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Log in again');
     expect(screen.getByTestId('openai-login.connect')).toHaveAttribute('data-renew', 'true');
@@ -1033,6 +1072,25 @@ describe('the second agent program’s login on a device', () => {
     await d.respond(0, { step: 'authorize', url, automation: 'failed', reason: 'device_code_off' });
     expect(await screen.findByTestId('openai-login.automation-reason')).toHaveTextContent('security settings');
     expect(screen.getByTestId('openai-login.open')).toHaveAttribute('href', url);
+  });
+
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId('credentials.item.openai_subscription');
+    fireEvent.click(screen.getByTestId('openai-login.connect'));
+    if (own) {
+      // the world's device would store the login without that mailbox: it is not offered, one that keeps it is
+      const failed = await screen.findByTestId('openai-login.devices.failed');
+      expect(failed).toHaveAttribute('data-code', 'device_outdated');
+      const features = [...PROGRAM_ONLY, 'login.program_options'];
+      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+      fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    }
+    const automatic = await screen.findByTestId('openai-login.mode.automatic');
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
   });
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {

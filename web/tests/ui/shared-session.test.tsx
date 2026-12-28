@@ -84,7 +84,13 @@ async function page(
 describe('queue of the task', () => {
   it('lists the waiting instructions with sender and state and withdraws one of one’s own', async () => {
     let prompts: unknown[] = [];
-    const { t } = await page('?tab=chat', () => ({ task_id: TASK, prompts, withdrawals: [] }));
+    const { t } = await page('?tab=chat', () => ({
+      task_id: TASK,
+      prompts,
+      next_after: null,
+      total: prompts.length,
+      withdrawals: [],
+    }));
     await waitFor(() => expect(t.client.of(QUEUE).length).toBeGreaterThan(0));
     // nothing while no instruction waits
     expect(screen.queryByTestId('chat.queue')).toBeNull();
@@ -212,14 +218,46 @@ describe('queue of the task', () => {
     act(() => putSession(t.store, sessionRow(t, { state: 'idle' }) as never, [], 0));
     await waitFor(() => expect(screen.getAllByTestId('chat.queue.item')).toHaveLength(10), { timeout: 3000 });
     fail = true;
-    // the prompt that stands on no row is the eleventh, whatever number of rows is left here
+    // the prompt that stands on no row is the eleventh, whatever number of rows is left here; the hub has not said how
+    // many wait now, so no number is said
     for (let left = 9; left >= 0; left -= 1) {
       fireEvent.click(screen.getAllByTestId('chat.queue.withdraw')[0]!);
       await waitFor(() => expect(screen.queryAllByTestId('chat.queue.item')).toHaveLength(left));
       const all = screen.getByTestId('chat.queue.show-all');
-      expect(all).toHaveTextContent(`Show all ${left + 1}`);
+      expect(all.textContent).toBe('Show all');
+      expect(all).not.toHaveAttribute('data-total');
       expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
+      expect(screen.getByTestId('chat.queue.heading').textContent).toBe('Waiting instructions');
+      expect(screen.getByTestId('chat.queue')).not.toHaveAttribute('data-count');
     }
+  });
+
+  it('says no number of its own when the hub names none, and still leads to the rest', async () => {
+    await page('?tab=chat', () => ({
+      task_id: TASK,
+      prompts: Array.from({ length: 11 }, (_, n) => queued(`e${n}`, 'reader', { scope_seq: n + 1 })),
+      withdrawals: [],
+    }));
+    const queue = await screen.findByTestId('chat.queue');
+    expect(within(queue).getAllByTestId('chat.queue.item')).toHaveLength(10);
+    expect(within(queue).getByTestId('chat.queue.heading').textContent).toBe('Waiting instructions');
+    expect(within(queue).getByTestId('chat.queue.show-all').textContent).toBe('Show all');
+  });
+
+  it('keeps the number of the hub and the way to the list when no row of the queue can be read', async () => {
+    const { t } = await page('?tab=chat', () => ({
+      task_id: TASK,
+      prompts: [],
+      next_after: null,
+      total: 3,
+      withdrawals: [],
+    }));
+    const queue = await screen.findByTestId('chat.queue');
+    expect(within(queue).queryAllByTestId('chat.queue.item')).toHaveLength(0);
+    expect(within(queue).getByTestId('chat.queue.heading')).toHaveTextContent('3 instructions waiting');
+    const all = within(queue).getByTestId('chat.queue.show-all');
+    expect(all).toHaveTextContent('Show all 3');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
   });
 
   it('offers no withdrawal to readers', async () => {

@@ -145,7 +145,8 @@ The pages of the fleet state what is still free, not how much is in use (contrac
   The lines of the VMs on a device's page keep the memory in use of the VM, as the monitoring of VMs shows it.
 - "Work carried" stays, since core hours are no share.
 - The fields of the use stay in every answer for older clients, the new ones are optional.
-- The stored answer has the form 3: a hub of the release before subtracts a changed device from every figure of a stored summary and fails on `usable`, so it must not read one; this release also reads the form 2 (Review 2 of #3811, point 2).
+- The stored answer has the form 3: a hub of the release before subtracts a changed device from every figure of a stored summary and fails on `usable`, so it must not read one (Review 2 of #3811, point 2).
+  #3605 raised the form for its own fields, which covers this too; a hub reads its own form alone, since the index of a form 2 answer lacks the sections of the new parts.
 - No feature switch: the change is on wherever it is deployed.
 - The head figure adds 40 px to the overview on the desktop, which falls under the accepted exception of ADR-3757 point 9.
   On the phone it adds 50 px (72 px without a measurement), of which the tiles standing 8 px apart instead of 16 px give 16 px back: 34 px (56 px) more than before, both measured in a rig of the screens at 1 470 × 923 and 390 × 844.

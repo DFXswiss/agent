@@ -24,8 +24,8 @@ and checks the body rules; a message that fails any check is `unverifiable` and 
 and the actions of a message are the hub's (`unread`, `head_seq`, `last_read_seq` of its answers, `actions` of each
 row); the tool prints them and counts nothing itself. Posting cleans name
 and text like the web client, seals and signs; a post that failed in a way that may succeed later (`hub_unreachable`,
-`rate_limited`) is kept and sent byte for byte again when the same name and text are posted (the hub answers
-`replayed` if the first attempt was stored). `community serve` seals the key to open requests of others.
+`hub_timeout`, `rate_limited`) is kept and sent byte for byte again when the same name and text are posted (the hub
+answers `replayed` if the first attempt was stored). `community serve` seals the key to open requests of others.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from agent_platform import communityfmt as fmt
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree, text_argument
-from agent_platform.errors import PlatformError
+from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import segment
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
@@ -581,7 +581,7 @@ def community_post(account: Account, text: str, name: str | None) -> dict[str, A
             answer = account.call("POST", "/v1/community/messages", {"message": message})
     except PlatformError as error:
         limited = _hub_error(error) == "rate_limited"
-        if error.code == "hub_unreachable" or limited:
+        if unanswered(error) or limited:
             local["kept"] = {"name": chosen, "text": cleaned, "epoch": key.epoch, "message": message}
         else:
             local.pop("kept", None)

@@ -12,7 +12,11 @@ import { useI18n } from '../i18n';
 const ENDS_IN_WORD = /[\p{L}\p{M}\p{N}]$/u;
 const STARTS_IN_WORD = /^[\p{L}\p{M}\p{N}]/u;
 
-/** How well `text` matches `needle`, both folded: 0 the whole text, 1 whole words of it, 2 the start of a word,
+/** What two texts have in common that look the same to a reader: case and white space make no difference. The search and
+ *  the numbers compare by it alike, so a name is found as it is shown (a page shows a run of spaces as one). */
+const looks = (text: string, locale: string): string => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase(locale);
+
+/** How well `text` matches `needle`, both as they look (`looks`): 0 the whole text, 1 whole words of it, 2 the start of a word,
  *  3 anywhere else, null for no match. */
 function rankOf(text: string, needle: string): number | null {
   if (text === needle) return 0;
@@ -28,8 +32,8 @@ function rankOf(text: string, needle: string): number | null {
 
 /** Whether `text` is the text searched for, as `matching` compares them (its first rank); never for an empty query. */
 export function isWhole(text: string, query: string, locale: string): boolean {
-  const needle = query.trim().toLocaleLowerCase(locale);
-  return needle !== '' && text.toLocaleLowerCase(locale) === needle;
+  const needle = looks(query, locale);
+  return needle !== '' && looks(text, locale) === needle;
 }
 
 /** The items one of whose texts holds `query`, the best match first (`rankOf`) and in their own order within a rank;
@@ -40,20 +44,17 @@ export function matching<T>(
   query: string,
   locale: string,
 ): readonly T[] {
-  const needle = query.trim().toLocaleLowerCase(locale);
+  const needle = looks(query, locale);
   if (needle === '') return items;
   const ranks: T[][] = [[], [], [], []];
   for (const item of items) {
     const found = texts(item)
-      .map((text) => rankOf(text.toLocaleLowerCase(locale), needle))
+      .map((text) => rankOf(looks(text, locale), needle))
       .filter((rank) => rank !== null);
     if (found.length > 0) ranks[Math.min(...found)]!.push(item);
   }
   return ranks.flat();
 }
-
-/** What two texts have in common that look the same to a reader: case and white space make no difference. */
-const looks = (text: string, locale: string): string => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase(locale);
 
 const withMark = (name: string, mark: string): string => `${name} – ${mark}`;
 

@@ -2594,8 +2594,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
     `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
     `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout`),
-    `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`) and `outcome_at` (both or neither);
-    index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC)
+    `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`, `act_unanswered`) and `outcome_at` (both or neither), `state` (`waiting`, `done`, `failed`; as the page shows it, migration `20261228164000_person_offers`);
+    index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
@@ -2603,8 +2603,16 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
     A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
-  - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history)
+  - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history), `expired_at` NULL (since when the right is too old to be shown, set by the job `personacts.settle`; migration `20261228164000_person_offers`)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`
+- Table: `core_pull_acts` (ADR-3726, migration `20261228164000_person_offers`)
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `state`, `head_sha` (the head the answer is for; one for another head is not shown), `author_id` bigint NULL, `acts` jsonb, `changed_at`; index (`pull_id`) where `state` is `open`
+  - Notes: what each act on a pull request takes, worked out outside the request (`agent_hub.personacts.offers`, [KONZEPT E-101](../KONZEPT.md#e-101)): its conditions and one refusal per kind of person, which is the role GitHub gives the account, also as the author, or why no right is known.
+    The page selects the refusal of the asking person's kind; an order and the write are judged from the tables themselves.
+    Derived, written only when it changed, in no backup and without a row history
+- Table: `release_own` (ADR-3726, migration `20261228164000_person_offers`)
+  - Columns: (`wg_id`, `number`) PK, `org_id`, `offer` jsonb, `changed_at`
+  - Notes: the same, with its `head` in `offer`, for a release pull request of DFXswiss/agent in a workgroup with a live deploy target: `own` of the release overview, also for a confirmed account and for a person with a merge grant of `main`
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.
@@ -2616,12 +2624,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: no picture from runners of this release on: their `verify` response names its frame only (ADR-100 amendment of 2026-12-12); the `verify` rows written before, and those of a runner of the previous release until it is updated, carry the sealed picture (the hub cannot read the body; not deleted, E-66)
 - Table: `request_binding` (ADR-1882 amendment, follow-up of #2325)
   - Columns: `request_id` uuid PK (a `device_request`, no foreign key), `credential_id` uuid
-  - Notes: the record the first stored write of a `program.login` named (migration `20261224005232_request_binding`, which copies the bindings of `device_request.credential_id`); a repeat of the write that names another record is refused (`requests.store.bind_record`).
+  - Notes: the record the first stored write by ID of a `claude.login` or `program.login`, or the first stored write of a `program.login` without one, named (migration `20261224005232_request_binding`, which copies the bindings of `device_request.credential_id`); a repeat of the write that names another record is refused (`requests.store.bind_record`).
     No foreign key: its check would lock the request's row (`FOR KEY SHARE`), and the credential write takes no lock on it, because a request's transitions lock request rows before the audit lock.
     The writer may select and insert only; a row is kept like its request, never updated or deleted.
 - Table: `request_picture` (UNLOGGED, ADR-100 amendment of 2026-12-12)
   - Columns: `request_id` uuid PK, `frame` int (1-100), `after_seq` int (the newest response `seq` when the picture came), `envelope` text (sealed to the requester), `received_at`
-  - Notes: the newest picture of a check for humans of an active `claude.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
+  - Notes: the newest picture of a check for humans of an active `claude.login` or `program.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
 - Table: `vault_item` **(new, ADR-904 S1a)**
   - Columns: `id` PK, `scope` CHECK in (`cred`,`wg`,`org`), `scope_id`, `org_id` NULL (exactly for `cred`), `kind` CHECK in (`login`,`api_key`,`mailbox`,`ssh_key`,`totp`,`certificate`,`secure_note`,`telegram_account` - the last since hub migration `20261211193612_vault_telegram`, ADR-904 S2b), `version` int, `epoch` int, `header_text`, `ct`, `sig`, `expires_at` NULL, `policy_wgs` jsonb array,
     `policy_tasks` jsonb array NULL, `policy_tools` jsonb array NULL, `policy_set_at`, `policy_set_by`, `created_at`, `created_by`, `updated_at`, `updated_by`, `revoked_at` NULL, `revoked_by` NULL (both or neither);
@@ -2741,7 +2749,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `seq` and `built_at` name the answer together, as `seq` starts again when the row is written anew: a hub process that holds the bytes of that answer reads only the two with the right;
     `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
     `pages_of` the `seq` of the answer the index belongs to: a hub of an earlier release stores an answer without one, and its reader makes it then;
-    `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form or of an older one that fits its contract (`fleet_store.READABLE`), never one a newer release stored;
+    `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `measurements` integer (≥ 1), `figures` integer (0..`measurements`), `cpu_use_sum`, `memory_use_sum`, `disk_use_milli_sum`, `use_milli_sum` bigint (≥ 0), `cores` integer NULL (≥ 1);
@@ -3155,6 +3163,10 @@ may only read and insert; 08-monitoring.md section 4.1).
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
     The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
+    The partial index `audit_org_action` (`org_id`, `action`, `seq` DESC) WHERE `org_id` is set, which also carries `at`, holds the rows of an organization by action.
+    The partial index `audit_org_day` (`org_id`, the UTC day of `at`, `(- seq)`) WHERE `org_id` is set, which also carries `at` and `seq`, finds the newest row of a time window with one probe per day.
+    The partial index `audit_actor` (`actor_id`, `seq` DESC) WHERE `actor_id` is set also carries `action`, `at`, `org_id` and `wg_id`.
+    All three serve the audit list of an organization, which reads bounded steps of the index that gets furthest (`agent_hub.audit.walk`; V49.PR3723, built concurrently, migration `20261228123116_audit_org_reads`).
     A vacuum runs every 10000 inserted rows (migration `20261214231626_insert_vacuum_routing_tables`), because only a vacuumed page is read from an index alone.
 - Tables: `audit_count_open` and `audit_count_closed`, read through the view `audit_count` (V54, #2865, #3168, #3204, hub migrations `20261226113000_audit_counts`, `20261227042009_count_weeks` and `20261227073011_audit_count_closed`)
   - Columns: (`wg_id`,`org_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440,10080), `start` (the ten minutes, the UTC day or the seven days counted from 1970-01-01), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.

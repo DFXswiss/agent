@@ -43,7 +43,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
-  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work) and `work_starts` (the
+  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
+  among the devices of the same name, `name_numbers`) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -139,7 +140,8 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from itertools import accumulate
 from typing import Any
@@ -755,6 +757,22 @@ def is_active(vm: dict[str, Any]) -> bool:
     return bool(vm["group"] in WORKVM_KINDS and vm["state"] == RUNNING)
 
 
+def name_numbers(devices: Sequence[Mapping[str, Any]]) -> list[int | None]:
+    """`name_number` of the listed devices, which come the newest enrolment first: the number of a device among those of
+    the same name the hub knows (the host name, else the hardware name, without regard to case), the oldest first, so a
+    page that lists a few devices tells two of one name apart as the whole list does. Null while its name is its own; a
+    device without a name is numbered among those without one. A label is sealed: the client that opens it knows better.
+    """
+    names = [str(device.get("host_name") or device.get("name_hint") or "").strip().casefold() for device in devices]
+    held = Counter(names)
+    left = dict(held)
+    numbers: list[int | None] = []
+    for name in names:
+        numbers.append(left[name] if name == "" or held[name] > 1 else None)
+        left[name] -= 1
+    return numbers
+
+
 def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     """`active` of a device (module docstring) over its listed VMs, each with its `group`: the occupying sessions of
     its active agent VMs, its active agent and ordinary work VMs (`vms`) and, apart, its active test VMs (`tests`,
@@ -1304,8 +1322,7 @@ def figures_after(
     so what is left is what the lists count then (`summary_of`, `hardware_total`, `work_state_of`); a changed `Marks`
     moves only the `summary`, its `paused` and its `states`. `usable` is served only as a build stored it, never
     counted in a request (KONZEPT E-101): after a change the stored count may be the one from before it, so the summary
-    leaves it out until the build this very read asked for has stored the new one. A figure the stored answer does not
-    have (one of an older form, `fleet_store.READABLE`) stays absent."""
+    leaves it out until the build this very read asked for has stored the new one."""
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
     stored = {name: value for name, value in figures["summary"].items() if name != "usable"}
@@ -1610,8 +1627,9 @@ def assemble(
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
+            "name_number": number,
         }
-        for device in devices
+        for device, number in zip(devices, name_numbers(devices), strict=True)
     ]
     named = named_orgs(
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])

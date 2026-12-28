@@ -8,6 +8,7 @@
 //   how many devices central work starts wait - and, opened, at most `WORK_STARTS_MAX` devices with waits, the oldest
 //   wait first, each with the hub's figures of that device: its central waits, the oldest wait, the reasons in words
 //   and, in a column of its own, the device's own queue (`capacity.vms_queued`), never added to the central waits.
+//   The hub names these devices and how many there are (`FirstDevices`); the page reads no other one.
 //   With more devices "Show all {n}" leads to the sub-page `/platform/fleet/work-starts` (ADR-796), whose rows are
 //   `WorkStartsLine`.
 // - The page of one device (`DeviceWorkStarts`): the same figures of that device in a block of its own.
@@ -128,19 +129,17 @@ function Oldest({ starts }: { readonly starts: WorkStarts }) {
   );
 }
 
-const stateOf = (view: WorkStartsView<FleetDevice>): string =>
-  view.reported === 0 ? 'unreported' : view.devices.length === 0 ? 'none' : 'waiting';
+const stateOf = (total: number | null): string => (total === null ? 'unreported' : total === 0 ? 'none' : 'waiting');
 
-/** What the section says in one line, open or closed: rows of the hub counted, no figure of its own. */
-function useSummary(view: WorkStartsView<FleetDevice>): string {
+/** What the section says in one line, open or closed: on how many devices starts wait, as the hub counts them. */
+function useSummary(total: number | null): string {
   const { t } = useI18n();
   const units = useUnits();
-  if (view.reported === 0) return t('platform-fleet.work-starts.unreported');
-  const devices = view.devices.length;
-  if (devices === 0) return t('platform-fleet.work-starts.none');
-  return devices === 1
+  if (total === null) return t('platform-fleet.work-starts.unreported');
+  if (total === 0) return t('platform-fleet.work-starts.none');
+  return total === 1
     ? t('platform-fleet.work-starts.summary.one')
-    : t('platform-fleet.work-starts.summary.many', { count: units.number(devices) });
+    : t('platform-fleet.work-starts.summary.many', { count: units.number(total) });
 }
 
 /** Says how many listed devices sent no report of their central waits, while others did. */
@@ -167,13 +166,13 @@ export function WorkStartsSource() {
   );
 }
 
-/** The section of the landing page (module comment). */
-export function WorkStartsSection({ devices }: { readonly devices: readonly NamedDevice[] }) {
+/** The section of the landing page (module comment): the first `devices` that starts wait for and the number of all. */
+export function WorkStartsSection(props: { readonly devices: readonly NamedDevice[]; readonly total: number | null }) {
+  const { total } = props;
   const { t } = useI18n();
   const units = useUnits();
-  const { view, rows } = workStartsRows(devices);
-  const summary = useSummary(view);
-  const shown = rows.slice(0, WORK_STARTS_MAX);
+  const summary = useSummary(total);
+  const shown = workStartsRows(props.devices).rows.slice(0, WORK_STARTS_MAX);
   const columns: Column<WorkStartsRow>[] = [
     {
       id: 'device',
@@ -209,10 +208,10 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
     },
   ];
   return (
-    <div data-testid="platform-fleet.work-starts" data-state={stateOf(view)}>
+    <div data-testid="platform-fleet.work-starts" data-state={stateOf(total)}>
       <Disclosure
         summary={t('platform-fleet.work-starts.title')}
-        hint={view.reported === 0 ? '–' : units.number(rows.length)}
+        hint={total === null ? '–' : units.number(total)}
         heading={2}
         lockId="platform.fleet.work-starts"
         aside={<WorkStartsSource />}
@@ -223,7 +222,6 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
           </p>
         }
       >
-        <Unreported view={view} />
         {shown.length > 0 && (
           <ResponsiveTable
             label={t('platform-fleet.work-starts.title')}
@@ -237,14 +235,14 @@ export function WorkStartsSection({ devices }: { readonly devices: readonly Name
             testId="platform-fleet.work-starts.table"
           />
         )}
-        {rows.length > shown.length && (
+        {total !== null && total > shown.length && (
           <Link
             className={MORE}
             to={WORK_STARTS_PATH}
             data-testid="platform-fleet.work-starts.show-all"
-            data-total={rows.length}
+            data-total={total}
           >
-            {t('calm.overview.show-all', { count: units.number(rows.length) })}
+            {t('calm.overview.show-all', { count: units.number(total) })}
           </Link>
         )}
       </Disclosure>

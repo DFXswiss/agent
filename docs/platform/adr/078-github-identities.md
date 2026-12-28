@@ -13,6 +13,7 @@ released to the workgroup.
 Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is the task owner, not the person who gave the instruction; another person's own record is never used.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the operator's token file is replaced by a GitHub identity record of the operator; and the device that opens identity records, holds their signing keys and signs commits is the central executor for sessions on platform devices, never a runner device of the platform (ADR-538 §2, §4, P4;
 devices of an organization keep this decision until D-538-1).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): an identity decides who acts, never whether the task may; every identity is bound to the repositories assigned to the workgroup, in place of the optional list.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)

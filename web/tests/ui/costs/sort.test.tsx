@@ -58,7 +58,7 @@ describe('every person', () => {
     await waitFor(() => expect(head('tasks')).toHaveAccessibleName('Most tasks first'));
     await orderBy('tasks');
     await waitFor(() => expect(paramsOf(targets().at(-1)!).people_sort).toBe('tasks_asc'));
-    expect(paramsOf(targets().at(-1)!)).toMatchObject({ people: 'all', people_sort: 'tasks_asc', period: '7d' });
+    expect(paramsOf(targets().at(-1)!)).toMatchObject({ part: 'people', people_sort: 'tasks_asc', period: '7d' });
     await waitFor(() => expect(head('tasks')).toHaveAttribute('data-sorted', 'asc'));
     expect(address()).toBe(`${COSTS}/people?period=7d&sort=tasks_asc`);
     await waitFor(() => expect(users()).toEqual([BOB, ADA]));
@@ -82,7 +82,7 @@ describe('every task', () => {
     await waitFor(() => expect(numbers()).toEqual(['7', '42', '9']));
     await orderBy('number', 2);
     await waitFor(() => expect(numbers()).toEqual(['7', '9', '42']));
-    expect(paramsOf(targets().at(-1)!)).toMatchObject({ tasks: 'all', tasks_sort: 'number_asc' });
+    expect(paramsOf(targets().at(-1)!)).toMatchObject({ part: 'tasks', tasks_sort: 'number_asc' });
     const search = screen.getByRole('searchbox', { name: 'Search by task number or person' });
     fireEvent.change(search, { target: { value: 'Task #42' } });
     await waitFor(() => expect(numbers()).toEqual(['42']));
@@ -121,15 +121,15 @@ describe('every model', () => {
     await orderBy('tokens', 2);
     await waitFor(() => expect(names()).toEqual(['small', 'large']));
     expect(paramsOf(targets().at(-1)!)).toMatchObject({ models_sort: 'tokens_asc', period: '7d' });
-    // the models are read with the overview's first rows, never with every person or task
-    expect(paramsOf(targets().at(-1)!).people).toBeUndefined();
+    // the page of the models alone, never with the people or the tasks
+    expect(paramsOf(targets().at(-1)!).part).toBe('models');
     expect(address()).toBe(`${COSTS}/models?period=7d&sort=tokens_asc`);
   });
 });
 
 describe("one person's tasks, in another order", () => {
   it('are read again from the first page: the cursor of the former order is dropped', async () => {
-    const { targets } = open(`${COSTS}/people/${ADA}`, (target) => {
+    const { targets } = open(`${COSTS}/people/${ADA}/tasks`, (target) => {
       const { before, sort } = paramsOf(target);
       if (before === 'c2') return personAnswer(ADA, [personTask(task(2), 2, true)], null);
       return sort === 'number_desc'
@@ -137,7 +137,7 @@ describe("one person's tasks, in another order", () => {
         : personAnswer(ADA, [personTask(task(1), 1, true)], 'c2');
     });
     await waitFor(() => expect(numbers()).toEqual(['1']));
-    readOn('costs.person.page.rows');
+    readOn('costs.person.tasks.page.rows');
     await waitFor(() => expect(numbers()).toEqual(['1', '2']));
     await orderBy('number');
     await waitFor(() => expect(numbers()).toEqual(['9']));
@@ -145,13 +145,13 @@ describe("one person's tasks, in another order", () => {
     expect(last.sort).toBe('number_desc');
     expect(last.before).toBeUndefined();
     // the next page of the new order goes on from the new order's cursor
-    expect(screen.getByTestId('costs.person.page.rows.older')).toBeInTheDocument();
+    expect(screen.getByTestId('costs.person.tasks.page.rows.older')).toBeInTheDocument();
   });
 });
 
 describe("one person's tasks", () => {
   it('ask the hub for the order, and the next page in the same order', async () => {
-    const { targets } = open(`${COSTS}/people/${ADA}?sort=real_asc`, (target) =>
+    const { targets } = open(`${COSTS}/people/${ADA}/tasks?sort=real_asc`, (target) =>
       paramsOf(target).before === 'c2'
         ? personAnswer(ADA, [personTask(task(5), 5, true)], null)
         : personAnswer(ADA, [personTask(task(4), 4, true)], 'c2'),
@@ -159,7 +159,7 @@ describe("one person's tasks", () => {
     await waitFor(() => expect(numbers()).toEqual(['4']));
     expect(paramsOf(targets()[0]!).sort).toBe('real_asc');
     expect(head('real')).toHaveAttribute('data-sorted', 'asc');
-    readOn('costs.person.page.rows');
+    readOn('costs.person.tasks.page.rows');
     await waitFor(() => expect(numbers()).toEqual(['4', '5']));
     expect(paramsOf(targets()[1]!)).toMatchObject({ sort: 'real_asc', before: 'c2' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by task number' }), {

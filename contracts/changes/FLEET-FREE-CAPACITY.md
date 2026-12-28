@@ -18,6 +18,6 @@ Additive change (ADR-027 section 3).
 - The free figures of both series are stored with their step and a request only reads them (KONZEPT E-101, hub migration `20261228174450_fleet_step_free`).
 - Every free figure is null while its figure of the use is null; every figure of the use stays for older clients.
   In a step stored before that migration the free figures are null until the background pass wrote the step again, backwards by six hours every 300 seconds.
-- The stored answer has the form 3 (`fleet_store.FORM`): a hub of the release before reads the form 2 only, since it cannot subtract a changed device from a summary with `usable`.
-  This release also reads an answer of the form 2 (`fleet_store.READABLE`): it has none of the fields and still fits the contract.
+- The stored answer has the form 3 (`fleet_store.FORM`, entered with LISTS-ADMIN): a hub of a release before it reads the form 2 only, so it never meets a summary with `usable`, from which it cannot subtract a changed device.
+  This release reads no answer of the form 2 either: until its start build ends, a reader gets `503 unavailable` with `Retry-After: 1`.
 - Operational data only: percentages, counts and a time.

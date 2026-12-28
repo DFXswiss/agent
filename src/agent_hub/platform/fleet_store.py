@@ -25,10 +25,9 @@ what the filters compare (`fleet_pages.prepared`) - and stores it in the same st
 before the first reader comes, and an answer an earlier release stored is replaced. A start build that fails is logged
 and changes nothing else; until an answer is stored a reader gets `503 unavailable` with `Retry-After: 1`.
 
-**Only of a form it reads.** The row names the form of the stored answer (`form`, `FORM`, migration
-`20261227182414_fleet_answer_form`). A hub reads only an answer of its own form and of the older ones that fit its
-contract (`READABLE`): one a release with other fields stored counts as none, before the start build ends and when it
-fails. While hubs of two releases run side by side, the older one never reads the newer one's form.
+**Only of its own form.** The row names the form of the stored answer (`form`, `FORM`, migration
+`20261227182414_fleet_answer_form`). A hub reads only an answer of its own form: one a release with other
+fields stored counts as none, before the start build ends and when it fails.
 
 **Kept current for readers.** A request asks its app's builder for the next build (`Builds.ask`: in memory, no
 statement in the request). The builder's task writes the sign `wanted` into the row (`SIGN_SQL`), so the builders of
@@ -104,17 +103,14 @@ REFRESH_SECONDS = 3.0
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
 FORM = 3
-"""The form of the answer this release builds. Raise it with every change of the fields of the shared answer
-(contracts/api/platform-fleet.response.json) that an answer stored before does not hold as the contract asks, or that a
-hub of the release before cannot read: a hub never serves an answer of a form outside `READABLE` (`READ_SQL`).
-0 is an answer from before the forms were counted; 1 has no counter of VM slots
+"""The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
+the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
+an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
 (contracts/changes/VM-SLOTS.md); 2 names failed starts as no reason of a state any more and adds the summary's
 `capacity_low` and `test_vms_total` (contracts/changes/FLEET-STATE-STARTS.md, FLEET-SUMMARY-TOTALS.md): an answer of
-form 1 may hold the reason `start_failures`, which the contract no longer allows; 3 adds the free capacity and the
-summary's `usable` (contracts/changes/FLEET-FREE-CAPACITY.md): the hub of the release before subtracts the changed
-devices from every figure of a stored summary (`fleet.figures_after`) and knows no `usable`, so it must not read one."""
-READABLE = (2, FORM)
-"""The forms this release serves: its own, and 2, whose answers fit the contract without the optional fields of 3."""
+form 1 may hold the reason `start_failures`, which the contract no longer allows; 3 numbers the devices of one name
+(`name_number`) and stores the sections of its index that `part=overview` and `part=device` read (`fleet_pages`). A hub
+of form 2 also fails on the summary's `usable` once a device changed (contracts/changes/FLEET-FREE-CAPACITY.md)."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
@@ -172,7 +168,7 @@ READ_SQL = (
     " m.ids, m.states, m.at, m.by, m.reasons, m.releases, m.classes"
     f" FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE {fleet.ADMIN_WHERE}) AS admin,"
     f" ARRAY({fleet.READER_ORGS_SQL}) AS orgs) r"
-    f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form IN {READABLE}"
+    f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM}"
     " LEFT JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n ON true"
     " LEFT JOIN LATERAL (SELECT"
     " array_agg(k.id) AS ids, array_agg(d.state::text) AS states,"
@@ -182,7 +178,7 @@ READ_SQL = (
     " LEFT JOIN hub.device d ON d.id = k.id::uuid"
     f" WHERE d.id IS NULL OR {fleet.MARK_SQL} <> k.mark) m ON true"
 )
-"""Only an answer of a form this release reads (`READABLE`).
+"""Only an answer of this release's form (`FORM`).
 The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
 `fleet_pages.Index.pulls`) and, only for a platform admin, the number of the stored answer (`seq`) with the hub time it
 was built for; its bytes and its index only when the process holds no copy of that number and that time (the last two
@@ -261,7 +257,7 @@ class Stored:
 
 def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     """`403 forbidden` unless the user is a platform admin; else the stored answer for this reader (`READ_SQL`), None
-    while none of a form it reads (`READABLE`) was built.
+    while none of this release's form (`FORM`) was built.
     One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
     holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of

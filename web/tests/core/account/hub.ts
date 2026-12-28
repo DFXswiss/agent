@@ -224,6 +224,7 @@ export class SimHub {
 
   #signed(method: string, path: string): Handler {
     if (method === 'GET' && path === '/v1/me') return (_b, user) => this.me(user!);
+    if (method === 'GET' && path === '/v1/me/passkeys') return (_b, user, target) => this.#passkeysPage(user!, target);
     if (method === 'GET' && path === '/v1/me/bundles/recovery')
       return (_b, user) => ({ bundle_ct: user!.bundles.get('recovery') });
     if (method === 'PUT' && path.startsWith('/v1/me/bundles/passkey:')) {
@@ -350,6 +351,15 @@ export class SimHub {
         prf_seen: user.prfSeen.has(id),
       })),
     };
+  }
+
+  /** `GET /v1/me/passkeys`: one page of the passkeys of `GET /v1/me`; the cursor is the place of the next one. */
+  #passkeysPage(user: SimUser, target: string): unknown {
+    const query = new URL(target, 'https://hub.invalid').searchParams;
+    const all = (this.me(user) as { readonly passkeys: readonly unknown[] }).passkeys;
+    const from = Number(query.get('before') ?? 0);
+    const to = from + Number(query.get('limit') ?? 50);
+    return { passkeys: all.slice(from, to), next_before: to < all.length ? String(to) : null, total: all.length };
   }
 
   /** `DELETE /v1/me/registration` (KOR-22): an unfinished registration (unused invitation, no org) is withdrawn. */

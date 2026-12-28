@@ -1,5 +1,5 @@
 """The stored fleet answer names the form of its fields (`fleet_store.FORM`, contracts/changes/VM-SLOTS.md): a hub
-serves only an answer of a form it reads. This test holds the number to the contract, so a change of the fields is never
+serves only an answer of its own form. This test holds the number to the contract, so a change of the fields is never
 forgotten there."""
 
 from __future__ import annotations
@@ -18,11 +18,9 @@ TEXTS = frozenset({"description", "$comment", "title", "examples"})
 FORMS = {
     1: "e57c2a1678aab01824513f225e06b6641b22fb0966a00dff962fb7c5eab2b393",
     2: "2e8ffd9c28d502a56b932b44f2d1b22c549844f189528efd84fa01a8804f5d68",
-    3: "2e8ffd9c28d502a56b932b44f2d1b22c549844f189528efd84fa01a8804f5d68",
+    3: "14dab07273eb1bd78c0d7240eba27d682d22987bf41ae7ad85693f0f96646b34",
 }
-"""The form -> the digest of the contract's fields and of every definition they name, without the texts.
-#3811 entered the optional fields of the free capacity under 2; 3 names the same fields, so that a hub of the release
-before never reads them."""
+"""The form -> the digest of the contract's fields and of every definition they name, without the texts."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:

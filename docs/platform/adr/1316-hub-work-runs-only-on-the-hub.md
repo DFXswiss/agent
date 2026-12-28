@@ -17,6 +17,7 @@ Open from P9a, not done: the keeper's migration notices (`keeper.TEXTS` `FINDING
 The hub tells no session of a migration finding today; the device names it only in the status `agent/migrations` (`agent_runner/ci/migrations.py`) and in the refusal of `github.merge` (`agent_runner/github/merge.py:796`, `github/migration_note.py`).
 The notice is dropped until a separate pull request builds it on the hub.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the execution that stays on a runner device runs inside its VMs; on macOS only the launcher of ADR-2020 runs.
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): D-2 - the hub's coordination covers every repository its Apps are installed on, but it acts for a workgroup only in repositories assigned to it; D-7 - the merge criteria, separate duties and protected branches are rules of the repository, which the hub holds itself, so nobody publishes them any more.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no

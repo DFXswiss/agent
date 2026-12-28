@@ -7,14 +7,14 @@ its own. This module holds what the decision writes besides the order, and nothi
 - `Former` - what the session ran on before a new order and why it leaves it: `exhausted` with the release time of
   the former access, `removed` (the owner's own record is gone), `unusable` (blocked, refused, no longer released),
   `model` (a subscription of the organization, or the owner's own one of either agent program, does not cover the
-  session's model) or `released` (the former access
-  is free: the session moves back in the order of the kinds, or its wait ended). The order carries it as
-  `cause.former {access, why, until}`: the runner renders the continuation sentence of ADR-081 section 5 from these
-  fields and nothing else (prompts are sealed, so the hub cannot write it).
+  session's model) or `released` (the former access is free: the session moves back in the order of the kinds, or its
+  wait ended). The order carries it as `cause.former {access, why, until}`: the runner renders the continuation
+  sentence of ADR-081 section 5 from these fields and nothing else (prompts are sealed, so the hub cannot write it).
 - `switched(...)` - the audit row `session.model_switched` (`from_access`, `to_access`, `from_model`, `to_model`,
   `cause`, `until`; the contract of the runner's former row, unchanged) and the notification of the task's owner
   (`agent_hub.notifications.rules.switch_rule`), when the order names another access than the session ran on.
-  `stayed(...)` writes the rows that name no move (HOT-26): `renewed` and `model_unavailable`.
+  `stayed(...)` writes the rows that name no move (HOT-26): `renewed` and `model_unavailable`, the latter also for
+  a first order that waits on an access refusing the session's model (`access._first_wait`).
 - `wait(...)` - the wait of a main session in the existing columns `hub.session.wait_until`, `dfx_choice` and
   `wait_at` (the web client and the derivation of the task's attention stay as they are): set while the order waits
   on an access, cleared by the next order that does not.

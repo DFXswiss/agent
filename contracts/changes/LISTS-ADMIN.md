@@ -24,8 +24,15 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`, `queue`, `summary`), `before`, `device`, `presence`, `kind`, `attention`, `sort`, `dir`, `q`, `group` and `state`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
   `part=summary` is the figures without a list, with `low_total`, the devices low on capacity.
   `part=queue` with `device` is the starts that wait on that device for a VM (`queue`, `entries`), which no answer gave before.
+  `part=overview` is what the first page of the platform overview shows: the figures, the first devices by `state`, `kind` and `sort` with `total`, and the first devices that work starts wait for (`waiting`, `waiting_total`).
+  `part=device` with `device` is what the page of one device shows: the figures, the device, and the first VMs of each group in a `state` with `groups` (`total`, `attention`).
+  `sort` also takes `status` and `load`, and every device names its `name_number`.
+- `api/workgroup-get.request.json`: optional `outdated` (1 to 50); the response: `outdated_total`, only the devices of the first outdated VMs with these VMs alone, no `members`, and of each VM's `upgrade` at most as many `holds`, `sessions` and `without_state` with `holds_total`, `sessions_total` and `without_state_total`.
+- `api/subscriptions-usage.request.json`: optional `people` (1 to 100), without `subscription`, `session` or `task`; the response: only the first people, each with at most ten `subscriptions` and `subscriptions_total`, no entry in `subscriptions`, and `subscriptions_total` and `subscriptions_unused` of the whole answer.
+  A person's subscription of another owner then carries the sealed `address` its entry has (ADR-1892 section 6e), as no entry is there to name it; one without an address and outside the reader's own list is not shown.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
 - `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
+  `part=device` also names the device itself in `devices`, without its `sessions_total`; `part=vm` gives at most `limit` work VMs of each session, and `workvms_total` counts all of them.
 - `api/org-audit.request.json`: optional `total=true` with `task`, without `target` and `before`; `api/org-audit.response.json`: with it `total`, the rows of the task the other filters keep.
 
 ## What a client must know
@@ -43,7 +50,8 @@ A request without the new parameters gets the answer of before; only the monitor
 - `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
 - `sort=name` and `q` of the platform's devices know the host name and the hardware name, never a label: labels are sealed.
 - `images` in an answer to `limit` or `part=vms` holds only the images of its VMs, and `assignment.image` is the place in that list.
-- `list=one` of the two lists of subscriptions (PR-3381) goes with neither `limit` nor `part`: `400 request_invalid` at `/list`, since the one list is whole; the summary takes them together.
+- `list=one` of the two lists of subscriptions (PR-3381) goes with `limit` and `part` since LISTS-SUBSCRIPTIONS; a hub from before refuses it beside them with `400 request_invalid` at `/list`.
+  The summary takes them together.
 - `shared` with `limit` or `part=shared` comes by ID, ascending; the page's rows alone are read, whatever the number of the subscriptions.
 - The platform's devices come by ID, descending, without `sort`, and its VMs by kind and then ID; the hub reads both from the index stored with the answer.
 - `held` in `preview` and `ahead` of a subscriptions summary with `limit` names at most that many subscriptions per reason; its `count` is the number of all.

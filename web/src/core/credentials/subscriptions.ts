@@ -67,10 +67,12 @@ import { newHeader, openCredential, sealCredential, verifyCredential } from '../
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
+  fetchRecord,
   isHeaderTime,
   isOwnMailbox,
   isProgramSubscriptionBody,
   listOwnKeys,
+  openRecord,
   type OwnKey,
   ownKeys,
   sealingKey,
@@ -105,12 +107,17 @@ import {
 } from '../subscriptions/addresses';
 import { SUBSCRIPTIONS } from '../subscriptions/kinds';
 import {
+  type FirstRows,
+  isSeen,
   NEED_LOADING,
   type NeedFound,
   needIn,
+  ownFirst,
   ownList,
   readById,
   removeById,
+  type Seen,
+  writeById,
   writeSecond,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
@@ -331,12 +338,16 @@ export function readingOf(value: unknown): SubscriptionReading | null {
 
 /** The user's own subscriptions of both providers (`ownList`); a malformed answer is `unavailable`. */
 export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
-  return (await readList(context)).metas;
+  return readList(await ownList(context)).metas;
 }
 
-/** The list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
-async function readList(context: RequestsContext): Promise<{ readonly metas: Meta[]; readonly held: unknown }> {
-  const body = await ownList(context);
+/** The rows of the list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
+interface Listed {
+  readonly metas: Meta[];
+  readonly held: unknown;
+}
+
+function readList(body: unknown): Listed {
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
   }
@@ -504,14 +515,8 @@ function keptNeed(item: Subscription, before: Subscription | undefined): Subscri
   return before.needVersion === item.needVersion ? { ...item, status: before.status } : item;
 }
 
-/** Every own subscription (module comment), most room first, the records read side by side (at most `RECORD_READS` at
- *  once), so one that is slow holds back no other. `onPart` gets the rows read so far after each record, with the ones
- *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
- *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
- *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
- *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
- *  record is read and only such a need was still to come. The figures are asked for only while `live`.
- *  `readAt`: when this read was started (`Subscription.readAt`). */
+/** Every own subscription (module comment), most room first (`openListed`); `readAt`: when this read was started
+ *  (`Subscription.readAt`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
@@ -519,10 +524,103 @@ export async function loadSubscriptions(
   live: () => boolean = () => true,
   readAt?: number,
 ): Promise<Subscription[]> {
-  const { metas, held } = await readList(context);
+  return openListed(context, readList(await ownList(context)), onPart, shown, byRoom, live, { readAt });
+}
+
+/** What the hub says of the whole list beside its first rows. */
+export type FirstNumbers = Pick<FirstRows, 'total' | 'waiting' | 'unlisted'>;
+
+/** The IDs of the subscriptions whose card has an open form now, asked for whenever a read needs them. */
+export type OpenForms = () => ReadonlySet<string>;
+export const NO_FORMS: OpenForms = () => new Set();
+
+/** Whether the first rows of a list hold every one that waits for a person: they stand first, so one the hub does not
+ *  name there waits for nobody. Not known from a hub that names no such number. */
+export const holdsWaiting = (waiting: number | null, listed: number): boolean => waiting !== null && waiting <= listed;
+
+/** The subscription `before` of an earlier read, which has an open form and which the first rows no longer name: read
+ *  again by its ID, so the page never keeps what the hub said before. That answer names no reading and no need:
+ *  `settled` (`holdsWaiting`) says that it waits for nobody, else its need is not known. Null when it is gone or
+ *  belongs to somebody else now (a move). */
+export async function readBeyond(
+  context: RequestsContext,
+  before: Subscription,
+  keys: readonly { readonly epoch: number; readonly key: OwnKey['key'] }[],
+  incomplete: boolean,
+  settled: boolean,
+  org?: string,
+): ReturnType<typeof entryFrom> {
+  const { id, provider, primary } = before;
+  const meta: Meta = { id, provider, primary, reading: null, ...(!settled && { need_code: 'unavailable' }) };
+  let answer: unknown;
+  try {
+    answer = await fetchSubscription(context, id, org === undefined && provider === 'openai');
+  } catch (error) {
+    return { item: { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) }, body: null };
+  }
+  const owner = org ?? context.store.getState().me.userId;
+  if (!isRecord(answer) || answer.owner_id !== owner) return null;
+  // that answer names no address either: one the record does not name is not known, never "none"
+  return entryFrom(context, meta, answer, keys, incomplete, undefined, org);
+}
+
+/** The first own subscriptions in the hub's order, what waits for a person first (`ownFirst`); `onNumbers` gets the
+ *  hub's numbers of all of them before a record is read. One of `shown` with an open form (`open`) that they no longer
+ *  name stands behind them (`readBeyond`). `readAt`: as for `loadSubscriptions`. */
+export async function loadFirstSubscriptions(
+  context: RequestsContext,
+  onNumbers: (numbers: FirstNumbers) => void,
+  onPart: (rows: readonly Subscription[], all: boolean) => void,
+  shown: readonly Subscription[],
+  live: () => boolean,
+  open: OpenForms = NO_FORMS,
+  readAt?: number,
+): Promise<Subscription[]> {
+  const { body, total, waiting, unlisted } = await ownFirst(context);
+  const listed = readList(body);
+  onNumbers({ total, waiting, unlisted });
+  const settled = holdsWaiting(waiting, listed.metas.length);
+  return openListed(context, listed, onPart, shown, () => 0, live, { open, settled, readAt });
+}
+
+/** The rows of `shown` with an open form that the list just read does not name (`listed`). */
+export const beyondList = (
+  shown: readonly Subscription[],
+  listed: readonly { readonly id: string }[],
+  open: OpenForms,
+): Subscription[] => {
+  const ids = open();
+  return shown.filter((item) => ids.has(item.id) && listed.every((row) => row.id !== item.id));
+};
+
+/** The subscriptions of the list just read (`metas`) in the order of `compare`, the records read side by side (at most
+ *  `RECORD_READS` at once), so one that is slow holds back no other. `onPart` gets the rows read so far after each
+ *  record, with the ones of `shown` (an earlier read) for the listed records that are still to come; one that cannot be
+ *  read is a row of its own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a
+ *  login needs that an older hub names in its figures alone (`needIn`) is read beside the records and holds back none:
+ *  until it is there that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all`
+ *  says that every record is read and only such a need was still to come. The figures are asked for only while `live`.
+ *  A row of `shown` with an open form (`open`) that `metas` does not name stands last, as shown until it is read again
+ *  by its ID (`settled`: `readBeyond`). Every record this read opens says when it was started (`readAt`), also such a
+ *  row: only then does it prove what became of a write (`subscriptions/order.ts`). */
+async function openListed(
+  context: RequestsContext,
+  { metas, held }: Listed,
+  onPart: (rows: readonly Subscription[], all: boolean) => void,
+  shown: readonly Subscription[],
+  compare: (a: Subscription, b: Subscription) => number,
+  live: () => boolean,
+  {
+    open = NO_FORMS,
+    settled = false,
+    readAt,
+  }: { readonly open?: OpenForms; readonly settled?: boolean; readonly readAt: number | undefined },
+): Promise<Subscription[]> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
-  const keys = metas.length === 0 ? [] : await ownKeys(context, userId, identity);
+  // asked for each time: a form opens and closes while the list is read
+  const beyond = () => beyondList(shown, metas, open);
+  const keys = metas.length === 0 && beyond().length === 0 ? [] : await ownKeys(context, userId, identity);
   const { me, orgs } = context.store.getState();
   const incomplete = logsIncomplete(
     orgs,
@@ -531,10 +629,12 @@ export async function loadSubscriptions(
   const before = new Map(shown.map((item) => [item.id, item]));
   const known = new Map<string, Subscription | null>(before);
   const rows = () =>
-    metas
-      .map((meta) => known.get(meta.id) ?? null)
+    [...metas, ...beyond()]
+      .map(({ id }) => known.get(id) ?? null)
       .filter((item) => item !== null)
-      .sort(byRoom);
+      .sort(compare);
+  const opened = (found: Awaited<ReturnType<typeof entryFrom>>): Subscription | null =>
+    found === null || readAt === undefined ? (found?.item ?? null) : { ...found.item, readAt };
   const read = async (meta: Meta): Promise<Subscription | null> => {
     let answer: unknown;
     try {
@@ -544,9 +644,7 @@ export async function loadSubscriptions(
       return { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) };
     }
     if (answer === null) return null;
-    const found = await entryFrom(context, meta, answer, keys, incomplete, held);
-    if (found === null) return null;
-    return readAt === undefined ? found.item : { ...found.item, readAt };
+    return opened(await entryFrom(context, meta, answer, keys, incomplete, held));
   };
   const waiting = metas.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();
@@ -571,6 +669,12 @@ export async function loadSubscriptions(
       if (item !== undefined) keep(id, item);
     }),
   ]);
+  const again = new Set<string>();
+  const next = () => (live() ? beyond().find(({ id }) => !again.has(id)) : undefined);
+  for (let item = next(); item !== undefined; item = next()) {
+    again.add(item.id);
+    known.set(item.id, opened(await readBeyond(context, item, keys, incomplete, settled)));
+  }
   return rows();
 }
 
@@ -582,10 +686,12 @@ export const byRoom = (a: Subscription, b: Subscription): number =>
 
 // --- the login on a device ---
 
-/** The devices that may log a further subscription of `program` in (module comment) and the preselected one. */
+/** The devices that may log a further subscription of `program` in (module comment) and the preselected one; with
+ *  `parallel` only those that take a login's options (`PURPOSES`). */
 export async function subscriptionDevices(
   context: TasksContext,
   program: Program,
+  parallel = false,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -594,9 +700,9 @@ export async function subscriptionDevices(
   /** The preselected device can offer the login's screen (`SCREEN`). */
   readonly screen: boolean;
 }> {
-  const { login } = PURPOSES[program];
-  const found = await connectDevices(context, login);
-  const devices = found.devices.filter((item) => item.can.includes(login));
+  const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
+  const found = await connectDevices(context, purpose);
+  const devices = found.devices.filter((item) => item.can.includes(purpose));
   const chosen = devices.find((item) => item.device === found.preselected);
   return { devices, preselected: found.preselected, ...abilities(chosen, program) };
 }
@@ -627,11 +733,12 @@ export async function noDeviceCause(context: RequestsContext, purpose: Capabilit
 }
 
 /** The devices that may run a login of `program` (`subscriptionDevices`: never a device whose login program is missing;
- *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The primary
- *  login of the settings and the login of a further subscription use it. */
+ *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then); `parallel` as
+ *  there. The primary login of the settings and the login of a further subscription use it. */
 export async function loginDevices(
   context: TasksContext,
   program: Program,
+  parallel = false,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -639,22 +746,71 @@ export async function loginDevices(
   readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const found = await subscriptionDevices(context, program);
-  const cause = found.preselected === null ? await noDeviceCause(context, PURPOSES[program].login) : null;
+  const found = await subscriptionDevices(context, program, parallel);
+  const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
+  const cause = found.preselected === null ? await noDeviceCause(context, purpose) : null;
   return { ...found, cause };
+}
+
+/** The devices of the user's primary login of the second program (`loginDevices`): when the one the hub prefers would
+ *  lose the record's mailbox (`losesMailbox`), those that keep it, as the agent tool chooses. */
+export async function primaryProgramDevices(context: TasksContext): ReturnType<typeof loginDevices> {
+  const found = await loginDevices(context, 'openai');
+  if (found.preselected === null || found.parallel || !(await losesMailbox(await primaryRecord(context)))) return found;
+  return loginDevices(context, 'openai', true);
+}
+
+/** Opens a record that is read, with the keys that are read. */
+type Opening = () => Promise<{ readonly body: unknown }>;
+
+/** Whether a login on a device without the options would lose a mailbox: its runner stores the login of the second
+ *  program without the one the record holds. The record holds one, or whether it does is not known, because it does not
+ *  open here; `null`: there is no record. A record or a key that cannot be read is no answer: whoever reads it
+ *  (`storedRecord`, `primaryRecord`) fails with that error. */
+async function losesMailbox(open: Opening | null): Promise<boolean> {
+  if (open === null) return false;
+  try {
+    const { body } = await open();
+    return isRecord(body) && body.mailbox !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+/** The subscription `id` of the user, or of `org`; null when there is no such record. */
+async function storedRecord(context: RequestsContext, id: string, org: string | undefined): Promise<Opening | null> {
+  const answer = await fetchSubscription(context, id, org === undefined);
+  if (answer === null) return null;
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const keys = await (org === undefined ? ownKeys(context, userId, identity) : orgKeys(context, org));
+  return () => openSubscription(context, id, answer, keys, org);
+}
+
+/** The user's primary record of the second program, read by its kind; null when there is none. */
+async function primaryRecord(context: RequestsContext): Promise<Opening | null> {
+  const record = await fetchRecord(context, PROGRAM_KIND);
+  if (record === null) return null;
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const keys = await ownKeys(context, userId, identity);
+  return () => openRecord(context, PROGRAM_KIND, record, keys);
 }
 
 /** `startProgramLogin` of the user's primary subscription of the second program; automatic (with its own or the stored
  *  mailbox) only on a device that takes the options (`no_device_available` for another one): a check for humans then
- *  waits for the person, with the login's screen where the device can offer it. */
+ *  waits for the person, with the login's screen where the device can offer it. The manual one goes to every device
+ *  unless that would lose the record's mailbox (`losesMailbox`). */
 export async function startPrimaryProgramLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
 ): Promise<PreparedRequest> {
-  if (mode === 'manual') return startProgramLogin(context, device);
   const able = (await eligibleDevices(context)).find((item) => item.device_id === device)?.can ?? [];
-  if (!able.includes(PROGRAM_PARALLEL)) refuse('no_device_available');
+  const options = able.includes(PROGRAM_PARALLEL);
+  if (!options && (mode === 'automatic' || (await losesMailbox(await primaryRecord(context)))))
+    refuse('no_device_available');
+  if (mode === 'manual') return startProgramLogin(context, device);
   const vnc = able.includes(PURPOSES.openai.screen);
   return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
 }
@@ -780,8 +936,8 @@ export async function startSubscriptionLogin(
 }
 
 /** `startSubscriptionLogin` of the second program (module comment), its mode decided and its own mailbox checked there:
- *  a login with nothing but a label and a note goes to every device in the form it takes, one with an option only to a
- *  device that takes them. */
+ *  a login with nothing but a label and a note goes to every device in the form it takes, one with an option, and one of
+ *  a stored record whose mailbox another device would lose (`losesMailbox`), only to a device that takes them. */
 async function startSecondLogin(
   context: RequestsContext,
   device: string,
@@ -790,7 +946,10 @@ async function startSecondLogin(
   org: string | undefined,
 ): Promise<PreparedRequest> {
   const { mode, mailbox } = input;
-  if (mode === 'automatic' && !parallel) refuse('no_device_available');
+  if (!parallel) {
+    if (mode === 'automatic' || (await losesMailbox(await storedRecord(context, input.subscriptionId, org))))
+      refuse('no_device_available');
+  }
   const record: Record<string, unknown> = {};
   for (const field of ['name', 'note', 'email'] as const) {
     const value = trimmed(input[field]);
@@ -845,7 +1004,7 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
+/** The rows of one batch at most (ADR-100): the form of one task, no preview of a list with a page of its own. */
 export const MAX_BATCH = 200;
 
 /** The requests of one entry of a batch at most: the login posted, the first read of its row (`watchRequest`) and,
@@ -978,17 +1137,24 @@ export function mirrorOfUse(
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
-/** The body fields that are no part of the login: its owner's name, note and use. */
+/** The body fields that are no part of the login: its owner's name, note, use and mailbox. */
 const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
 /** The login of a body without its owner's words, to tell whether an edit left it alone. */
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
   JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
 
-async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?: string): Promise<boolean> {
+async function changeOnce(
+  context: RequestsContext,
+  id: string,
+  edit: Edit,
+  org?: string,
+  only?: Seen,
+): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id, org === undefined)) ?? refuse('not_found');
+  if (only !== undefined && !(isRecord(answer) && isSeen(answer.record, only))) refuse('version_conflict');
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
@@ -1034,10 +1200,7 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const put = { record, expected_version: version, ...addresses };
   try {
     if (second) await writeSecond(context, kindOfProvider(provider), put, same);
-    else
-      await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-        body: { ...put, ...mirrorOfUse(body, org) },
-      });
+    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, only?.sig);
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
@@ -1046,15 +1209,17 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
 }
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an
- *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). */
+ *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). With `only` the record
+ *  in this state alone: any other is `version_conflict`, and nothing is written. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
+  only?: Seen,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org)) return;
-  if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org, only)) return;
+  if (!(await changeOnce(context, id, edit, org, only))) refuse('version_conflict');
 }
 
 /** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
@@ -1176,6 +1341,6 @@ export async function setSubscriptionUse(
   return written;
 }
 
-/** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */
-export const removeSubscription = (context: RequestsContext, id: string, second = false): Promise<void> =>
-  removeById(context, id, second);
+/** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it, `only` as `removeById`. */
+export const removeSubscription = (context: RequestsContext, id: string, second = false, only?: Seen): Promise<void> =>
+  removeById(context, id, second, only);

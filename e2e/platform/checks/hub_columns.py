@@ -674,6 +674,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
@@ -723,7 +724,7 @@ deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid
   fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
-  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time
+  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time ask_total:number
 device_decision: metrics | id:uuid device_id:uuid device_kind:code field:code value:clear updated_at:time
   updated_by:uuid
 device_decision_carry: metrics | device_id:uuid value:flag requested_at:time decided_at:time
@@ -1004,9 +1005,10 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time
+  outcome_at:time state:code
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
-github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time
+github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
+release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code

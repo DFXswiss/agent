@@ -354,7 +354,42 @@ def test_the_vms_of_a_device_come_in_pages_with_their_sessions_counted(watch: Wa
     seen, totals = walk(watch.admin.browser, ROUTE, "vms", limit=9, **params)
     assert ({item["vm_id"] for item in seen}, totals) == ({*found, hidden}, {4})
     first = get(watch, watch.member, part="device", device=watch.shared.id).json()
-    assert (first["sessions"], first["workvms"], first["devices"], first["truncated"]) == ([], [], [], False)
+    assert (first["sessions"], first["workvms"], first["truncated"]) == ([], [], False)
+
+
+def test_the_page_of_a_device_names_the_device_as_the_overview_does(watch: Watch) -> None:
+    """The device itself with its newest sample, its capacity and the number of all its VMs the reader sees, on every
+    page; the number of its sessions is left out, since the page counts those of its own VMs alone."""
+    for _ in range(2):
+        watch.vm(watch.own, watch.mine.default_wg)
+    watch.sample("device", watch.own.id, watch.own, age=5)
+    whole = by(overview(watch, watch.member)["devices"], "device_id")[watch.own.id]
+    assert whole["latest"] is not None
+    expected = {key: value for key, value in whole.items() if key != "sessions_total"}
+    asked = {"part": "device", "device": watch.own.id, "limit": "1"}
+    first = get(watch, watch.member, **asked).json()
+    second = get(watch, watch.member, **asked, before=first["next_before"]).json()
+    assert (first["devices"], second["devices"]) == ([expected], [expected])
+    assert (expected["vms_total"], first["total"], len(first["vms"])) == (2, 2, 1)
+
+
+def test_a_page_of_sessions_holds_at_most_its_limit_of_work_vms_of_each(watch: Watch) -> None:
+    """The newest work VMs of each session up to the limit of the page, `workvms_total` the number of all of them; one
+    whose deletion the runner confirmed is in neither."""
+    wg = watch.mine.default_wg
+    vm = watch.vm(watch.own, wg)
+    many, one = (active(watch, watch.session(watch.own, wg)[1], age, vm) for age in range(2))
+    for number in range(4):
+        watch.sample("workvm", f"wvm-0a00000{number}", watch.own, age=5 + number, session=many)
+    watch.sample("workvm", "wvm-0b000001", watch.own, age=30, session=one)
+    watch.sample("workvm", "wvm-0b000002", watch.own, age=5, session=one, state="deleted")
+
+    def read_page(limit: int) -> tuple[list[int], list[str]]:
+        body = get(watch, watch.member, part="vm", vm=vm, limit=str(limit)).json()
+        return [item["workvms_total"] for item in body["sessions"]], [item["workvm_id"] for item in body["workvms"]]
+
+    assert read_page(2) == ([4, 1], ["wvm-0a000000", "wvm-0a000001", "wvm-0b000001"])
+    assert read_page(9) == ([4, 1], [f"wvm-0a00000{number}" for number in range(4)] + ["wvm-0b000001"])
 
 
 def test_the_sessions_of_a_vm_come_in_pages_with_their_work_vms(watch: Watch) -> None:
@@ -388,6 +423,7 @@ def test_a_device_or_vm_the_reader_does_not_see_is_not_found(watch: Watch) -> No
     assert get(watch, watch.member, part="vm", vm=vm).status_code == 200
     for params in (
         {"part": "device", "device": new_id()},
+        {"part": "device", "device": watch.member.id},
         {"part": "vm", "vm": "vm-ffffffff"},
         {"part": "vm", "vm": gone},
         {"part": "vm", "vm": hidden},

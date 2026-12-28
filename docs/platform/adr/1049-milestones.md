@@ -5,8 +5,9 @@ Behind the feature switch `milestones` (ADR-906 §11,
 `src/agent_hub/features.json`).
 Supersedes nothing; builds on ADR-084, ADR-608, ADR-650 (pull requests linked to
 tasks and their state), ADR-020 (notifications) and ADR-796 (calm pages).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the figures and the shown state count only pull requests of repositories the reader reaches, each once, and hidden ones are no longer counted (section 5).
 
-- [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
+- [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76), [E-101](../KONZEPT.md#e-101)
 - Deviates from DESIGN.md: no
 - Summary: A milestone is an object of its own: a dated goal of an organization (optionally of one workgroup) with a responsible person, whose scope is pull requests of any repository, tasks and checklist items.
   The pull requests and the checklist decide whether it is reached; the tasks are the work that leads there.
@@ -416,6 +417,15 @@ request a device registered keeps getting its outcome from that device (`POST /v
   The answer names such rows only by their number
   (`hidden {prs, tasks}`), never by ID, task or state – the exception ADR-906 invariant 2 decides for the bound of a
   container, applied here for the same reason.
+- **Amendment of 2026-12-28 ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)), for pull requests.**
+  It replaces the rule above from the package RA-07 on, because a number can reveal a repository.
+  - The figures and the shown state follow the reader's reach, so two readers can see different ones.
+    A pull request of a repository the reader does not reach is neither shown nor counted, and `hidden.prs` ends.
+  - A pull request linked in two workgroups counts once.
+  - The hub computes figures and state per reach in the background and stores them; a request only reads them ([E-101](../KONZEPT.md#e-101)).
+  - The recorded transition stays one fact over every live row: it decides when the milestone has ended, and only admins see it.
+    A notification says only what its recipient reaches, and it is sent only when the state also holds within that reach.
+  - Tasks stay as above: `hidden.tasks` names no repository.
 
 ### 6. Audit
 

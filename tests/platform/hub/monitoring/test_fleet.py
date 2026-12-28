@@ -1111,7 +1111,8 @@ def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, m
     assert (copy.seq, copy.built_at) == (held.seq, built_at)
 
 
-def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("form", [0, 2])
+def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch, form: int) -> None:
     """After a release that changed the fields, the row still holds the answer of the release before (its form is
     another one). While the start build is pending or failed, a reader gets `503 unavailable` with `Retry-After: 1`,
     never that answer, also when the process holds a copy of it; the first build of this release replaces it."""
@@ -1121,7 +1122,7 @@ def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: py
     with monkeypatch.context() as patch:
         patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
         assert reader.browser.get(ROUTE).status_code == 200
-        watch.desk.execute("UPDATE hub.fleet_answer SET form = 0")
+        watch.desk.execute("UPDATE hub.fleet_answer SET form = %s", form)
         response = reader.browser.get(ROUTE)
         assert (response.status_code, response.headers["retry-after"]) == (503, "1"), response.text
     assert read(reader)["devices"]
@@ -1140,38 +1141,6 @@ def closed(watch: Watch, reader: Actor, device: str) -> None:
     )
 
 
-def test_the_answer_of_the_release_before_is_served_with_a_changed_device(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 of #3811, point 2: during a rollout this release reads the answer the hub of the release before stored
-    (form 2, without a field of the free capacity), also while an operator's change is laid over it."""
-    reader = admin(watch)
-    before = read(reader)["summary"]
-    settled(reader)
-    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build of this release replaces it
-    with watch.hub.pool.connection() as connection:
-        row = connection.execute("SELECT overview FROM hub.fleet_answer").fetchone()
-        assert row is not None
-        older = json.loads(bytes(row[0]))
-        del older["free"], older["summary"]["usable"]
-        for device in older["devices"]:
-            del device["free_shares"]
-            if device["load_use"] is not None:
-                del device["load_use"]["free_pct"]
-        connection.execute(
-            "UPDATE hub.fleet_answer SET seq = seq + 1, overview = %s, form = 2, pages = NULL, pages_of = NULL",
-            (fleet.encode(older),),
-        )
-    assert "usable" not in reader.browser.get(ROUTE).json()["summary"]
-    closed(watch, reader, watch.own.id)
-    response = reader.browser.get(ROUTE)
-    assert response.status_code == 200, response.text
-    found = response.json()
-    assert {"free", "usable"}.isdisjoint({*found, *found["summary"]})
-    assert (found["summary"]["paused"], found["summary"]["devices"]) == (before["paused"] + 1, before["devices"])
-    assert {device["device_id"]: device["status"]["state"] for device in found["devices"]}[watch.own.id] == "paused"
-
-
 def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1181,8 +1150,8 @@ def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
     assert "usable" in read(reader)["summary"]
     settled(reader)
     monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)
-    assert fleet_store.READ_SQL.count("f.form IN (2, 3)") == 1
-    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace("f.form IN (2, 3)", "f.form = 2"))
+    assert fleet_store.READ_SQL.count("f.form = 3") == 1
+    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace("f.form = 3", "f.form = 2"))
     closed(watch, reader, watch.own.id)
     assert reader.browser.get(ROUTE).status_code == 503
 
@@ -1197,7 +1166,7 @@ def test_no_request_counts_the_usable_devices(watch: Watch, monkeypatch: pytest.
         patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
         assert reader.browser.get(ROUTE).json()["summary"]["usable"] == before["usable"]
         closed(watch, reader, watch.own.id)
-        for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1"):
+        for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1", f"{ROUTE}?part=overview&limit=1"):
             summary = reader.browser.get(path).json()["summary"]
             assert (summary["paused"], "usable" in summary) == (before["paused"] + 1, False), path
     after = read(reader)["summary"]

@@ -28,7 +28,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
-from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right
+from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right, worked_out
 from tests.platform.hub.release.support import (
     HEAD,
     NUMBER,
@@ -76,8 +76,10 @@ class Release:
         self.seq, self.signed = self.target.propose(self.text)
         gate.relying(self.hub.config)
 
-    def own(self) -> dict[str, Any]:
-        """What the page offers the writer."""
+    def own(self, *, fresh: bool = True) -> dict[str, Any]:
+        """What the page offers the writer after the next pass of the jobs; without `fresh` as they left it."""
+        if fresh:
+            worked_out(self.hub)
         asked = {"repo": "DFXswiss/agent", "number": NUMBER}
         target = f"/v1/workgroups/{self.checkpoints.scene.wg}/release-overview"
         status, body = error(self.writer.browser.get(target, params=asked))
@@ -90,6 +92,7 @@ class Release:
     def approve(self, *over: str, rollout: bool = False, sealed: Any = None, **options: Any) -> tuple[int, Any]:
         """The approval with the person's act; `over` the conditions the person passes over."""
         act = {"passed_over": list(over), "request": None if rollout else sealed or self.sealed()}
+        act = options.pop("given", act)
         return approve(
             self.checkpoints,
             self.writer,
@@ -279,6 +282,26 @@ def test_the_merge_of_a_draft_waits_for_its_node(checkpoints: Checkpoints) -> No
     _nothing_stored(release)
 
 
+def test_a_draft_is_named_while_the_checks_are_unread(checkpoints: Checkpoints) -> None:
+    """The merge marks it ready, so the person confirms it, also when it became a draft after the order."""
+    release = Release(checkpoints)
+    _unread(checkpoints)
+    request = release.ordered(*release.own()["conditions"])
+    _draft(checkpoints)
+    _unread(checkpoints)
+    assert release.may(request)[1]["reason"] == "conditions_changed"
+    own = release.own()["conditions"]
+    assert {"draft", "checks_unread"} <= set(own)
+    assert reason(release.approve("checks_unread"))[2] == "conditions_changed"
+
+
+def test_the_approval_is_bound_to_the_account_the_page_named(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    given = {"passed_over": release.own()["conditions"], "request": release.sealed(), "account_id": 303}
+    assert reason(release.approve(given=given)) == (409, "conflict", "account_changed")
+    _nothing_stored(release)
+
+
 def test_a_request_sent_before_is_never_taken_for_an_approval(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
     envelope = release.sealed()
@@ -454,7 +477,7 @@ def test_a_merge_the_facts_show_wins_over_a_lost_answer(checkpoints: Checkpoints
 
 def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
     now = datetime(2026, 12, 28, tzinfo=UTC)
-    found = SimpleNamespace(fetchall=lambda: [(uuid4(), now, "act_refused", now, None)], fetchone=lambda: None)
+    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None)], fetchone=lambda: None)
     connection: Any = SimpleNamespace(execute=lambda _statement, _values: found)
     assert settle.settle(connection, now) == 0
 
@@ -596,6 +619,7 @@ def test_the_page_names_the_workgroup_the_release_is_approved_in(checkpoints: Ch
     scene = checkpoints.scene
 
     def place(person: Any) -> Any:
+        worked_out(release.hub)
         params = {"repo": "DFXswiss/agent", "number": NUMBER}
         status, body = error(person.browser.get(f"/v1/orgs/{scene.org}/person-acts", params=params))
         assert status == 200, body
