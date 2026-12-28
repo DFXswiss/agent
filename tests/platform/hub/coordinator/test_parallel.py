@@ -285,13 +285,14 @@ def test_a_job_nobody_works_on_comes_again_beside_a_review_that_runs(ops: Ops) -
     assert texts.AGAIN in again["text"]
 
 
-def _began(ops: Ops, session: str, at: datetime, reason: str | None) -> None:
-    """The session's turn began at `at` for the `reason` (None: a person's prompt)."""
+def _began(ops: Ops, session: str, at: datetime, reason: str | None, received: datetime | None = None) -> None:
+    """The session's turn began at `at` for the `reason` (None: a person's prompt); the hub learned of it then, or at
+    `received`."""
     _session(ops, session, "working")
     ops.desk.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reason) SELECT %s,"
         " COALESCE(max(seq), 0) + 1, 'working', %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
-        *(session, at, at, reason, session),
+        *(session, at, received or at, reason, session),
     )
 
 
@@ -346,13 +347,14 @@ def test_a_job_handed_into_a_turn_is_known_as_such_when_the_report_comes_late(op
 
 
 def test_a_turn_that_was_over_before_the_report_of_its_job_holds_nothing(ops: Ops) -> None:
-    """`State.taken` counts from the beginning of the job's turn, so the next pass sees that its session rests."""
+    """`State.taken` counts from the beginning of the job's turn, so the next pass sees that its session rests, also
+    when the hub received both transitions only after that end."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
     _sweep(ops, now - 5 * MINUTE)
     [job] = _jobs(ops)
-    _began(ops, session, now - 4 * MINUTE, "platform_prompt")
+    _began(ops, session, now - 4 * MINUTE, "platform_prompt", received=now - MINUTE)
     _ended(ops, session, "idle", now - 3 * MINUTE)
     _post(ops, job["id"], session)
     assert "taken" in _states(ops, task)[OLDER]
@@ -468,6 +470,7 @@ def test_a_job_ends_the_turn_only_where_nothing_goes_on_after_it() -> None:
     for jobs, mid in (([job, job], False), ([job], True)):
         found = texts.prompt(jobs, parallel=True, mid=mid)
         assert "then end your turn" not in found
+        assert "end your turn" not in found.replace(texts.PARALLEL, "").replace(texts.MID_TURN, "")
         assert found.count(texts.END_BESIDE) == len(jobs)
         assert found.endswith(texts.MID_TURN if mid else texts.SEVERAL_END)
 

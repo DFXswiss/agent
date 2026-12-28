@@ -1826,11 +1826,13 @@ the partial index `session_transition_working` `(session_id, received_at) WHERE 
 
 
 _TURN = (
-    "SELECT s.state, t.received_at, t.reason FROM hub.session s LEFT JOIN LATERAL (SELECT w.received_at, w.reason"
+    "SELECT s.state, t.received_at, t.reason, t.at FROM hub.session s"
+    " LEFT JOIN LATERAL (SELECT w.received_at, w.reason, w.at"
     " FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
     " ORDER BY w.received_at DESC LIMIT 1) t ON true WHERE s.id = %s"
 )
-"""The session's state, and the time and the reason of its newest `working` transition, read as `_ENTERED`."""
+"""The session's state, and of its newest `working` transition when the hub received it, its reason and the device's own
+time of it, read as `_ENTERED`."""
 _TRANSITIONS = (
     "SELECT state, received_at, reason FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 20"
 )
@@ -2141,8 +2143,9 @@ def delivered(
         before = since is not None and (in_ms(since) <= order.at or cast(Any, turn)[2] != PLATFORM_TURN)
         mid = before or over(order)
         details.append({"step": str(value["step"]), **({"mid": True} if mid else {})})
-        # the turn of the job may have begun, and even ended, before its report: then it counts from its beginning
-        began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[1])
+        # the turn of the job may have begun, and even ended, before its report: then it counts from its beginning, by
+        # the device's clock as the rest it is compared with (`Facts.rested`): the hub may receive both late, together
+        began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[3])
         taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(began))]}
         job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid)
         return {**value, **taken, "order": job.json()}
