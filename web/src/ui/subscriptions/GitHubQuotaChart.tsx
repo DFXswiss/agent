@@ -119,7 +119,10 @@ export function useQuotaIdentities(on: boolean, range: string, sort: QuotaSort) 
 
 /** The name of an identity: the account an App is installed on with the App, the account itself; what the hub does not
  *  know is named by its kind with the number GitHub gives it. */
-export function quotaName(t: ReturnType<typeof useTexts>['t'], { identity, kind, app, account }: QuotaIdentity): string {
+export function quotaName(
+  t: ReturnType<typeof useTexts>['t'],
+  { identity, kind, app, account }: QuotaIdentity,
+): string {
   const id = identity.slice(identity.indexOf(':') + 1);
   if (kind === 'installation') {
     if (app === null) return t('subscriptions.github.name.installation.unknown', { id });

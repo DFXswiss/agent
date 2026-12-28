@@ -1310,7 +1310,9 @@ const quotaOf = (
   free: state === 'current' ? FREE_QUOTA : null,
   kept: { state, as_of: asOf },
   overview: {
-    identities: rows.slice(0, 10).map(({ identity, kind, app, account, now }) => ({ identity, kind, app, account, now })),
+    identities: rows
+      .slice(0, 10)
+      .map(({ identity, kind, app, account, now }) => ({ identity, kind, app, account, now })),
     more: rows.length > 10,
   },
   held,
