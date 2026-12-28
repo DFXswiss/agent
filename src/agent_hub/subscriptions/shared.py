@@ -53,7 +53,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
-  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted once over the union of the devices'
+  (`agent_hub.scheduler.reach.subscriptions`), with the volume bound counted once over the union of the devices'
   sets (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
@@ -288,6 +288,12 @@ ORG_FURTHER = (
 )
 """The further records of one kind an organization holds that serve it (`org_further`), by the index
 `credential_owner_kinds`."""
+ORG_HELD = (
+    "SELECT c.id, c.is_primary FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.owner_kind = 'org'"
+    " AND " + SERVES_OWNER.format(c="c") + " ORDER BY c.is_primary DESC, c.id"
+)
+"""The primary and the further records of one kind an organization holds that serve it (`org_held`), by the same
+index."""
 
 
 @dataclass(frozen=True)
@@ -417,6 +423,13 @@ def org_further(connection: Connection, org: UUID | str, kind: str) -> tuple[UUI
     """The further records of `kind` the organization holds that serve it (`SERVES_OWNER`), by ID (ADR-1882: beside its
     primary one, `agent_hub.models.access.org_record`); one statement however many they are."""
     return tuple(UUID(str(row[0])) for row in connection.execute(ORG_FURTHER, (org, kind)).fetchall())
+
+
+def org_held(connection: Connection, org: UUID | str, kind: str) -> tuple[tuple[UUID, bool], ...]:
+    """The records of `kind` the organization holds that serve it (`SERVES_OWNER`), each with whether it is the primary
+    one, that one first, then by ID (the placement, `agent_hub.scheduler.reach`); one statement."""
+    rows = connection.execute(ORG_HELD, (org, kind)).fetchall()
+    return tuple((UUID(str(record)), bool(primary)) for record, primary in rows)
 
 
 # --- an admin's private organization (ADR-1907) --------------------------------------------------------------------
@@ -953,7 +966,7 @@ def admin_orgs_by_device(
     connection: Connection, org: UUID | str, owner: UUID | str, devices: Sequence[UUID | str], *, on: bool
 ) -> dict[str, tuple[str, ...]]:
     """`admin_orgs` with `device` for every device of `devices` at once (the placement of a new session,
-    `agent_hub.scheduler.reach.admin_subscriptions`): by device, the organizations the decision of a session of `org`
+    `agent_hub.scheduler.reach.subscriptions`): by device, the organizations the decision of a session of `org`
     of `owner` on that device would find (`ADMIN_ORGS_BY_DEVICE`, the one rule with `ON_DEVICE`, one statement); a
     device that serves none is left out. The volume bound is counted once, over the union of the devices' sets
     (`withheld_sets` with that one set, only when the rule names an organization on some device, never noted): the
