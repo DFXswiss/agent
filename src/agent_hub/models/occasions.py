@@ -173,11 +173,12 @@ def new_version(
     record: UUID | None = None,
 ) -> None:
     """A new version of the owner's record of `kind` is about to be written in this transaction (module docstring):
-    of `record`, or without one of the record a form without an ID means (`ownuse.unnamed`). For a subscription of
-    either program that is not a login of the same account, the `exhausted` marks of the record end
-    (`limits.renewed_marks`); nothing for any other kind. Only while the stored version is the
-    write's `expected_version`: a repeat of the bytes stored already is an idempotent retry that
-    writes no version (`agent_hub.credentials.records.put_record`), and any other version is refused. Called before
+    of `record`, the one the write names, or without one of the record a form without an ID means (`ownuse.unnamed`).
+    For a subscription of either program that is not a login of the same account, the `exhausted` marks of the record
+    end (`limits.renewed_marks`); nothing for any other kind. Only while the stored version (0 without a record, so a
+    first store or one after a removal ends the marks of its ID as well) is the write's `expected_version`: a repeat
+    of the bytes stored already is an idempotent retry that writes no version
+    (`agent_hub.credentials.records.put_record`), and any other version is refused. Called before
     the write appends its audit rows; a write refused later rolls the end back. An outbox push takes the lock of the
     audit chain and the same rows in either order (`agent_hub.outbox.process`, rule 2), so the credential routes run a
     write PostgreSQL aborts as a deadlock victim once more, as the outbox route does
@@ -187,9 +188,9 @@ def new_version(
     records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
     written = ownuse.unnamed(connection, owner, kind) if record is None else record
     if written is None:
-        return  # the owner has no such record yet: a first store ends no mark
+        return  # neither the write nor the owner names a record: there is no mark to end
     row = connection.execute(_STORED_VERSION, (written, owner, kind)).fetchone()
-    if row is None or int(row[0]) != expected_version:
+    if (0 if row is None else int(row[0])) != expected_version:
         return
     limits.renewed_marks(connection, written, now)
 

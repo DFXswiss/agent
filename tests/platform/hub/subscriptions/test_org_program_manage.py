@@ -24,7 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS
@@ -351,7 +351,8 @@ def test_the_switch_guards_the_creation_alone(desk: Any) -> None:
         assert _put(admin, _sealed(studio, admin, stored, 5, relogin="logged_out"), 4).status_code == 200
         assert admin.browser.delete(f"/v1/subscriptions/{stored}").status_code == 200
         assert _held(studio) == []
-        assert _held(studio) == [(_unnamed(studio), True, 1)]
+        again = _unnamed(studio)
+        assert _held(studio) == [(again, True, 1)]
     assert _created(studio)
 
 
@@ -692,14 +693,17 @@ def _second(studio: Studio) -> Any:
 
 
 def _fill(studio: Studio, kind: str, count: int) -> None:
-    """`count` records of the kind, written past the hub (placeholder bytes)."""
+    """`count` records of the kind, written past the hub (a header of the record's form, placeholder bytes)."""
     now = studio.hub.clock()
+    header = _sealed(studio, studio.scene.admin, str(uuid7()))["header"]
     with storing(studio.hub.pool) as connection:
         for _ in range(count):
+            record_id = str(uuid7())
+            text = canonical({**header, "id": record_id, "kind": kind}).decode("ascii")
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
-                (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
+                (record_id, studio.org, kind, text, b"x" * 28, b"s" * 64, now, now),
             )
 
 

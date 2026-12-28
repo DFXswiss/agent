@@ -86,13 +86,13 @@ def provider_of(kind: str) -> str:
 
 
 def subscription_meta(identity: Identity) -> dict[str, Any]:
-    """The `subscription_meta` object."""
+    """The `subscription_meta` object, also the item of a device's list (`GET /v1/device/subscriptions`), which has no
+    `own_use`: a device learns which record serves its owner's sessions from the orders alone."""
     return {
         "id": str(identity.id),
         "provider": provider_of(identity.kind),
         "owner_id": str(identity.owner.id),
         "primary": identity.primary,
-        "own_use": identity.own_use,
         "version": identity.version,
         "epoch": identity.epoch,
         "created_at": format_time(identity.created_at),
@@ -243,7 +243,8 @@ def rows_for(
         known = Known(identity.id, reading, its, observed)
         seen = reading is not None or bool(its) or identity.id in observed
         state, fable = (own_usage(known, now, fable=f) if seen else None for f in (False, True))
-        row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
+        row = {**subscription_meta(identity), "own_use": identity.own_use, "reading": reading}
+        row = {**row, "state": state, "fable_state": fable}
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": identity.id in duplicates, "need": wanted})
     return found

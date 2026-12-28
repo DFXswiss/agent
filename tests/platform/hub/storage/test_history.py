@@ -700,6 +700,8 @@ def test_one_update_of_many_credentials_keeps_each_record_once(writer: Connectio
     owner.execute("""UPDATE hub.credential SET form = '{"a": 2}' WHERE id = %s""", (secret,))
     assert _history(writer, "credential")[-1][2] == {"form": {"a": 1}}
     moved = uuid7()
+    # the own use a subscription gets when it is stored names it by its ID, which no code of the hub ever changes
+    owner.execute("DELETE FROM hub.subscription_own_use WHERE credential_id = %s", (secret,))
     owner.execute("UPDATE hub.credential SET id = %s WHERE id = %s", (moved, secret))
     [(_, key, whole, kind, sel)] = [row for row in _history(writer, "credential") if "owner_id" in row[2]]
     assert (key, whole["id"], whole["later"], kind, sel) == ({"id": str(secret)}, str(secret), "after", "user", user)

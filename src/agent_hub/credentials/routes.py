@@ -321,6 +321,15 @@ def bind_scheduler(context: HubContext) -> None:
     scheduler_settings.bind(context.config)
 
 
+def _named(record: dict[str, Any]) -> UUID | None:
+    """The record a write names in its header, read before the write checks the header; None without a valid ID (the
+    write is refused). A write that names another record than the stored one is refused as well, with its marks'
+    end."""
+    header = record.get("header")
+    named = header.get("id") if isinstance(header, dict) else None
+    return UUID(named) if isinstance(named, str) and re.fullmatch(UUID7, named) else None
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
@@ -354,7 +363,13 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
         # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
         occasions.new_version(
-            connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
+            connection,
+            user,
+            found_kind,
+            now,
+            expected_version=body.expected_version,
+            same_account=same,
+            record=_named(body.record),
         )
         change = records.put_record(
             connection,
@@ -571,6 +586,7 @@ async def put_device_credential(
             written,
             expected_version=body.expected_version,
             same_account=body.renewal is not None,
+            record=_named(body.record),
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(

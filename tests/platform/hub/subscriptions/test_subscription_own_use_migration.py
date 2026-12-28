@@ -197,7 +197,7 @@ def test_a_repeated_adoption_takes_only_what_is_newer(taken: psycopg.Connection[
     assert taken.execute(ADOPT, (READ,)).fetchone() == (2,)
     assert taken.execute("SELECT until FROM hub.subscription_limit").fetchall() == [(newer,)]
     # a newer reading of the record itself is never replaced by the older one of its owner
-    taken.execute("UPDATE hub.subscription_quota SET fetched_at = %s, windows = '[]'", (HELD,))
+    taken.execute("UPDATE hub.subscription_quota SET fetched_at = %s, windows = '[]' WHERE NOT unreadable", (HELD,))
     assert taken.execute(ADOPT, (ALWAYS,)).fetchone() == (0,)
 
 
