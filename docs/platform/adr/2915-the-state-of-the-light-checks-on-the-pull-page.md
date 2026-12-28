@@ -40,6 +40,8 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
      One on a head pushed over stays as it is, since the page shows only the newest head's entries.
    - Amended on 2026-12-28 (#3667): the entry of a head whose pull request ended or moved on judges its runs as while it was open.
      So whose run it is follows the one rule of decision 5 then as well, and a failed write of the last head, also its first one, is tried again for a day after the end.
+     Amended on 2026-12-28 (#3766): that holds as well for an entry GitHub's rate limit refused and for one that found no room in the shared budget before the end.
+     The job keeps such a failed turn in `hub.core_head_light.failure`, also for a head without any entry yet.
      An entry that links a run of another commit ends with "ended without a run of the light checks".
      The entries that still wait are read apart from those that ended without a run, and a scan longer than one pass goes on in the next one, so many of the latter never keep a waiting one from its end (`cistatus._past_heads`).
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
@@ -84,6 +86,10 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 
 - One GitHub request per change of the text, within the budget the hub's writes share ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), `live.PACE`; before: a bound of its own of 60 a minute).
   An entry that finds no room waits and is judged anew by the next pass, so it may come later but is never outdated.
+  Since 2026-12-28 (#3766) the entries that say how the checks ended go first, then those that say they run, then those that say why they wait, and of each the one due longest (`cistatus._place`).
+  Before, the order of repositories and numbers decided, so in a busy hour the newest pull requests waited longest.
+  A state that another one replaced while it waited costs no request.
+  A refusal by GitHub's rate limit is no failure of the head: it uses up no try and lengthens no wait of it.
   It is about five per head from the order of Review 1 on, and none while its task works on it (no text holds a moving value); a failed one is tried again after 30 s, doubled up to 15 min.
   One sent without a usable answer may show on the page, so the job keeps it as posted when it is the first of its head or says "runs", and corrects it later.
 - `hub.core_head_light` keeps the last entry of each head; what started a run the job reads from `hub.gh_workflow_run` (`event`, #2801).

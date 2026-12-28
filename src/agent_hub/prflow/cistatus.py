@@ -72,16 +72,21 @@ keeps another one from its turn.
 
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
-(`hub.core_head_light`), runs before waits, while the budget the hub's writes share has room for them (`live`, "Pace"):
-a head costs one request of GitHub's quota per change of its state, and one that waits is judged anew by the next pass,
-so no outdated entry is ever sent. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with
-the entry of that time, also when it is the last one posted: the failed one may have reached GitHub. One sent without a
-usable answer (`unclear:<code>`) is kept as posted when it is the first of its head or says that a run goes, so the
-entry GitHub may show is followed like any other. GitHub's rate limit ends the pass and holds the budget. The writer is
-the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`, operation
-`status.hub`), only for a repository of its organization's scope; a development or staging hub has no provider and reads
-and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with a run is never taken back to
-"waits" because the mirror holds the run no more.
+(`hub.core_head_light`), while the budget the hub's writes share has room for them (`live`, "Pace"): a head costs one
+request of GitHub's quota per change of its state at most, and one that waits is judged anew by the next pass, so no
+outdated entry is ever sent and a state that was overtaken meanwhile costs none. The results go first, the entries of a
+run that ended, then those of a run that goes, then those without a run; of each the head that has been due longest
+(`_place`, `_DUE`). So a result, about one a head, stays prompt in a busy hour, and no head waits longer for its number.
+A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of that time, also when it
+is the last one posted: the failed one may have reached GitHub. One sent without a usable answer (`unclear:<code>`) is
+kept as posted when it is the first of its head or says that a run goes, so the entry GitHub may show is followed like
+any other. GitHub's rate limit holds the budget and ends the pass. It is no failure of the head, so it uses up no try
+and lengthens no wait. That head and every one the pass had no room for are only noted (`_noted`), so their entry still
+comes when the pull request ends before their turn (`_ENDED`).
+The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`,
+operation `status.hub`), only for a repository of its organization's scope; a development or staging hub has no provider
+and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with a run is never taken
+back to "waits" because the mirror holds the run no more.
 
 **No check of the head.** Like the hub's `agent/hub` the entry is left out wherever checks are judged
 (`automerge.rules.checks.HUB_STATUSES`), it moves no `changed_at` (`hub.core_pull_changed_by`) and it is not part of
@@ -224,7 +229,7 @@ _HEADS = (
     "     WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
     "     AND i.recorded_at >= s.recorded_at AND i.kind = 'ask' AND i.detail ->> 'reason' = 'ci_lost'"
     "     AND COALESCE(i.detail ->> 'cycle', '0') = s.cycle)"
-    "   ELSE false END, " + review_columns.COLUMNS + ""
+    "   ELSE false END, l.failure IS NOT NULL, " + review_columns.COLUMNS + ""
     " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number" + _MIRRORED + ""
     " LEFT JOIN hub.gh_pull g ON g.repository_id = m.id AND g.number = p.number AND g.owner = m.owner"
@@ -268,7 +273,7 @@ keeps of the pull request (`coordinator.store.key_of`). A task that handed the p
 counts as one without the mode (`UNHANDED`), behind any task that drives it."""
 _ENTRY = (
     "SELECT l.org_id, l.repo_id, l.number AS named, l.head_sha, l.workflows, l.state, l.description, l.target_url,"
-    " l.run_id, l.tries, l.next_at"
+    " l.run_id, l.tries, l.next_at, l.failure"
 )
 
 
@@ -279,7 +284,7 @@ def _past(page: str, order: str) -> str:
     return (
         "WITH page AS MATERIALIZED (" + page + " LIMIT %(limit)s)"
         " SELECT p.org_id, p.repo_id, p.named, r.full_name, p.head_sha, p.workflows, m.id, m.owner,"
-        " p.state, p.description, p.target_url, p.run_id, p.tries, p.next_at, p.at, p.number"
+        " p.state, p.description, p.target_url, p.run_id, p.tries, p.next_at, p.at, p.number, p.failure IS NOT NULL"
         " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id" + _MIRRORED + ""
         " ORDER BY p.at, p.repo_id, " + order
     )
@@ -313,12 +318,13 @@ def _closed(entry: str) -> str:
     )
 
 
-_ENDED = _closed("l.state = 'pending' OR l.tries > 0")
-"""The heads whose entry is `pending` or whose last write failed, also the first one of a head, which left no entry
-(`_FAILED`): what the pass still has to post. With a run `_LEFT` follows it as well, but only for a day after its last
-post, which may lie long before the end of the pull request."""
+_ENDED = _closed("l.state = 'pending' OR l.tries > 0 OR l.failure IS NOT NULL")
+"""The heads whose entry is `pending`, whose last write failed or whose entry had no turn yet (`_noted`), also the first
+one of a head, which left no entry (`_FAILED`): what the pass still has to post. With a run `_LEFT` follows it as well,
+but only for a day after its last post, which may lie long before the end of the pull request."""
 _FOLLOWED = _closed(
-    "l.state = 'error' AND l.tries = 0 AND (l.run_id IS NULL OR starts_with(l.description, %(missing)s))"
+    "l.state = 'error' AND l.tries = 0 AND l.failure IS NULL"
+    " AND (l.run_id IS NULL OR starts_with(l.description, %(missing)s))"
 )
 """The heads whose entry ended without a run, also of only some workflows (`MISSING`), and is posted: followed for
 `FOLLOW`, since a run may arrive in the mirror late. A statement of its own, so none of them ever takes the place of one
@@ -380,6 +386,11 @@ STATEMENTS = (_HEADS, _LEADS, *BEHIND, _RUNS, _TITLES, _STRAYS, _POSTED, _FAILED
 _AFTER: dict[str, tuple[datetime, UUID, int, str]] = {}
 """Where each scan of `BEHIND` goes on that the pass before did not finish: the time, repository, number and head of its
 last row. A position of this process only, never a fact: after a restart every scan begins anew."""
+_DUE: dict[tuple[UUID, str], datetime] = {}
+"""Since when each head, by its repository and commit, has been due without a write (`run_pass`): the pass that found it
+so first. A fact of this process only, of no more heads than the last pass found due: after a restart all wait anew."""
+LATER = "later"
+"""The failure stored for a head whose entry had no turn yet (`_noted`)."""
 DISPATCHED = "workflow_dispatch"
 _TITLE = re.compile(rb'"display_title"\s*:\s*"((?:[^"\\]|\\.)*)"')
 _COMMIT = re.compile(rb"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
@@ -538,6 +549,8 @@ class Head:
     """The head is no longer the head of an open pull request: no start of it follows."""
     lead: Lead | None = None
     """Read only for a head without a clean Review 1 or with a conflict (`_led`)."""
+    noted: bool = False
+    """Its row says that a write failed or had no turn yet, so the pass finds it once its pull request ended."""
 
     @property
     def due(self) -> bool:
@@ -789,7 +802,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[28:]
+    columns = row[29:]
     review1 = review_columns.words(columns)[0]
     # only a start of the open cycle: a reopened pull request gets one of its own
     begun = row[17] is not None and row[26] is True
@@ -809,6 +822,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         conflict=bool(row[9]),
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[27])) if begun else None,
+        noted=row[28] is True,
     )
 
 
@@ -828,6 +842,7 @@ def _left(row: Sequence[Any]) -> Head | None:
         tries=int(row[12]),
         next_at=row[13],
         left=True,
+        noted=row[16] is True,
     )
 
 
@@ -995,6 +1010,22 @@ def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime) -> N
             connection.execute(_FAILED, (*key, *again))
 
 
+def _noted(pool: Any, heads: Iterable[Head], failure: str) -> None:
+    """Store once of each head that its entry still has to come (`_ENDED`) although no write of it was tried, or
+    GitHub's rate limit refused it: with its tries and its next time as they are, since the head itself did not fail."""
+    for head in heads:
+        if not head.noted:
+            key = (head.repo_id, head.sha, head.org_id, head.number, list(head.workflows))
+            with transaction(pool) as connection:
+                connection.execute(_FAILED, (*key, head.tries, head.next_at, failure))
+
+
+def _place(head: Head, entry: Entry) -> tuple[int, datetime]:
+    """The place of a due entry in a pass (module docstring, "Writing")."""
+    waits = 2 if entry.run_id is None else 1 if entry.state == PENDING else 0
+    return waits, _DUE[head.repo_id, head.sha]
+
+
 def run_pass(
     pool: Any,
     now: datetime,
@@ -1024,19 +1055,26 @@ def run_pass(
         # after a failed write GitHub may show what was sent, not the last entry kept: the current one is posted again
         if entry is not None and (entry != head.kept or head.tries > 0):
             due.append((head, entry))
-    due.sort(key=lambda found: found[1].run_id is None)  # what runs or ended before what waits; the order else stays
+    since = {(head.repo_id, head.sha): _DUE.get((head.repo_id, head.sha), now) for head, _ in due}
+    _DUE.clear()  # a head that is due no more is forgotten
+    _DUE.update(since)
+    due.sort(key=lambda found: _place(*found))
     counted: dict[str, int] = {}
     budget = live.Pace() if pace is None else pace
     for index, (head, entry) in enumerate(due):
         if not budget.room(now, live.ENTRY_KEEP):
-            counted["later"] = len(due) - index
+            counted[LATER] = len(due) - index
+            _noted(pool, [left for left, _ in due[index:]], LATER)
             break
         budget.spend(1)
         outcome = str(writer.post(str(head.org_id).lower(), head.repo, head.sha, entry))
         counted[outcome] = counted.get(outcome, 0) + 1
         if outcome == RATE_LIMITED:
             budget.hold(now + live.HOLD)
+            _noted(pool, [head], RATE_LIMITED)
+            _noted(pool, [left for left, _ in due[index + 1 :]], LATER)
             break  # nothing else gets through now; a later pass tries again
+        _DUE.pop((head.repo_id, head.sha), None)
         _keep(pool, head, entry, outcome, now)
         if outcome != "done":
             LOG.error("prflow.ci_status repo=%s pr=%d head=%s: %s", head.repo, head.number, head.sha, outcome)

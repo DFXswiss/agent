@@ -210,6 +210,12 @@ def _shown(pool: Pool, now: datetime) -> tuple[str, str, str]:
     return entry.state, entry.description, entry.url
 
 
+@pytest.fixture(autouse=True)
+def _none_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No head waits since another test."""
+    monkeypatch.setattr(cistatus, "_DUE", {})
+
+
 @pytest.fixture
 def repo(owner: Connection) -> UUID:
     """An open draft on `develop` whose one light workflow the trusted file names, and its repository in the mirror; no
@@ -602,7 +608,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, 0, None, None, False]
+    row += [None, None, None, None, None, None, None, 0, None, None, False, False]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -949,7 +955,7 @@ def test_an_entry_that_ended_without_a_run_keeps_its_words_until_a_run_shows(clo
 def _behind_row(kept: Entry) -> list[Any]:
     """A row of `cistatus.BEHIND`."""
     row = [ORG, uuid7(), 7, REPO, HEAD, ["ci.yml"], MIRROR_ID, "invented-org", kept.state, kept.description, kept.url]
-    return [*row, kept.run_id, 0, None, None, 7]
+    return [*row, kept.run_id, 0, None, None, 7, False]
 
 
 def test_a_head_left_behind_leaves_out_what_it_left_out_while_it_was_open(clock: FixedClock) -> None:
@@ -1604,7 +1610,38 @@ def test_a_head_left_behind_is_followed_when_github_may_say_that_its_run_goes(
     assert [entry for _, entry in writer.posts[1:]] == [runs, failed, failed]
 
 
-def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
+@pytest.mark.parametrize("why", [RATE_LIMITED, cistatus.LATER])
+def test_the_first_entry_of_a_head_without_a_turn_still_comes_after_the_pull_request_ended(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, why: str
+) -> None:
+    """Red before: the rate limit, or a pass without room, left no row, so no scan of the ended ones found the head."""
+    now, pace = clock(), live.Pace()
+    _run(owner, 901, "completed", now, conclusion="success")
+    if why == cistatus.LATER:
+        pace.hold(now + live.HOLD)
+    assert _pass(hub_pool, now, Posting(RATE_LIMITED), pace=pace) == {why: 1}
+    found = owner.execute("SELECT state, tries, next_at, failure FROM hub.core_head_light").fetchall()
+    assert found == [(None, 0, None, why)]  # not the head's own failure: no try is used up, no wait begins
+    assert _pass(hub_pool, now, Posting(), pace=pace) == {"later": 1}  # the hold of the pass before
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
+    assert _pass(hub_pool, late, Posting()) == {}
+
+
+def test_the_rate_limit_neither_uses_up_a_try_of_an_open_head_nor_lengthens_its_wait(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now = clock()
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}
+    now += cistatus.RETRY_FIRST
+    assert _pass(hub_pool, now, Posting(RATE_LIMITED)) == {RATE_LIMITED: 1}
+    assert owner.execute("SELECT tries FROM hub.core_head_light").fetchall() == [(1,)]
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}  # at once, but for the hold
+    assert owner.execute("SELECT next_at FROM hub.core_head_light").fetchone() == (now + 2 * cistatus.RETRY_FIRST,)
+
+
+def test_the_rate_limit_ends_the_pass_and_only_notes_the_heads(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
     owner.execute(
@@ -1623,7 +1660,9 @@ def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
     writer = Posting(RATE_LIMITED)
     assert _pass(hub_pool, clock(), writer) == {RATE_LIMITED: 1}
     assert [sha for sha, _ in writer.posts] == [HEAD]  # the run before the wait, whatever the numbers
-    assert owner.execute("SELECT count(*) FROM hub.core_head_light").fetchone() == (0,)
+    kept = "SELECT head_sha, state, tries, next_at, failure FROM hub.core_head_light"
+    noted = {(HEAD, None, 0, None, RATE_LIMITED), (NEXT, None, 0, None, cistatus.LATER)}
+    assert set(owner.execute(kept).fetchall()) == noted
     one = live.Pace(burst=live.ENTRY_KEEP + 1)
     assert _pass(hub_pool, clock(), writer, pace=one) == {"done": 1, "later": 1}
     assert _pass(hub_pool, clock(), writer) == {"done": 1}

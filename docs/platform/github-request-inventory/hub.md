@@ -354,6 +354,7 @@ Notes:
     Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
     `prflow.live` sends each intent once and shares one budget with `prflow.ci_status`, `prflow.dispatch` and `prflow.ready`: `PACE_BURST` 20 requests at once and one more every `PACE_SECONDS` 10 s.
     That is at most 20 + 3600 / 10 = 380 requests an hour of the one hub process, plus the rest of the last write; only the last two jobs never wait for it (ADR-1661).
+    Amended on 2026-12-28 (#3766): within that budget H-104 goes to the heads whose checks ended first, then to those whose checks run, then to those that wait, the one due longest first; the number of requests stays.
     That is less than 5 percent of the installation's 7,850 an hour; the planner plans at most `plan.STATUS_LIMIT` 100 statuses per head.
     Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2).
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.

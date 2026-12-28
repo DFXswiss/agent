@@ -50,11 +50,13 @@ ones wait for. It is kept in memory, since exactly one hub process runs per data
 1. The start of the light checks (`prflow.dispatch`) and Ready (`prflow.ready`) never wait for room. They are booked all
    the same, below zero if need be, and every other write waits until that is made up for.
 2. The other kinds of this job but the status, those that start checks first.
-3. The entry of the light checks (`prflow.ci_status`), which leaves `ENTRY_KEEP` requests of room to them.
+3. The entry of the light checks (`prflow.ci_status`), which leaves `ENTRY_KEEP` requests of room to them. Among the
+   entries the results go first, then the runs that go, then the waits (`cistatus`, "Writing").
 4. The explanation (`status`), which leaves `STATUS_KEEP`, so also room for the entries.
 
-A write that finds no room keeps no record and waits. After a rate limit or a failure before anything was sent the pass
-ends, and nothing but the first two is sent for `HOLD`.
+A write that finds no room waits and keeps no record, but for a note of an entry of the light checks (`cistatus`,
+"Writing"). After a rate limit or a failure before anything was sent the pass ends, and nothing but the first two is
+sent for `HOLD`; of two such holds the later end counts.
 
 A `status` is sent only while its text is the newest planned one of its head (`NEWEST`, in whatever mode); an older one
 is `stale` and costs no request. The newest one then takes its turn (`_SUCCESSOR`), so a head waits from the first
@@ -657,8 +659,9 @@ class Pace:
         self._until: datetime | None = None
 
     def hold(self, until: datetime) -> None:
-        """No room before `until` (`HOLD`)."""
-        self._until = until
+        """No room before `until` (`HOLD`), nor before the end of a hold another job set that ends later."""
+        with self._lock:
+            self._until = until if self._until is None else max(self._until, until)
 
     def room(self, now: datetime, keep: int = 0) -> bool:
         with self._lock:

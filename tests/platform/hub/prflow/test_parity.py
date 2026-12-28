@@ -239,11 +239,11 @@ class Scene:
         named = json.dumps({"after_pulls": [number for number, _ in enumerate(ended, 8)]})
         self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = 7", (named,))
 
-    def linked(self) -> None:
+    def linked(self, number: int = 7) -> None:
         self.owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
-            " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', %s)",
-            (uuid7(), self.org, self.repo, self.task, uuid7(), AT - timedelta(days=3)),
+            " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+            (uuid7(), self.org, self.repo, number, self.task, uuid7(), AT - timedelta(days=3)),
         )
         self.owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (self.task,))
 
@@ -2502,6 +2502,29 @@ def test_a_cut_history_of_the_coordinator_excuses_no_missing_order(  # noqa: PLR
     monkeypatch.setattr(parity_store, "JOB_ROWS", rows)
     _pass(hub_pool, clock())
     assert _cases(found.details()) == {("fix_checks", *result)}
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["at the head", "gone from the head"])
+@pytest.mark.parametrize(("other", "ours"), [(6, True), (8, False)])
+def test_the_job_of_a_head_two_pull_requests_of_the_task_had_answers_one_of_them(  # noqa: PLR0917 - as above
+    other: int, ours: bool, moved: bool, scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    """The coordinator names the head alone, so its job is the one of the task's newest pull request."""
+    found = scene(OWN)
+    found.pull()
+    found.pull(other, head=B if moved else A)
+    if moved:
+        found.owner.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (%s, %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
+            (uuid7(), found.org, found.repo, other, _at(90), A, B),
+        )
+    found.linked()
+    found.linked(other)
+    found.intent("review_1")
+    found.job("review_1", _at(5))
+    _pass(hub_pool, clock())
+    assert (("review_1", "agree", "matched") in _cases(found.details())) is ours
 
 
 def test_the_rows_of_the_day_are_read_however_many_came_later(
