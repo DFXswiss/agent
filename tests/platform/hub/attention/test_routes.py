@@ -245,16 +245,27 @@ def many(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Sit
 
 def test_a_page_of_many_tasks_reads_the_tasks_of_the_page_alone(many: Situation) -> None:
     """Whether the planner knows the values or not (its custom and its generic plan), the statement of a list never
-    scans the tasks, sessions or links and reads no more tasks than the page asks for. The first page counts up to the
-    bound of the total, and the last one ends early."""
+    scans the tasks, sessions or links and reads no more tasks than the page asks for. The first page of a category
+    names a cursor, counts up to the bound of the total and every link of its tasks; the last one ends early and names
+    no total. So do the lists that never fill a page: they hold and count all of their own records."""
     test_list_timing._reads_the_page_alone(many)
     reader = many.scene.reader
-    for category in ("needs_decision", "done"):
+    for category in CATEGORIES:
         first = _page(many, reader, category=category, limit="10")
-        assert (len(first["items"]), first["total"]) == (10, read.TOTAL_MAX + 1), category
+        assert len(first["items"]) == 10 < first["total"] <= read.TOTAL_MAX + 1, category
+        assert first["next_before"] is not None, category
+        assert max(item["task"]["pr_links"] for item in first["items"]) == test_list_timing.LINKS, category
+        if category in ("needs_decision", "done"):  # more records than the total counts
+            assert first["total"] == read.TOTAL_MAX + 1, category
         cursor = test_list_timing._near_the_end(many, category)
         last = _page(many, reader, category=category, limit="10", before=cursor)
-        assert (len(last["items"]), last["next_before"]) == (test_list_timing.LAST, None), category
+        assert (len(last["items"]), last["next_before"], "total" in last) == (test_list_timing.LAST, None, False)
+    for name, own in (("done", 4), ("needs_decision", 0)):  # every 3,000th task is the admin's, all of them closed
+        few = _page(many, many.scene.admin, category=name, mine="1", limit="100")
+        assert (len(few["items"]), few["next_before"], few["total"]) == (own, None, own), name
+    since = format_time(many.hub.clock() - test_list_timing.SINCE)
+    short = _page(many, reader, **{**test_list_timing.SHORT, "since": since, "limit": "100"})
+    assert test_list_timing.ROWS < len(short["items"]) == short["total"] < 100
 
 
 def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> None:
