@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
+from typing import Any
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -216,6 +218,38 @@ def test_the_id_of_a_deleted_record_is_never_used_again(desk: Desk, kind: str) -
     for found in (record_id, again["header"]["id"]):
         rows = writer.browser.get("/v1/me/audit", params={"credential": found}).json()["rows"]
         assert [row["detail"]["version"] for row in rows] == [1]
+
+
+VERSIONS = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, target_kind, target_id, detail, prev_hash, hash)
+SELECT s.base + i, date_trunc('milliseconds', now()), %(user)s::uuid, 'user', 'credential.put', 'ok', 'credential',
+  CASE WHEN i %% 10 = 0 THEN %(record)s::text ELSE gen_random_uuid()::text END, '{}',
+  md5('p' || i) || md5('q' || i), md5('h' || i) || md5('j' || i)
+FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, 1000) i
+"""
+"""1,000 writes of credential records of a user in the audit, every tenth one a version of the same record."""
+
+
+def test_the_look_for_the_id_of_a_deleted_record_is_one_probe_of_its_index(
+    desk: Desk, owner: psycopg.Connection[Any]
+) -> None:
+    """`records.written_before` asks the partial index `audit_account_credential` for the record's newest version,
+    whose order it returns: no sort, whatever the number of versions. The answer is the user's own: an ID the user
+    never wrote is free, and so is one only another user wrote."""
+    user, other, record = uuid.UUID(desk.scene.writer.id), uuid.UUID(desk.scene.admin.id), uuid.uuid4()
+    owner.execute(VERSIONS, {"user": user, "record": str(record)})
+    owner.execute("ANALYZE hub.audit")
+    with desk.hub.pool.connection() as connection:
+        rows = connection.execute(f"EXPLAIN {records.WRITTEN_BEFORE}", (user, str(record))).fetchall()
+        assert records.written_before(connection, user, record)
+        assert not records.written_before(connection, user, uuid.uuid4())
+        assert not records.written_before(connection, other, record)
+    plan = "\n".join(str(row[0]) for row in rows)
+    assert "using audit_account_credential" in plan, plan
+    # by the user and the record: by the user alone it would read every credential write of the user
+    key = f"Index Cond: ((actor_id = '{user}'::uuid) AND (target_id = '{record}'::text))"
+    assert key in plan, plan
+    assert "Sort" not in plan, plan
 
 
 def test_the_id_of_a_deleted_record_of_another_kind_may_be_written_again(desk: Desk) -> None:

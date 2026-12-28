@@ -1,0 +1,6 @@
+{
+  "summary": "The waiting of a pending operation answer knows the reason vm_room: the start of the operation's VM waits for room.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

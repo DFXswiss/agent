@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import service
@@ -199,6 +200,49 @@ def test_the_start_logs_the_hubs_reason_as_held_back(world: World) -> None:
     assert phases(world)[-1].endswith(" held_back=disk")
 
 
+def test_an_operation_hears_after_each_poll_why_its_start_waits_and_until_when(world: World) -> None:
+    """VM-ROOM-WAITING: red before - the session of a waiting test run read a bare `pending` until the wait ended."""
+    heard: list[tuple[str, str | None]] = []
+    ends: list[float] = []
+
+    async def body(vms: WorkVms) -> float:
+        answers: list[Any] = [{"state": "waiting", "held_back": HELD}, "waiting"]
+
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            return answers.pop(0) if answers else "grant"
+
+        def said(operation_id: str, sentence: str | None, end: float) -> None:
+            heard.append((operation_id, sentence))
+            ends.append(end)
+
+        vms.deps.start_request, vms.deps.wait_said = send, said
+        latest = (vms.deps.now() + timedelta(seconds=vms.deps.settings.queue_seconds)).timestamp()
+        with manager_module.telling("op-1"):
+            assert (await vms.request(session(), {"cpus": 4}))["created"]
+        return latest
+
+    latest = world.run(body)
+    # the sentence stays between two judgements of the hub, and ends with the grant and with the poll
+    assert heard == [("op-1", DISK_MESSAGE), ("op-1", DISK_MESSAGE), ("op-1", None), ("op-1", None)]
+    assert ends[0] == ends[1] >= latest
+
+
+def test_a_start_of_no_operation_tells_nobody(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        async def send(data: Any) -> Any:
+            return "closed" if data["action"] == "close" else "grant"
+
+        def said(*_: Any) -> None:
+            raise AssertionError("nobody asked")
+
+        vms.deps.start_request, vms.deps.wait_said = send, said
+        assert (await vms.request(session(), {"cpus": 4}))["created"]
+
+    world.run(body)
+
+
 def test_a_wait_during_a_rollout_does_not_count_against_the_queue_time(world: World) -> None:
     """PR 3021: red before - a start that waited while a rollout held its device closed ended `timeout` ("Central VM
     admission timed out.") after `decisions.queue.workvm_s`, however long the hub kept its ticket."""
@@ -217,6 +261,37 @@ def test_a_wait_during_a_rollout_does_not_count_against_the_queue_time(world: Wo
 
     assert world.run(body)["created"]
     assert answers == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (
+            {"state": "waiting", "held_back": HELD},
+            f"Central VM admission timed out. The hub said last: {DISK_MESSAGE}",
+        ),
+        ("waiting", "Central VM admission timed out."),
+    ],
+    ids=["named", "a hub that names nothing"],
+)
+def test_a_wait_that_times_out_names_what_the_hub_said_last(world: World, answer: Any, message: str) -> None:
+    """Red before: the session read only "Central VM admission timed out." after 15 minutes, although the hub had
+    named the reason and the figures with every judgement (production 2026-12-28)."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            world.now += timedelta(seconds=vms.deps.settings.queue_seconds * 0.6)
+            return answer
+
+        vms.deps.start_request = send
+        with pytest.raises(OperationFailed) as failed:
+            await vms.request(session(), {"cpus": 4})
+        return failed.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("timeout", True, message)
 
 
 def test_the_link_hands_on_that_a_rollout_holds_the_device_closed() -> None:

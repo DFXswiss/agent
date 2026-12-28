@@ -214,10 +214,10 @@ export function SubscriptionCard({
   const changeable = !locked && isOpened(item);
   // every own subscription that opened has a use to choose, the one of the own sessions too
   const usable = isOpened(item) && (ownSessions || item.use !== null);
-  // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
-  // person chose there
-  const [lastUse, setLastUse] = useState(item.use);
-  if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
+  // the record as it last opened: a read that fails below the open form "Use" leaves the form and what the person chose
+  // there, also below a subscription of the own sessions, which had no use to read before its first save
+  const [lastRead, setLastRead] = useState(item);
+  if (item !== lastRead && isOpened(item)) setLastRead(item);
   const edit = () => {
     setForm(form + 1);
     setFrom(writes.startLabels(item));
@@ -455,11 +455,11 @@ export function SubscriptionCard({
           </button>
         </form>
       )}
-      {open === 'use' && (lastUse !== null || ownSessions) && (
+      {open === 'use' && (
         <>
           <UseEditor
             id={item.id}
-            from={writes.useNow(item, lastUse ?? { pool: false, orgs: [] })}
+            from={writes.useNow(lastRead.use ?? { pool: false, orgs: [] }, lastRead.readAt ?? 0)}
             own={ownSessions}
             writes={writes}
           />

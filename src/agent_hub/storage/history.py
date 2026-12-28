@@ -825,6 +825,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "person_act": (Kept(ORG, ("id",)),),
         "github_account": (Kept(_user(), ("user_id",)),),
         "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
+        # a pull request a person named (20261228191500_person_acts_any_repository): overwritten by each read of the job
+        # `personacts.pulls`; the times of asking and reading and the wait alone keep nothing
+        "person_pull": (
+            Kept(ORG, ("person_id", "org_id", "repo", "number"), bumped=("asked_at", "read_at", "waiting")),
+        ),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
@@ -1788,6 +1793,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
             " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_order": (
+            "3c",
+            "the generations of the order of the GitHub identities, computed by the job github_budgets.quota from the"
+            " kept words, hours and minutes; a replaced one is removed after five minutes"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_page": (
+            "3c",
+            "the identities of each generation of github_quota_order in their order, removed with it"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_phase": (
+            "3c",
+            "until when the figures of github_quota_scarcest are the current ones, replaced by every pass of the job"
+            " github_budgets.quota (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_row": (
+            "3c",
+            "each identity's current share of a GitHub quota left with its name, computed anew from the kept words by"
+            " the job github_budgets.quota (20261228173500_github_quota_rows)",
         ),
         "github_quota_scarcest": (
             "3c",

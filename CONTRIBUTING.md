@@ -411,7 +411,8 @@ The review does not change files.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
-- **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
+- **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](docs/platform/adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)):
+  what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
   This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths, agents and sessions, and a person as far as they do not pass it over here.
   - The acts are to merge, mark ready, approve, close and reopen a pull request, to re-run a run and to start a workflow.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
@@ -421,7 +422,11 @@ The review does not change files.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
   - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
     GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
-  - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
+  - Only the person gives such an act: in the browser, or by confirming with the passkey exactly the request their own local agent or hosted orchestrator asks for, which their browser then signs.
+    No session, no subagent and no automatic path gives one.
+  - It works for every repository the organization's GitHub connection reaches.
+    In one the hub does not keep, no condition of the platform but the freeze exists, GitHub alone says who passes its rules, and nothing is written on a pull request into `main`, `master` or `staging`.
+    The hub reads and shows nothing of such a repository before GitHub itself named the person's account for their token.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   Only **A person's own act** above passes over what this rule and the rules below ask for.

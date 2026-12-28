@@ -45,6 +45,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_model_access import ASK, session_with
+from tests.platform.hub.capacity.test_run_placement import REPORT as RUN_REPORT
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
@@ -1197,6 +1198,48 @@ def test_a_final_judgement_whose_ticket_is_held_after_its_rollback_is_tried_agai
     assert found.post().json()["state"] == starts.IMPOSSIBLE
 
 
+@pytest.mark.parametrize(("before", "state"), [(starts.TURN, "waiting"), (starts.DISK, starts.IMPOSSIBLE)])
+def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_began(
+    scene: Moves, before: str, state: str
+) -> None:
+    """Review 2 of #3904: the ticket waited longer than the backstop for its turn, then the worker found that its disk
+    fits no device, took that answer back and the hub restarted. The disk is only short by then: the start waits the
+    whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning of that wait.
+    Red before for `turn`: the poll after the restart answered `impossible`."""
+    backstop = int(starts.BACKSTOP.total_seconds())
+    found = start(scene, "work")
+    assert found.post().json() == {"state": "grant"}
+    began = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = %s, rollout_at = %s", before, began
+    )
+    scene.desk.hub.clock.advance(backstop)
+    scene.desk.online(scene.short, NEVER)
+    scene.desk.online(scene.room, NEVER)
+    with held(scene):
+        assert found.post().json() == LEFT | USUAL
+    later.wait()
+    judged = scene.now()
+    assert found.row("closed_at, reason, retry_at, rollout_at") == (
+        None,
+        starts.DISK,
+        judged,
+        began if before == starts.DISK else judged,
+    )
+    later._found.clear()  # the hub restarted
+    scene.desk.online(scene.short, MINI_FULL)
+    answer = found.post().json()
+    assert answer["state"] == state
+    if state == starts.IMPOSSIBLE:
+        assert answer["reason"] == starts.WAIT
+        return
+    assert waits(answer) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(backstop)
+    scene.desk.online(scene.short, MINI_FULL)
+    answer = found.post().json()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
 def test_a_final_answer_older_than_a_judgement_stands_is_made_anew(scene: Moves) -> None:
     """A device got room since: after `starts.RETRY` the kept answer is no word on the ticket any more."""
     found = never_fits(scene, "placed")
@@ -1379,6 +1422,31 @@ def test_a_start_is_granted_while_writers_take_the_audit_lock_again_at_once(
     assert ticket.post().json()["state"] == GRANTED[kind]
 
 
+ANSWERED_S = 20
+"""Ends a test whose request waits for a lock or a row the test holds: no bound of the request's time."""
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_due_poll_and_a_refusal_are_judged_in_their_request_under_a_held_audit_lock(scene: Moves, kind: str) -> None:
+    """A judgement takes the placement lock alone (ML-19): while a writer holds the audit lock the due poll of every
+    kind gets its grant and the `refuse` of a grant on the caller's device, the only one it refuses itself, its judged
+    wait - neither is left to the worker (`poll_after_ms`)."""
+    found = start(scene, kind)
+    assert found.post().json()["state"] == GRANTED[kind]
+    for table in ("run_placement", "work_placement"):
+        scene.desk.execute(f"UPDATE hub.{table} SET state = 'ended', reason = 'lost', ended_at = %s", scene.now())
+    due = "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'busy'"
+    scene.desk.execute(due, scene.now())
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        answer = asks.submit(found.post).result(timeout=ANSWERED_S).json()
+        assert (answer["state"], later.POLL_AFTER in answer) == (GRANTED[kind], False)
+        assert found.row("target IS NOT NULL") == (True,)
+        if kind == "work":
+            refused = asks.submit(found.post, "refuse").result(timeout=ANSWERED_S).json()
+            assert (*waits(refused), later.POLL_AFTER in refused) == ("waiting", starts.REFUSED, False)
+
+
 def test_a_ticket_that_waits_for_its_first_judgement_is_asked_for_less_and_less_often(scene: Moves) -> None:
     """A ticket the worker was not able to judge: its device asks after 250 ms, then as long again as the ticket is old,
     up to the runner's usual interval - three polls more than without the field. A judged one is asked for at that
@@ -1467,6 +1535,33 @@ def test_a_held_closed_ticket_of_a_started_vm_waits_until_its_placement_is_settl
     later.wait()
     assert scene.desk.rows("SELECT state, reason FROM hub.work_placement") == [("lost", "device_lost")]
     assert found.post().json() == {**placed, "placement_state": "lost", "reason": "device_lost"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_poll_of_a_started_placement_never_waits_for_its_held_closed_ticket(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The VM or the run started, so its ticket is closed, and a report holds the ticket's row: the poll of a run and of
+    a placed work VM answers the placement it read, `running`. `work`: placed while `work_vm_anywhere` was on and polled
+    with it off - it names no placement it did not settle, and the next poll with a free row does."""
+    found = start(scene, "run" if kind == "run" else "placed")
+    placed = found.post().json()
+    target = scene.short if placed["device_id"] == scene.short.id else scene.room
+    for event in ("accepted", "started"):
+        sent = {"placement_id": placed["placement_id"], "event": event}
+        if kind == "run" and event == "started":
+            sent["token"] = "a" * 32
+        report = scene.fleet.client(target).post(RUN_REPORT if kind == "run" else REPORT, json=sent)
+        assert report.status_code == 200, report.text
+    if kind == "work":
+        monkeypatch.setattr("agent_hub.workplace.store.anywhere", lambda *_: False)
+    running = {**placed, "placement_state": "running"}
+    assert found.post().json() == running
+    with ThreadPoolExecutor(max_workers=1) as asks, row_held(scene, found):
+        answer = asks.submit(found.post).result(timeout=ANSWERED_S).json()
+        assert answer == (LEFT if kind == "work" else running)
+    later.wait()
+    assert found.post().json() == running
 
 
 def test_a_session_that_left_the_caller_during_its_poll_is_left_to_the_next_one(scene: Moves) -> None:
