@@ -165,7 +165,7 @@ such a key before stay as they are, read by nothing.
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
 refused one. It is the state of nobody else: another device may open the same record - also the organization's
 records of a further program, which the runner of the session's device opens like its first-program subscriptions
-(`access.org_program_steps`, ADR-1882 amendment of 2026-12-23). An own API key and the
+(`access._program_reads`, ADR-1882 amendment of 2026-12-23). An own API key and the
 platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
 and `platform:<device>`. `refused` answers until when an access is refused on a device. A refusal because the
 device's catalog does not serve the session's model (`MODEL_NOT_SERVED`) is a fact of that model, not of the access:

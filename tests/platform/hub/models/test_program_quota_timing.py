@@ -2,7 +2,7 @@
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`store.reading_of`) and the second
-program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
+program's own step that now reads it (`access.own_step`), a whole decision of a pinned session, and the push of a
 reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
 `full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
 inside the request.
@@ -18,8 +18,8 @@ another owner (`hub.subscription_quota`). It is an estimate of production's: no 
 Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
 
 - `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
-  base - the write and the read were new, and that base's `program_step` read no reading - so it has no base figure
-  (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
+  base - the write and the read were new, and that base's own step read no reading - so it has no base figure
+  (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
 - `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
   user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
@@ -150,7 +150,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         assert not found["unreadable"]
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
+        figures["access.own_step (with the reading)"] = _slowest(
+            lambda: access.own_step(connection, facts, "subscription")
+        )
     figures["access.decide (pinned session, with the reading)"] = _slowest(
         lambda: _decide(keys, codex, now, again=True)
     )

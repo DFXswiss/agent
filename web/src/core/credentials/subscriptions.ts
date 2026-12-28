@@ -402,8 +402,9 @@ export async function entryFrom(
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
-    // an organization's subscription serves its own sessions, the second provider's one the user's own alone
-    use: org !== undefined || !hasUse(opened.provider) ? null : use,
+    // an organization's subscription serves its own sessions; beside the user's own ones a record of the second provider
+    // has no other use
+    use: org !== undefined || (base.ownSessions && !hasUse(opened.provider)) ? null : use,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
   };
   return { item, body };

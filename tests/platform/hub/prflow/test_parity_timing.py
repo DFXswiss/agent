@@ -6,7 +6,8 @@ with intents of their own, `OPEN` open ones, all of a task the coordinator drove
 ended and as many earlier pull requests as its text can name, and one pull request with nearly as many rows as a
 statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses, changes, reviews with
 their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
-the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record of comparisons.
+the coordinator than are read at once, as many ends of its mode and a link to each of `parity_store.ROWS` pull requests
+among `AUDIT` audit rows, and a repository with a long record of comparisons.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -38,6 +39,8 @@ ENDED, RECENT, OPEN = 20_000, 1_000, 1_000
 ROWS = parity_store.ROWS - 100
 HEADS = 300
 AUDIT = 100_000
+STOPPED = 100
+"""How often the task was closed."""
 ORG, WG, TASK = (UUID(f"01930000-0000-7000-8000-00000000000{n}") for n in (2, 3, 4))
 NAME, REPO = "invented-org", "dfxswiss/agent"
 NUMBER = ENDED + 1
@@ -60,6 +63,7 @@ SEEDED = (
     "hub.merge_request",
     "hub.pr_fix",
     "hub.audit",
+    "hub.task_transition",
 )
 DIGEST = "decode(repeat('00', 32), 'hex')"
 
@@ -180,6 +184,17 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             (ORG, repo, NUMBER, TASK, now, ROWS),
         )
         run(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+            " SELECT gen_random_uuid(), %s, %s, n, %s, gen_random_uuid(), 'created', 'operation', %s"
+            " FROM generate_series(1, %s::integer) n",
+            (ORG, repo, TASK, now, ROWS),
+        )
+        run(
+            "INSERT INTO hub.task_transition (task_id, seq, state, at) SELECT %s, n, CASE WHEN n %% 2 = 0 THEN 'closed'"
+            " ELSE 'idle' END, %s FROM generate_series(1, %s::integer) n",
+            (TASK, now, 2 * STOPPED),
+        )
+        run(
             "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, text,"
             f" ordered_at) SELECT gen_random_uuid(), CASE WHEN n <= %s THEN p.id ELSE gen_random_uuid() END, %s, %s,"
             f" {_sha('n %% %s')}, {_sha('n')}, 'develop', 'taken', repeat('Invented. ', 100), %s"
@@ -225,11 +240,12 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         run(
             "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, target_kind, target_id, detail,"
             " prev_hash, hash) SELECT h.seq + n, %(now)s, 'hub', CASE n %% 10 WHEN 0 THEN 'task.mode_driver'"
-            " WHEN 1 THEN 'pr.parity' ELSE 'read.org.audit' END, 'ok', %(org)s, %(wg)s, 'task',"
-            " CASE n %% 10 WHEN 0 THEN %(task)s::text WHEN 1 THEN %(repo)s::text ELSE gen_random_uuid()::text END,"
+            " WHEN 1 THEN 'pr.parity' WHEN 2 THEN 'task.mode_off' ELSE 'read.org.audit' END, 'ok', %(org)s, %(wg)s,"
+            " 'task', CASE n %% 10 WHEN 0 THEN %(task)s::text WHEN 1 THEN %(repo)s::text WHEN 2 THEN %(task)s::text"
+            "   ELSE gen_random_uuid()::text END,"
             " CASE n %% 10 WHEN 0 THEN jsonb_build_object('mode', 'coordinator', 'step', 'review_1', 'job', 'review_1',"
             f"   'head', {_sha('n %% %(heads)s')}) WHEN 1 THEN jsonb_build_object('event', 'compared', 'day',"
-            "   '2026-11-20') ELSE '{}'::jsonb END,"
+            "   '2026-11-20') WHEN 2 THEN jsonb_build_object('mode', 'coordinator') ELSE '{}'::jsonb END,"
             " CASE WHEN n = 1 THEN h.hash ELSE encode(sha256((h.seq + n - 1)::text::bytea), 'hex') END,"
             " encode(sha256((h.seq + n)::text::bytea), 'hex')"
             " FROM (SELECT coalesce(max(seq), 0) AS seq, (SELECT hash FROM hub.audit ORDER BY seq DESC LIMIT 1) AS hash"
@@ -264,6 +280,8 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][2]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
+    jobs = parity_store.JOB_ROWS
+    further = -writer.execute(parity_store.JOBS, (-parity_store.MOST, jobs, TASK)).fetchall()[-1][0]
     # each statement with its parameters and the rows it must find, so none is measured on an empty read
     timed: tuple[tuple[str, str, tuple[Any, ...], int], ...] = (
         ("repositories", parity_store.REPOS, (), 1),
@@ -277,7 +295,10 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("changes", parity_store.CHANGES, (*pull, most), ROWS),
         ("reviews", parity_store.REVIEWS, (*pull, most), ROWS),
         ("tasks", parity_store.TASKS, (*pull, most), ROWS - ROWS // 50 + 1),
-        ("coordinator's rows", parity_store.JOBS, (parity_store.JOB_ROWS, TASK), parity_store.JOB_ROWS),
+        ("coordinator's rows", parity_store.JOBS, (-parity_store.MOST, jobs, TASK), jobs),
+        ("coordinator's earlier rows", parity_store.JOBS, (further, jobs, TASK), jobs),
+        ("ends of the coordinator's drive", parity_store.STOPS, (TASK, most, TASK), most + STOPPED),
+        ("pull requests of the task", parity_store.LINKS, (repo, TASK, most), ROWS),
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("workflow runs", parity_store.RUNS, (70, heads, "dfxswiss", light, most), 6 * parity_store.HEADS),

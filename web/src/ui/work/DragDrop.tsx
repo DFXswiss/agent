@@ -11,7 +11,8 @@
 //   is marked) and by keyboard (Space or Enter lifts and drops, the arrow keys choose the target, Escape puts it back);
 // - `MoveMenu`: "Move to …", the same move by a list of the targets, for every person and every device - also a
 //   button with a face of its own (the status button) and a menu that says what it reads meanwhile (`notice`);
-// - `KeyboardMenu`: the keyboard menu of `MoveMenu`, the one behaviour of every menu of choices (also a field's);
+// - `KeyboardMenu`: the keyboard menu of `MoveMenu`, the one behaviour of every menu of choices (also a field's), with
+//   a search above its first ten choices when it has more (`useMenuSearch`);
 // - `dropZone`: the attributes of a target;
 // - `Announcer`: the live region that says each step, the hub's answer and a refusal in words;
 // - `PendingMark` and `Refusal`: the mark of an item on its way and the hub's refusal beside the item, back at its old
@@ -27,6 +28,7 @@
 // waits the controls stay focusable and ignore activation. Motion is only a colour and an outline, and none moves while the
 // system asks for reduced motion.
 import {
+  type FocusEvent,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
@@ -38,12 +40,16 @@ import {
   useRef,
   useState,
 } from 'react';
+import { formatNumber } from '../../core/i18n';
 import { keepMove } from '../../core/store/slices/work';
 import { type DragAction, type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { CONTENT_ID } from '../a11y/SkipLink';
+import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useI18n } from '../i18n';
+import { matching } from '../lists/choices';
 import { useAppEnvOrNull } from '../shell/context';
+import '../../core/i18n/lazy/lists';
 import '../../core/i18n/lazy/work';
 
 /** The attribute that marks a drop target and names it. */
@@ -521,12 +527,39 @@ export function DragHandle({
 /** The items of a menu of `KeyboardMenu`: the ones it focuses and steps through. */
 const MENU_ITEMS = '[role="menuitem"],[role="menuitemradio"]';
 
+/** The search of a menu with more than ten choices: what it searches for, and how many choices match and stand there. */
+export interface MenuSearch {
+  readonly query: string;
+  readonly onQuery: (query: string) => void;
+  readonly shown: number;
+  readonly total: number;
+}
+
+/**
+ * The choices a menu shows: all of them up to ten, else the first ten that match the search (`KeyboardMenu`), the
+ * best match first as in the searchable picker of a dialog (`ui/lists/choices.ts`). `clear` empties the search: a menu
+ * opens without one.
+ */
+export function useMenuSearch<T>(
+  items: readonly T[],
+  text: (item: T) => string,
+): { readonly shown: readonly T[]; readonly search: MenuSearch | undefined; readonly clear: () => void } {
+  const { locale } = useI18n();
+  const [query, setQuery] = useState('');
+  const clear = useCallback(() => setQuery(''), []);
+  if (items.length <= OVERVIEW_LIMIT) return { shown: items, search: undefined, clear };
+  const matches = matching(items, (item) => [text(item)], query, locale);
+  const shown = matches.slice(0, OVERVIEW_LIMIT);
+  return { shown, search: { query, onQuery: setQuery, shown: shown.length, total: matches.length }, clear };
+}
+
 /**
  * The keyboard menu of "Move to …", the one behaviour of every menu of choices (also a field's): it takes the focus
  * when it opens - its checked item, else its first one - and again when `focusKey` changes (what it shows was read
  * meanwhile); the arrow keys step through its items (round at the ends), Home and End go to the first and the last;
  * Escape closes it and gives the focus back to its button (`onClose(true)`); it closes when the focus leaves it for
- * anything but its button (`onClose(false)`), whose click closes it itself.
+ * anything but its button (`onClose(false)`), whose click closes it itself. With `search` a search field stands above the
+ * items and takes the focus when the menu opens: the arrow down leads from it to the first item, the arrow up back.
  */
 export function KeyboardMenu({
   id,
@@ -535,6 +568,7 @@ export function KeyboardMenu({
   onClose,
   focusKey = '',
   busy,
+  search,
   className,
   testId,
   children,
@@ -545,12 +579,19 @@ export function KeyboardMenu({
   readonly onClose: (focus: boolean) => void;
   readonly focusKey?: string | undefined;
   readonly busy?: boolean | undefined;
+  readonly search?: MenuSearch | undefined;
   readonly className: string;
   readonly testId: string;
   readonly children: ReactNode;
 }) {
+  const { t, locale } = useI18n();
   const menu = useRef<HTMLUListElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    if (field.current !== null) {
+      field.current.focus();
+      return;
+    }
     const items = [...menu.current!.querySelectorAll<HTMLElement>(MENU_ITEMS)];
     (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
   }, [focusKey]);
@@ -561,28 +602,71 @@ export function KeyboardMenu({
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose(true);
+    } else if (event.key === 'ArrowUp' && at === 0 && field.current !== null) {
+      event.preventDefault();
+      field.current.focus();
     } else if (event.key in steps) {
       event.preventDefault();
       items[(steps[event.key]! + items.length) % items.length]?.focus();
     }
   };
+  const onBlur = (event: FocusEvent<HTMLElement>) => {
+    const to = event.relatedTarget as Node | null;
+    if (!event.currentTarget.contains(to) && to !== button.current) onClose(false);
+  };
+  if (search === undefined)
+    return (
+      <ul
+        ref={menu}
+        id={id}
+        role="menu"
+        aria-label={label}
+        aria-busy={busy}
+        className={className}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        data-testid={testId}
+      >
+        {children}
+      </ul>
+    );
   return (
-    <ul
-      ref={menu}
-      id={id}
-      role="menu"
-      aria-label={label}
-      aria-busy={busy}
-      className={className}
-      onKeyDown={onKeyDown}
-      onBlur={(event) => {
-        const to = event.relatedTarget as Node | null;
-        if (!event.currentTarget.contains(to) && to !== button.current) onClose(false);
-      }}
-      data-testid={testId}
-    >
-      {children}
-    </ul>
+    <div id={id} className={className} onBlur={onBlur}>
+      <input
+        ref={field}
+        type="search"
+        className="mx-2 my-1 min-h-11 min-w-0 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text"
+        aria-label={`${label}: ${t('lists.picker.search')}`}
+        placeholder={t('lists.picker.search')}
+        value={search.query}
+        onChange={(event) => search.onQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            onClose(true);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            menu.current?.querySelector<HTMLElement>(MENU_ITEMS)?.focus();
+          }
+        }}
+        data-testid={`${testId}.search`}
+      />
+      {search.shown > 0 && (
+        <ul ref={menu} role="menu" aria-label={label} aria-busy={busy} onKeyDown={onKeyDown} data-testid={testId}>
+          {children}
+        </ul>
+      )}
+      <p className="px-4 py-2 text-xs text-theme-text-muted empty:hidden" role="status" data-testid={`${testId}.found`}>
+        {search.total === 0
+          ? t('lists.picker.none')
+          : search.total > search.shown
+            ? t('lists.picker.more', {
+                shown: formatNumber(search.shown, locale),
+                total: formatNumber(search.total, locale),
+              })
+            : ''}
+      </p>
+    </div>
   );
 }
 
@@ -632,6 +716,7 @@ export function MoveMenu({
   const menuId = useId();
   const button = useRef<HTMLButtonElement | null>(null);
   const choices = drag.options.targets.filter((target) => target !== from);
+  const { shown, search, clear } = useMenuSearch(choices, drag.options.targetName);
   const busy = drag.state.phase === 'pending';
   const register = drag.control('menu', item);
   // one function while the control is the same: React calls it only when the button mounts or goes (the focus rule)
@@ -644,6 +729,7 @@ export function MoveMenu({
   );
   const show = (next: boolean) => {
     setOpen(next);
+    clear();
     onOpenChange?.(next);
   };
   const close = (focus: boolean) => {
@@ -698,12 +784,13 @@ export function MoveMenu({
           onClose={close}
           focusKey={notice?.key}
           busy={notice?.busy}
+          search={notice === undefined ? search : undefined}
           className={`absolute ${align === 'end' ? 'right-0' : 'left-0'} top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg`}
           testId={`${testId}.list`}
         >
           {notice !== undefined
             ? notice.content
-            : choices.map((target) => {
+            : shown.map((target) => {
                 const needs = blockedBy(target);
                 const named = drag.options.targetName(target);
                 return (

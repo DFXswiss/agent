@@ -125,7 +125,7 @@ fails the start with `combination_unavailable` (detail `relay` or `credential`) 
 *Amended 2026-12-14 for `openai` (owner decision 14.12.2026, ADR-1027 section "Amendment (2026-12-14, pull request
 #1069)"): the relay-only order above holds for `google` alone.
 A session of `openai` walks the one own step of its pinned kind, the owner's `openai_api_key` or `openai_subscription`
-record under `CK`, exactly like the first program's own step (`agent_hub.models.access.program_step`): a missing record
+record under `CK`, exactly like the first program's own step (`agent_hub.models.access.own_step`): a missing record
 fails with `combination_unavailable` detail `credential`, a record the device cannot open is tried again later, and
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
@@ -138,11 +138,37 @@ is still left out, fail closed.*
 
 *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
 2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
-organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
+organization's `openai_subscription` record (`agent_hub.models.access.candidates`, `source` `shared` with the
 record's ID, released only through the relay of a central executor that holds the organization's key, [KONZEPT E-95](../KONZEPT.md#e-95));
 the own step above is its fallback and the only step of the API key kind.
 A `runner_refused` limit of that record (step 3 below) holds not on the refusing device only: a refusal by a central
 executor that serves the session's relay bars it for the sessions that relay serves.*
+
+**Amendment of 2026-12-27: one walk for both agent programs.**
+It supersedes every sentence above, and every sentence of another ADR, that gives a session of `openai` an order of its own.
+
+- The release through a central executor's relay and the refusal by such an executor, which the amendment of 2026-12-21 above names, ended with the amendment of 2026-12-23 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md).
+  The organization's record of the second program is released to a session whose device holds the organization's credential key (`access.released_owners`), and a `runner_refused` limit holds on the refusing device only, for both programs.
+- A session of the first and of the second agent program goes through the same walk (`agent_hub.models.access.walk`, `pooled`, `candidates`, `choose`), with the order and the crossing rules of this section.
+- Its owner's own subscription comes first.
+  The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the selection figure (section 3).
+  An own record no device opens serves no session and still counts as the owner's own access, so the crossing needs the setting or the consent.
+  A runner therefore judges the need of a login only of the stored version of a record, never of the one before (`agent_runner.quota.program_renewal`).
+- All records of the organization, and for an admin's private organization those of every organization it is served for, stand in one ranking (`access.order_key`).
+- Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
+- The second program supplies only its records (`access._own_kind`, `access._program_reads`) and the key for a refusal of its API key (`limits.own_api_key` with the family).
+  An order on a subscription names its record for either program, an own one too, and its limits, its reading and its need are kept under that record's ID.
+- Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
+- A pinned session walks only the steps of its pinned kind, for both programs.
+- The hosted orchestrator is never pinned ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 13), so today it runs on the first program's subscriptions of an organization its owner is an active member of (`access.pool_org`).
+  The rule itself asks neither the program nor the pinned kind: for a hosted orchestrator pinned to the second program the hub would order that program's record of such an organization (`access._served`).
+  The session's device opens the record for exactly these organizations (`agent_runner.model.ordered._served_opened`).
+- The Review 2 reviewer's request judges the accesses in the same order (`agent_hub.agents.review_child._access`): own subscription, the organization's where the crossing rules allow it, own API key.
+  It asks the same verdict for the organization's records (`review_child._verified`): one that is not verified counts as not held.
+- A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
+  The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
+- What still differs follows from data the hub does not have for the second program.
+  It knows no account of such a record, so the duplicate rule has nothing to compare; it has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.

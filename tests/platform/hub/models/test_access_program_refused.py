@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from agent_hub.agents import combinations
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, moves
 from agent_hub.scheduler import health, settings
@@ -43,9 +44,9 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def test_each_of_several_refused_subscriptions_is_logged_once_with_the_values_of_its_ranking(keys: Keys) -> None:
     """The runner of the session's device refused every subscription of the organization, one order after the other, and
-    none is free. `_ranked_steps` logs each with its figure, the time of its reading and its placements, and the entry
-    `_program_order` makes for an organization's only record is added to none of them. The raw list of the log is read,
-    because a second entry of a record would disappear in one keyed by the record."""
+    none is free. The one walk (`access.candidates`) logs each once with its figure, the time of its reading and its
+    placements. The raw list of the log is read, because a second entry of a record would disappear in one keyed by
+    the record."""
     session, first, second = _sessions(keys)
     third = _further(keys)
     _reading(keys, first, 60)
@@ -173,7 +174,8 @@ def test_a_needed_login_comes_before_the_refusal_by_the_runner_for_both_programs
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_a_needed_login_comes_before_a_block_for_both_programs(keys: Keys, program: str, count: int) -> None:
     """A subscription its provider refused and whose current version needs a login needs the login, without any refusal
-    by a runner: the log names it for one subscription as for several."""
+    by a runner: the log names it for one subscription as for several. Only the login helps, so the order names no time
+    to look again, which a block alone has (`access.HELD`)."""
     _settings(keys, "subscription")
     _announce(keys, keys.device)
     records = [_held(keys, program, 5) for _ in range(count)]
@@ -183,7 +185,11 @@ def test_a_needed_login_comes_before_a_block_for_both_programs(keys: Keys, progr
     for record in records:
         _limit(keys, record, limits.BLOCKED, session)
         _needs_login(keys, record)
-    assert _decide(keys, session, T0) == access.Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    order = _decide(keys, session, T0)
+    if program == PROGRAM:  # pinned to its combination, whose credential is what is missing
+        assert order == access.Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
+    else:
+        assert order == access.Order(reason=access.UNAVAILABLE)
     logged = {key: (item["eligible"], item["reason"]) for key, item in _candidates(keys, session).items()}
     assert logged == dict.fromkeys(records, (False, access.TOKEN))
 
@@ -194,9 +200,9 @@ def test_a_needed_login_comes_before_a_block_for_both_programs(keys: Keys, progr
 def test_a_running_session_leaves_a_refused_subscription_its_runner_refused(
     keys: Keys, program: str, count: int, needs_login: bool
 ) -> None:
-    """The hold of a session on a subscription its provider refuses or that needs a login
-    (`access._holds_organization`) ends once the runner of its device refused that subscription as well: it could not go
-    on there."""
+    """A running session leaves a subscription of the organization that its provider refuses, or that needs a login, and
+    that the runner of its device refused as well: only an own record of the owner holds a session (`access._holds`).
+    With nothing else free it gets no access, and looks again after `limits.PROBE` unless only a login helps."""
     _settings(keys, "subscription")
     records = [_held(keys, program, 5) for _ in range(count)]
     session = _session(keys)
@@ -214,15 +220,15 @@ def test_a_running_session_leaves_a_refused_subscription_its_runner_refused(
             _limit(keys, record, limits.BLOCKED, session)
         _refused_by_the_runner(keys, record, session)
     _decide(keys, session, T0, trigger=access.REFUSAL, again=True)
-    wait = {"until": format_time(T0 + limits.PROBE), "dfx_choice": False}
+    wait = None if needs_login else {"until": format_time(T0 + limits.PROBE), "dfx_choice": False}
     assert _current(keys, session)[1:5] == (None, None, None, wait)
 
 
 @pytest.mark.parametrize("used_up", [True, False])
 def test_leaving_a_refused_record_the_decision_did_not_read_names_its_state(keys: Keys, used_up: bool) -> None:
-    """`Reader.org_program_of`: a session of an admin's private organization leaves the record of one organization for
-    the free one of an earlier one, so the decision reads the former record only on demand. Used up and refused by the
-    runner of the device it is `exhausted` with its release, refused by the runner alone `unusable` without one."""
+    """A session of an admin's private organization leaves the record of one organization for the free one of another
+    one. Used up and refused by the runner of the device it is `exhausted` with its release, refused by the runner
+    alone `unusable` without one."""
     _private, record, session = _program_scene(keys)
     _early, earlier = _second_admin_org(keys, first=True)
     _limit(keys, earlier, limits.EXHAUSTED, session, until=LATER)

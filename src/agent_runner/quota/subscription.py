@@ -255,7 +255,7 @@ class SubscriptionPoller:
             return None
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
-        if current is None or current[0] != version:
+        if current is None or (current[1]["header"]["id"], current[0]) != (known[0], version):
             return None
         return Subscription(known[0], owner, True, version, current[1]), known[1]
 
@@ -381,22 +381,24 @@ class SubscriptionPoller:
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "need" and "renewal")."""
         found = await self.renewable(owner, version) if status == 401 else None
-        if found is not None and found[0].id != state.record_id:
-            return  # replaced since `answer` compared them: the `401` was for the former record
-        if found is not None and not await self.renewals().refused(found[0], now):
-            item = found[0]
-            if await self.renewals().renew(item, now, force=True):
-                state.next_at = now  # read at the next tick, with the new token
-                return
-            if self.renewals().waits(item, now):
-                self.line(f"renewal_waits owner={owner}")
-                if need.api(self.desired):
-                    need.watch_for(self.context, "unnamed").waits(item.id, now)
-                if state.tries < len(renewal.EARLY_RETRY_S):
-                    state.next_at = now + renewal.EARLY_RETRY_S[state.tries]
-                    state.tries += 1
-                return
+        item = None if found is None or await self.renewals().refused(found[0], now) else found[0]
+        if item is not None and await self.renewals().renew(item, now, force=True):
+            state.next_at = now  # read at the next tick, with the new token
+            return
         known = await self.facts_of(owner, version)
+        if await self._login(owner) != (state.record_id, version):
+            # replaced since `answer` compared them, for example while the renewal was under way: neither the refusal
+            # nor the failed renewal says anything about the login in its place
+            self.line(f"answer_dropped owner={owner} status={status}")
+            return
+        if item is not None and self.renewals().waits(item, now):
+            self.line(f"renewal_waits owner={owner}")
+            if need.api(self.desired):
+                need.watch_for(self.context, "unnamed").waits(item.id, now)
+            if state.tries < len(renewal.EARLY_RETRY_S):
+                state.next_at = now + renewal.EARLY_RETRY_S[state.tries]
+                state.tries += 1
+            return
         before = refusals.Known() if known is None else await refusals.known(self.context, known[0])
         refused = status == 401 or before.refused == version  # a `403` keeps the need of a `401` for this version
         state.refused_version = version if refused else None
@@ -437,12 +439,13 @@ class SubscriptionPoller:
 
     async def facts_of(self, owner: str, version: int) -> tuple[str, need.Facts] | None:
         """The record's ID and what the judgement of its need reads, opened once per record and version (None when it
-        does not open)."""
+        does not open or took the place of the record this tick reads)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
         header = None if current is None else current[1].get("header")
         record_id = header.get("id") if isinstance(header, Mapping) else None
-        if not isinstance(record_id, str):
+        state = self.owners.get(owner)
+        if not isinstance(record_id, str) or (state is not None and state.record_id not in (None, record_id)):
             return None
         known = self.facts.get(owner)
         if known is not None and known[:2] == (version, record_id):

@@ -13,11 +13,12 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
   `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
   contract, so the rows that name it are read as before and no older runner meets an unknown value;
-- `credential`: neither the task's organization nor the task owner holds a record of the program's family;
-- `quota`: every subscription of the family the access walk would take (the organization's, then the owner's own,
-  `agent_hub.agents.review_child._access`) is used up by the access decision's own rule (`quota_used_up`): a limit the
-  hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
-  reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
+- `credential`: neither the task's organization nor the task owner holds a record of the program's family that works;
+- `quota`: every subscription of the family the access walk would take (the owner's own, and the organization's where
+  the crossing rules allow them, `agent_hub.agents.review_child._access`) is used up by the access decision's own rule
+  (`judged`): a limit the hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, `limits.DEFERRED`, a
+  `limits.REFUSED_MODEL` of the preferred model) or its newest reading (`quotas.subscription_state`) - and the owner
+  holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
   (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
@@ -133,54 +134,55 @@ def start_failed(connection: Connection, task: UUID, program: str, now: datetime
     return bool(row is not None and row[0])
 
 
-def quota_used_up(connection: Connection, record: UUID, *, model: str, now: datetime) -> bool:
-    """Whether the subscription `record` is used up for `model` by the access decision's rule
-    (`agent_hub.models.access._subscription_steps`): a limit the hub keeps of it that holds now - used up
-    (`limits.EXHAUSTED`), refused by its provider (`limits.BLOCKED`) or refusing `model` (`limits.REFUSED_MODEL`) -, or
-    its newest reading with a used-up window (`quotas.subscription_state`)."""
-    from agent_hub.models import limits, quotas  # noqa: PLC0415 - the models package imports the agents package
-    from agent_hub.subscriptions.store import reading_of  # noqa: PLC0415 - the same
-
-    if _limited(limits.active(connection, [str(record)], now).get(str(record), []), model):
-        return True
-    reading = reading_of(connection, record)
-    return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
-
-
 def _limited(held: Iterable[Any], model: str) -> bool:
-    """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
+    """One of the limits `held` of a subscription makes it unusable for a new session on `model` (`judged`): a
+    deferral as well, which holds for new placements (`access.KEPT`)."""
     from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
 
     return any(
-        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
-        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
+        limit.kind in limits.STATE_KINDS or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
         for limit in held
     )
 
 
-def judged(connection: Connection, records: Sequence[UUID], *, model: str, now: datetime) -> tuple[set[UUID], bool]:
-    """The usable ones among the records `records` of one holder of several (ADR-1882), and whether another one is used
-    up: each by `quota_used_up`'s rule over its own limits and its own newest reading. One that needs a login
-    (`access.NEEDS_LOGIN`) is neither usable nor used up. Three statements for all of them, never one per record
-    (ADR-1191)."""
-    from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
+@dataclass(frozen=True)
+class Judged:
+    """What the access decision's rule says of the subscriptions of one holder (`judged`)."""
+
+    usable: set[UUID]
+    used_up: bool
+    """One of them is used up, deferred, refused by its provider or refuses the model."""
+    refused: bool
+    """Every one of them is refused by its provider or needs a login: no access of its holder at all."""
+
+
+def judged(connection: Connection, records: Sequence[UUID], *, model: str, now: datetime) -> Judged:
+    """The records `records` of one holder, the task owner's own ones or the verified ones of an organization (ADR-1882,
+    `review_child._verified`), for a new session on `model` by the access decision's rule (`agent_hub.models.access`):
+    each by the limits the hub keeps of it that hold now (`_limited`) and its newest reading with a used-up window
+    (`quotas.subscription_state`). One that needs a login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three
+    statements for all of them, never one per record (ADR-1191)."""
+    from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - the models package imports the agents package
     from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
 
     active = limits.active(connection, [str(record) for record in records], now)
     needing = access.needing_login(connection, records)
     readings = readings_of(connection, records)
     usable: set[UUID] = set()
-    used_up = False
+    used_up, refused = False, True
     for record in records:
+        held = active.get(str(record), [])
+        refusal = access.own_refusal(held, needs_login=str(record) in needing)
+        refused = refused and refusal is not None
         if str(record) in needing:
             continue
         reading = readings.get(record)
         spent = reading is not None and quotas.subscription_state(reading["windows"], now) is not None
-        if spent or _limited(active.get(str(record), []), model):
+        if spent or _limited(held, model):
             used_up = True
         else:
             usable.add(record)
-    return usable, used_up
+    return Judged(usable, used_up, refused)
 
 
 def record(
@@ -254,7 +256,8 @@ NO_ACCESS = (
 owner holds no API key of it (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
 `review_child._access`, read live. Each is one probe of an index (`subscription_own_use_owner`,
 `credential_owner_primary`). Every record of the organization counts: any runner opens the first of them
-(`agent_hub.subscriptions.ownuse.unnamed`)."""
+(`agent_hub.subscriptions.ownuse.unnamed`). So does one the hub's verdict does not verify; the request, which asks the
+verdict (`review_child._verified`), then falls back with `credential`."""
 NO_ACCESS_OF_TASKS = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[]) AND" + NO_ACCESS
 """The tasks of a set without an access of the family (`NO_ACCESS`): each task by its primary key, then at most three
 index probes."""

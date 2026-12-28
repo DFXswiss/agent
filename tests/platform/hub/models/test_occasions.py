@@ -28,6 +28,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import (
@@ -408,11 +409,15 @@ def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) ->
     )
 
 
-def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewed(keys: Keys) -> None:
+@programs.both
+def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewed(
+    keys: Keys, program: programs.Program
+) -> None:
     writer = keys.bill.scene.writer
-    _record(keys, writer.id, SUBSCRIPTION)
-    session, order = _placed(keys)
-    assert order == own_order(keys)
+    program.own(keys)
+    session = program.pinned(keys, _session(keys, model_id=program.model))
+    order = _decide(keys, session, _now(keys), applied=True)
+    assert order == program.order(keys)
     # a `401` within a minute of the record's write may still be the token its renewal revoked: no fact about it
     _wait(keys, 120)
     changed = "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = %s"
@@ -426,12 +431,12 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
     assert _current(keys, session)[0] == 1
     assert (_switches(keys, session), _waits(keys, session)[:2]) == ([], (None, False))
     with keys.hub.pool.connection() as connection:
-        held = limits.of(connection, own_record(keys, writer.id), _now(keys))
+        held = limits.of(connection, program.key(keys, writer.id), _now(keys))
     assert held is not None
     assert (held.kind, held.until) == ("blocked", None)
     # a new session of the owner is not placed on the refused record (ADR-818 amendment 2026-12-16): with nothing
     # else allowed it gets no access, instead of a start that fails with `401`
-    assert _decide(keys, _session(keys), _now(keys)) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, program.session(keys), _now(keys)) == program.nothing()
     # the renewed record ends the block: the session gets the quiet line `renewed`, and nobody is notified
     _wait(keys, 60)
     keys.execute(
@@ -441,32 +446,32 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
         SUBSCRIPTION,
     )
     settings.unbind()  # the occasion binds the configuration itself
-    assert session in _stored(keys, writer.id)
-    ended = keys.rows("SELECT kind, ended_at FROM hub.access_limit WHERE access_key = %s", own_record(keys, writer.id))
+    assert session in _stored(keys, writer.id, program.kind)
+    ended = keys.rows("SELECT kind, ended_at FROM hub.access_limit WHERE access_key = %s", program.key(keys, writer.id))
     assert ended == [("blocked", _now(keys))]
     renewed = {
         "from_access": "subscription",
         "to_access": "subscription",
-        "from_model": OPUS,
-        "to_model": OPUS,
+        "from_model": program.model,
+        "to_model": program.model,
         "cause": "renewed",
         "until": None,
     }
     assert (_switches(keys, session), _notified(keys, session)) == ([renewed], [])
     assert _current(keys, session)[0] == 1
-    assert _decide(keys, _session(keys), _now(keys)) == own_order(keys)
+    assert _decide(keys, program.session(keys), _now(keys)) == program.order(keys)
     # with another access allowed the hub moves the session of a refused record like any other
     _settings(keys, "auto", own_to_dfx=True)
-    pooled = _further(keys, keys.bill.scene.reader.id, 20)
+    pooled = program.shared(keys, 20, 0)
     _wait(keys, 120)
     assert _observe(keys, session, "401") == "blocked"
     cause = {"trigger": "observation", "reason": None, "former": _former("unusable")}
     assert _current(keys, session)[:6] == (2, "subscription", SHARED, pooled, None, cause)
     assert _switches(keys, session)[-1]["cause"] == "unusable"
     # the record is removed: its block is left as it is, and no row `renewed` is written
-    record = own_record(keys, writer.id)
+    record = program.key(keys, writer.id)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
-    _stored(keys, writer.id, removed=True)
+    _stored(keys, writer.id, program.kind, removed=True)
     open_limits = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
     assert keys.rows(open_limits, record) == [(1,)]
     assert [row["cause"] for row in _switches(keys, session)] == ["renewed", "unusable"]

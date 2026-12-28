@@ -417,8 +417,8 @@ export function SubscriptionCard({
                   ? [
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit'), edit),
-                      // the use is a choice of the first provider's own ones alone: the second one's serves the
-                      // own sessions, an organization's its own
+                      // no choice for an organization's subscription, which serves its own sessions, nor for a record
+                      // of the second provider that serves the user's own ones
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
                       // the second provider's automatic login from a mailbox comes with #3379
                       ...(item.provider === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),

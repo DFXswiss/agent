@@ -57,6 +57,26 @@ Without the hub's key the candidates are judged in the request over P and those 
 Without such organizations P reads its own list like every other organization.
 The union is ordered by record ID, newest first; the decision orders its candidates by key, so this order decides nothing.
 
+### 1b. The organization's records of the second agent program
+
+The lists hold only released further records of the first program, because each row is bound to the record's use (`hub.subscription_use`): its release, the version `use_set_at` and the count of the list row come from there.
+An organization's own record of the second program has no such use and is released to every session of its organization ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), so it has no row in them.
+Its verdict is nevertheless the same: the decision asks `agent_hub.subscriptions.verdict.of_records` for all of these records at once (`agent_hub.models.access._program_reads`), the rule that also shows them in "My subscriptions".
+A record that does not verify is `not_eligible` in the walk, for both programs.
+
+- The signature check itself is not made in the request: the process keeps it from the write, from the pass before the hub serves its first request and from the hourly pass (`verdict.keep`, `verdict.warm`), for the records of both programs, by a digest of the stored bytes and the key.
+  A record without a kept check is checked in the request, as a list row that does not hold is (section 2).
+- The request reads the digests of the records, the rows of their organizations and their epochs, one statement each, however many records there are.
+  An organization holds at most 201 of these records, and those of all organizations an admin's private organization is served for fall under the volume bound of [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) section 7a.
+- The verdict takes no record out of service that a device would open.
+  Every write of such a record stores the signature the hub checked in that write, over the whole header and the ciphertext, and no write changes one of them without the others (`records.verified_record`).
+  A device opens a record only by the same rule for its author, its signature and its epoch (`agent_runner.credentials.cache.verify_record`), at every opening.
+  A record whose writer has left the organization is therefore refused by both, for both programs; a new login on a device or a new version by an admin makes it serve again.
+- A verdict that cannot be given yet refuses no record.
+  While a membership log the start of the hub left out is still to be verified (`agent_hub.orgs.logs.LaterLogs`), a request that needs it answers `503 unavailable` with `Retry-After: 1` and changes nothing: the record does not become `not_eligible`, and every session keeps its order.
+  The jobs and the notification worker verify the log themselves.
+- Rows for them in the prepared lists were not chosen: they need a second basis for release, version and count beside the use, for a set that small.
+
 ### 2. Versions, and never a stale row
 
 Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the owner, the use's `set_at` and the key ID of its MAC; the basis of its verdict is bound by the MAC (section 3).

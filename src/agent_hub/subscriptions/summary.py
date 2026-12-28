@@ -1088,7 +1088,7 @@ def program_rows(
     the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
     `workspace` (it serves only its owner's sessions). Its state is the rule of `quotas.further_state` over that reading
     with the limit the hub keeps of the record, the state the family's own step of the decision reads
-    (`agent_hub.models.access.program_step`), so a block of it is the block of that record; its need is
+    (`agent_hub.models.access.own_step`), so a block of it is the block of that record; its need is
     `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the caller to act
     as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the

@@ -12,6 +12,7 @@
 // `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
+import { LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type HubAddress, hubAddress } from '../subscriptions/addresses';
@@ -547,11 +548,44 @@ function sizes(value: unknown): Sizes | null {
   return found;
 }
 
-export async function loadTaskConsumption(context: RequestsContext, task: string): Promise<TaskConsumption> {
-  const found = taskConsumption(
-    await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/consumption`),
-    task,
-  );
+const pathOf = (task: string): string => `/v1/tasks/${encodeURIComponent(task)}/consumption`;
+
+/** The consumption of `task`; with `limit` at most that many of its newest sessions and work VMs (the numbers of all
+ *  are `total.sessions` and `total.workvms`). */
+export async function loadTaskConsumption(
+  context: RequestsContext,
+  task: string,
+  limit?: number,
+): Promise<TaskConsumption> {
+  const query = limit === undefined ? '' : `?limit=${limit}`;
+  const found = taskConsumption(await context.client.request('GET', `${pathOf(task)}${query}`), task);
   if (found === null) throw new HubError('unavailable', 200);
   return found;
 }
+
+async function rowsPage<T>(
+  context: RequestsContext,
+  task: string,
+  key: 'sessions' | 'workvms',
+  before: string | null,
+  make: (row: Record<string, unknown>) => T | null,
+): Promise<ListPage<T>> {
+  const page = await readHubPage(context.client, `${pathOf(task)}/${key}`, key, before, LIMIT);
+  const found = rows(page.items, make);
+  if (found === null) throw new HubError('unavailable', 200);
+  return { rows: found, nextBefore: page.nextBefore, truncated: page.truncated };
+}
+
+/** A page of the sessions of `task` with their consumption, newest first by creation. */
+export const loadConsumptionSessions = (
+  context: RequestsContext,
+  task: string,
+  before: string | null,
+): Promise<ListPage<SessionRow>> => rowsPage(context, task, 'sessions', before, session);
+
+/** A page of the measured work VMs of `task`, newest first by their last measurement. */
+export const loadConsumptionWorkvms = (
+  context: RequestsContext,
+  task: string,
+  before: string | null,
+): Promise<ListPage<WorkvmRow>> => rowsPage(context, task, 'workvms', before, workvm);

@@ -27,7 +27,7 @@ from agent_hub.models import access
 from agent_hub.models.access import SHARED, Order
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reschedule
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     LATER,
@@ -39,6 +39,7 @@ from tests.platform.hub.models.test_access import (
     _read,
     _session,
     _task,
+    org_credential,
 )
 from tests.platform.hub.models.test_org_program_records import _further as _org_further
 from tests.platform.hub.models.test_pinned import (
@@ -238,13 +239,15 @@ EITHER = pytest.mark.parametrize("second", [False, True], ids=["first", "second"
 USED_UP = window("five_hour", 100, format_time(LATER))
 
 
-def _subscription(keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER) -> str:
+def _subscription(
+    keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER, *, forged: bool = False
+) -> str:
     """A subscription of either program that serves the scene's organization on its device, its five-hour window `used`
-    percent full until `resets` (None: never read)."""
+    percent full until `resets` (None: never read); `forged`: signed with a stranger's key."""
     windows = [window("five_hour", used or 0, format_time(resets)), window("seven_day", 0, format_time(LATER))]
     if not second:
-        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows)
-    record = _org_record(keys)
+        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows, forged=forged)
+    record = org_credential(keys, _desk(keys).org, "openai_subscription", forged=forged)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
     _holds_key(keys)
     if used is not None:
@@ -349,6 +352,15 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
 
 
 @EITHER
+def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
+    """The walk places no session on a record of either program that another key signed, so it does not count here."""
+    _subscription(keys, second, 0, forged=True)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_other(keys: Keys, second: bool) -> None:
     """While no device of the workgroup can run either, the program with a subscription is taken all the same: the task
     waits for a device. The second program needs its runtime, its session types and the organization's key there, a
@@ -397,10 +409,11 @@ def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organiza
             pinning.store(connection, task, pinning.SECOND, T0)
             assert session_types.types(connection, [task]) == {str(task): session_types.HOSTED}
     # no organization of the owner has a subscription of the program for the device: the walk of every session
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    own = own_order(keys, program="openai" if second else "claude")
+    assert _decide(keys, session, T0) == own
     if second:
         record = _org_record(keys)
-        assert _decide(keys, session, T0) == Order("subscription", "own")  # the device does not hold its key
+        assert _decide(keys, session, T0) == own  # the device does not hold its key
         _holds_key(keys)
     else:
         record = _further(keys, writer, 20)

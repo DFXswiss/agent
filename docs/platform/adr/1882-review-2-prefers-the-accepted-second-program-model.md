@@ -193,7 +193,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    The hub checks them at every `subagent.request` of a review subagent for the preferred model, in this order (`agent_hub.agents.review2_fallback.REASONS`):
    - `logs_read`: the task has read production logs - no longer decided since the amendment "production logs are no reason" of 2026-12-23 above; the value stays readable for the rows that name it;
    - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
-   - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
+   - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access.walk`: the owner's own, then the organization's where the crossing rules allow it, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2) is used up by the access decision's own rule, and the owner holds no API key of the family;
    - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
    - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
    - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused), for another reason than a device without room (amendment of 2026-12-26 above);
@@ -274,7 +274,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
 ### Defect
 
-- Decision 4 gave the reviewer only the task owner's own record of the family (`agent_hub.agents.review_child.decide`, the loop over `access.has_record` of the owner; the access decision `program_step` reads only the owner's own record, and the runner's `_program_own` takes only the source `own`).
+- Decision 4 gave the reviewer only the task owner's own record of the family (`agent_hub.agents.review_child.decide`, the loop over `access.has_record` of the owner; the access decision read only the owner's own record, and the runner's `_program_own` takes only the source `own`).
 - Only one person holds such a record, so the Review 2 of every other owner's pull request into `develop` was refused with `combination_unavailable`, and no such pull request could merge.
 - Before the hub was even asked, the runner's check of `subagent.request` (`agent_runner.operations.checks.check`) refused every `model_id` outside the first program's packaged catalog with `model_not_allowed`, so the reviewer of decision 4 was unreachable on every device.
 
@@ -298,19 +298,21 @@ This amendment follows that rule for the organization's record of the second pro
    That executor stores the login with `PUT /v1/device/credentials/{org}/openai_subscription` answering the request (`writes_for`), sealed under the current epoch of `OCK`; the hub takes that write, and the read of the record (`GET /v1/device/credentials/{org}/openai_subscription`), from a valid central executor only.
    Renewal and quota reading are those of ADR-1892 section 6 as amended: the elected central executor renews it without a request (`renewal: true`; the hub refuses the renewal write of any other device) and reports its windows under the record.
 3. **Use by every session of the organization.**
-   A session pinned to the second program's family - the Review 2 reviewer of decision 4 and every session of a task pinned to the program - takes the record of the task's organization first (`access.org_program_step`).
+   A session pinned to the second program's family - the Review 2 reviewer of decision 4 and every session of a task pinned to the program - takes the record of the task's organization in the walk of both programs (`access.candidates`).
+   Amended on 2026-12-27: the owner's own record comes first and the crossing rules apply, as for the first program ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2, "one walk for both agent programs"); the two sentences on the order below no longer hold.
    The record is released to the session by the rule of ADR-1892 section 6 as amended (E-95, `access.org_relayed`): the session's device takes the relay form (`relay.runs_relay`) and a central executor that serves the relay online holds the current epoch of `OCK`; the session's own device holding `OCK` releases nothing.
    The release of the organization's first-program subscriptions still reads the session's device until gate 3 of central-executor.md section 13.1 is built; this record, new with this amendment, takes the amended rule at once.
    It takes the task owner's own record of the same family and model only when the organization holds none, no such relay serves the session, or the organization's record is used up or refused.
    Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md), behind the switch `admin_private_accesses`.
-   There a session of an admin's private organization takes, after its own organization's record and before its owner's own, the record of each organization its owner is an active admin of in which its device acts, the first free one, each released by the same rule (`access.org_program_steps`).
+   There a session of an admin's private organization takes, after its own organization's record and before its owner's own, the record of each organization its owner is an active admin of in which its device acts, the first free one, each released by the same rule.
+   Amended on 2026-12-27: those records stand in one ranking with the organization's own, not in the order of the organizations.
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
    Such a session is held by urgency like one of the first program, by the figure of the second program's subscriptions of the organization ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), amendment of 2026-12-27).
    Its row of the decision log names the source `shared` and the record's ID in `chosen`, so it is a moment the organization's subscriptions served (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends an outage, which counts the subscriptions of both programs ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
    A record the runner of the session's device refused is a candidate of the decision log with the reason `runner_refused`, also when it is the organization's only one.
-   One that also needs a login, is blocked or used up is logged and treated as that and counts for no device, as for the first program (`agent_hub.models.access._unbarred`).
+   One that also needs a login, is blocked or used up is logged and treated as that and counts for no device, as for the first program (`agent_hub.models.access.candidates`).
    With nothing else a main session waits for a used-up record, and for one that is blocked or refused by the runner it gets only the time to look again (`limits.PROBE`) and fails at its start with `model_access_unavailable`, as for the first program.
    The start counts for that device only when the session never worked and failed with `model_access_unavailable` or `combination_unavailable`, its newest decision there named no access and held no eligible subscription, and the refusal was `missing`, `unreadable` or `record_invalid` (`agent_hub.scheduler.health.DEVICE_ACCESS`).
    The hub's next attempt, which only the newest main session of a task gets (ADR-371), avoids the device while another one is eligible.
@@ -376,7 +378,7 @@ It must work in production as it is now, without the relay.
 
 1. **One rule for both.**
    The organization's record of the second program's family is released to a session by exactly the function that releases the organization's first-program subscriptions (`agent_hub.models.access.released_owners`, the rule of `eligibility.eligible_owners`): the session's device holds the organization's credential key.
-   `access._shared`, `access._served` and `access.org_program_step` (through `org_released`) call that one function; `org_relayed` is gone.
+   `access._shared`, for the records of both programs, and `access._served` read the release through that one function; `org_relayed` is gone.
    When gate 3 brings the relay of [KONZEPT E-95](../KONZEPT.md#e-95), that change is made in `released_owners` for both, never for one of them alone.
    A refusal by the runner of the session's device bars the record for the session, as for every own and shared record (`limits.refused_by` with the session's device).
 2. **Access on the device.**
@@ -519,21 +521,23 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
    A session's decision adds only one read there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`).
    The devices of an organization are asked only once it holds a further record.
-   In an admin's private organization the reviewer and the model picker (`choice._further_record`) ask them as well.
+   In an admin's private organization the reviewer and the model picker (`choice._family_pool`) ask them as well.
    A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
    The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
-2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
-   A lone primary record is judged as before (`_record_step`).
-   An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
+2. **The choice** (`access.candidates`, `access.choose`).
+   Amended on 2026-12-27: a lone record is judged by the same rule, and all records of all served organizations stand in one ranking.
+   Each record is judged by its own limits, its own newest reading and its own need of a login.
    A record that needs a login is refused, as an owner's own refused login is.
    Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest selection figure wins, then the fewest placements, then the ID (`access.order_key`).
-   A record that is deferred, on probation or refused this session lately is passed over while another one is free.
+   A record that is deferred, on probation or refused this session lately is passed over while another one is free; while none is, the session waits for the earliest release among them.
+   A record the session's device does not hold the organization's key of, or whose signature does not verify, is not eligible and names no time to wait for: without another access the session ends `combination_unavailable`.
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
    The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
+   A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
@@ -734,6 +738,7 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
      Both check the signature of a record themselves before they open it, whatever the hub says.
    - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
      The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold only released further records of the first program, and a changed key voids them as well.
+     The decision asks for the verdict of the organization's records of the second program itself, with these kept checks (ADR-1963 section 1b).
      A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.

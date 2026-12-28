@@ -11,6 +11,8 @@ GET /build-manifest.json,1.5,2026-12-26T10:52:52.242Z,
 
 GET /community,0.6,2026-12-26T09:30:36.586Z,
 
+GET /community/mutes,0.3,2026-12-27T14:21:26.637Z,
+
 GET /connect,0.5,2026-12-26T09:30:36.488Z,
 
 GET /deploy/{target}/{request},0.6,2026-12-26T09:30:36.615Z,
@@ -181,15 +183,49 @@ GET /o/{org}/starts,0.6,2026-12-26T09:30:36.551Z,
 
 GET /o/{org}/t/{task},0.5,2026-12-26T09:30:36.498Z,
 
+GET /o/{org}/t/{task}/charges,0.5,2026-12-27T14:20:41.511Z,
+
+GET /o/{org}/t/{task}/charges/people,0.3,2026-12-27T14:20:45.194Z,
+
 GET /o/{org}/t/{task}/children,0.6,2026-12-26T10:15:18.465Z,
+
+GET /o/{org}/t/{task}/consumption/machines,0.3,2026-12-27T14:20:52.954Z,
+
+GET /o/{org}/t/{task}/consumption/sessions,0.2,2026-12-27T14:20:48.922Z,
+
+GET /o/{org}/t/{task}/fields,0.3,2026-12-27T14:20:19.552Z,
+
+GET /o/{org}/t/{task}/history,0.2,2026-12-27T14:21:08.505Z,
+
+GET /o/{org}/t/{task}/labels,0.3,2026-12-27T14:20:23.471Z,
+
+GET /o/{org}/t/{task}/links,0.2,2026-12-27T14:20:15.914Z,
+
+GET /o/{org}/t/{task}/operations,0.3,2026-12-27T14:20:30.823Z,
+
+GET /o/{org}/t/{task}/operations/{operation}/result,0.3,2026-12-27T14:21:00.237Z,
+
+GET /o/{org}/t/{task}/people,0.3,2026-12-27T14:21:05.037Z,
 
 GET /o/{org}/t/{task}/pulls,0.5,2026-12-26T09:30:36.499Z,
 
+GET /o/{org}/t/{task}/queue,0.3,2026-12-27T14:20:27.322Z,
+
 GET /o/{org}/t/{task}/rule-runs,0.5,2026-12-26T09:30:36.504Z,
+
+GET /o/{org}/t/{task}/sessions,0.2,2026-12-27T14:20:34.479Z,
+
+GET /o/{org}/t/{task}/sessions/{session}/files,0.3,2026-12-27T14:20:56.472Z,
+
+GET /o/{org}/t/{task}/sessions/{session}/record,0.5,2026-12-27T14:20:38.066Z,
 
 GET /o/{org}/t/{task}/todos,0.5,2026-12-26T09:30:36.503Z,
 
 GET /o/{org}/t/{task}/watchers,0.5,2026-12-26T09:30:36.501Z,
+
+GET /o/{org}/t/{task}/whiteboard,0.3,2026-12-27T14:21:11.978Z,
+
+GET /o/{org}/t/{task}/whiteboard/{entry}/history,0.3,2026-12-27T14:21:16.016Z,
 
 GET /o/{org}/t/{task}/worklogs,0.5,2026-12-26T09:30:36.502Z,
 
@@ -245,7 +281,11 @@ GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
 
 GET /o/{org}/w/{wg}/whiteboard,0.6,2026-12-26T09:30:36.529Z,
 
+GET /o/{org}/w/{wg}/whiteboard/{entry}/history,0.2,2026-12-27T14:21:23.136Z,
+
 GET /o/{org}/whiteboard,0.5,2026-12-26T09:30:36.528Z,
+
+GET /o/{org}/whiteboard/{entry}/history,0.2,2026-12-27T14:21:19.583Z,
 
 GET /o/{org}/workgroups,0.5,2026-12-26T09:30:36.535Z,
 

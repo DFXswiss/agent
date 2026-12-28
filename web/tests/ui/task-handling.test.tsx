@@ -1132,6 +1132,7 @@ describe('the task overview', () => {
     const t = await overview();
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(await screen.findByTestId('table.columns'));
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Handling' } });
     const item = screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'handling')!;
     expect(item).toHaveTextContent('Handling');
     fireEvent.click(within(item).getByTestId('table.columns.toggle'));
@@ -1181,7 +1182,8 @@ describe('the task overview', () => {
     expect(screen.queryByTestId('tasks.filter.handling')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(await screen.findByTestId('table.columns'));
-    expect(screen.getAllByTestId('table.columns.item').some((node) => node.dataset.column === 'handling')).toBe(false);
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Handling' } });
+    expect(screen.getByTestId('table.columns.picker.none')).toBeInTheDocument();
   });
 });
 

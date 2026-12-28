@@ -186,7 +186,7 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
             assert priced is None or priced["context_window"] == windows[model]
             assert _access(found, model) == {
                 "subscription": (False, "no_access" if family == "openai" else "not_offered", None),
-                "operator": (False, "not_offered", None),
+                "operator": (False, "no_access" if family == "openai" else "not_offered", None),
                 "api_key": (False, "no_access", None),
                 "platform": (False, "not_offered", None),
             }
@@ -218,8 +218,8 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
     keys: Keys,
 ) -> None:
     """ADR-1882 as amended on 2026-12-21: the organization's subscription of the second program serves every session of
-    the organization, so a member without an own record of the family sees its models selectable on the subscription
-    kind (`choice._family_access` with `access.org_record`); the API key stays the member's own. Another organization's
+    the organization, so a member without an own record of the family sees its models selectable on the organization's
+    pool (`choice._family_pool` with `access.org_record`); the API key stays the member's own. Another organization's
     record makes nothing selectable here."""
     model = next(item.model_id for item in programs.FAMILY_MODELS["openai"])
     other = new_id()
@@ -244,7 +244,8 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
             assert _summary(found, model) == ("no_access", None, False)
     assert _summary(found, model) == ("available", None, True)
     held = _access(found, model)
-    assert (held["subscription"], held["api_key"]) == ((True, None, None), (False, "no_access", None))
+    assert held["operator"] == (True, None, None)
+    assert (held["subscription"], held["api_key"]) == ((False, "no_access", None), (False, "no_access", None))
 
 
 def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

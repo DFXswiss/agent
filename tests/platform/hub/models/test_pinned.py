@@ -724,7 +724,7 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
 def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str], kind: str
 ) -> None:
-    """A task pinned to the second program's family walks the one own step of its pinned kind (`program_step`): the
+    """A task pinned to the second program's family walks the one own step of its pinned kind (`own_step`): the
     owner's record `openai_<kind>` in `hub.credential`, which every device holding the owner's `CK` opens. Without it
     `credential`; with it the order names the pinned kind from the own record - no central executor, no relay, no
     record of the central store is asked, and nothing else (a Claude record, the organization's subscription, DFX
@@ -785,25 +785,23 @@ def test_the_second_programs_family_keeps_its_access_once_the_task_read_producti
 
         read = dataclasses.replace(facts, logs=True)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
-        kept = access_module._program_order(connection, read, reader)
-        assert kept is not None
+        kept = access_module._walked(connection, read, reader, None, None)
         assert (kept.kind, kept.source) == (body["access_kind"], "own")
         assert not access_module._logs_bar(read)
 
-        def never(*_args: Any) -> Any:
+        def never(*_args: Any, **_names: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
-        # a family outside the closed list fails closed exactly as before the amendment
+        # a family outside the closed list fails closed exactly as before the amendment, also for the hosted
+        # orchestrator, whose walk takes the organization's subscriptions alone (`pooled`)
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-        monkeypatch.setattr(access_module, "program_step", never)
-        monkeypatch.setattr(access_module, "org_program_steps", never)
+        monkeypatch.setattr(access_module, "own_step", never)
+        monkeypatch.setattr(access_module, "_program_reads", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
         assert access_module._logs_bar(read)
-        assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
-        # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
-        assert reader.program == {}
-        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), reader) is None
+        for hosted in (None, read.org):
+            assert access_module._walked(connection, read, reader, hosted, None) == Order(reason=access_module.QUOTA)
+        assert reader.seen == {}  # no step was read
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
