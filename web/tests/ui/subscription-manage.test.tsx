@@ -160,7 +160,7 @@ describe('Manage subscriptions: the landing page', () => {
       hub.list = () => ({ ...list(), own_addresses: [] });
     });
     const all = await screen.findByTestId('submanage.overview.show-all');
-    expect(all).toHaveTextContent('Show all 11');
+    await waitFor(() => expect(all).toHaveTextContent('Show all 11'));
     expect(screen.queryByTestId('submanage.empty')).toBeNull();
     fireEvent.click(all);
     expect(await screen.findByTestId(`subcard.${id(0)}`)).toBeVisible();

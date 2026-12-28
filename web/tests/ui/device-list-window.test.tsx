@@ -181,10 +181,20 @@ describe('one device', () => {
         ? { devices: [hubDevice(dev1)], next_before: null }
         : { devices: [hubDevice(dev2)], next_before: 'c1' },
     );
+    w.client.on('GET /v1/monitoring/overview', () => ({
+      devices: [],
+      vms: [],
+      sessions: [],
+      workvms: [],
+      next_before: null,
+      total: 0,
+    }));
     mount(w, `${dev1}/vms`);
     await waitFor(() => expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?device=${dev1}&limit=1`]));
     expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
-    expect(await screen.findByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev1);
+    expect(await screen.findByTestId('devices.vms.none')).toBeInTheDocument();
+    const read = w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
+    expect(read.some((target) => target.includes('part=device') && target.includes(`device=${dev1}`))).toBe(true);
   });
 
   it.each(['unknown', 'unknown/vms'])(

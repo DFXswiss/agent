@@ -346,14 +346,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 7,
+    count: 8,
     reason:
-      "the orgs whose names are read, on the overview and on the page of a device's VMs (GET /v1/me, a handful, they " +
-      "render nothing), the hub's three " +
+      "the orgs whose names are read, on the overview and on the pages of a device's VMs and organizations (GET " +
+      "/v1/me, a handful, they render nothing), the hub's three " +
       'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
       'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the seven ' +
       'fixed VM ' +
-      'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
+      'groups of one device and the first ten orgs one platform device serves (all are a WindowedList); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
   'src/ui/screens/platform-fleet/FleetState.tsx': {
