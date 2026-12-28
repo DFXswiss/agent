@@ -277,8 +277,9 @@ def _same_combination(
     connection: Connection, task_id: UUID, wg_id: UUID, given: Given, stored_model: str | None
 ) -> bool:
     """A repeated `POST /v1/tasks` names what the task holds: the same combination when it names one, and the same
-    model - for a pinned task that names neither a combination nor a model, the model of its workgroup's default
-    (ADR-1027: the model the first request took from it)."""
+    model - for a pinned task that names neither a combination nor a model, the model the first request took from its
+    workgroup's default (ADR-1027), whatever that default says now. A task stored before the hub kept where its model
+    came from is compared with the default of now."""
     pinned = pinning.of_task(connection, task_id)
     if given.combination.names_combination:
         named = tuple(given.combination.values.get(name) for name in combinations.FIELDS)
@@ -286,8 +287,11 @@ def _same_combination(
             return False
     if stored_model == given.model_id:
         return True
-    defaulted = given.model_id is None and pinned is not None and not given.combination.names_combination
-    return defaulted and stored_model == defaults.of(connection, wg_id)[1]
+    if given.model_id is not None or pinned is None or given.combination.names_combination:
+        return False
+    if pinned.defaulted is not None:
+        return pinned.defaulted
+    return stored_model == defaults.of(connection, wg_id)[1]
 
 
 IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
@@ -757,6 +761,9 @@ def create_task(
             # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
             limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
             window=start,
+            # the hosted orchestrator's task and an analysis get no role model (`_role_model`)
+            handling=None if orchestrator or analysis is not None else stored_handling,
+            starts=not captured,
             now=now,
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
@@ -953,6 +960,8 @@ def _pin_for_new_task(
     orchestrator: bool,
     limited: bool,
     window: bool,
+    handling: str | None,
+    starts: bool,
     now: datetime,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
@@ -972,6 +981,8 @@ def _pin_for_new_task(
                 context.config.platform_root_key,
                 admin_on=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
                 now=now,
+                handling=handling,
+                starts=starts,
             ),
             orchestrator=orchestrator,
             limited=limited,

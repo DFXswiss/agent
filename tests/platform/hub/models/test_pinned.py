@@ -153,6 +153,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
         "set_at": None,
     }
     assert found["agent_combinations"] == combinations.published()
+    assert found["agent_program_choice"] is True
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
