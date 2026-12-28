@@ -917,7 +917,8 @@ describe('a record whose read started before a write ended says nothing of that 
     expect(failed.getAttribute('data-code')).toMatch(/^address_/);
     expect(failed).toHaveTextContent('Not saved (name “Written”): ');
     await settle();
-    expect(hub).toMatchObject({ puts: 0, asked: 0 });
+    // the one read is the write's own, of the address the hub holds (`readStoredAddress`): the page reads nothing again
+    expect(hub).toMatchObject({ puts: 0, asked: 1 });
     expect(found.getByTestId('subcard.name')).toHaveValue('Written');
   });
 
@@ -1124,7 +1125,8 @@ describe('the focus after a save that failed', () => {
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SECOND },
   ])('is back on $button ($id)', async ({ form, button, failed, id }) => {
     const w = await page();
-    if (id === SECOND) await w.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true });
+    if (id === SECOND)
+      await w.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true });
     else await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
