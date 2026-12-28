@@ -271,7 +271,8 @@ of a check follows the same rule: `error` for an open check, the final status Gi
 Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not
 stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
 good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
-reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
+reason=<expired|full|kind>`). A head followed anew drops those of the statuses it posts itself (`_overtake`), and a
+restart loses them all. Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -1400,7 +1401,8 @@ class Controller:
     """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
     slug: str | None = None
     leftovers: list[Leftover] = field(default_factory=list)
-    """The last aggregate of superseded heads that GitHub has not taken yet, posted again every tick (`_flush`)."""
+    """The last words of superseded heads (a check's own status or the aggregate) that GitHub has not taken yet, posted
+    again every tick (`_flush`); in memory only, so a restart loses them."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -2835,12 +2837,26 @@ class Controller:
         return self.wall() - pull.created_at < LINK_WAIT_S
 
     def _store(self, head: Head) -> None:
-        """Follow `head`; a head that comes back is followed anew, so the last word of its earlier turn (a leftover)
-        no longer applies. Until then - also when its acceptance ends early - the leftover stays."""
-        self.leftovers = [
-            item for item in self.leftovers if (item.repository.key, item.sha) != (head.repository.key, head.sha)
-        ]
+        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew, so a last word of
+        its earlier turn (a leftover) no longer applies where it posts a status itself (`_overtake`). Until then - also
+        when its acceptance ends early - the leftover stays."""
+        self._overtake(head)
         self.heads[(head.repository.key, head.number)] = head
+
+    def _overtake(self, head: Head) -> None:
+        """Drop the leftovers of the head's commit on each context the head posts itself now: an old last word never
+        follows a newer status. One of a context it does not post - a check the definition no longer names, a heavy one
+        no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head without
+        checks - stays until GitHub takes it, else that status would stay `pending` or lose its `failure`."""
+        posts = {context for context, _state, _description in head.extra}
+        posts |= {run.check.context for run in head.runs if posts_check(head.repository, run)}
+        if head.repository.aggregated and head.runs:
+            posts.add(aggregate.CONTEXT)
+        self.leftovers = [
+            item
+            for item in self.leftovers
+            if (item.repository.key, item.sha) != (head.repository.key, head.sha) or item.context not in posts
+        ]
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -2916,6 +2932,8 @@ class Controller:
         runs between the pull requests of a poll, `_between`). The orphan leaves `orphans` once the runs are added."""
         orphan = self._adopt(head)
         grown = await self._grow_runs(head)
+        if grown:
+            self._overtake(head)  # the runs it added post their own statuses
         if grown and orphan is not None:
             self.orphans = [item for item in self.orphans if item is not orphan]
             if await self._accepted(head, len(head.runs)):  # its runs came from the ledger alone
