@@ -109,6 +109,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
     "/v1/orgs/{org}/release-reviews": "capped:10",
+    # ADR-3726: the five acts on one pull request and the newest `personacts.store.SHOWN` (10) acts
+    "/v1/orgs/{org}/person-acts": "capped:10",
     "/v1/orgs/{org}/records/{record}/findings": "paged",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
