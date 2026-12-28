@@ -160,7 +160,7 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     legacy = studio.desk.record(writer, FIRST)
     assert studio.desk.put(writer, legacy, 0).status_code == 200
     primary, second = str(legacy["header"]["id"]), _own(studio, writer)
-    further = uses._put(studio.desk, writer, pool=False, orgs=[studio.org])
+    further = uses._put(studio.desk, writer, FIRST, pool=False, orgs=[studio.org])
     _aged(studio, second, further, primary)
     answer = _mine(writer)
     rows = answer["subscriptions"]
@@ -173,7 +173,7 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     assert [row["owner_id"] for row in rows] == [writer.id] * 3
     assert [row["use"] for row in rows] == [NOBODY, {"pool": False, "orgs": [studio.org]}, NOBODY]
     # what the hub cannot say of the second provider is null in the same field
-    assert [row["fable_state"] for row in rows][0] is None
+    assert rows[0]["fable_state"] is None
     assert [row["duplicate"] for row in rows] == [False, False, False]
     assert [row["limits"] for row in rows] == [[], [], []]
     old = _mine(writer, "")

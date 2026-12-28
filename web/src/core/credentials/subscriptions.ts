@@ -64,7 +64,6 @@ import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
 import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
   type Capability,
