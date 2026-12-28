@@ -19,7 +19,7 @@ from agent_guest.catalog import Budget, ModelPolicy, policy_from
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.credential import Handoff, handoff
-from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, session_token
+from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, guarded, session_token
 from agent_guest.gateway_credentials import (
     OAUTH_BETA,
     RESERVED_HEADERS,
@@ -51,7 +51,7 @@ def sse(name: str, data: object) -> bytes:
 
 
 def test_meter_reads_split_sse_events_with_crlf() -> None:
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     start = {
         "type": "message_start",
         "message": {"provider": "Nebius", "usage": {"input_tokens": 10, "cache_read_input_tokens": 3}},
@@ -82,35 +82,57 @@ def test_meter_reads_split_sse_events_with_crlf() -> None:
         sse("message_delta", {"type": "message_delta", "usage": {"input_tokens": True, "output_tokens": -1}}),
         sse("message_delta", {"type": "message_delta", "usage": {"cost": True, "output_tokens_details": [1]}}),
         sse("message_delta", {"type": "message_delta", "usage": {"cost": -1.0, "output_tokens_details": {}}}),
+        sse("message_delta", {"type": "message_delta", "usage": {"cost": 10**400}}),  # above the largest float
+        sse("message_delta", {"type": ["message_delta"], "usage": {"output_tokens": 1}}),
+        b"event: message_delta\ndata: " + b"[" * 200_000 + b"\n\n",
         sse("message_delta", {"type": "message_delta", "usage": {"cost": "0.1"}}),
         sse("message_delta", {"type": "message_stop_message_delta"}),
     ],
 )
 def test_meter_ignores_malformed_usage(event: bytes) -> None:
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     meter.feed(event)
     meter.finish()
     assert (meter.tokens, meter.thinking, meter.cost, meter.provider) == ({}, 0, None, None)
 
 
 def test_meter_ignores_infinite_cost() -> None:
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     meter.feed(b'{"usage": {"cost": 1e999}}')
     meter.finish()
     assert meter.cost is None
 
 
+@pytest.mark.parametrize("window", [False, True])
+@pytest.mark.parametrize("read", [True, False], ids=["read-before", "nothing-read"])
+def test_a_meter_that_failed_reads_nothing_more(capsys: pytest.CaptureFixture[str], read: bool, window: bool) -> None:
+    """What was read before stays; `unread`, so an answer in the compaction window is refused (fail closed)."""
+    meter = UsageMeter(window=window)
+    if read:
+        meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 2}}))
+
+    def fails() -> None:
+        raise RuntimeError("some of the content")
+
+    guarded(meter, fails)
+    assert capsys.readouterr().err == "agent-guest-api: reading the usage of an answer failed: RuntimeError\n"
+    meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 3}}))
+    meter.finish()
+    assert (meter.unread, meter.answer) == (True, None)
+    assert meter.tokens == ({"output_tokens": 2} if read else {})
+
+
 def test_meter_reads_many_events_of_one_chunk() -> None:
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     deltas = b"".join(sse("content_block_delta", {"type": "content_block_delta"}) for _ in range(500))
     meter.feed(deltas + sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 3}}) + b"event: x")
     assert meter.tokens == {"output_tokens": 3}
-    assert bytes(meter._buffer) == b"event: x"
+    assert not meter.unread
 
 
 def test_meter_skips_an_oversized_event(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gateway_module, "MAX_SSE_EVENT", 64)
-    meter = UsageMeter(streaming=True)
+    meter = UsageMeter()
     meter.feed(b"event: content_block_delta\ndata: " + b"x" * 100)
     meter.feed(b"y" * 10 + b"\n\n")
     meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 2}}))
@@ -118,17 +140,17 @@ def test_meter_skips_an_oversized_event(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_meter_json_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
-    meter = UsageMeter(streaming=False)
+    meter = UsageMeter()
     meter.feed(b'{"provider": "Fireworks", "usage": {"input_tokens": 1')
     meter.feed(b', "output_tokens": 2}}')
     meter.finish()
     assert (meter.tokens, meter.provider) == ({"input_tokens": 1, "output_tokens": 2}, "Fireworks")
-    broken = UsageMeter(streaming=False)
+    broken = UsageMeter()
     broken.feed(b"<html>")
     broken.finish()
     assert broken.tokens == {}
     monkeypatch.setattr(gateway_module, "MAX_USAGE_JSON", 8)
-    large = UsageMeter(streaming=False)
+    large = UsageMeter()
     large.feed(b'{"usage": {"input_tokens": 1}}')
     large.feed(b"{}")
     large.finish()
@@ -482,7 +504,7 @@ class BrokenJournal:
 
 def test_journal_failure_is_logged_not_raised(capsys: pytest.CaptureFixture[str]) -> None:
     gateway = Gateway(BrokenJournal())  # type: ignore[arg-type]
-    gateway._usage(_Call(SESSION_ID, OPUS, b"{}", True), 200, 10, UsageMeter(streaming=False), outside=False)
+    gateway._usage(_Call(SESSION_ID, OPUS, b"{}", True), 200, 10, UsageMeter(), outside=False)
     assert capsys.readouterr().err == "agent-guest-api: journal usage failed: unavailable\n"
 
 

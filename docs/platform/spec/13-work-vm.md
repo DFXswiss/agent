@@ -121,8 +121,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Unchanged: the cores of one VM at most (`decisions.workvm.max_size`; for a test VM what the device physically has) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
-  Once the runner's connection announced `work.placed` (ML-18, no runner does yet) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
+  Once the runner's connection announced `work.placed` (ML-18, every runner since contracts/changes/ML-18-ANNOUNCED.md) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
   A device that becomes unready only between that look and the check of the start asks the hub as well before it refuses.
+  A hub that does not answer such a start and placed nothing for it holds it for at most 4 s, whether it cannot be reached or takes the request and stays silent: a poll ends then, and the device names its own reason.
+  The device does not wait longer for the answer to the close of the ticket either; a ticket whose close never arrives holds nothing at the hub once its lease lapsed (30 s, with a placement 90 s).
   When no other device gives it a VM, the device's own checks answer: the session gets the true reason, with the code and message above, or a start here by a new ticket if the device can start again.
   This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
   The time already waited for another device comes on top of the time of these checks and of that new ticket.
@@ -1274,8 +1276,9 @@ machine-id at first boot (cloud-init new instance-id).
     admits, the reason the hub named last in `held_back` of its answer `waiting` (`turn`, `busy`, `disk`; its `refused`
     keeps the reason of the device's own check; ML-16, contracts/changes/ML-16-WORK-START-HELD-BACK.md).
     A placed start (ML-18, switch `work_vm_anywhere`) gets `held_back` too: its reason, judged over every eligible device
-    of the workgroup (`agent_hub.workplace.store.admit`), is `turn`, `ineligible`, `refused` (only a device that refused
-    or lost the ticket's placement a short while ago could take it), `disk` or `busy`, with the caller's figures, each
+    of the workgroup (`agent_hub.workplace.store.admit`), is `turn`, `ineligible`, `refused` (only a device that a short
+    while ago refused the ticket's placement or let its placement lease expire before the VM started could take it; a
+    running VM that is lost leaves its ticket closed), `disk` or `busy`, with the caller's figures, each
     null where the hub read none; as above, a `refused` keeps a reason the device's own check named (`_hub_held`).
     While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
     `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none); the hub's first answer
@@ -1410,6 +1413,7 @@ machine-id at first boot (cloud-init new instance-id).
   The row is written before the hub is asked (`stopping`, then `starting` with `stopped_at` set), so after a crash or without an answer the pass or the next call tells the hub to stop again.
   The row keeps the newest resume the hub named (`remote_resumed_at`), and every stop and resume names it: one that arrives late changes nothing.
   A resume without an answer is repeated until the hub answers it, and only then the VM is stopped.
+  That stop names the attempt anew at the hub also when the placement is stopped already, so a resume that arrives after it starts no VM: neither when the target was offline for the repeated one, nor when this device restarted meanwhile.
   The 180 s bound only the wait of that caller: a caller that stops waiting tells the hub `stop`, and the next call starts the VM again.
   The device asks with the ticket of the session that requested the VM, which the hub answers while that session is suspended as well (03-api.md §6.1), so another session of the task can start the VM.
   A job a stop that was cut off left open is `lost` once the VM is stopped.
@@ -1425,15 +1429,20 @@ machine-id at first boot (cloud-init new instance-id).
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`; a stopped one whose keep time passed ends with `idle`.
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
+  A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
+  While a stream holds it has its own 600 s, and it ends as soon as the hub says that the placement ended.
   The VM of an ended placement is deleted with that call, not at the next pass; `workvm_exec` starts a new one once the hub took that end.
   The session hears once what became of a command whose call got no answer: it did not run, it ran, or it is not known whether it ran.
   "Did not run" is said only when its start was not sent whole or its device started no process for it; only such a command may be run again without a look at what it did.
   While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
+  So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
+  Its device refuses a start whose VM was not ready within 60 s after the call reached it.
   The live picture of a browser, the SSH agent connection of a job and the connection of a person to the browser's screen reach a placed VM over the same stream as the calls (`PlacedShell.spawn`), and so do the files of `browser_upload`.
-  While one of them runs, the target counts the VM as in use; it ends with its stream or its placement and is not started again by itself.
+  While one of them runs or starts, the target counts the VM as in use, looked up again under the VM's lock before an idle stop, and the idle time counts from its end; it ends with its stream or its placement and is not started again by itself.
   One that does not start is answered like one that does not start on one device.
+  The session's device gives a start up after 30 s, also while a stopped VM still starts for it: then no process is started, but the VM goes on starting, and the next call or process uses it.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
   No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.
   Both kinds stay in the contracts, because the events stored before stay readable; their form was:
@@ -1876,7 +1885,9 @@ Example, two parts and their combination:
 ```
 
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
-- The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`; no runner announces it yet, so nothing of this section runs until the rest of ML-18 is merged.
+- The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
+  While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
+- At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; after it the last report is `ended`.
 - The VM idles, stops, starts again at the next call and goes after its keep time like the device's own work VMs, by the time of the last call it served.
@@ -1894,19 +1905,22 @@ Example, two parts and their combination:
 - **A stop keeps the disk, as for a VM on the session's own device (§7)**: the session's device tells the hub `stop` (section 8), and the hub holds the placement as `stopped` with `kept_until` (`agent_hub.workplace.store`, 03-api.md, `POST /v1/device/work-placements/cancel` with `action`).
   - The target that finds `stopped` in its list or in the answer to a report ends the calls and the stream, stops the VM and renews its lease no more.
   - The disk stays on the target, sealed with the task's key as before, for the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default) since the stop; a resume that fails does not renew that time.
+    The target counts it from the same stop, also after a resume that failed there and while the hub is not reachable; when its list names a later `kept_until`, it keeps the disk until then.
   - A stopped placement takes disk on its target, no RAM and no CPU, and no lease ends it: a target that goes offline keeps it.
   - A resume starts that disk on that device, after the device's physical check, or it says why not: the target is offline (`device_offline`), its runner may get no work VM (`device_outdated`), it refused, it fell silent, or the VM did not run within 5 minutes (`start_timeout`).
     The placement stays `stopped` then, and the session's call fails as one of a stopped VM whose disk is out of reach (`workvm_unavailable`); a new empty disk never takes its place.
     The target finds the resume as `placed` with `kept_until`; it reports a start that fails as `refused` and keeps the disk, and a disk that is gone as `ended` with the reason `disk_gone`.
   - Every resume is an attempt of its own, named by `resumed_at`, which the order names and every report repeats: a report or a request of an older one changes nothing.
     To a report of an older attempt the hub answers `stopped`, also when the session needs the VM again already: the VM stops, so no call from before goes on, and the newer attempt starts from the disk.
-    A VM that still runs when an attempt begins, because its stop failed or a restart of the runner found it running, stops first; while its end is not confirmed the attempt is `refused` with `workvm_unavailable`.
+    A VM that still runs when an attempt begins, because its stop failed, stops first; while its end is not confirmed the attempt is `refused` with `workvm_unavailable`.
     After a restart of the runner an attempt waits until the VM of its own placement was taken up, not for any other VM.
   - A resume never moves to another device, although a start may take any ([E-92](../KONZEPT.md#e-92)): the disk is on this one.
   - The hub ends the placement, and the target deletes the disk, once the time passed, the session ended, the task closed, the source no longer names the placement, or `work_vm_anywhere` went off.
     A target that was offline then deletes it when its desired state no longer lists the placement, and at the latest after its own keep time for a stopped VM, counted from the stop, also while the hub is not reachable.
   - A stopped disk outlives a restart of the runner like a stopped VM of the device's own sessions: nothing runs in it, and the calls after a resume have a key of their own, so none from before is repeated.
     Its row names the placement (`runner.workvm.placement`, set before `accepted`), and the new runner deletes every disk no listed placement keeps, also when the list is empty.
+  - A resume is handed over once the hub answered `started` with `running`; until then the row of the VM is `running` with `stopped_at` still set.
+    A runner that ends in between served no call in it, so the new one stops that VM and keeps its disk, and the placement starts it again.
 
 ### 12.2e Model access of a run (ADR-2970)
 - `model`: `{models, max_tokens}`, 1 to 4 model IDs the access of the session covers and 1 to 20,000,000 tokens.

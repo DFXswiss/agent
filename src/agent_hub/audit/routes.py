@@ -21,6 +21,8 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
+from agent_hub.db import snapshot
+from agent_hub.errors import HubError
 from agent_hub.events import tally
 from agent_hub.events.routes import parse_count
 from agent_hub.features import MERGE_REQUESTS
@@ -42,11 +44,25 @@ def _list(
     before: str | None,
     limit: int,
     paged: bool,
+    counted_task: bool,
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         return query.list_audit(
-            connection, org, user, filters=filters, before=before, limit=limit, window=window, paged=paged
+            connection,
+            org,
+            user,
+            filters=filters,
+            before=before,
+            limit=limit,
+            window=window,
+            paged=paged,
+            counted_task=counted_task,
         )
+
+    if counted_task:  # one snapshot for the right, the window of the task and its page
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -80,6 +96,7 @@ async def get_audit(
     wg: str | None = None,
     on_behalf_of: str | None = None,
     target: str | None = None,
+    total: str | None = None,
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
@@ -97,11 +114,22 @@ async def get_audit(
         }
     )
     window = query.parse_window(start, end)
+    if total is not None and (total != "true" or task is None or target is not None or before is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/total"]})
     paged = before is not None or limit is not None  # only a request for a page names the total of a history
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
         functools.partial(
-            _list, context, user, org_id, filters=filters, window=window, before=before, limit=count, paged=paged
+            _list,
+            context,
+            user,
+            org_id,
+            filters=filters,
+            window=window,
+            before=before,
+            limit=count,
+            paged=paged,
+            counted_task=total is not None,
         )
     )
 

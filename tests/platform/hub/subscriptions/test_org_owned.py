@@ -37,6 +37,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.walking import refused, walk
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -1167,3 +1168,73 @@ def test_a_committed_rotation_or_record_write_announces_its_moved_candidate_list
     refused = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin])
     assert refused.status_code == 409
     assert moved == after_write
+
+
+def test_the_subscriptions_of_an_organization_are_read_by_pages(desk: Any) -> None:
+    studio = _studio(desk)
+    reader, path = studio.scene.admin.browser, f"/v1/orgs/{studio.org}/subscriptions"
+    _first_key(studio)
+    for _ in range(3):
+        _created(studio)
+    whole = reader.get(path).json()
+    listed = whole["subscriptions"]
+    assert (len(listed), "subscriptions_total" in whole) == (3, False)
+    cut = reader.get(path, params={"limit": "2"}).json()
+    assert (cut["subscriptions"], cut["subscriptions_total"]) == (listed[:2], 3)
+    assert (cut["program_records"], cut["program_records_total"]) == ([], 0)
+    for limit in (1, 2, 3):
+        assert walk(reader, path, "subscriptions", limit=limit, part="subscriptions") == (listed, {3})
+    assert walk(reader, path, "program_records", limit=1, part="program_records") == ([], {0})
+    assert refused(reader, path, part="members") == ["/part"]
+    assert refused(reader, path, before="x") == ["/before"]
+    assert studio.scene.writer.browser.get(path, params={"limit": "2"}).status_code == 404
+
+
+def test_the_subscriptions_of_an_organization_are_chosen_and_ordered(desk: Any) -> None:
+    """`need`, `state` and `sort` choose and order the rows, the requests beside them stay whole; a page with
+    `records=sealed` holds the records and the addresses of its rows alone."""
+    studio = _studio(desk)
+    admin, path = studio.scene.admin, f"/v1/orgs/{studio.org}/subscriptions"
+    reader = admin.browser
+    _first_key(studio)
+    for _ in range(4):
+        _created(studio)
+    made = [str(row["id"]) for row in reader.get(path).json()["subscriptions"]]  # newest change first
+    newest, late, idle, early = made
+    now = studio.hub.clock()
+    for record, blocker, minutes in ((late, "manual", 1), (early, None, 5)):
+        studio.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'token_refused', %s, %s, %s, %s)",
+            record,
+            studio.org,
+            blocker,
+            now - timedelta(minutes=minutes),
+            now,
+            studio.scene.device.id,
+        )
+    part = {"part": "subscriptions"}
+
+    def listed(limit: int, **asked: str) -> list[str]:
+        rows, totals = walk(reader, path, "subscriptions", limit=limit, **part, **asked)
+        assert totals == {len(rows)}
+        return [str(row["id"]) for row in rows]
+
+    for limit in (1, 3, 4):
+        assert listed(limit, sort="attention") == [late, early, newest, idle]
+        assert listed(limit, sort="waiting") == [early, late, newest, idle]
+        assert listed(limit, sort="waiting", need="1") == [early, late]
+        assert listed(limit, need="1") == [late, early]
+        assert (listed(limit, state="unknown"), listed(limit, state="exhausted")) == (made, [])
+    page = reader.get(path, params={**part, "limit": "2", "sort": "waiting", "records": "sealed"}).json()
+    assert [row["id"] for row in page["subscriptions"]] == [early, late]
+    for name in ("records", "addresses"):
+        assert [item["id"] for item in page[name]] == sorted((early, late)), name
+    whole, cut = reader.get(path).json(), reader.get(path, params={"limit": "1", "need": "1"}).json()
+    assert ([row["id"] for row in cut["subscriptions"]], cut["subscriptions_total"]) == ([late], 2)
+    assert (cut["rotation_due"], cut["owner_requests"]) == (whole["rotation_due"], whole["owner_requests"])
+    assert refused(reader, path, need="1") == ["/need"]
+    assert refused(reader, path, limit="1", sort="created") == ["/sort"]
+    assert refused(reader, path, limit="1", state="blocked") == ["/state"]
+    for stranger in (studio.scene.writer, studio.scene.stranger):
+        assert stranger.browser.get(path, params={**part, "need": "1", "records": "sealed"}).status_code == 404

@@ -10,7 +10,8 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
 `--hold` says what fails the call:
 
 - `all`: every reason. So develop judges itself, and with it the release `develop` -> `staging`.
-- `own`: only what the change since `--base` (`origin/develop`) brings, by the row at the commit the branch left it at:
+- `own`: only what the change since `--base` (`origin/develop`, or `origin/base` in a clone of the platform's bundle)
+  brings, by the row at the commit the branch left it at:
   - a run or endpoint without a row, a row without a run, a test in no run and a definition or file that cannot be read:
     these come from a change alone, never from time;
   - a row the branch changed that does not pass, such as a red run it entered. A branch that changes nothing but the
@@ -25,8 +26,9 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
 `heavy test rows` (ADR-3478): a heavy run starts only after fully green light checks, so no light check may ask for its
 row. The check fails while a run the change touches has no renewed row that passed or is ignored
 (`scripts/due_tests.py check`), and while the change brings a run without a row or with a row that does not pass. It
-is written to `--json` as an entry of its own and holds the pull request by its commit status alone: it never fails
-this call, unless it could not be judged.
+is written to `--json` as an entry of its own and holds the pull request by that alone: it never fails this call,
+unless it could not be judged. The report names every such run in full, which a commit status cuts, and apart from them
+the rows whose `ignored_until` may not stand there: those need an edit and no run.
 
 The report names the rows that pass today and are over 72 hours old within the next 24 hours, so that they are renewed
 before they hold a release. They fail nothing.
@@ -241,16 +243,22 @@ def result(
 def of_rows(root: Path, base: str, now: datetime, brought: Sequence[str]) -> tuple[dict[str, str], str]:
     """The entry and the report of the check `ROWS`; `brought`: the runs whose missing or red row the change itself
     brings, as the list of the heavy runs says it."""
-    text, lacking, valid = due.touched_text(root, base, now)
-    held = list(dict.fromkeys([*lacking, *brought]))
+    text, lacking, wrong = due.touched_text(root, base, now)
+    held = list(dict.fromkeys([*lacking, *(name for name in brought if name not in wrong)]))
+    edits = {name: why for name, why in wrong.items() if name not in held}
     report = f"# {ROWS}\n\n{text}\n"
+    if edits:
+        title = f"{len(edits)} with an `ignored_until` that may not stand there"
+        report += f"\n## {title}\n\nNo run is asked for these: correct the entry of each or take its time back, and"
+        report += " commit that.\n\n" + "".join(f"- `{name}`: {why}\n" for name, why in edits.items())
     if held:
         report += f"\n## {len(held)} without a row that passed or is ignored\n\nOnce every light check of this head is"
         report += " green, start each of these runs and commit its row.\n\n" + "".join(f"- `{name}`\n" for name in held)
-        message = f"{len(held)} heavy runs without a row that passed or is ignored: {', '.join(held)}"
+        more = f"; {len(edits)} entries to correct" if edits else ""
+        message = f"{len(held)} heavy runs without a row that passed or is ignored{more}: {', '.join(held)}"
         return entry(ROWS, "failure", message, "warning"), report
-    if not valid:
-        return entry(ROWS, "failure", "An `ignored_until` that may not stand there (job summary)", "warning"), report
+    if edits:
+        return entry(ROWS, "failure", f"No run missing, {title}: {', '.join(edits)}", "warning"), report
     return entry(ROWS, "success", text.partition("\n")[0], "notice"), report
 
 
@@ -266,14 +274,15 @@ def unjudged(context: str, error: Exception) -> tuple[dict[str, str], str]:
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Judge the two lists of the release gate before the release.")
     parser.add_argument("--hold", choices=("all", "own"), required=True, help="which reasons fail the call")
-    parser.add_argument("--base", default=due.BASE, help="what `own` compares with (default: %(default)s)")
+    parser.add_argument("--base", help=f"what `own` compares with, else {due.BASE}, or {due.BUNDLE_BASE} without it")
     parser.add_argument("--rows", action="store_true", help=f"with `own`: judge the heavy rows apart, as `{ROWS}`")
     parser.add_argument("--json", type=Path, help="write the commit statuses to this file")
     args = parser.parse_args(argv)
     if args.rows and args.hold != "own":
         parser.error("--rows needs --hold own")
     now = now or datetime.now(UTC).replace(microsecond=0)
-    base = args.base if args.hold == "own" else None
+    compared = due.base_of(root, args.base)
+    base = compared if args.hold == "own" else None
     entries = []
     brought: list[str] = []
     for context, read, before in LISTS:
@@ -288,7 +297,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     states = {found["state"] for found in entries}
     if args.rows:
         try:
-            found, report = of_rows(root, args.base, now, brought)
+            found, report = of_rows(root, compared, now, brought)
         except UNJUDGED as error:
             found, report = unjudged(ROWS, error)
             states.add("error")

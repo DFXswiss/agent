@@ -22,6 +22,7 @@ _ALTER_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s(.*?);", re.IGNORECASE | re.DOT
 _ADD_RE = re.compile(r"\bADD COLUMN (?:IF NOT EXISTS )?(\w+)", re.IGNORECASE)
 _DROP_RE = re.compile(r"\bDROP COLUMN (?:IF EXISTS )?(\w+)", re.IGNORECASE)
 _RENAME_RE = re.compile(r"ALTER TABLE hub\.(\w+)\s+RENAME COLUMN (\w+) TO (\w+)", re.IGNORECASE)
+_STATEMENTS = (_DROP_TABLE_RE, _RENAME_TABLE_RE, _TABLE_RE, _VIEW_RE, _ALTER_RE, _RENAME_RE)
 _NOT_COLUMNS = {"PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT", "EXCLUDE"}
 
 
@@ -33,26 +34,26 @@ def body_columns(body: str) -> set[str]:
 
 def migration_columns(directory: Path = MIGRATIONS) -> set[tuple[str, str]]:
     """The columns the hub migrations create (CREATE TABLE bodies, ADD COLUMN and views, which the live comparison
-    lists as well). An `ALTER TABLE` statement may add or drop several columns: every `ADD COLUMN` and `DROP COLUMN` up
-    to its semicolon counts."""
+    lists as well), each statement in its place. An `ALTER TABLE` statement may add or drop several columns: every
+    `ADD COLUMN` and `DROP COLUMN` up to its semicolon counts."""
     found: set[tuple[str, str]] = set()
     for path in sorted(directory.glob("*.sql")):
         text = path.read_text(encoding="utf-8")
-        for table in _DROP_TABLE_RE.findall(text):
-            found = {entry for entry in found if entry[0] != table}
-        for old, new in _RENAME_TABLE_RE.findall(text):
-            found = {(new if table == old else table, name) for table, name in found}
-        for table, body in _TABLE_RE.findall(text):
-            found |= {(table, name) for name in body_columns(body)}
-        for view, columns in _VIEW_RE.findall(text):
-            found |= {(view, column.split(".")[-1].strip()) for column in columns.split(",")}
-        statements = _ALTER_RE.findall(text)
-        for table, actions in statements:
-            found |= {(table, name) for name in _ADD_RE.findall(actions)}
-        for table, actions in statements:
-            found -= {(table, name) for name in _DROP_RE.findall(actions)}
-        for table, old, new in _RENAME_RE.findall(text):
-            found = (found - {(table, old)}) | {(table, new)}
+        for match in sorted((m for form in _STATEMENTS for m in form.finditer(text)), key=re.Match.start):
+            table, rest = match[1], match[2] if match.re.groups > 1 else ""
+            if match.re is _DROP_TABLE_RE:
+                found = {entry for entry in found if entry[0] != table}
+            elif match.re is _RENAME_TABLE_RE:
+                found = {(rest if name == table else name, column) for name, column in found}
+            elif match.re is _TABLE_RE:
+                found |= {(table, name) for name in body_columns(rest)}
+            elif match.re is _VIEW_RE:
+                found |= {(table, column.split(".")[-1].strip()) for column in rest.split(",")}
+            elif match.re is _RENAME_RE:
+                found = (found - {(table, rest)}) | {(table, match[3])}
+            else:
+                found |= {(table, name) for name in _ADD_RE.findall(rest)}
+                found -= {(table, name) for name in _DROP_RE.findall(rest)}
     return found
 
 
@@ -102,8 +103,21 @@ def test_the_migration_parser_reads_every_form_of_a_table_and_a_view(tmp_path: P
     assert migration_columns(tmp_path) == {("live", "a"), ("live", "c"), ("n_open", "a"), ("n", "a")}
 
 
+def test_the_migration_parser_reads_a_table_without_a_column_and_the_statements_in_order(tmp_path: Path) -> None:
+    """A table created without a column gets its columns from `ADD COLUMN`; a table created and renamed, or dropped
+    after a change, in one migration ends as its last statement leaves it."""
+    (tmp_path / "0001_a.sql").write_text(
+        "CREATE TABLE hub.bare (\n);\nCREATE TABLE hub.kept (\n);\nALTER TABLE hub.bare ADD COLUMN a uuid;\n"
+        "CREATE TABLE hub.old (\n  b uuid\n);\nALTER TABLE hub.old RENAME TO new;\n"
+        "ALTER TABLE hub.new ADD COLUMN c text;\nALTER TABLE hub.new RENAME COLUMN c TO d;\n"
+        "CREATE TABLE hub.gone (\n  e uuid\n);\nALTER TABLE hub.gone ADD COLUMN f text;\nDROP TABLE hub.gone;\n"
+    )
+    assert body_columns("") == set()
+    assert migration_columns(tmp_path) == {("bare", "a"), ("new", "b"), ("new", "d")}
+
+
 def test_the_map_covers_exactly_the_columns_of_the_migrations() -> None:
-    # The live comparison runs in E2E-09 and in tests/platform/hub/test_schema.py against the migrated database.
+    # The live comparison runs in E2E-09 and in tests/platform/hub/db/test_column_map.py against the migrated database.
     assert set(MAP) == migration_columns()
 
 
@@ -186,7 +200,7 @@ def test_report_lists_every_column_and_every_deviation(monkeypatch: pytest.Monke
     out = report(columns, bad)
     assert out["problems"] == [
         "audit.action: type bytea does not hold code",
-        "audit.detail: 2 value(s) not made of tokens",
+        "audit.detail: 2 value(s) its content type refuses",
         "audit.extra: column not in the map of 04-crypto.md section 7",
         "audit.gone: mapped but not in the schema",
     ]

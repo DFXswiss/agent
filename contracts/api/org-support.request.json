@@ -2,8 +2,26 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-support.request.json",
   "title": "GET /v1/orgs/{org}/support request",
-  "description": "query parameters (ADR-096, KOR-56)",
+  "description": "query parameters (ADR-096, KOR-56). `limit` (1 to 200) at most that many rows of each list with their totals; `part` with `before` and `limit` one page of that list (LISTS-ADMIN); `wg`, only with `part` = `releases`, that workgroup's release alone",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "part": {
+      "type": "string",
+      "enum": [
+        "releases",
+        "people"
+      ],
+      "description": "query parameter text: the list to read page by page"
+    },
+    "wg": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

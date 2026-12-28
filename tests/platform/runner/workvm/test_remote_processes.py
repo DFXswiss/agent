@@ -570,11 +570,12 @@ def test_a_process_whose_stream_has_ended_is_not_started(tmp_path: Path) -> None
     asyncio.run(body())
 
 
+@pytest.mark.parametrize("told", [True, False], ids=["told-to-stop", "only-cancelled"])
 def test_a_process_that_starts_after_its_placement_ended_is_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told: bool
 ) -> None:
     """A start that goes on although it was cancelled holds the end of the placement no longer than `END_SECONDS`, and
-    the process it brings ends."""
+    the process it brings ends, also when the end of its stream never told it to stop."""
     monkeypatch.setattr(remote, "END_SECONDS", 0.1)
 
     async def body() -> None:
@@ -593,7 +594,8 @@ def test_a_process_that_starts_after_its_placement_ended_is_ended(
         server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=stubborn)
         served = server._opened({"call": CALL, "kind": "agent", "argv": AGENT}, put, lambda _done: None)
         await asyncio.wait_for(begun.wait(), 10.0)
-        served.stop()
+        if told:
+            served.stop()
         await asyncio.wait_for(server.close(), 10.0)
         assert (program.processes, server.processes) == ([], 0)
         going.set()

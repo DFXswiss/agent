@@ -163,6 +163,7 @@ from agent_hub.automerge import (
     buildhours,
     check_details,
     declared,
+    heavyrows,
     heldchecks,
     holds,
     ignores,
@@ -1228,6 +1229,32 @@ def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[
     return state == "clean" or (state == "unstable" and lists is not None and checks.only_hub_statuses_open(*lists))
 
 
+def _required(
+    workflows: tuple[str, ...],
+    names: tuple[str, ...],
+    runs: list[dict[str, Any]] | None,
+    check_runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+) -> tuple[str, str | None]:
+    """The state of what the lifecycle requires, and that of its `workflows` alone (None: it requires none); `failure`
+    for `runs` None, the workflow runs that did not read."""
+    if not workflows:
+        return "success", None
+    if runs is None:
+        return "failure", "failure"
+    state = checks.workflows_state(workflows, runs)
+    return checks.worst((state, checks.required_state(names, check_runs, statuses))), state
+
+
+def _ignored_suites(ignored_names: set[str], runs: list[dict[str, Any]] | None) -> frozenset[int] | None:
+    """The check suites of the workflows the lifecycle ignores; None when the workflow runs did not read."""
+    if not ignored_names:
+        return frozenset()
+    if runs is None:
+        return None
+    return frozenset(run["suite"] for run in runs if run["path"] in ignored_names and run["suite"] is not None)
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
@@ -1238,8 +1265,10 @@ async def _check_facts(
     (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
     when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
-    name), and `LIGHT_UNREAD` and `MIGRATIONS_UNREAD` where they did not read; with `triage` (the pull request
-    of a task in the working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    name), and `LIGHT_UNREAD` and `MIGRATIONS_UNREAD` where they did not read; `checks.LIGHT_ALONE` while the rows of
+    the heavy runs are not green, by the run that judged them where the head owes that (`heavyrows`), and
+    `checks.RUNNING` while a check has no result; with `triage` (the pull request of a task in the working mode
+    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -1258,8 +1287,11 @@ async def _check_facts(
     except GitHubAppError as error:
         _swallow(error)
         migrations = None
-    checks_fact, light_missing, unread, alone = "failure", False, both is None, dict[str, Any]()
+    checks_fact, light_missing, unread = "failure", False, both is None
+    # without the lists nobody knows the verdict on the rows either
+    alone = checks.light_unseen(heavyrows.UNJUDGED) if heavyrows.owes(repo, pull) else {}
     ignored: frozenset[int] | None = frozenset()
+    rows = "failure"  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
     still_open: dict[str, Any] | None = None
@@ -1267,34 +1299,31 @@ async def _check_facts(
     if both is not None:
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
-        lifecycle = _obj(config.get("lifecycle"))
-        ignored_names = set(lifecycle.get("ignored_workflows", []))
+        ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
         runs: list[dict[str, Any]] | None = None
-        if workflows or ignored_names:
+        if workflows or ignored_names or heavyrows.owes(repo, pull):
             try:
                 runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
             except GitHubAppError as error:
                 _swallow(error)
+        judged = await heavyrows.state(
+            read, repo, pull, head, head_runs=head_lists[0] if head_lists else None, runs=runs
+        )
+        rows = checks.rows_of(both[1]) if judged is None else judged
+        if judged is not None:  # the run's own verdict decides; the status of that name only shows it
+            both = both[0], checks.without_rows(both[1])
         still_open = checks.lifecycle_open(workflows, names, runs, runs=both[0], statuses=both[1])
-        required = "success"
-        if workflows:
-            if runs is None:
-                unread, required, required_workflows = True, "failure", "failure"
-            else:
-                light_missing = any(all(run["path"] != path for run in runs) for path in workflows)
-                required_workflows = checks.workflows_state(workflows, runs)
-                required = checks.worst((required_workflows, checks.required_state(names, *both)))
-        if ignored_names:
-            ignored = (
-                None
-                if runs is None
-                else frozenset(
-                    run["suite"] for run in runs if run["path"] in ignored_names and run["suite"] is not None
-                )
-            )
+        unread = bool(workflows) and runs is None
+        light_missing = runs is not None and any(all(run["path"] != path for run in runs) for path in workflows)
+        required, required_workflows = _required(workflows, names, runs, *both)
+        ignored = _ignored_suites(ignored_names, runs)
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
-        alone = checks.light_alone(*both, verdicts, ignored, required, leave_out=verdicts | {MIGRATIONS})
+            checks_fact = checks.checks_with_rows(checks_fact, rows)
+        alone = {
+            **checks.light_alone(*both, verdicts, ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
+            **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=ignored),
+        }
         details = {
             "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
             "helpers": check_details.helpers(both[0], ignored or frozenset()),
@@ -1305,7 +1334,7 @@ async def _check_facts(
         "checks": checks_fact,
         "light_missing": light_missing,
         "mergeable": _mergeable(pull, listed),
-        "red_checks": True if both is None else checks.red_checks(*both, verdicts),
+        "red_checks": both is None or rows == "failure" or checks.red_checks(*both, verdicts),
         "migrations": migrations or "failure",
         **({MIGRATIONS_UNREAD: True} if migrations is None else {}),
         # named for the release page (ADR-1821 section 12)
@@ -1322,9 +1351,7 @@ async def _check_facts(
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
-            statuses=[
-                item for item in (*head_lists[1], *merge_lists[1]) if not alone or item["context"] != checks.HEAVY_ROWS
-            ],
+            statuses=checks.without_rows([*head_lists[1], *merge_lists[1]]),
             verdicts=verdicts, ran=verdicts | {MIGRATIONS},
             ignored=ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
@@ -1502,8 +1529,9 @@ async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
 ) -> None:
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
-    rules hold the head (`build`). While the rows of the heavy runs are missing (`checks.LIGHT_ALONE`), the gate is red
-    for them already, so that fact and `triage`, which both leave them out, follow the light-check rule alone."""
+    rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
+    turns green. While the rows of the heavy runs are not green (`checks.LIGHT_ALONE`), the gate is red for them
+    already, so that fact and `triage`, which both leave them out, follow the light-check rule alone."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -1879,9 +1907,9 @@ _AWAITED = (
     f"({_REQUESTED} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
 )
-"""A merge or a Ready waits for nothing but these facts, by the hub's own rows: a live merge request, or clean reviews
-(`_CLEAN`) without a failed check or a conflict. The few pull requests `build_told` still builds while the budget is
-scarce."""
+"""A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, or clean reviews (`_CLEAN`)
+without a failed check or a conflict, also while the checks still run. The few pull requests `build_told` still builds
+while the budget is scarce."""
 _RENEWABLE = f"({_CLEAN} AND f.built_at < %(renew)s)"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
 Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
@@ -2746,7 +2774,8 @@ class _Lane(_Pass):
     asked: set[tuple[UUID, int]] = field(default_factory=set)
     """The ones built once more because their facts stayed missing (`agent_hub.pulls.told`, `asked`)."""
     scarce: bool = False
-    """Only what a merge or a Ready waits for alone is built (`_AWAITED`): the budget is below the job's reserve."""
+    """Only live merge requests and reviewed pull requests without a failed check or a conflict are built (`_AWAITED`),
+    also while their checks still run: the budget is below the job's reserve."""
 
     def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
         """The pull requests not to take: in flight, or built in this call and not announced again since."""
@@ -2819,11 +2848,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
     while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
     its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only what a merge
-    or a Ready waits for alone (`_AWAITED`), its renewals included. No other job renews these in time then: the reader
-    builds one at a time, the changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull
-    requests passed `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of
-    builds kept."""
+    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
+    requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
+    (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
+    changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
+    `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of builds kept."""
     if not org_of:
         return 0
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
@@ -3060,11 +3089,13 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
+    rows_open = checks.rows_state(facts) != "success"
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
     kept_apart = (
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,
         checks.LIGHT_ALONE,
+        checks.RUNNING,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -3108,5 +3139,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "facts_key": facts_key(found.head_sha, {**keyed, "merge_methods": methods_found}),
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
+            "rows_open": rows_open,  # Ready's alone, so no part of the key
         }
     )
