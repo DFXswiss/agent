@@ -2,12 +2,13 @@
 account (`account_ref`), compared with the accounts of the same program alone. An account that is already a subscription
 of one of the owner's organizations is refused with `409 subscription_duplicate_account` and nothing is stored; any
 other account is stored as before and named with the record; a write without a reference forgets the naming; the field
-belongs to the two subscription kinds only."""
+belongs to the two subscription kinds only. A logged-out subscription of an organization refuses nobody."""
 
 from __future__ import annotations
 
 import secrets
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
@@ -15,6 +16,12 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import accounts
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscriptions.test_audit_both_programs import SECOND as PROGRAM
+from tests.platform.hub.subscriptions.test_audit_both_programs import Stage
+from tests.platform.hub.subscriptions.test_org_owned import _online
+from tests.platform.hub.subscriptions.test_org_program_manage import _primary, _sealed, _studio
+from tests.platform.hub.subscriptions.test_org_program_subscription import _store
 from tests.platform.kind_cases import KINDS, each_kind
 
 REF, OTHER = "a" * 64, "b" * 64
@@ -121,3 +128,92 @@ def test_an_account_is_compared_within_its_own_program_alone(desk: Desk, subscri
         assert accounts.duplicate_owners(connection, None, subscription_kind) == [desk.uuid(scene.writer)]
         assert accounts.duplicate_owners(connection, None, other) == []
         assert accounts.duplicate_owners(connection, [desk.uuid(scene.reader)], subscription_kind) == []
+
+
+def _measured(desk: Desk, owner: str, record: str, kind: str) -> None:
+    """A device names `REF` as the account behind the record, at the hub's time."""
+    with storing(desk.hub.pool) as connection:
+        accounts.measured(connection, UUID(owner), UUID(record), REF, desk.hub.clock(), kind=kind)
+
+
+def _duplicates(desk: Desk, kind: str) -> list[UUID]:
+    with desk.hub.pool.connection() as connection:
+        return accounts.duplicate_owners(connection, None, kind)
+
+
+def _measured_record(desk: Desk, kind: str) -> Stage:
+    """The organization's record of the account `REF`, released for it and measured, a minute ago."""
+    stage = Stage.of(desk, kind)
+    admin, org = stage.studio.scene.admin, stage.studio.org
+    use = {"pool": False, "orgs": [org]}
+    assert stage.put(admin, stage.ours(admin), 0, org_id=org, use=use).status_code == 200
+    _measured(desk, org, stage.record, kind)
+    desk.hub.clock.advance(60)
+    return stage
+
+
+@each_kind()
+def test_a_logged_out_subscription_of_an_organization_refuses_nobody(desk: Desk, subscription_kind: str) -> None:
+    """The logout keeps the record's use and the name of its account, and the hub cannot see it in the sealed record:
+    the account is a person's own again at once, and the organization's once a new login of it was measured."""
+    stage = _measured_record(desk, subscription_kind)
+    admin, writer, org = stage.studio.scene.admin, stage.studio.scene.writer, stage.studio.org
+    assert _upload(desk, writer, REF, subscription_kind).status_code == 409
+    assert stage.put(admin, stage.ours(admin, 2, relogin="logged_out"), 1).status_code == 200
+    # a device that has not read the logout yet answers with a last reading of the former token
+    desk.hub.clock.advance(30)
+    _measured(desk, org, stage.record, subscription_kind)
+    named = "SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s"
+    assert desk.world.rows(named, stage.record) == [(REF,)]  # nothing of it was repaired by hand
+    assert _upload(desk, writer, REF, subscription_kind).status_code == 200
+    assert _duplicates(desk, subscription_kind) == []
+    assert stage.put(admin, stage.ours(admin, 3), 2).status_code == 200
+    desk.hub.clock.advance(90)
+    _measured(desk, org, stage.record, subscription_kind)
+    assert _duplicates(desk, subscription_kind) == [desk.uuid(writer)]
+
+
+@each_kind()
+def test_a_renewal_by_a_device_carries_the_account_on(desk: Desk, subscription_kind: str) -> None:
+    """The renewal keeps the login, so its account stays the organization's without a new reading; the renewal of a
+    logged-out record names nothing again."""
+    stage = _measured_record(desk, subscription_kind)
+    scene, org = stage.studio.scene, stage.studio.org
+    _online(stage.studio, scene.device)
+    assert stage.device_put(scene.device, org, stage.ours(scene.device, 2), 1).status_code == 200
+    assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 409
+    desk.hub.clock.advance(1)
+    assert stage.put(scene.admin, stage.ours(scene.admin, 3, relogin="logged_out"), 2).status_code == 200
+    assert stage.device_put(scene.device, org, stage.ours(scene.device, 4), 3).status_code == 200
+    assert _upload(desk, scene.writer, REF, subscription_kind).status_code == 200
+
+
+def test_a_renewal_of_the_organizations_primary_login_carries_its_account_on(desk: Desk) -> None:
+    studio = _studio(desk)
+    record, device, now = _primary(studio), studio.scene.device, desk.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        *(record, studio.org, Jsonb([studio.org]), now),
+    )
+    _measured(desk, studio.org, record, PROGRAM)
+    desk.hub.clock.advance(60)
+    _online(studio, device)
+    assert _store(studio, _sealed(studio, device, record, 2), 1, renewal=True).status_code == 200
+    assert _upload(desk, studio.scene.writer, REF, PROGRAM).status_code == 409
+
+
+@each_kind()
+def test_a_moved_upload_is_named_by_its_readings(desk: Desk, subscription_kind: str) -> None:
+    """A former primary login keeps its upload's naming at the organization; a reading of the same account confirms it
+    for the version the move wrote, as for every other record that can be an organization's subscription."""
+    scene, kind = desk.scene, subscription_kind
+    record = _org_subscription(desk, scene.admin, REF, kind, orgs=[scene.org])
+    desk.hub.clock.advance(60)
+    with storing(desk.hub.pool) as connection:
+        connection.execute("UPDATE hub.subscription_account SET source = 'upload' WHERE credential_id = %s", (record,))
+        connection.execute(
+            "UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", (desk.hub.clock(), record)
+        )
+    desk.hub.clock.advance(90)
+    _measured(desk, scene.admin.id, str(record), kind)
+    assert _upload(desk, scene.writer, REF, kind).status_code == 409
