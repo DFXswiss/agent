@@ -69,6 +69,7 @@ from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store
 from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
+from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -244,8 +245,9 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         answer = measured("admission, placed on the scene's other device", poll, placed)
         assert answer["device_id"] == scene.other_device.id
         placement = str(answer["placement_id"])
-        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted
-        assert post(source, PATH, body(waiting, ticket + 1000))[1] == {"state": "waiting"}
+        # the other device holds one grant at a time: this ticket waits behind the placement until it is accepted, and
+        # its judged `waiting` names why (ML-16 `held_back`)
+        assert waits(post(source, PATH, body(waiting, ticket + 1000))[1]) == ("waiting", starts.BUSY)
 
         def report(event: str) -> tuple[int, dict[str, Any]]:
             return post(target, REPORT, {"placement_id": placement, "event": event, "reason": None})
