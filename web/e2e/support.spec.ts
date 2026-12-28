@@ -149,6 +149,19 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   await expect(supportRead.first().getByTestId('audit.row.actor')).toHaveText(
     new RegExp(`^Support ${SUPPORT_NAME} #[A-Z2-7]{4}$`),
   );
+  // The job `support.tell_access` writes the notification of a first access up to 5 s after it (ADR-096 section 5), and
+  // the page reads its list once: it opens when the row is there.
+  await expect
+    .poll(
+      async () => {
+        const list = (await adaUser.request('GET', '/v1/notifications')) as {
+          notifications: { kind: string; wg_id: string | null }[];
+        };
+        return list.notifications.some((row) => row.kind === 'support.access' && row.wg_id === wg);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   await navigateInApp(page, '/notifications');
   const texts = page.getByTestId('notifications.text');
   await expect(texts.filter({ hasText: 'was released to DFX support (read)' })).toHaveCount(1);
