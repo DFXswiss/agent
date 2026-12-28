@@ -73,6 +73,40 @@ describe('people', () => {
     expect(people(t).owners).toEqual(['me', 'b']);
   });
 
+  it('read every page the list holds again after a reconnect, and drop a page asked for before that', async () => {
+    const t = await taskWorld();
+    const names = Array.from({ length: 2 * PAGE_SIZE + 20 }, (_, at) => `p${String(at).padStart(3, '0')}`);
+    const waiting: (() => void)[] = [];
+    let hold = false;
+    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, async (_body, target) => {
+      const after = new URLSearchParams(target.split('?')[1]).get('after');
+      const behind = names.filter((name) => after === null || name > after);
+      const page = behind.slice(0, PAGE_SIZE);
+      const answer = {
+        people: page.map((name) => person(name)),
+        next_after: behind.length > PAGE_SIZE ? page.at(-1)! : null,
+      };
+      if (hold && after === 'p098') await new Promise<void>((done) => waiting.push(done));
+      return answer;
+    });
+    await loadPeople(t.context, t.org);
+    await loadPeople(t.context, t.org, true);
+    expect(people(t)).toMatchObject({ owners: names.slice(0, 2 * PAGE_SIZE), nextAfter: 'p099' });
+    // both pages again, not the first one alone
+    names.unshift('new');
+    expect(await loadPeople(t.context, t.org, false, true)).toBe(2 * PAGE_SIZE);
+    expect(people(t)).toMatchObject({ owners: names.slice(0, 2 * PAGE_SIZE), nextAfter: 'p098', status: 'ready' });
+    // a page of the old list never joins a list that was read again meanwhile: the pages between would be missing
+    hold = true;
+    const late = loadPeople(t.context, t.org, true);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    names.splice(0, names.length, 'x', 'y');
+    await loadPeople(t.context, t.org, false, true);
+    waiting[0]!();
+    expect(await late).toBe(0);
+    expect(people(t)).toMatchObject({ owners: ['x', 'y'], nextAfter: null, status: 'ready' });
+  });
+
   it('leave a loading list alone, record failures, refuse malformed answers, refresh quietly', async () => {
     const t = await taskWorld();
     let answer: () => unknown = () => ({ people: [person('a')], next_after: null });
