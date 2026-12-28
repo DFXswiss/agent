@@ -365,16 +365,19 @@ class Mutation:
         return sum(len(self.entities[device]) for device in self.written)
 
     def shown(self, answer: dict[str, Any]) -> None:
-        """No stale answer: every device and VM of a device written shows the sample of its last item."""
-        _shown(answer, {key: ts for device, ts in self.written.items() for key in self.entities[device]})
+        """No stale answer: every device and VM of a device written shows the sample of its last item, and none of the
+        estate is without one."""
+        _shown(answer, {key: ts for device, ts in self.written.items() for key in self.entities[device]}, set())
 
 
-def _shown(answer: dict[str, Any], written: dict[tuple[str, str], datetime]) -> None:
-    """Every device and VM of `written` (its kind and ID) shows the sample of that time."""
+def _shown(answer: dict[str, Any], written: dict[tuple[str, str], datetime], unsampled: set[tuple[str, str]]) -> None:
+    """Every device and VM of `written` (its kind and ID) shows the sample of that time, and exactly those of
+    `unsampled` show none."""
     latest = {("device", item["device_id"]): item["latest"] for item in answer["devices"]}
     for item in answer["vms"]:
         kind = "vm" if item["vm_id"].startswith("vm-") else "workvm"
-        latest[kind, item["vm_id"]] = item["latest"]  # null for one without a sample
+        latest[kind, item["vm_id"]] = item["latest"]
+    assert {key for key, sample in latest.items() if sample is None} == unsampled
     assert {key: latest[key]["ts"] for key in written} == {key: format_time(ts) for key, ts in written.items()}
 
 
@@ -559,15 +562,16 @@ def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
     assert warm[0] > 0
     assert warm == warm[:1] * 3
     # clients at once over a socket, each checking its requests and answers (`fleet_clients.run`), here on threads
+    ready = [threading.Event() for _ in range(3)]
     start, results = threading.Event(), queue.Queue[fleet_clients.Report]()
     with served(watch.hub.app) as url:
         spec = replace(_spec(watch.hub, reader, url), rounds=2)
-        clients = [
-            threading.Thread(target=fleet_clients.run, args=(spec, threading.Event(), start, results)) for _ in range(3)
-        ]
+        clients = [threading.Thread(target=fleet_clients.run, args=(spec, event, start, results)) for event in ready]
         for client in clients:
             client.start()
-        start.set()
+        for event in ready:
+            assert event.wait(60), "a client did not get ready"
+        start.set()  # every client waits for it, so all of them read at once
         reports = [results.get(timeout=60) for _ in clients]
         for client in clients:
             client.join(60)
@@ -580,7 +584,10 @@ def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
     }
     built(browser)
     answer, statements = _counted(browser)
-    _shown(answer, written)
+    # the scene writes no sample of the desk's own two devices and of these two VMs
+    desk = watch.desk.scene
+    unsampled = {("device", desk.device.id), ("device", desk.other_device.id)}
+    _shown(answer, written, unsampled | {("vm", ids["pool"]), ("vm", ids["foreign"])})
     assert statements == warm[0]  # the newest samples come with no statement more
 
 
