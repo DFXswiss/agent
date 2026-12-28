@@ -162,6 +162,20 @@ def test_slow_answers_end_the_wait_within_a_minute(
     assert len(state.hours_queries) < 65  # 121 without the limit of time
 
 
+def test_a_pause_that_ends_after_the_minute_sends_nothing_more(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(subsummary, "ELAPSED", lambda: now[0])
+    monkeypatch.setattr(subsummary, "SLEEP", lambda seconds: now.__setitem__(0, now[0] + 90.0))
+    _figures(hub)
+    state = state_of(hub)
+    state.hours_orders = [{"id": "a" * 22, "state": "waiting"}] * 2
+    found = tool.run("subscriptions", "hours", "--minute", "0")[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "hours_waiting")
+    assert len(state.hours_queries) == 1
+
+
 @pytest.mark.parametrize("command", COMMANDS)
 def test_hours_the_hub_still_sums_are_named(tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]) -> None:
     """SUB-HOURS-PREPARED: figures that may miss tokens say so; an older hub, whose figures miss none, names nothing."""

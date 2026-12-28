@@ -310,7 +310,7 @@ async def get_subscriptions(
 
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
         # every record of this list is one of the first program
-        held = store.owner_records(connection, user) if which.provider in (None, usage.PROVIDER) else []
+        held = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
         rows: Sequence[Mapping[str, Any]]
         if asked.judges:
             judged = asked.chosen(held, lambda records: store.rows_for(connection, user, now, records))

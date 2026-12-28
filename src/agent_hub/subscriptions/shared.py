@@ -28,7 +28,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
   owner). Beside them the list names the subscription login of a further program's family each of the caller's
   organizations holds (`ORG_PROGRAM`, ADR-1882 as amended on 2026-12-23: held like the organization's first-program
-  subscriptions, `Shared.family`), after the further subscriptions.
+  subscriptions, `Shared.kind`), after the further subscriptions.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
   private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
@@ -120,9 +120,11 @@ NAMED = (
 )
 """Over a use `u` and its record `c` (`RELEASED`, `RELEASED_BOUNDED`): the organizations of `orgs` the use names that
 the record's owner is an active member of."""
+FIRST_PROGRAM = "claude_subscription"
+"""The subscription kind of the first program, the one the rule releases (`RELEASED_FROM`)."""
 RELEASED_FROM = (
     " FROM hub.subscription_use u"
-    " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+    f" JOIN hub.credential c ON c.id = u.credential_id AND c.kind = '{FIRST_PROGRAM}' AND NOT c.is_primary"
     " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
 )
 """The uses and records the rule reads (`RELEASED`, `RELEASED_BOUNDED`)."""
@@ -138,6 +140,10 @@ class Release:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of the record, named by whoever builds one: the rule releases the first program's alone
+    (`RELEASED_FROM`), and a further program's subscription is released to the organization that holds it
+    (`agent_hub.models.candidate_rows.read`)."""
     named: tuple[str, ...]
     pooled: tuple[str, ...]
 
@@ -199,7 +205,7 @@ def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformSta
         operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
         pooled = tuple(granted) if operator else ()
         if named or pooled:
-            found.append(Release(record, owner, tuple(sorted(named)), pooled))
+            found.append(Release(record, owner, FIRST_PROGRAM, tuple(sorted(named)), pooled))
     return found
 
 
@@ -227,7 +233,7 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
         named = (private,) if private in release.named else ()
         pooled = (private,) if private in release.pooled else ()
         if named or pooled:
-            own.append(Release(release.id, release.owner, named, pooled))
+            own.append(Release(release.id, release.owner, release.kind, named, pooled))
     return own
 
 
@@ -255,13 +261,13 @@ class Shared:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of its record, named for every one: each reader derives the provider from it
+    (`agent_hub.subscriptions.store.provider_of`) and none fills one in."""
     pool: bool
     orgs: tuple[str, ...]
     pooled: tuple[str, ...] = ()
     """The caller's organizations the operator's pool reaches through it (`Release.pooled`)."""
-    family: str | None = None
-    """The family of a further program whose subscription login of an organization this is (`ORG_PROGRAM`); None for
-    a further subscription of the first program."""
     opened: bool = True
     """False for a further login of a further program (not the organization's primary one) while no device of the
     organization runs sessions on it (`taking_further`, ADR-1882): the lists show it, because it exists, as not usable
@@ -269,6 +275,11 @@ class Shared:
     primary: bool = False
     """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
     of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
+
+    @classmethod
+    def of(cls, release: Release) -> Shared:
+        """The released subscription (`released_in`) as every reader gets it."""
+        return cls(release.id, release.owner, release.kind, bool(release.pooled), release.named, release.pooled)
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -292,7 +303,7 @@ def usable_by(
     `released_in`."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     found = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
+        Shared.of(release)
         for release in released_in(connection, orgs, platform, jit_off=jit_off)
         if release.owner != user
     ]
@@ -317,9 +328,9 @@ def org_programs(connection: Connection, orgs: Sequence[str]) -> list[Shared]:
         Shared(
             UUID(str(record)),
             UUID(str(org)),
+            str(kind),
             False,
             (str(org),),
-            family=ORG_PROGRAM_FAMILIES[str(kind)],
             opened=bool(primary) or str(org) in opening,
             primary=bool(primary),
         )
