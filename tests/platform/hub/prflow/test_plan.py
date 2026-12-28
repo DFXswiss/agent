@@ -5,14 +5,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.coordinator import light, machine
+from agent_hub.prflow import measured, store, unled
 from agent_hub.prflow import plan as planner
-from agent_hub.prflow import store
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
 from agent_hub.prflow.routes import Chain, classify
@@ -413,6 +414,117 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
                 started.append(minute)
     assert started == minutes
     assert len(started) <= planner.LIMITED_TRIES + 2
+
+
+Attempt = tuple[planner.Intent, datetime, str]
+"""A recorded start, when, and what became of it: `unsent`, `expired`, `stale`, `limited`, or `done` without a run."""
+ENDS = ("unsent", "expired", "stale", "limited", "done")
+OFFSETS = (0, 1, 2, 4, 8, 10, 16, 30, 60)
+"""The minutes after a start at which something can follow it: the waits, `CI_WAIT_SECONDS` and `store.LIVE_WINDOW`."""
+
+
+def _recorded(attempts: list[Attempt], now: datetime) -> Any:
+    """The attempts as `store._DONE` reads them at `now`."""
+    kept = Kept()
+    for intent, at, end in attempts:
+        late = at <= now - store.LIVE_WINDOW
+        ran = at if end != "expired" or late else None
+        good = end in ("limited", "done") or (end == "expired" and not late)
+        row = (intent.key, intent.kind, HEAD, dict(intent.detail), at, ran, good, store.LIVE)
+        kept.rows.append((*row, end == "unsent", False, end == "limited"))
+    return kept
+
+
+def _follows(repo: str, attempts: list[Attempt]) -> tuple[planner.Intent, datetime]:
+    """What the passes after the last attempt plan first: the next start, or the question `ci_lost`."""
+    current, missing = view(repo=repo), assessment(light="missing", review2="missing")
+    pull = store.Pull(UUID(int=1), UUID(int=2), repo, None, current, light_seen=False)
+    last = attempts[-1][1] if attempts else NOW
+    for minutes in OFFSETS:
+        now = last + timedelta(minutes=minutes)
+        done = store.read_done(_recorded(attempts, now), pull, now, records=True)
+        for intent in plan(current, missing, FULL, done, now=now, budget=9).intents:
+            if planner.hub_starts(intent) or intent.detail.get("reason") == "ci_lost":
+                return intent, now
+    pytest.fail(f"{repo}: nothing follows {[(intent.kind, end) for intent, _, end in attempts]}")
+
+
+def _after(repo: str, *ends: str) -> tuple[list[Attempt], str]:
+    """The starts that ended `ends`, one after the other, and the kind of what follows them."""
+    attempts: list[Attempt] = []
+    for end in ends:
+        intent, at = _follows(repo, attempts)
+        assert planner.hub_starts(intent), (len(attempts), end)
+        attempts.append((intent, at, end))
+    return attempts, _follows(repo, attempts)[0].kind
+
+
+BOTH = pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/app"])
+
+
+@BOTH
+def test_every_sequence_of_lost_starts_ends_in_a_start_a_recovery_or_the_question(
+    monkeypatch: pytest.MonkeyPatch, repo: str
+) -> None:
+    """Every sequence there is, with smaller budgets and at most one unsent start, which uses up nothing. Red before: a
+    refusal by the limit as the last of `TRIES`, and `TRIES` starts that expired, left the head in silence."""
+    tries, limited = 2, 2
+    monkeypatch.setitem(planner.standing_key.__kwdefaults__ or {}, "tries", tries)
+    monkeypatch.setattr(store, "LIMITED_TRIES", limited)
+    waiting: list[list[Attempt]] = [[]]
+    asked: set[tuple[str, ...]] = set()
+    while waiting:
+        attempts = waiting.pop()
+        ends = tuple(end for _, _, end in attempts)
+        intent, at = _follows(repo, attempts)
+        if intent.kind == "ask":
+            asked.add(ends)
+            continue
+        assert len(ends) < 2 * tries + limited + 2, ends  # one spent start of each kind, one unsent
+        waiting += [[*attempts, (intent, at, end)] for end in ENDS if end != "unsent" or end not in ends]
+    assert {("expired", "stale"), ("expired", "limited", "unsent", "stale")} <= asked
+    recovers = repo == "DFXswiss/app"
+    assert (("done",) in asked, ("done", "done") in asked) == (not recovers, recovers)
+    assert (("done", "expired", "limited", "limited", "expired") in asked) is recovers
+    assert (("limited",) * 3 in asked, ("limited",) * 4 in asked) == (not recovers, recovers)
+
+
+@BOTH
+def test_a_refusal_by_the_limit_after_starts_that_expired_is_repeated(repo: str) -> None:
+    """The dispatcher was down for a day, then the quota was used up. Red before: the refusal took the last of `TRIES`
+    and counted as not carried out, so nothing followed it, also with the quota back."""
+    expired = ["expired"] * (planner.TRIES - 1)
+    attempts, follows = _after(repo, *expired, "limited")
+    assert follows == "ci_dispatch"
+    assert _follows(repo, attempts)[1] - attempts[-1][1] == timedelta(minutes=1)
+    assert _after(repo, *expired, "limited", "expired")[1] == "ask"
+    assert _after(repo, "limited", *expired)[1] == "ci_dispatch"
+
+
+def test_a_recovery_refused_by_the_limit_after_others_that_expired_is_repeated() -> None:
+    expired = ["expired"] * (planner.TRIES - 1)
+    assert _after("DFXswiss/app", "done", *expired, "limited")[1] == "ci_recover"
+    assert _after("DFXswiss/app", "done", *expired, "expired")[1] == "ask"
+
+
+@pytest.mark.parametrize("dispatches", range(planner.LIMITED_TRIES + 1))
+@pytest.mark.parametrize("between", ["done", "expired"])
+def test_the_waits_after_the_limit_outlast_the_hourly_quota_however_they_are_shared(
+    dispatches: int, between: str
+) -> None:
+    """Red before: three refusals of the dispatch and three of its recovery waited 14 minutes in all."""
+    ends = [*["limited"] * dispatches, between, *["limited"] * (planner.LIMITED_TRIES - dispatches), "done"]
+    attempts, _ = _after("DFXswiss/app", *ends)
+    waits = [after[1] - at for (_, at, end), after in pairwise(attempts) if end == "limited"]
+    assert [wait / timedelta(minutes=1) for wait in waits] == [1, 2, 4, 8, 16, 30]
+
+
+def test_the_question_of_a_head_without_a_review_is_kept_and_nothing_else_of_a_person() -> None:
+    """`measured` and `unled`: red before, their heads ended in silence once every start was lost."""
+    lost = planner.Intent("ask", "a", HEAD, {"reason": "ci_lost"})
+    other = planner.Intent("ask", "b", HEAD, {"reason": "light_unreadable"})
+    start, review = planner.Intent("ci_dispatch", "c", HEAD), planner.Intent("review_1", "d", HEAD)
+    assert measured.kept([lost, other, start, review]) == unled.kept([lost, other, start, review]) == (lost, start)
 
 
 def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:

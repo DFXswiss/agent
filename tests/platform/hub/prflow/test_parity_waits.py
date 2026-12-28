@@ -88,7 +88,7 @@ WAITS: tuple[Wait, ...] = (
     *(
         Wait(State(), holds)
         for holds in (
-            *({"held": True}, {"unchanged": True}, {"change_read": False}, OPEN, {"writing": True}, WORKS),
+            *({"unchanged": True}, {"change_read": False}, OPEN, {"writing": True}, WORKS),
             *({"mergeable": "unknown"}, {"scopable": True}, {"review2_unread": True}),
             {"mergeable": "conflict", "fix_open": True},
         )
@@ -175,7 +175,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 seen.add(reason)
             else:
                 assert held is not True, (at, reason, own, kind)
-    named = {"person_wait", "no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
+    named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
     named |= {"light_missing", "read_failed"}
     assert seen >= named
@@ -220,16 +220,33 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
     assert Standing(NOW, "asked", None, "ask", HEAD).held(kind, HEAD) is (None if kind == "conflict" else True)
 
 
-@pytest.mark.parametrize(("hold", "reason"), [("not_admin", "person_merge"), ("earlier_open", "earlier_open")])
-def test_the_wait_of_a_finished_head_holds_no_order(hold: str, reason: str) -> None:
+@pytest.mark.parametrize(
+    ("held", "reason"),
+    [
+        ({"hold": "not_admin"}, "person_merge"),
+        ({"hold": "earlier_open"}, "earlier_open"),
+        ({"hold": None, "held": True}, "person_wait"),
+    ],
+)
+def test_the_wait_of_a_finished_head_holds_no_order(held: dict[str, Any], reason: str) -> None:
     """Whatever keeps the hub from the merge, the machine gives each order as soon as the head asks for it."""
     done = State(step="done", repo=REPO, number=7, head=HEAD, since=NOW, closed_head=True)
-    held: dict[str, Any] = {"hold_read": True, "hold": hold}
+    held = {"hold_read": True, **held}
     waits = step(led(review1=clean(1), review2=clean(2), ci="success", **held), done, MINUTE)
     assert (waits.step, waits.wait_reason, waits.order) == ("done", reason, None)
     for kind, wants in WANTS.items():
         assert step(led(**wants, **held), waits, MINUTE).order is not None, kind
         assert Standing(NOW, "done", reason).held(kind, HEAD) is False
+
+
+@pytest.mark.parametrize("kind", WANTS)
+def test_a_wait_for_a_person_holds_only_what_it_held_when_the_row_was_written(kind: str) -> None:
+    """Since ADR-3398 the machine orders everything before Ready also then; a row of another step than `done` is from
+    before that."""
+    after = step(led(**WANTS[kind], held=True), State())
+    assert after.order is not None
+    assert after.wait_reason != "person_wait"
+    assert Standing(NOW, "observe", "person_wait").held(kind, HEAD) is True
 
 
 def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
@@ -258,7 +275,8 @@ LINKED = ((7, -90),)
 
 
 def _of(*rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[int, float]] = LINKED, **more: Any) -> Drive:
-    kept = [Row(NOW + minutes * MINUTE, name, **fields) for minutes, name, fields in rows]
+    named = {"handed_back": {"number": 7}}  # a hand-back names its pull request
+    kept = [Row(NOW + minutes * MINUTE, name, **{**named.get(name, {}), **fields}) for minutes, name, fields in rows]
     return Drive.of(kept, 7, (HEAD,), [(number, NOW + at * MINUTE) for number, at in links], **more)
 
 
@@ -321,6 +339,43 @@ def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
     assert _told(beside) == [(0, "observe", None)]
     # a job of a head the pull request never had is of another one with that number
     assert _told(_of((0, "review_1", {"job": "review_1", "head": OTHER, "number": 7}))) == []
+
+
+BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})
+
+
+@pytest.mark.parametrize(
+    ("rows", "links", "driven"),
+    [
+        # the task has no other pull request, or its other one is closed
+        ([BACK, (20, "observe", {}), (30, "checks", {})], LINKED, 20),
+        ([BACK, (15, "start", {}), (20, "observe", {})], LINKED, 20),
+        ([BACK, (12, "closed", {}), (20, "observe", {})], ((3, -90), *LINKED), 20),
+        # its other one goes on: until a row says who the newest one is again
+        ([BACK, (12, "observe", {}), (20, "checks", {})], ((3, -90), *LINKED), None),
+        ([BACK, (12, "observe", {}), (20, "review_1", JOB), (21, "review_1", {})], ((3, -90), *LINKED), 20),
+        ([BACK, (12, "observe", {}), (20, "checks", {"number": 3}), (21, "observe", {})], ((3, -90), *LINKED), 21),
+        # it is not the newest one any more: its rows name it, and the higher one has those without a number
+        ([BACK, (20, "observe", {"number": 7}), (21, "handed_back", {"number": 9})], (*LINKED, (9, 15)), 20),
+        ([BACK, (20, "observe", {"number": 7}), (21, "closed", {})], (*LINKED, (9, 15)), 20),
+        # one handed back before it stays handed back while a row says nothing else
+        ([(5, "handed_back", {"number": 3}), BACK, (20, "observe", {"number": 3})], ((3, -90), *LINKED), None),
+    ],
+)
+def test_a_handed_back_pull_request_is_driven_again_from_the_first_row_that_says_so(
+    rows: list[tuple[float, str, dict[str, Any]]], links: Sequence[tuple[int, float]], driven: float | None
+) -> None:
+    """No row says that the hand-back ended (ADR-3398)."""
+    drive = _of((0, "observe", {}), *rows, links=links)
+    begun = [(began - NOW) / MINUTE for began, _ in drive.periods(NOW + 10 * MINUTE, None)]
+    assert begun == ([] if driven is None else [driven])
+
+
+def test_a_hand_back_that_names_no_pull_request_ends_no_drive() -> None:
+    """The coordinator names each one it knows (`coordinator.store.hand_backs`), so it is of another one."""
+    drive = _of((0, "observe", {"reason": "silent"}), (10, "handed_back", {"number": None, "reason": "not_named"}))
+    assert _told(drive) == [(0, "observe", "silent")]
+    assert drive.waited("review_1", HEAD, NOW, None) is False
 
 
 def test_without_facts_of_the_newest_pull_request_the_coordinator_decides_none() -> None:

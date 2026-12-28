@@ -11,17 +11,25 @@
 // "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
+import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
+import { HubObligations } from './PullsHubLists';
 
+/** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubObligations`, ADR-1516
+ *  section 12), else the page of before. */
 export function PullsObligationsScreen() {
-  return <ScopeGate>{(scope) => <Obligations key={scope.wg} scope={scope} />}</ScopeGate>;
+  const { app } = useAppEnv();
+  const List = useStore(pullsOnePageOn, app.store) ? HubObligations : Obligations;
+  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */

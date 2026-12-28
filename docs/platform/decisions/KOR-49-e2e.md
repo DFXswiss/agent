@@ -32,6 +32,8 @@ Design: [ADR-079](../adr/079-no-approval-as-precondition.md).
    runner stored the hub's platform-log head (`runner.platform_log_entry`); nothing restarts the instance.
    The team
    organization gets the instance by `device assign --org … --device …`, so the scheduler has exactly one candidate.
+   **Amended on 2026-12-27** ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 5a): a token file is no access any more, so the spawn option and the directory are gone.
+   The spec now checks the grant and its revocation in the platform log and what the organization sees of them.
 5. **The forged switch entry is sent by the test itself.**
    The operator CLI signs with the root key and refuses a
    foreign key locally (`platform_root_mismatch`) before the hub sees anything.

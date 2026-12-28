@@ -244,10 +244,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `quotas`
   - State: done
 - Action: subscriptions-list
-  - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions;
+  - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry and the remaining quota per window;
     apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31)
     Every entry names its provider and the page counts the subscriptions per provider; the tool gives both as `provider` and `providers` (ADR-1882 as amended on 2026-12-27).
-  - Command: `subscriptions list` (its list "shared"; token files: `quotas --org`)
+  - Command: `subscriptions list` (its list "shared")
   - State: done
 - Action: subscriptions-usage
   - Screen: screens/subscriptions, the page `/subscriptions/usage` "Who used how much" with its full list of the people `/subscriptions/usage/people`, the view per subscription `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages, ADR-796;
@@ -472,7 +472,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `org skills clear`
   - State: done
 - Action: model-quotas
-  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081)
+  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether the operator's subscriptions are released for it, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
   - Command: `quotas --org`
   - State: done
 - Action: github-status
@@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: attention-tree
   - Screen: screens/home
-  - Command: `task show --task` (the task with its session tree)
+  - Command: `task show --task` (the task with its session tree; the screen shows the ten newest agents of the task and links the rest)
   - State: done
 - Action: attention-connect-github
   - Screen: screens/home
@@ -1178,8 +1178,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `device retire --device --reason`
   - State: done
 - Action: task-model-access
-  - Screen: screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079)
-  - Command: `task show`, `claude connect`
+  - Screen: screens/task (the card that connects the missing access of either agent program after `model_access_unavailable` or `combination_unavailable` with the detail `credential`; the hub continues the task, ADR-079)
+  - Command: `task show`, `claude connect`, `program login`
   - State: done
 - Action: task-auto-assign
   - Screen: screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079)
@@ -1919,7 +1919,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/orgs/{org}/session-starts`
   - Actions: session-starts
 - Route: `GET /v1/tasks/{task}/sessions`
-  - Actions: task-sessions-all
+  - Actions: attention-tree, task-sessions-all
 - Route: `PUT /v1/tasks/{task}/watch`
   - Actions: task-watchers
 - Route: `DELETE /v1/tasks/{task}/watch`

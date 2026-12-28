@@ -3,17 +3,8 @@
 // failures recorded, the refresh after a reconnect, nothing after a sign-out), the order of the view and the
 // attention record of an agent.
 import { describe, expect, it } from 'vitest';
-import {
-  agentsTarget,
-  isPersonRow,
-  loadMainAgents,
-  loadPeople,
-  orderPeople,
-  PAGE_SIZE,
-  peopleTarget,
-  selectAgentAttention,
-  selectAgentIds,
-} from '../../../src/core/agents/people';
+import { agentsTarget, loadMainAgents, selectAgentAttention, selectAgentIds } from '../../../src/core/agents/ofPerson';
+import { isPersonRow, loadPeople, orderPeople, PAGE_SIZE, peopleTarget } from '../../../src/core/agents/people';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { flushAttention, queueAttention } from '../../../src/core/store/slices/attention';
 import { agentList, peopleList, personOpen, setPersonOpen } from '../../../src/core/agents/state';
@@ -46,8 +37,8 @@ describe('targets', () => {
   it("page the people after an owner and a person's agents before a cursor", () => {
     expect(peopleTarget('o 1', null)).toBe(`/v1/orgs/o%201/people/agents?limit=${PAGE_SIZE}`);
     expect(peopleTarget('o', 'u')).toBe('/v1/orgs/o/people/agents?after=u&limit=50');
-    expect(agentsTarget('o', 'u', null)).toBe('/v1/orgs/o/main-agents?owner=u&limit=50');
-    expect(agentsTarget('o', 'u', 'c')).toBe('/v1/orgs/o/main-agents?owner=u&before=c&limit=50');
+    expect(agentsTarget('o', 'u', null, 10)).toBe('/v1/orgs/o/main-agents?owner=u&limit=10');
+    expect(agentsTarget('o', 'u', 'c', 50)).toBe('/v1/orgs/o/main-agents?owner=u&before=c&limit=50');
   });
 
   it('accept only well-formed person rows', () => {
@@ -145,17 +136,17 @@ describe('main agents', () => {
             next_before: 'cur',
           },
     );
-    expect(await loadMainAgents(t.context, t.org, OWNER)).toBe(2);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(2);
     expect(agents(t)).toMatchObject({ ids: ['a', 'b'], nextBefore: 'cur', status: 'ready' });
     expect(t.client.calls[0]!.target).toContain(`owner=${OWNER}`);
     expect(t.store.getState().tasks.tasks.a).toBeDefined();
     expect(t.store.getState().tasks.tasks.x).toBeUndefined();
     expect(t.store.getState().tasks.tasks.y).toBeUndefined();
     expect(t.store.getState().mainAgents.attention.a!.reason).toBe('working');
-    expect(await loadMainAgents(t.context, t.org, OWNER, true)).toBe(1);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, true)).toBe(1);
     expect(agents(t).ids).toEqual(['a', 'b', 'c']);
     expect(t.client.calls.at(-1)!.target).toContain('before=cur');
-    expect(await loadMainAgents(t.context, t.org, OWNER, true)).toBe(0);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, true)).toBe(0);
     expect(t.client.calls).toHaveLength(2);
     // another person's list is its own
     expect(agents(t, 'someone-else').status).toBe('idle');
@@ -165,8 +156,8 @@ describe('main agents', () => {
     const t = await taskWorld();
     let answer: () => unknown = () => ({ items: [agentItem(t, 'a', 1)], next_before: null });
     t.client.on(`GET /v1/orgs/${t.org}/main-agents`, () => answer());
-    const first = loadMainAgents(t.context, t.org, OWNER);
-    expect(await loadMainAgents(t.context, t.org, OWNER)).toBe(0);
+    const first = loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
     expect(await first).toBe(1);
     for (const bad of [
       null,
@@ -177,13 +168,13 @@ describe('main agents', () => {
       { items: [], next_before: 7 },
     ]) {
       answer = () => bad;
-      expect(await loadMainAgents(t.context, t.org, OWNER)).toBe(0);
+      expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
       expect(agents(t)).toMatchObject({ status: 'error', code: 'unavailable', ids: ['a'] });
     }
-    expect(await loadMainAgents(t.context, t.org, OWNER, false, true)).toBe(0);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, true)).toBe(0);
     expect(agents(t).status).toBe('error');
     answer = () => ({ items: [agentItem(t, 'b', 2)], next_before: null });
-    expect(await loadMainAgents(t.context, t.org, OWNER, false, true)).toBe(1);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, true)).toBe(1);
     expect(agents(t)).toMatchObject({ ids: ['b'], status: 'ready' });
   });
 
@@ -193,13 +184,13 @@ describe('main agents', () => {
       t.store.reset();
       return { items: [agentItem(t, 'a', 1)], next_before: null };
     });
-    expect(await loadMainAgents(t.context, t.org, OWNER)).toBe(0);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
     expect(agents(t).ids).toEqual([]);
     t.client.on(`GET /v1/orgs/${t.org}/main-agents`, () => {
       t.store.reset();
       throw new HubError('unavailable', 503);
     });
-    expect(await loadMainAgents(t.context, t.org, OWNER)).toBe(0);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
     expect(agents(t).status).toBe('idle');
   });
 });
@@ -219,7 +210,7 @@ describe('order and selectors', () => {
     }));
     const select = selectAgentIds(t.org, OWNER);
     expect(select(t.store.getState())).toEqual([]);
-    await loadMainAgents(t.context, t.org, OWNER);
+    await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE);
     const first = select(t.store.getState());
     expect(first).toEqual(['a', 'b', 'c']);
     expect(select(t.store.getState())).toBe(first);
@@ -246,7 +237,7 @@ describe('order and selectors', () => {
       items: [agentItem(t, 'a', 1, record('a', { reason: 'approval', updated_at: at(5) }))],
       next_before: null,
     }));
-    await loadMainAgents(t.context, t.org, OWNER);
+    await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE);
     expect(select(t.store.getState())!.reason).toBe('approval');
     t.store.update('session', (session) => ({ ...session, activeOrg: t.org }));
     queueAttention(t.store, record('a', { reason: 'question', updated_at: at(3) }));

@@ -14,6 +14,10 @@ next one of the same pull request, and `Drive.of` puts them in order as what sto
   (`coordinator.store.step`), until that one has a row of another step.
 - A pull request it handed back or saw closed, one before its first row and every one of a task whose mode was switched
   off or that was closed is not driven (`UNDRIVEN`): nobody orders anything of it until a later row drives it again.
+- A hand-back ends once the coordinator can drive the pull request (ADR-3398), and no row says so. The pull request
+  counts as the task's again from the first row that can only come from that: one without a number that names its head,
+  or while the task has no other open one, or one that names the pull request in its place by its number. A hand-back
+  without a number is of a place that names no pull request, so never of one the coordinator drove.
 - One task alone drives a pull request at a time (`coordinator.store.SOLE`), and the one that no longer does writes no
   row of that: of several that seem to, the one with the newest row does (`together`).
 
@@ -80,7 +84,9 @@ OWN = "own"
 """The kind of the job given last in the step, in place of an order (`Standing.held`)."""
 FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     # nothing at all of a head
-    machine.PERSON_WAIT: (EVERY, {}),  # `_decide`: a pull request that waits for a person gets no new job
+    # only a finished head rests for a person, whose next order comes all the same (ADR-3398); a row of another step is
+    # from before that, when a pull request that waited for a person got no new job
+    machine.PERSON_WAIT: (EVERY, {machine.DONE: FREE}),
     machine.NO_CHANGE_YET: (EVERY, {}),  # `_head`: before the conflict, the reviews and the checks
     machine.CHANGE_UNREAD: (EVERY, {}),
     machine.OTHER_JOB: (EVERY, {}),  # one job of the task at a time, until ADR-3486 for every kind
@@ -261,27 +267,36 @@ class Drive:
         pull requests of the task, each with the time it was linked."""
         own, linked = set(heads), list(links)
         beside: set[int] = set()
-        """The pull requests of the task that are not its newest one, whatever their number: handed back, or named by
-        their number while no other one was higher."""
+        """The pull requests of the task that are not its newest one, whatever their number: named by their number while
+        no other one was higher."""
+        handed: set[int] = set()
+        """Those the task handed back and does not drive again yet."""
         named: dict[int, bool] = {}
         found: list[Standing] = []
         last: Standing | None = None
-        paused = False
+        paused, closed = False, 0
         for row in rows:
             if row.step == OFF:
                 last, paused = None, False
                 found.append(Standing(row.at, OFF))
                 continue
-            newest = max((n for n, at in linked if at <= row.at and n not in beside), default=0)
+            if row.step == machine.HANDED_BACK and row.number is None:
+                continue  # of a place that names no pull request
+            known = {n for n, at in linked if at <= row.at} - beside
+            newest = max(known - handed, default=0)
             if row.number is not None:
                 mine = row.number == number and (row.head is None or row.head in own)
-                if row.step == machine.HANDED_BACK or row.number == newest:
-                    beside.add(row.number)
+                _numbered(row.step, row.number, newest, beside, handed)
             elif row.step == machine.START:
                 paused = True
                 found.append(Standing(row.at, row.step))
                 continue
             else:
+                ours = row.head in own and number in handed
+                if ours or (handed and row.step != machine.CLOSED and newest in (0, closed)):
+                    handed.clear()
+                    newest = max(known, default=0)
+                closed = newest if row.step == machine.CLOSED else 0
                 if row.head is not None:
                     named[newest] = row.head in own
                 mine = named.get(newest, newest == number)
@@ -367,6 +382,17 @@ def together(drives: Iterable[Drive]) -> Drive:
             found.append(newest._replace(at=at))
         last = newest
     return Drive(tuple(found))
+
+
+def _numbered(step: str, number: int, newest: int, beside: set[int], handed: set[int]) -> None:
+    """What a row of `step` that names its pull request by `number` says of the task's others (`Drive.of`)."""
+    if step == machine.HANDED_BACK:
+        handed.add(number)
+    elif number == newest and max(handed, default=0) > newest:
+        handed.difference_update([n for n in handed if n > newest])  # a higher one is the newest again
+    elif number == newest or number in handed:
+        beside.add(number)
+        handed.discard(number)
 
 
 def _next(last: Standing | None, row: Row) -> Standing:
