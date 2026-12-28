@@ -7,16 +7,16 @@
 // `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The list
 // is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open dialog and
 // its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
-// whichever rows come before it now (`useShortList`). Each row is shown as soon as it is read; while the list is read,
-// at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended on
-// 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
+// whichever rows come before it now (`useShortList`), and in the full list also when it no longer passes the search or a
+// filter or its place is outside the rows shown (`useFullList`). Each row is shown as soon as it is read; while the
+// list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
+// on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
 // same rows; their full list is the same sub-page with the organization in its address (`?org=`). The page keeps the
 // height of a calm page with both lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own
 // ones first.
 import { useCallback, useMemo, useState } from 'react';
 import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
-import { multiAgentOn } from '../../core/tasks/combination';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
@@ -24,16 +24,14 @@ import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
-import { useParallel } from './fields';
+import { useAnyParallel, useProgram } from './fields';
 import {
   compactRow,
-  foundOf,
   type Loaded,
   LoadState,
   type Managed,
@@ -41,6 +39,7 @@ import {
   ManagedRow,
   managedText,
   sameManaged,
+  useFullList,
   useLoaded,
   useShortList,
 } from './managed';
@@ -50,7 +49,8 @@ import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions, each as soon as it is read. */
+/** The user's own subscriptions, each as soon as it is read. `ended`: a read has ended before or a part of one held
+ *  every row (`useLoaded`), so what is shown is no longer the first read's beginning. */
 function useManaged(): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -72,11 +72,8 @@ export function SubscriptionManager() {
   const { t, locale } = useI18n();
   const { state, reload, ended } = useManaged();
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
-  const { app } = useAppEnv();
   // a device that runs logins of either program side by side takes several at once
-  const first = useParallel();
-  const second = useParallel(useStore(multiAgentOn, app.store) ? 'openai' : null);
-  const several = [first, second].some((found) => found === true || found === null);
+  const several = useAnyParallel(useProgram().offered);
   const added = useCallback(() => {
     setAdding('none');
     reload();
@@ -87,13 +84,14 @@ export function SubscriptionManager() {
     reload();
     setRound((value) => value + 1);
   }, [reload]);
-  const own = foundOf(state);
+  const own = state.found;
   const items = own?.items;
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
-  const whole = own?.whole === true;
-  // what the own list leaves; none during the first read, so no row goes away again. While the list is read again its
-  // rows stay, and so does what they leave
+  const whole = state.kind === 'ready' && state.found.whole;
+  // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
+  // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
+  // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
   const counts = manageCounts(items ?? []);
   // no number of a list some of which is not read
@@ -130,10 +128,8 @@ export function SubscriptionManager() {
           )}
         </div>
       )}
-      <LoadState state={state} reload={reload} part={own} />
-      {state.kind === 'ready' && whole && listed === 0 && (
-        <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
-      )}
+      <LoadState state={state} reload={reload} part={own} rows={listed} />
+      {whole && listed === 0 && <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>}
       {listed > 0 && (
         <Overview
           figures={figures}
@@ -185,15 +181,16 @@ export function SubscriptionManagerAll() {
 function OwnAll() {
   const { t, locale } = useI18n();
   const { state, reload } = useManaged();
-  const own = foundOf(state);
+  const own = state.found;
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
-  const whole = own?.whole === true;
+  const whole = state.kind === 'ready' && state.found.whole;
   // a row that could not be read stands in the list with its number; the way to try again stands above it
   const unread = own !== null && unreadCode(own) !== null;
+  const { onOpen, held } = useFullList();
   const rows = useMemo(
-    () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
-    [items, reload],
+    () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
+    [items, reload, onOpen],
   );
   const sorts = useMemo<readonly SortDef<Managed>[]>(
     () => [
@@ -238,8 +235,12 @@ function OwnAll() {
       localSearch
       sorts={sorts}
       filters={filters}
+      held={held}
       matches={matchesManaged}
-      {...((!whole || unread) && rows.length > 0 && { intro: <LoadState state={state} reload={reload} part={own} /> })}
+      {...((!whole || unread) &&
+        rows.length > 0 && {
+          intro: <LoadState state={state} reload={reload} part={own} rows={rows.length} />,
+        })}
       hasMore={!whole}
       ready={whole || rows.length > 0}
       empty={
@@ -281,10 +282,13 @@ function OrgAll({ org }: { readonly org: string }) {
 function OrgAllList({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { state, reload } = useOrgManaged(org);
-  const found = foundOf(state);
+  const { found } = state;
+  // no number of a list that is being read or could not be read, as for the own one
+  const whole = state.kind === 'ready';
+  const { onOpen, held } = useFullList();
   const rows = useMemo(
-    () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload })),
-    [found, reload],
+    () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
+    [found, reload, onOpen],
   );
   const sorts = useMemo<readonly SortDef<Managed>[]>(
     () => [
@@ -323,11 +327,18 @@ function OrgAllList({ org }: { readonly org: string }) {
       localSearch
       sorts={sorts}
       filters={filters}
+      held={held}
       matches={matchesOrg}
-      intro={<OrgName org={org} />}
-      ready={found !== null}
+      intro={
+        <>
+          <OrgName org={org} />
+          {rows.length > 0 && <LoadState state={state} reload={reload} testId="orgmanage" rows={rows.length} />}
+        </>
+      }
+      hasMore={!whole}
+      ready={whole || rows.length > 0}
       empty={
-        found === null ? (
+        !whole ? (
           <LoadState state={state} reload={reload} testId="orgmanage" />
         ) : (
           <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>

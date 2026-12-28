@@ -69,7 +69,7 @@ describe("the organization's subscriptions of both providers", () => {
     expect(w.t.client.of(list(w.t.org)).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.t.org}/subscriptions?records=sealed&list=one`,
     ]);
-    expect(found).toMatchObject({ org: w.t.org, primaryHeld: true, rotationDue: false });
+    expect(found).toMatchObject({ org: w.t.org, rotationDue: false });
     expect(found.items.map((item) => [item.id, item.provider, item.primary, item.name, item.email])).toEqual([
       [P3, 'openai', false, null, 'First@example.com'],
       [P2, 'openai', false, 'Second', 'second@example.com'],
@@ -94,10 +94,7 @@ describe("the organization's subscriptions of both providers", () => {
       await fill(w);
       const found = await loadOrgManaged(w.t.context, w.t.org);
       // in the same order, so the same row is marked as the later login of one account
-      listed.push({
-        items: found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })),
-        primaryHeld: found.primaryHeld,
-      });
+      listed.push(found.items.map(({ owned, ...item }) => ({ ...item, sameAs: owned!.sameAs })));
     }
     expect(listed[1]).toEqual(listed[0]);
     const path = `/v1/orgs/${older.t.org}/subscriptions?records=sealed`;
@@ -184,15 +181,11 @@ describe("the organization's subscriptions of both providers", () => {
       records: [{ id: P1, record }],
     });
     const found = await loadOrgManaged(w.t.context, w.t.org);
-    expect([found.items.map((item) => [item.id, item.primary]), found.primaryHeld, found.rotationDue]).toEqual([
-      [[P1, true]],
-      true,
-      true,
-    ]);
+    expect([found.items.map((item) => [item.id, item.primary]), found.rotationDue]).toEqual([[[P1, true]], true]);
     // nothing to open: no key is read
     on({ subscriptions: [], rotation_due: true });
     const wraps = w.t.client.of('GET /v1/wraps').length;
-    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], primaryHeld: false });
+    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [] });
     expect(w.t.client.of('GET /v1/wraps')).toHaveLength(wraps);
     for (const wrong of [null, { subscriptions: 'x', rotation_due: true }, { subscriptions: [] }]) {
       on(wrong);
@@ -204,7 +197,10 @@ describe("the organization's subscriptions of both providers", () => {
 describe('two logins of one account', () => {
   it('are told by the address and no two different accounts', () => {
     const of = (email?: string, account?: string) =>
-      accountOf({ ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) });
+      accountOf(
+        { ...(email !== undefined && { email }), ...(account !== undefined && { account_id: account }) },
+        'openai',
+      );
     expect(sameAccount(of('A@example.com', 'one'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com'), of('a@example.com', 'one'))).toBe(true);
     expect(sameAccount(of('a@example.com', 'one'), of('a@example.com'))).toBe(true);
@@ -313,14 +309,14 @@ describe('changing a managed subscription', () => {
     await fill(w);
     const further = '0190f000-0000-7000-8000-0000000000fb';
     await w.put(further, programBody({ email: 'further@example.com' }), { program: true, own: true });
+    const nobody = { pool: false, orgs: [] };
     const use = { pool: false, orgs: [w.t.org] };
     for (const id of [SEAT, further]) {
-      await setSubscriptionUse(w.t.context, id, use);
+      await setSubscriptionUse(w.t.context, id, nobody, use);
       expect((await w.opened(id)).use).toEqual(use);
-      await setSubscriptionUse(w.t.context, id, null);
+      await setSubscriptionUse(w.t.context, id, use, null);
       expect(await w.opened(id)).not.toHaveProperty('use');
     }
-    const nobody = { pool: false, orgs: [] };
     expect(w.hub.puts.map((put) => [put.id, put.body.use])).toEqual([
       [SEAT, use],
       [SEAT, nobody],
@@ -351,7 +347,7 @@ describe('changing a managed subscription', () => {
       expect(await w.opened(id)).toEqual(before);
     }
     const writes = w.hub.puts.length;
-    const use = setSubscriptionUse(w.t.context, MINE, { pool: true, orgs: [] });
+    const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
     await expect(use).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(w.hub.puts).toHaveLength(writes);
   });

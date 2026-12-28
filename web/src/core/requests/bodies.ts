@@ -17,6 +17,7 @@
 // (`telegram.link {code_hash}`, answered `done` or failed, `core/credentials/telegram.ts`).
 import { isUuid7 } from '../encoding/ids';
 import { isRecord } from '../registry';
+import { isSubscriptionKind } from '../subscriptions/kinds';
 
 export const REQUEST_KINDS = [
   'github.connect',
@@ -321,9 +322,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       return (
         !followUp &&
         keysAre(body, ['kind']) &&
-        (body.kind === 'anthropic_api_key' ||
-          body.kind === 'claude_subscription' ||
-          body.kind === 'openai_subscription')
+        (body.kind === 'anthropic_api_key' || (typeof body.kind === 'string' && isSubscriptionKind(body.kind)))
       );
     case 'claude.login':
       // ADR-1892: `owner` names the organization that owns the subscription, in the root (with the subscription) and

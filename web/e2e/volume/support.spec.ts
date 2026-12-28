@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4): the support area (ADR-096) over the big workgroup. The volume user becomes a person of DFX
 // support exactly as the operator makes one (root-signed `user_certify` and `role_grant support`) and releases the big
 // workgroup through its settings (once per run: the second project finds it released); then the releases, the big
-// workgroup's task list and a task's conversation are measured as support sees them.
+// workgroup's task list, a task's conversation and its two list pages are measured as support sees them.
 import { expect } from '@playwright/test';
 import { appendPlatform } from '../helpers/platform.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -13,6 +13,8 @@ export const COVERS = [
   'route:/support',
   'route:/support/:org/:wg',
   'route:/support/:org/:wg/:task',
+  'route:/support/:org/:wg/:task/sessions/:session/files',
+  'route:/support/:org/:wg/:task/operations/:operation/result',
   'list:support.releases',
   'list:support.tasks',
 ];
@@ -67,6 +69,28 @@ test('route:/support/:org/:wg/:task', async ({ volume }, info) => {
     path: `/support/${volume.data.org}/${volume.data.wg}/${volume.data.big_task}`,
     ready: (page) => page.getByTestId('chat.item').first(),
     primary: (page) => page.getByTestId('support.task.back'),
+  });
+});
+
+// every file change of the big session: the list page behind "Show all" of a run of them in the conversation
+test('route:/support/:org/:wg/:task/sessions/:session/files', async ({ volume }, info) => {
+  const { org, wg, big_task: task, big_session: session } = volume.data;
+  await openView(volume, info, {
+    id: 'route:/support/:org/:wg/:task/sessions/:session/files',
+    path: `/support/${org}/${wg}/${task}/sessions/${session}/files`,
+    ready: (page) => page.getByTestId('chat.files.page.rows').getByTestId('chat.file').first(),
+    primary: (page) => page.getByTestId('chat.files.page.back'),
+  });
+});
+
+// the 100 issues one operation answered with: the list page behind "Show all" of its card in the conversation
+test('route:/support/:org/:wg/:task/operations/:operation/result', async ({ volume }, info) => {
+  const { org, wg, big_task: task, listed_operation: operation } = volume.data;
+  await openView(volume, info, {
+    id: 'route:/support/:org/:wg/:task/operations/:operation/result',
+    path: `/support/${org}/${wg}/${task}/operations/${operation}/result`,
+    ready: (page) => page.getByTestId('task.result.page.rows').getByTestId('operation.entry').first(),
+    primary: (page) => page.getByTestId('task.result.page.back'),
   });
 });
 

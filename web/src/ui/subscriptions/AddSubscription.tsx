@@ -27,6 +27,8 @@ import {
 import { SubscriptionLogin } from './SubscriptionLogin';
 import '../../core/i18n/lazy/subscription-login';
 
+/** Whether a device that takes no login with options still takes an automatic one of the provider. */
+const PLAIN_AUTOMATIC: Readonly<Record<Program, boolean>> = { claude: true, openai: false };
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const emailOk = (email: string) => email.trim() === '' || (EMAIL_RE.test(email.trim()) && email.trim().length <= 254);
@@ -47,11 +49,11 @@ export function addInput(
     readonly orgs: readonly string[];
   },
   parallel: boolean,
-  program: Program = 'claude',
+  program: Program,
 ): LoginInput | null {
   const { name, note, email } = form;
   if (!labelOr(name, 64) || !labelOr(note, 500) || !emailOk(email)) return null;
-  const base = { ...(program !== 'claude' && { program }), subscriptionId: id };
+  const base = { program, subscriptionId: id };
   if (!parallel) {
     return form.automatic ? { ...base, mode: 'automatic', name, note, email } : { ...base, mode: 'manual', name, note };
   }
@@ -91,8 +93,7 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
   const [account, setAccount] = useState<AccountDraft>(EMPTY_ACCOUNT);
   const [orgs, setOrgs] = useState<readonly string[]>([]);
   const [id] = useState(() => newSubscriptionId());
-  // an older device takes no automatic login of the second program
-  const offersAutomatic = !parallel && program === 'claude';
+  const offersAutomatic = !parallel && PLAIN_AUTOMATIC[program];
   const form = { name, note, automatic: automatic && offersAutomatic, email, mailbox, account, orgs };
   const input = addInput(id, form, parallel, program);
   const submit = (event: FormEvent) => {

@@ -209,7 +209,7 @@ describe('the record before its login', () => {
 describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
   const { plain, options, base, kind } = OF[program];
   const second = program === 'openai';
-  const of = second ? { program } : {};
+  const of = { program };
   /** The device of this provider's logins in a batch. */
   const at = (device: string, screen = false) => ({ [program]: { device, screen } });
 

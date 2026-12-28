@@ -39,9 +39,11 @@ import { useAppEnv } from '../shell/context';
 import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById } from './AddressOutcomes';
 import { useAdminOrgs } from './orgNames';
 import { SubscriptionLogin } from './SubscriptionLogin';
+import { useRefusal } from './refusal';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { OrgName } from './UseEditor';
+import { type MailboxWrite, useWrites } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
@@ -116,6 +118,10 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   const { t } = useI18n();
   const { recordTitle } = useTexts();
   const reason = useReason();
+  const refusal = useRefusal();
+  const { writes, failures, changed } = useWrites(row.key, row.org, onChanged);
+  // a mailbox write that failed after its form was closed, until the next one is started
+  const late = failures.find(({ what }) => what === 'mailbox' || what === 'mailbox-remove');
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
@@ -184,15 +190,21 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onLeft={onChanged}
         />
       )}
-      {running?.what === 'mailbox' && (
+      {running?.what === 'mailbox' && row.provider !== null && (
         <SubscriptionMailbox
           id={row.key}
           email={row.mailbox}
           org={row.org}
-          program={row.provider ?? 'claude'}
-          onChanged={onChanged}
+          program={row.provider}
+          writes={writes}
+          onChanged={changed}
           onClose={toggleMailbox}
         />
+      )}
+      {late !== undefined && (
+        <p role="alert" data-testid="orgsubs.row.mailbox.failed" data-code={late.code}>
+          {t(`subscription-login.${late.what as MailboxWrite}-failed`, { reason: refusal(late.code) })}
+        </p>
       )}
     </div>
   );

@@ -101,6 +101,12 @@ function AccountCheck({
   );
 }
 
+/** A refused start as the page words it: the second provider's names its record as the request's slot. */
+const REFUSAL: Readonly<Record<Program, (error: unknown) => unknown>> = {
+  claude: (error) => error,
+  openai: programLoginRefusal,
+};
+
 export function SubscriptionLogin({
   input,
   org,
@@ -148,8 +154,7 @@ export function SubscriptionLogin({
         if (!closed) setPhase({ kind: 'request', prepared });
       })
       .catch((error: unknown) => {
-        const second = first.current.program === 'openai';
-        if (!closed) setPhase({ kind: 'error', code: failureCode(second ? programLoginRefusal(error) : error) });
+        if (!closed) setPhase({ kind: 'error', code: failureCode(REFUSAL[first.current.program](error)) });
       });
     // "Close" or a new attempt: a late answer changes nothing that is shown and starts nothing more
     return () => {
@@ -181,7 +186,7 @@ export function SubscriptionLogin({
     const target = owner.current;
     if (check?.kind !== 'checking' || target === undefined) return;
     let closed = false;
-    const { plain, program = 'claude', subscriptionId } = first.current;
+    const { plain, program, subscriptionId } = first.current;
     refuseSameAccount(app.tasks, target, plain === true ? null : subscriptionId, program).then(
       ({ refused, notCompared }) => {
         if (closed) return;
@@ -229,12 +234,12 @@ export function SubscriptionLogin({
         </button>
       )}
       {phase.kind === 'request' && (check === null || kept) && (
-        <LoginRequest prepared={phase.prepared} onDone={done} onRetry={retry} />
+        <LoginRequest program={input.program} prepared={phase.prepared} onDone={done} onRetry={retry} />
       )}
       {check !== null && (
         <AccountCheck
           check={check}
-          program={input.program ?? 'claude'}
+          program={input.program}
           onCheck={() => setCheck({ kind: 'checking' })}
         />
       )}

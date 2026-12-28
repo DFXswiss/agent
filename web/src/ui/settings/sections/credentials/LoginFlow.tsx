@@ -11,7 +11,7 @@
 // with the cause when none can. The second program's login (`program.login`, the owner's order of 2026-12-27: both log
 // in alike) runs through the same flow; it differs only in how a person confirms: at the address with the code shown
 // here (`Confirm`), so nothing is pasted back.
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
@@ -44,14 +44,40 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-/** The test IDs of a program's login. */
-const TEST_ID: Readonly<Record<Program, string>> = { claude: 'claude', openai: 'openai-login' };
+/** What the login of a program calls itself on the page and how it starts; everything else is the same for both. */
+interface Flow {
+  /** The end of its test IDs, which begin with the provider (`testIdOf`), and of the flow's own one. */
+  readonly testId: string;
+  readonly section: string;
+  readonly title: string;
+  readonly start: string;
+  readonly manual: string;
+  readonly done: string;
+  readonly send: typeof startLogin;
+}
 
-/** The devices of each program, one function each (the picker reads again when it changes). */
-const LOAD: Readonly<Record<Program, (context: TasksContext) => ReturnType<typeof loginDevices>>> = {
-  claude: (context) => loginDevices(context),
-  openai: (context) => loginDevices(context, 'openai'),
+const FLOWS: Readonly<Record<Program, Flow>> = {
+  claude: {
+    testId: '',
+    section: '.flow',
+    title: 'credentials.claude.flow.title',
+    start: 'credentials.claude.start',
+    manual: 'credentials.claude.mode.manual',
+    done: 'credentials.claude.done',
+    send: startLogin,
+  },
+  openai: {
+    testId: '-login',
+    section: '',
+    title: 'credentials.program-login.title',
+    start: 'credentials.program-login.start',
+    manual: 'credentials.program-login.mode.manual',
+    done: 'credentials.program-login.done',
+    send: startPrimaryProgramLogin,
+  },
 };
+
+const testIdOf = (program: Program): string => `${program}${FLOWS[program].testId}`;
 
 /** Why the automation gave up, before the person takes over. */
 function GaveUp({
@@ -83,7 +109,7 @@ function GaveUp({
 /** The second program's confirmation: the address, opened in a new tab, and the code to enter there. */
 function Confirm({ url, userCode }: { readonly url: string; readonly userCode: string | undefined }) {
   const { t } = useI18n();
-  const id = TEST_ID.openai;
+  const id = testIdOf('openai');
   return (
     <div className="flex flex-col gap-2" data-testid={`${id}.authorize`}>
       <InfoRow
@@ -165,10 +191,12 @@ function Authorize({
 /** One login request of either program: progress, the check for humans, the link and the code, the outcome (also used
  * by the login of a further subscription, KOR-69). */
 export function LoginRequest({
+  program,
   prepared,
   onDone,
   onRetry,
 }: {
+  readonly program: Program;
   readonly prepared: PreparedRequest;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
@@ -180,7 +208,7 @@ export function LoginRequest({
   const [sendError, setSendError] = useState<string | null>(null);
   // the frame the owner last clicked into (a new frame shows the outcome)
   const [clickedFrame, setClickedFrame] = useState<number | null>(null);
-  const id = TEST_ID[prepared.kind === 'program.login' ? 'openai' : 'claude'];
+  const id = testIdOf(program);
   const original = useRequestView(prepared);
   const follow = useRequestView(followUp);
   const progress = original.view === null ? { step: 'waiting' as const } : loginProgress(original.view, follow.view);
@@ -248,7 +276,7 @@ export function LoginRequest({
       <LoginTakeOver login={prepared} open={original.view !== null && screenOffered(original.view)} />
       {progress.step === 'done' && (
         <p role="status" data-testid={`${id}.done`}>
-          {t(prepared.kind === 'program.login' ? 'credentials.program-login.done' : 'credentials.claude.done')}
+          {t(FLOWS[program].done)}
         </p>
       )}
       {progress.step === 'failed' && (
@@ -276,12 +304,12 @@ export function LoginRequest({
 }
 
 export function LoginFlow({
-  program = 'claude',
+  program,
   automatic,
   onDone,
   onClose,
 }: {
-  readonly program?: Program;
+  readonly program: Program;
   /** A mailbox is stored: the automatic mode may be chosen. */
   readonly automatic: boolean;
   readonly onDone: (email: string | null) => void;
@@ -290,15 +318,16 @@ export function LoginFlow({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const id = TEST_ID[program];
-  const second = program === 'openai';
+  const id = testIdOf(program);
+  const flow = FLOWS[program];
+  // the picker reads the devices again when this changes
+  const load = useCallback((context: TasksContext) => loginDevices(context, program), [program]);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
-      const send = second ? startPrimaryProgramLogin : startLogin;
-      setPhase({ kind: 'request', prepared: await send(app.tasks, device, mode) });
+      setPhase({ kind: 'request', prepared: await flow.send(app.tasks, device, mode) });
     } catch (error) {
       setPhase({ kind: 'error', code: requestErrorCode(error) });
     }
@@ -307,17 +336,17 @@ export function LoginFlow({
   return (
     <section
       className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"
-      data-testid={second ? id : 'claude.flow'}
+      data-testid={`${id}${flow.section}`}
     >
       <h4 className="font-semibold">
-        {t(second ? 'credentials.program-login.title' : 'credentials.claude.flow.title')}
+        {t(flow.title)}
       </h4>
       {phase.kind === 'pick' && (
         <DevicePicker
           testId={id}
-          startLabel={t(second ? 'credentials.program-login.start' : 'credentials.claude.start')}
+          startLabel={t(flow.start)}
           onPick={(device) => void start(device)}
-          load={LOAD[program]}
+          load={load}
         >
           <fieldset className="flex flex-col gap-1" data-testid={`${id}.mode`}>
             <legend>{t('credentials.claude.mode.label')}</legend>
@@ -329,7 +358,7 @@ export function LoginFlow({
                 onChange={() => setMode('manual')}
                 data-testid={`${id}.mode.manual`}
               />
-              {t(second ? 'credentials.program-login.mode.manual' : 'credentials.claude.mode.manual')}
+              {t(flow.manual)}
             </label>
             <label className="flex min-h-11 items-center gap-2">
               <input
@@ -356,7 +385,7 @@ export function LoginFlow({
           </button>
         </>
       )}
-      {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={onDone} onRetry={retry} />}
+      {phase.kind === 'request' && <LoginRequest program={program} prepared={phase.prepared} onDone={onDone} onRetry={retry} />}
       <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}
       </button>

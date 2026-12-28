@@ -16,16 +16,7 @@ import { useI18n } from '../i18n';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
-import {
-  compactRow,
-  foundOf,
-  type Loaded,
-  LoadState,
-  managedKey,
-  ManagedRow,
-  useLoaded,
-  useShortList,
-} from './managed';
+import { compactRow, type Loaded, LoadState, managedKey, ManagedRow, useLoaded, useShortList } from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
@@ -84,11 +75,13 @@ function OrgList({
   const { t } = useI18n();
   const { state, reload } = useOrgManaged(org, round);
   const [adding, setAdding] = useState(false);
-  const found = foundOf(state);
+  const { found } = state;
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
+  // no number of a list that is being read or could not be read, as for the own one
+  const whole = state.kind === 'ready';
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
-      {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
+      {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
       {found !== null && !adding && (
         <button
           type="button"
@@ -102,7 +95,6 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
           onAdded={() => {
             setAdding(false);
             reload();
@@ -111,10 +103,16 @@ function OrgList({
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
-      <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
+      {whole && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
       {count > 0 && (
-        <Overview total={count} limit={limit} allTo={allTo} testId="orgmanage.overview">
+        <Overview
+          total={whole ? count : null}
+          more={count > limit}
+          limit={limit}
+          allTo={allTo}
+          testId="orgmanage.overview"
+        >
           {limit > 0 && (
             <OverviewList
               items={shown}

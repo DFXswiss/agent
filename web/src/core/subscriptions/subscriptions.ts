@@ -57,6 +57,7 @@ import {
   type RowAddress,
   writeAddresses,
 } from './addresses';
+import { SUBSCRIPTIONS } from './kinds';
 import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -188,6 +189,8 @@ export interface SubscriptionRow {
   readonly byKind?: true;
   /** Why what it needs is not known (`Listed.needCode`): the row has no verdict, everything else of it stands. */
   readonly needCode?: string;
+  /** An older hub listed it (`ownList`), whose figures may come late: the row stands without them; absent otherwise. */
+  readonly late?: true;
 }
 
 const time = (value: unknown): number | null => {
@@ -242,10 +245,14 @@ export interface Listed {
   /** Why the need is not known, `NEED_LOADING` until it is read (`ownNeeds`; an older hub alone); absent otherwise. */
   readonly needCode?: string;
   readonly byKind?: true;
+  readonly late?: true;
 }
 
-/** The marks of a record an older hub serves by its kind alone (`SubscriptionRow.byKind`, `needCode`). */
-const served = (item: Pick<Listed, 'byKind' | 'needCode'>): Pick<SubscriptionRow, 'byKind' | 'needCode'> => ({
+type Marks = 'byKind' | 'needCode' | 'late';
+
+/** The marks of a record an older hub lists (`SubscriptionRow.late`) or serves by its kind alone (`byKind`, `needCode`). */
+const served = (item: Pick<Listed, Marks>): Pick<SubscriptionRow, Marks> => ({
+  ...(item.late === true && { late: true as const }),
   ...(item.byKind === true && { byKind: true as const }),
   ...(item.needCode !== undefined && { needCode: item.needCode }),
 });
@@ -271,6 +278,7 @@ export function listedItems(body: unknown): Listed[] {
             need: need(item.need),
             ...(typeof item.need_code === 'string' && { needCode: item.need_code }),
             ...(item.by_kind === true && { byKind: true as const }),
+            ...(body.older === true && { late: true as const }),
           },
         ]
       : [],
@@ -318,6 +326,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
+        ...(body.older === true && { late: true as const }),
         // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
         // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
         // here; the pages show the provider the hub's summary names for the entry, not this one
@@ -599,6 +608,9 @@ export interface SubscriptionList {
   readonly body: unknown;
 }
 
+/** Whether an older hub answered `list` (`ownList`): its figures may take up to a minute. */
+export const figuresLate = (list: SubscriptionList): boolean => isRecord(list.body) && list.body.older === true;
+
 /** Reads the one list of both providers (`ownList`, one request): everything the hub names of the subscriptions, before
  *  a record is opened. */
 export async function listSubscriptions(context: RequestsContext): Promise<SubscriptionList> {
@@ -811,7 +823,7 @@ export const RENEW_OPENAI = 'openai';
  *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
  *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const known = row.provider === 'claude' || row.provider === 'openai';
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
   if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;

@@ -45,6 +45,9 @@ export const PROGRAM_REVOKE_URL = 'https://chatgpt.com/';
 /** Where a login ends at its provider. */
 export const revokeUrl = (provider: Program): string => (provider === 'openai' ? PROGRAM_REVOKE_URL : REVOKE_URL);
 
+/** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
+const namesAccount = (provider: Program): boolean => provider === 'openai';
+
 /** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
  *  the first provider names no account and its token no address, so its stored address alone tells. */
 export interface ProgramAccount {
@@ -52,11 +55,11 @@ export interface ProgramAccount {
   readonly account: string | null;
 }
 
-export function accountOf(body: unknown, provider: Program = 'openai'): ProgramAccount {
+export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
     email: emailOf(provider, found)?.toLowerCase() ?? null,
-    account: provider === 'openai' && typeof found.account_id === 'string' ? found.account_id : null,
+    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
   };
 }
 
@@ -72,8 +75,6 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
 export interface OrgManaged {
   readonly org: string;
   readonly items: readonly Subscription[];
-  /** The organization holds its primary subscription of the second provider. */
-  readonly primaryHeld: boolean;
   /** A former holder still has the organization's key: an admin rotates it. */
   readonly rotationDue: boolean;
 }
@@ -129,12 +130,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     }
     items.push({ ...item, owned: { org, sameAs } });
   }
-  return {
-    org,
-    items,
-    primaryHeld: rows.some((row) => row.provider === 'openai' && row.primary),
-    rotationDue: body.rotation_due,
-  };
+  return { org, items, rotationDue: body.rotation_due };
 }
 
 // --- changes ---

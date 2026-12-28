@@ -18,7 +18,6 @@ import {
   type NoDeviceCause,
   noDeviceCause,
   type Program,
-  programOf,
   PURPOSES,
   startSubscriptionLogin,
   subscriptionDevices,
@@ -61,7 +60,7 @@ interface Row {
   readonly account: AccountDraft;
 }
 
-const emptyRow = (key: number, program: Program = 'claude'): Row => ({
+const emptyRow = (key: number, program: Program): Row => ({
   key,
   program,
   name: '',
@@ -70,15 +69,15 @@ const emptyRow = (key: number, program: Program = 'claude'): Row => ({
   account: EMPTY_ACCOUNT,
 });
 
-/** The batch entry of a row (`null` while it is not valid); `both`: the hub has the second provider. */
-export function entryOf(row: Row, orgs: readonly string[], both: boolean): BatchEntry | null {
+/** The batch entry of a row for a login of `program` (`null` while it is not valid). */
+export function entryOf(row: Row, orgs: readonly string[], program: Program): BatchEntry | null {
   const email = row.email.trim();
   if (!labelOr(row.name, 64) || !(email === '' || (EMAIL_RE.test(email) && email.length <= 254))) return null;
   const mailbox = mailboxOf(row.mailbox);
   const account = mailbox === undefined ? undefined : accountOf(row.account);
   if (mailbox === null || account === null) return null;
   return {
-    ...(both && row.program !== 'claude' && { program: row.program }),
+    program,
     record: { name: row.name, email, orgs, ...(mailbox !== undefined && { mailbox }) },
     ...(account !== undefined && { account }),
   };
@@ -133,8 +132,8 @@ function Started({
       <h4 className="font-semibold">
         {entry.record.name?.trim() || entry.record.email || entry.record.mailbox?.email || started.subscriptionId}
       </h4>
-      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider={programOf(entry)}>
-        {providerName(programOf(entry))}
+      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider={entry.program}>
+        {providerName(entry.program)}
       </p>
       {error !== null && (
         <>
@@ -146,7 +145,7 @@ function Started({
           </button>
         </>
       )}
-      {prepared !== null && <LoginRequest prepared={prepared} onDone={finished} onRetry={() => void again()} />}
+      {prepared !== null && <LoginRequest program={entry.program} prepared={prepared} onDone={finished} onRetry={() => void again()} />}
       {unfinished !== null && (
         <>
           <p role="alert" data-testid="subbatch.unfinished" data-code={unfinished}>
@@ -170,9 +169,9 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const [rows, setRows] = useState<readonly Row[]>([emptyRow(1), emptyRow(2)]);
+  const { both, offered, program: chosen } = useProgram();
+  const [rows, setRows] = useState<readonly Row[]>([emptyRow(1, chosen), emptyRow(2, chosen)]);
   const [orgs, setOrgs] = useState<readonly string[]>([]);
-  const { both } = useProgram();
   const [phase, setPhase] = useState<
     | { readonly kind: 'form' }
     | { readonly kind: 'starting' }
@@ -185,7 +184,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
       }
   >({ kind: 'form' });
   const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
-  const entries = rows.map((row) => entryOf(row, orgs, both));
+  const entries = rows.map((row) => entryOf(row, orgs, offered.includes(row.program) ? row.program : chosen));
   const valid = entries.every((entry) => entry !== null);
   const change = (key: number, next: Partial<Row>) =>
     setRows(rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
@@ -217,7 +216,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     setPhase({ kind: 'starting' });
     try {
       const places: Partial<Record<Program, BatchPlace>> = {};
-      for (const program of new Set(ready.map(programOf))) {
+      for (const program of new Set(ready.map((entry) => entry.program))) {
         const found = await subscriptionDevices(app.tasks, program);
         // without a device that runs logins of this provider side by side no login starts: why (a missing login
         // program is named, 2026-12-07)
@@ -343,7 +342,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
           <ul className="flex flex-col gap-2" data-testid="subbatch.progress">
             {startedRows.map((started, index) => {
               const entry = phase.entries[index] as BatchEntry;
-              const place = phase.places[programOf(entry)] as BatchPlace;
+              const place = phase.places[entry.program] as BatchPlace;
               return (
                 <Started key={started.subscriptionId} place={place} entry={entry} started={started} onDone={added} />
               );

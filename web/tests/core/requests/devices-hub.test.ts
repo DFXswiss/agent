@@ -65,7 +65,7 @@ describe('the devices of a purpose', () => {
       `/v1/me/devices?purpose=subscription_login&wg=${WG}&task=x`,
     );
     // the hub prefers a device that runs logins side by side: the forms offer the new fields
-    expect(await parallelAvailable(t.context)).toBe(true);
+    expect(await parallelAvailable(t.context, 'claude')).toBe(true);
     t.client.on('GET /v1/me/devices', () => ({ devices: [], preferred: 5 }));
     await expect(devicesFor(t.context, 'request')).rejects.toMatchObject({ code: 'unavailable' });
   });

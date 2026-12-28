@@ -213,6 +213,27 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(screen.queryByTestId('submailbox')).toBeNull();
   });
 
+  it('says on the row that a mailbox write failed after its form was closed, until the next write', async () => {
+    const { t, hub } = await orgWorld();
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    let release: () => void = () => undefined;
+    hub.heldGet.set(A, new Promise<void>((resolve) => (release = resolve)));
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    fireEvent.click(screen.getByTestId('submailbox.close'));
+    release();
+    const failed = await within(row(A)).findByTestId('orgsubs.row.mailbox.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent(/^The mailbox was not removed: /);
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    fireEvent.click(await screen.findByTestId('submailbox.remove'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    expect(screen.queryByTestId('orgsubs.row.mailbox.failed')).toBeNull();
+    expect(hub.puts.filter((put) => put.id === A)).toHaveLength(2);
+  });
+
   it('says when the list cannot be read, and that nothing waits only then', async () => {
     const failing = await orgWorld();
     failing.t.client.on(list(failing.t), () => {

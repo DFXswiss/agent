@@ -183,7 +183,10 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('tasks.overview.sort')).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.columns'));
-    expect(screen.getAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(false);
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'ID' } });
+    expect(screen.queryAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(
+      false,
+    );
     // the topic filter offers its fields; a hub order of the table goes into the list key
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: TOPIC } });
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
@@ -522,6 +525,7 @@ describe('the dashboard of ADR-455', () => {
     expect(notUniqueEntry()).toBeDefined();
     // a shown unique column carries the box in its header: not named twice
     fireEvent.click(screen.getByTestId('table.columns'));
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Key' } });
     const keyItem = () =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === `field:${UNIQUE}`)!;
     fireEvent.click(within(keyItem()).getByTestId('table.columns.toggle'));
@@ -1235,7 +1239,11 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('table.columns'));
     const item = (column: string) =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    const find = (name: string) =>
+      fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: name } });
+    find('Created');
     fireEvent.click(within(item('created')).getByTestId('table.columns.toggle'));
+    find('');
     fireEvent.click(within(item('workgroup')).getByTestId('table.columns.toggle'));
     fireEvent.click(screen.getByTestId('table.columns'));
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });

@@ -1,9 +1,9 @@
 // "Add a subscription" of an organization by its active admin, for both providers (ADR-1892, ADR-1882 as amended on
 // 2026-12-25; the twin of `agent-platform subscriptions add --for-org`): the provider (the second one only while the
 // hub has it, `multiAgentOn`), a name and a note, then the login on a device of the organization's key, which stores
-// the record itself. The organization's first key is made here when it has none (`ensureOrgKey`). The organization's
-// first subscription of the second provider without a name and a note is the plain login of its primary record, which
-// every device takes; every other one gets its ID here.
+// the record itself. The organization's first key is made here when it has none (`ensureOrgKey`). Every new subscription
+// of either provider gets its ID here, also the first one: a login without an ID replaces the one the organization holds
+// by then, which the list of this page may not know yet (its last read failed, or another admin added one meanwhile).
 import { type FormEvent, useState } from 'react';
 import { ensureOrgKey } from '../../core/credentials/orgkeys';
 import { type LoginInput, newSubscriptionId, type Program } from '../../core/credentials/subscriptions';
@@ -18,25 +18,23 @@ import '../../core/i18n/lazy/subscription-login';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
-/** The login of a new subscription (module comment): with its ID, or the plain one of the second provider's primary. */
-export function newLogin(program: Program, name: string, note: string, primaryHeld: boolean): LoginInput {
-  const words = {
+/** The login of a new subscription (module comment). */
+export function newLogin(program: Program, name: string, note: string): LoginInput {
+  return {
+    program,
+    subscriptionId: newSubscriptionId(),
+    mode: 'manual',
     ...(name.trim() !== '' && { name: name.trim() }),
     ...(note.trim() !== '' && { note: note.trim() }),
   };
-  const plain = program === 'openai' && !primaryHeld && Object.keys(words).length === 0;
-  return { program, subscriptionId: newSubscriptionId(), mode: 'manual', ...words, ...(plain && { plain }) };
 }
 
 export function AddOrgSubscription({
   org,
-  primaryHeld,
   onAdded,
   onClose,
 }: {
   readonly org: string;
-  /** The organization holds its primary subscription of the second provider (`OrgManaged`). */
-  readonly primaryHeld: boolean;
   readonly onAdded: () => void;
   readonly onClose: () => void;
 }) {
@@ -57,7 +55,7 @@ export function AddOrgSubscription({
     setFailure(null);
     try {
       await ensureOrgKey(app.tasks, org);
-      setStarted(newLogin(program, name, note, primaryHeld));
+      setStarted(newLogin(program, name, note));
     } catch (error) {
       setFailure(failureCode(error));
     } finally {

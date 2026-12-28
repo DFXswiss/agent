@@ -26,6 +26,7 @@
   "page.title": "Beobachter von {task}",
   "page.back": "Zurück zum Task",
   "page.search": "Beobachter durchsuchen",
+  "page.sort.task": "Reihenfolge der Aufgabe",
   "page.loading": "Die Beobachter werden gelesen …",
   "page.empty": "Niemand beobachtet diesen Task.",
   "page.failed": "Die Beobachter konnten nicht gelesen werden: {reason}",

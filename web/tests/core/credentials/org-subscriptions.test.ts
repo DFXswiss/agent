@@ -275,14 +275,14 @@ describe("an organization's subscriptions in an admin's browser", () => {
   it('logs in on a device of the organization key, and the code, the click and the relay name the organization', async () => {
     const { t } = await orgWorld();
     devices(t, t.device.id);
-    const found = await orgLoginDevices(t.context, t.org, true);
+    const found = await orgLoginDevices(t.context, t.org, true, 'claude');
     expect([found.preselected, found.parallel, found.screen]).toEqual([t.device.id, true, false]);
     orgDevices(t, t.device.id, ['subscription_screen']);
-    expect((await orgLoginDevices(t.context, t.org, true)).screen).toBe(true);
+    expect((await orgLoginDevices(t.context, t.org, true, 'claude')).screen).toBe(true);
     const prepared = await startSubscriptionLogin(
       t.context,
       t.device.id,
-      { subscriptionId: A, mode: 'automatic', ownMailbox: true },
+      { program: 'claude', subscriptionId: A, mode: 'automatic', ownMailbox: true },
       true,
       t.org,
     );
@@ -310,7 +310,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
       startSubscriptionLogin(
         t.context,
         t.device.id,
-        { subscriptionId: A, mode: 'manual', create: { name: 'x' } },
+        { program: 'claude', subscriptionId: A, mode: 'manual', create: { name: 'x' } },
         true,
         t.org,
       ),
@@ -344,7 +344,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
   it('finds no device that the organization log does not name a reader of its key', async () => {
     const { t } = await orgWorld();
     devices(t, '0190f000-0000-7000-8000-0000000000ee');
-    const found = await orgLoginDevices(t.context, t.org, false);
+    const found = await orgLoginDevices(t.context, t.org, false, 'claude');
     expect([found.devices, found.preselected, found.cause]).toEqual([[], null, null]);
   });
 
@@ -362,14 +362,14 @@ describe("an organization's subscriptions in an admin's browser", () => {
     });
     const answer = (rows: unknown[], preferred: string | null) => () => ({ devices: rows, preferred });
     t.client.on('GET /v1/me/devices', answer([row(['subscription_login']), row(['subscription_login'])], t.device.id));
-    const once = await orgLoginDevices(t.context, t.org, false);
+    const once = await orgLoginDevices(t.context, t.org, false, 'claude');
     expect([once.devices.length, once.preselected, once.parallel, once.cause]).toEqual([1, t.device.id, false, null]);
     t.client.on('GET /v1/me/devices', answer([row([], ['login.cli_missing'])], null));
-    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('login_cli_missing');
+    expect((await orgLoginDevices(t.context, t.org, true, 'claude')).cause).toBe('login_cli_missing');
     t.client.on('GET /v1/me/devices', answer([row(['subscription_login'])], null));
-    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBe('device_outdated');
+    expect((await orgLoginDevices(t.context, t.org, true, 'claude')).cause).toBe('device_outdated');
     t.client.on('GET /v1/me/devices', answer([], null));
-    expect((await orgLoginDevices(t.context, t.org, true)).cause).toBeNull();
+    expect((await orgLoginDevices(t.context, t.org, true, 'claude')).cause).toBeNull();
   });
 
   it("chooses for the second program's login a device that runs it, and never names the first one's program", async () => {

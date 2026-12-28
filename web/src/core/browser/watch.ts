@@ -52,12 +52,13 @@ export class BrowserWatch {
   #refused = false;
   #view: BrowserView;
 
-  constructor(context: BrowserContext, target: BrowserTarget, kbps: number) {
+  /** `page`: the entries of the record one read brings. */
+  constructor(context: BrowserContext, target: BrowserTarget, kbps: number, page: number) {
     this.#context = context;
     this.#target = target;
     this.#kbps = kbps;
     const select = selectBrowserStates(target.wg, target.task, target.session);
-    this.record = new ActionRecord(context, target);
+    this.record = new ActionRecord(context, target, page);
     this.live = new LivePicture({
       session: target.session,
       open: (context.opener ?? ((org, wg, session) => frameOpener(context.store, org, wg, session)))(

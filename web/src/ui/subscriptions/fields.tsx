@@ -2,7 +2,7 @@
 // side (KOR-73, ADR-100): the subscription's own mailbox, the data of a new account with the consents of the account
 // holder (each unticked, each saying that the person whose address it is gave it), the organizations that may use it,
 // and whether the device can do it (`useParallel`).
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import {
   type Account,
@@ -26,16 +26,23 @@ import '../../core/i18n/lazy/credentials';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
+/** What a hub without the feature `multi_agent` serves: the first entry of the registry alone. */
+const SERVED_ALONE: readonly Program[] = PROGRAMS.slice(0, 1);
+
 /** The program of a new subscription: the choice while the hub has the second one, else the first. */
 export function useProgram(): {
   readonly both: boolean;
+  readonly offered: readonly Program[];
   readonly program: Program;
   readonly setProgram: (value: Program) => void;
 } {
   const { app } = useAppEnv();
   const both = useStore(multiAgentOn, app.store);
-  const [picked, setProgram] = useState<Program>('claude');
-  return { both, program: both ? picked : 'claude', setProgram };
+  const offered = both ? PROGRAMS : SERVED_ALONE;
+  // the first one offered is chosen until the person picks another
+  const [picked, setProgram] = useState<Program | null>(null);
+  const program = offered.find((item) => item === picked) ?? offered[0]!;
+  return { both, offered, program, setProgram };
 }
 
 export function ProgramChoice({
@@ -115,17 +122,21 @@ export function MailboxFields({
   id,
   value,
   onChange,
+  disabled = false,
 }: {
+  /** The prefix of the test ids: several of these forms can be open, so what a label names is an ID of its own. */
   readonly id: string;
   readonly value: MailboxDraft;
   readonly onChange: (value: MailboxDraft) => void;
+  readonly disabled?: boolean;
 }) {
   const { t } = useI18n();
+  const own = useId();
   const field = (name: keyof MailboxDraft, label: string, type = 'text') => (
     <>
-      <label htmlFor={`${id}-${name}`}>{label}</label>
+      <label htmlFor={`${own}-${name}`}>{label}</label>
       <input
-        id={`${id}-${name}`}
+        id={`${own}-${name}`}
         type={type}
         className={INPUT}
         autoComplete="off"
@@ -136,9 +147,14 @@ export function MailboxFields({
     </>
   );
   return (
-    <fieldset className="flex flex-col gap-1" aria-labelledby={`${id}-legend`} data-testid={`${id}`}>
+    <fieldset
+      className="flex flex-col gap-1"
+      disabled={disabled}
+      aria-labelledby={`${own}-legend`}
+      data-testid={`${id}`}
+    >
       <legend className="flex items-center gap-x-1">
-        <span id={`${id}-legend`}>{t('subscription-login.own-mailbox')}</span>
+        <span id={`${own}-legend`}>{t('subscription-login.own-mailbox')}</span>
         <Info topic={t('subscription-login.own-mailbox')} testId={`${id}.info`}>
           {t('subscription-login.own-mailbox.intro')}
         </Info>
@@ -245,14 +261,13 @@ export function OrgChoice({
   );
 }
 
-/** Whether the device that would log a subscription of `program` in (null: none is asked) runs logins side by side:
+/** Whether the device that would log a subscription of `program` in runs logins side by side:
  * `true` – yes; `null` – no device serves the user yet (the forms offer it, the start places a device and refuses what
  * it cannot do); `false` – no; `undefined` while it is asked. */
-export function useParallel(program: Program | null = 'claude'): boolean | null | undefined {
+export function useParallel(program: Program): boolean | null | undefined {
   const { app } = useAppEnv();
   const [found, setFound] = useState<{ readonly program: Program; readonly parallel: boolean | null } | null>(null);
   useEffect(() => {
-    if (program === null) return;
     let closed = false;
     // read only: opening a form never places a device
     parallelAvailable(app.tasks, program).then(
@@ -265,4 +280,23 @@ export function useParallel(program: Program | null = 'claude'): boolean | null 
   }, [app, program]);
   // the answer for the program chosen before says nothing about this one
   return found?.program === program ? found.parallel : undefined;
+}
+
+/** Whether a device runs logins of any of `programs` (`useProgram().offered`) side by side, or none serves the user yet
+ *  (`useParallel`). */
+export function useAnyParallel(programs: readonly Program[]): boolean {
+  const { app } = useAppEnv();
+  const [found, setFound] = useState<readonly Program[]>([]);
+  useEffect(() => {
+    let closed = false;
+    for (const program of programs)
+      parallelAvailable(app.tasks, program).then(
+        (parallel) => !closed && parallel !== false && setFound((before) => [...before, program]),
+        () => undefined,
+      );
+    return () => {
+      closed = true;
+    };
+  }, [app, programs]);
+  return programs.some((program) => found.includes(program));
 }

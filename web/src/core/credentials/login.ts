@@ -48,6 +48,7 @@ import {
   type RequestView,
   submitRequest,
 } from '../requests/client';
+import type { SubscriptionKind } from '../subscriptions/kinds';
 
 export type LoginMode = 'manual' | 'automatic';
 
@@ -211,7 +212,7 @@ export interface ProgramLoginTarget {
 
 // --- checks ---
 
-export type CheckKind = 'anthropic_api_key' | 'claude_subscription' | 'openai_subscription' | 'mailbox';
+export type CheckKind = 'anthropic_api_key' | SubscriptionKind | 'mailbox';
 
 /** Seals and posts the check of the stored `kind` credential to `device`; for `mailbox` with `subscriptionId` the own
  * mailbox of that further subscription (KOR-73), with `org` of that organization's subscription (ADR-1892). */
