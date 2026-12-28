@@ -81,7 +81,12 @@ function useOrgAnswers(orgs: readonly string[]): {
     let current = true;
     const set = (org: string, next: (before: OrgState | undefined) => OrgState) => {
       if (!current) return;
-      setLast((before) => ({ ...before, states: new Map(before.states).set(org, next(before.states.get(org))) }));
+      setLast((before) =>
+        // an answer for a former identity or list never enters the state of the next one
+        before.identity !== identity || before.orgs !== orgs
+          ? before
+          : { ...before, states: new Map(before.states).set(org, next(before.states.get(org))) },
+      );
     };
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(

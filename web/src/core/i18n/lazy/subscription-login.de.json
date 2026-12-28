@@ -63,7 +63,7 @@
   "use.measure": "Nur messen",
   "use.shared": "Für Sessions von …",
   "use.pool": "Gemeinsamer Pool von DFX",
-  "use.doubt": "Unklar: {names}. Das letzte Speichern blieb ohne Antwort, deshalb ist nicht bekannt, ob es gespeichert wurde. Was du hier nicht änderst, bleibt, wie es gespeichert ist; „Nur messen“ entzieht es.",
+  "use.doubt": "Unklar: {names}. Ein früheres Speichern ist ohne Antwort, deshalb ist nicht bekannt, ob es gespeichert wurde. Was du hier nicht änderst, bleibt, wie es gespeichert ist; „Nur messen“ entzieht es.",
   "use.save": "Verwendung speichern",
   "use.too-many": "Höchstens {max} Organisationen können ein Abo nutzen, mitgezählt die, die ein anderes Gerät inzwischen hinzugefügt hat. Es wurde nichts gespeichert. Schliesse die Verwendung, öffne sie erneut und wähle weniger aus.",
   "title": "Claude- und ChatGPT-Abos",

@@ -580,6 +580,41 @@ describe('a read that fails while a mailbox is saved', () => {
     expect(keys()).toEqual([]);
     expect(screen.queryByTestId('submailbox')).toBeNull();
   });
+
+  it.each(PROVIDERS.flatMap((one) => (['before', 'after'] as const).map((arrives) => ({ ...one, arrives }))))(
+    'takes no answer for a former identity that arrives right $arrives the change ($provider)',
+    async ({ provider, arrives }) => {
+      const world = await orgWorld();
+      const { t } = world;
+      if (provider === 'second') await orgPrograms(world);
+      const other = (await orgWorld()).t.me.identity;
+      const request = t.client.request.bind(t.client);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let reads = 0;
+      t.client.request = async (...sent: Parameters<typeof request>) => {
+        if (!new RegExp(`/orgs/${t.org}/subscriptions(\\?|$)`).test(sent[1])) return request(...sent);
+        reads += 1;
+        // the read of the new identity gets no answer here
+        await (reads === 1 ? held : new Promise<never>(() => undefined));
+        return request(...sent);
+      };
+      open(t);
+      await waitFor(() => expect(reads).toBe(1));
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+      await act(async () => {
+        if (arrives === 'after') setIdentity(t.store, other);
+        release();
+        await wait();
+        if (arrives === 'before') setIdentity(t.store, other);
+      });
+      await act(wait);
+      expect(reads).toBe(2);
+      expect(keys()).toEqual([]);
+      expect(screen.queryByTestId('orgsubs.failed')).toBeNull();
+      expect(screen.getByTestId('orgsubs.loading')).toBeVisible();
+    },
+  );
 });
 
 describe('the page as a full list (ADR-796 section 13)', () => {

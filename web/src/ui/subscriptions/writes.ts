@@ -74,7 +74,8 @@ const NOTHING: Outcome = { failures: [] };
 
 const FIELDS = ['name', 'note'] as const;
 
-/** The choices of the form "Use" whose write got no answer: nobody knows whether the hub holds the one before or after. */
+/** The choices of the form "Use" whose write has no answer, or none yet: nobody knows whether the hub holds the one
+ *  before or after. */
 export interface Doubt {
   readonly pool: boolean;
   readonly orgs: readonly string[];
@@ -82,10 +83,18 @@ export interface Doubt {
 
 export const NO_DOUBT: Doubt = { pool: false, orgs: [] };
 
+/** The choices that stand in one of `all`. */
+export const joined = (...all: readonly Doubt[]): Doubt => ({
+  pool: all.some(({ pool }) => pool),
+  orgs: [...new Set(all.flatMap(({ orgs }) => orgs))],
+});
+
 /** What the form "Use" starts from. */
 export interface UseStart {
   readonly use: SubscriptionUse;
   readonly doubt: Doubt;
+  /** How many own saves of the use may have changed it by then (`useSince`). */
+  readonly round: number;
 }
 
 /** Whether the record of `item` was read and opened: any other one says nothing of what it holds. */
@@ -261,6 +270,10 @@ export class Writes {
   private readonly use = new Known<SubscriptionUse>();
   /** The choices of every write of the use without an answer since the last one that had one. */
   private useDoubt: Doubt = NO_DOUBT;
+  /** The choices of every write of the use that runs or waits. */
+  private readonly useSends = new Set<Doubt>();
+  /** The choices of each write of the use that may have changed it, in their order. */
+  private readonly useMoves: Doubt[] = [];
   /** When each write that failed ended, by its error. */
   private readonly ends = new WeakMap<object, number>();
   /** The errors of the writes that failed with nothing sent that is still without an answer: the read before the write
@@ -506,7 +519,18 @@ export class Writes {
 
   /** What the form "Use" starts from, `read` being the use the record was last read with. */
   useNow(item: Subscription, read: SubscriptionUse): UseStart {
-    return { use: this.use.now(item, read), doubt: this.use.sure(item) ? NO_DOUBT : this.useDoubt };
+    const start = this.useStart(this.use.now(item, read));
+    return this.use.sure(item) ? start : { ...start, doubt: joined(this.useDoubt, start.doubt) };
+  }
+
+  /** What it starts from once a write found the hub to hold `use`. */
+  useStart(use: SubscriptionUse): UseStart {
+    return { use, doubt: joined(...this.useSends), round: this.useMoves.length };
+  }
+
+  /** The choices an own write may have changed since a form started at `round`, or may still change. */
+  useSince(round: number): Doubt {
+    return joined(...this.useSends, ...this.useMoves.slice(round));
   }
 
   /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */
@@ -521,6 +545,7 @@ export class Writes {
     sent: Doubt,
     send: (context: RequestsContext) => Promise<SubscriptionUse>,
   ): Promise<SubscriptionUse> {
+    this.useSends.add(sent);
     return this.turn(async () => {
       const store = (use: SubscriptionUse, at?: number) => {
         if (!this.unlocked.open()) return;
@@ -530,15 +555,18 @@ export class Writes {
       try {
         const use = await this.bounded(context, send);
         store(use);
+        this.useMoves.push(sent);
         return use;
       } catch (error) {
         if (error instanceof UseChanged) store(error.use, this.endOf(error));
         else if (this.unlocked.open() && this.leavesDoubt(error)) {
-          const { pool, orgs } = this.useDoubt;
-          this.useDoubt = { pool: pool || sent.pool, orgs: [...new Set([...orgs, ...sent.orgs])] };
+          this.useDoubt = joined(this.useDoubt, sent);
+          this.useMoves.push(sent);
           this.use.doubt(this.endOf(error));
         }
         throw error;
+      } finally {
+        this.useSends.delete(sent);
       }
     });
   }

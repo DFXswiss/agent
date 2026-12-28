@@ -5043,10 +5043,13 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read, and the form names it as long as the person did not change it there.
-Only a choice in doubt that the person changed in the open form is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; "Only measure" withdraws every one.
+A choice of the form "Use" whose save got no answer is in doubt until a later read, and one whose save still runs or waits when the form opens is in doubt as well.
+The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
+An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
+So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
+"Only measure" withdraws every one; when its save got no answer and the person goes back to "For sessions of…", every choice they did not toggle is in doubt again.
 One the person left alone stays as the hub's record holds it: a release that was withdrawn is not given again, and one that was given is not withdrawn.
-When several saves of the use got no answer, this holds for the choices of all of them; a save that failed before anything was sent leaves none in doubt.
+When several saves of the use got no answer, this holds for the choices of all of them, also of the ones another form of the subscription sent since this one opened; a save that failed before anything was sent leaves none in doubt.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

@@ -1,15 +1,26 @@
-// A choice of the form "Use" whose save got no answer (06-web.md, "Subscriptions"): the form names it, and a later save
-// in which the person changes something else neither gives it again nor withdraws it. A save that failed before anything
-// was sent leaves nothing in doubt.
+// A choice of the form "Use" whose save has no answer, or none yet (06-web.md, "Subscriptions"): the form names it, and
+// an access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is
+// saved. A save that failed before anything was sent leaves nothing in doubt.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
+import { setProfile } from '../../src/core/store/slices/me';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { fill, manageDevices, type ManageWorld, manageWorld, programBody, SEAT } from '../core/credentials/manage-hub';
 import { body } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 
-afterEach(cleanup);
+/** Whether the person is an operator of the platform now: only then the form offers the pool by itself. */
+const role = vi.hoisted(() => ({ operator: false }));
+vi.mock('../../src/core/platform/admin', async (original) => ({
+  ...(await original<typeof import('../../src/core/platform/admin')>()),
+  isPlatformOperator: () => role.operator,
+}));
+
+afterEach(() => {
+  cleanup();
+  role.operator = false;
+});
 
 const MANAGE = '/subscriptions/manage';
 /** An own further subscription of the second provider. */
@@ -52,62 +63,104 @@ type Change = keyof typeof CHANGES;
 
 const settle = () => flush(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
-/** Saves `change` as `how` says, closes the form and opens it again. */
-async function reopened(one: One, how: (typeof CASES)[number], lists: (typeof LISTS)[number], change: Change) {
+/** The page with the subscription `one` used as `before` says; `cards`: how often the page shows it. */
+async function scene(one: One, before: (A: string) => Use, cards = 1) {
   const w = await manageWorld();
   await fill(w);
   const A = w.t.org;
-  const { choice, before, after } = CHANGES[change](A);
-  await store(w, one, before);
+  await store(w, one, before(A));
   manageDevices(w);
-  const { router } = mount(w.t, [{ path: MANAGE, element: <SubscriptionManager /> }], MANAGE);
-  const card = within(await screen.findByTestId(`subcard.${one.id}`));
+  const pages = Array.from({ length: cards }, (_, key) => <SubscriptionManager key={key} />);
+  const { router } = mount(w.t, [{ path: MANAGE, element: <>{pages}</> }], MANAGE);
+  await waitFor(() => expect(screen.getAllByTestId(`subcard.${one.id}`)).toHaveLength(cards));
 
   const request = w.t.client.request.bind(w.t.client);
-  const hub = { broken: true, list: lists === 'fails' ? 'fails' : 'waits', puts: [] as unknown[] };
   let arrive: () => void = () => undefined;
-  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  const hub = {
+    /** How the next write goes wrong. */
+    next: null as (typeof CASES)[number] | null,
+    /** What the next write waits for before the hub stores it. */
+    hold: null as Promise<void> | null,
+    list: 'arrives' as 'arrives' | 'fails' | 'waits',
+    arrived: new Promise<void>((resolve) => (arrive = resolve)),
+    puts: [] as unknown[],
+  };
   w.t.client.request = async (method: string, target: string, options?: RequestOptions) => {
     if (method === 'GET' && /\/subscriptions(\?|$)/.test(target)) {
       if (hub.list === 'fails') throw new HubError('unavailable', 503);
-      if (hub.list === 'waits') await arrived;
+      if (hub.list === 'waits') await hub.arrived;
       return request(method, target, options);
     }
     if (!target.endsWith(`/${one.id}`)) return request(method, target, options);
-    if (method === 'GET' && hub.broken && how === 'never sent') {
-      hub.broken = false;
+    if (method === 'GET' && hub.next === 'never sent') {
+      hub.next = null;
       throw new HubError('unavailable', 0);
     }
     if (method !== 'PUT') return request(method, target, options);
     hub.puts.push((options?.body as { use?: unknown } | undefined)?.use);
+    const { hold } = hub;
+    hub.hold = null;
+    await hold;
     const answer = await request(method, target, options);
-    if (!hub.broken) return answer;
-    hub.broken = false;
+    if (hub.next === null) return answer;
+    hub.next = null;
     throw new HubError('unavailable', 0);
   };
 
-  const open = () => {
-    fireEvent.click(card.getByTestId('subcard.actions.more'));
-    fireEvent.click(card.getByTestId('subcard.use'));
+  /** The form of the card at `index`. */
+  const formOf = (index: number) => {
+    const card = within(screen.getAllByTestId(`subcard.${one.id}`)[index]!);
+    const box = (name: string) => card.getByTestId(name === 'pool' ? 'subuse.pool' : `subuse.org.${name}`);
+    return {
+      card,
+      box,
+      open: () => {
+        fireEvent.click(card.getByTestId('subcard.actions.more'));
+        fireEvent.click(card.getByTestId('subcard.use'));
+      },
+      close: () => fireEvent.click(card.getByTestId('subcard.use.close')),
+      toggle: (...names: readonly string[]) => names.forEach((name) => fireEvent.click(box(name))),
+      send: () => fireEvent.click(card.getByTestId('subuse.save')),
+      saved: async () => {
+        fireEvent.click(card.getByTestId('subuse.save'));
+        await card.findByTestId('subuse.saved');
+      },
+    };
   };
-  const box = (name: string) => card.getByTestId(name === 'pool' ? 'subuse.pool' : `subuse.org.${name}`);
+  const again = async () => {
+    hub.list = 'arrives';
+    arrive();
+    await settle();
+  };
+  /** The use the hub holds, sealed and as the mirror it grants by. */
+  const held = async () => {
+    const { use } = (await w.opened(one.id)) as { use?: Use };
+    const sorted = { pool: use?.pool ?? false, orgs: [...(use?.orgs ?? [])].sort() };
+    expect(hub.puts.at(-1), 'the mirror the hub grants by').toEqual(sorted);
+    return sorted;
+  };
+  return { w, A, hub, router, again, held, formOf, ...formOf(0) };
+}
+
+/** Saves `change` as `how` says, closes the form and opens it again. */
+async function reopened(one: One, how: (typeof CASES)[number], lists: (typeof LISTS)[number], change: Change) {
+  const s = await scene(one, (A) => CHANGES[change](A).before);
+  const { w, A, hub, card, open, close, toggle, send } = s;
+  const { choice, after } = CHANGES[change](A);
+  hub.next = how;
+  hub.list = lists === 'fails' ? 'fails' : 'waits';
   open();
-  fireEvent.click(box(choice));
-  fireEvent.click(card.getByTestId('subuse.save'));
+  toggle(choice);
+  send();
   expect(await card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'unavailable');
   expect(hub.puts).toHaveLength(how === 'answer lost' ? 1 : 0);
   if (how === 'never sent') await store(w, one, after);
   const held = (await w.opened(one.id)).use as Use;
   expect({ ...held, orgs: [...held.orgs].sort() }).toEqual({ ...after, orgs: [...after.orgs].sort() });
   await settle();
-  fireEvent.click(card.getByTestId('subcard.use.close'));
+  close();
   open();
-  const again = async () => {
-    hub.list = 'arrives';
-    arrive();
-    await settle();
-  };
-  return { w, A, hub, card, box, choice, router, again };
+  return { ...s, choice };
 }
 
 const BOTH = FURTHER.flatMap((one) => CASES.map((how) => ({ ...one, how })));
@@ -189,7 +242,7 @@ describe('the form "Use" after a save that failed', () => {
     'names $change as in doubt when its answer was lost, until the person changes it ($provider)',
     async ({ change, ...one }) => {
       const { card, box, choice } = await reopened(one, 'answer lost', 'fails', change);
-      expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: .+\. The last save got no answer/);
+      expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: .+\. An earlier save has no answer/);
       if (choice === 'pool') expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/pool/i);
       fireEvent.click(box(choice));
       expect(card.queryByTestId('subuse.doubt')).toBeNull();
@@ -199,5 +252,157 @@ describe('the form "Use" after a save that failed', () => {
   it.each(FURTHER)('has nothing in doubt when nothing was sent ($provider)', async (one) => {
     const { card } = await reopened(one, 'never sent', 'fails', 'A withdrawn');
     expect(card.queryByTestId('subuse.doubt')).toBeNull();
+  });
+});
+
+/** Every kind of choice for both providers: `name` gives the choice, A being the organization of the person. */
+const CHOICES = FURTHER.flatMap((one) =>
+  (['organization', 'pool'] as const).map((kind) => ({
+    ...one,
+    kind,
+    name: (A: string) => (kind === 'pool' ? 'pool' : A),
+    /** B is released, and the choice when `given`. */
+    use: (A: string, given: boolean): Use => ({
+      pool: given && kind === 'pool',
+      orgs: given && kind === 'organization' ? [A, B].sort() : [B],
+    }),
+  })),
+);
+const only = (use: Use): Use => ({ ...use, orgs: use.orgs.filter((org) => org !== B) });
+
+describe('two saves of the use that overlap', () => {
+  /** A first save that toggles the choice from `given` runs, its form is closed and opened again. */
+  const running = async ({ name, use, ...one }: (typeof CHOICES)[number], given: boolean) => {
+    role.operator = true;
+    const s = await scene(one as One, (A) => use(A, given));
+    let store: () => void = () => undefined;
+    s.hub.hold = new Promise<void>((resolve) => (store = resolve));
+    s.open();
+    s.toggle(name(s.A));
+    s.send();
+    await waitFor(() => expect(s.hub.puts).toHaveLength(1));
+    s.close();
+    s.open();
+    expect(s.card.getByTestId('subuse.doubt')).toBeVisible();
+    const stored = async () => {
+      store();
+      await settle();
+    };
+    return { ...s, choice: name(s.A), stored };
+  };
+
+  it.each(CHOICES)('withdraw what the first one gave when it is toggled back ($provider, $kind)', async (row) => {
+    const { box, choice, stored, toggle, saved, held } = await running(row, false);
+    expect(box(choice)).not.toBeChecked();
+    await stored();
+    toggle(choice, choice, B);
+    await saved();
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+
+  it.each(CHOICES)('withdraw it also when the second one is sent before ($provider, $kind)', async (row) => {
+    const { choice, stored, toggle, send, card, held } = await running(row, false);
+    toggle(choice, choice, B);
+    send();
+    await stored();
+    await card.findByTestId('subuse.saved');
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+
+  it.each(CHOICES)('leave what the first one gave when only B is unticked ($provider, $kind)', async (row) => {
+    const { A, stored, toggle, saved, held } = await running(row, false);
+    await stored();
+    toggle(B);
+    await saved();
+    expect(await held()).toEqual(only(row.use(A, true)));
+  });
+
+  it.each(CHOICES)('do not give again what the first one withdrew ($provider, $kind)', async (row) => {
+    const { box, choice, stored, toggle, saved, held } = await running(row, true);
+    expect(box(choice)).toBeChecked();
+    await stored();
+    toggle(B);
+    await saved();
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+
+  it.each(CHOICES)('know each other when the other form was open before ($provider, $kind)', async (row) => {
+    const { name, use, ...one } = row;
+    role.operator = true;
+    const { A, formOf, held } = await scene(one as unknown as One, (org) => use(org, false), 2);
+    const [first, second] = [formOf(0), formOf(1)];
+    second.open();
+    first.open();
+    first.toggle(name(A));
+    await first.saved();
+    expect(await held()).toEqual(use(A, true));
+    second.toggle(name(A), name(A), B);
+    await second.saved();
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+});
+
+describe('"Only measure" without an answer', () => {
+  const measured = async ({ name, use, ...one }: (typeof CHOICES)[number]) => {
+    role.operator = true;
+    const s = await scene(one as One, (A) => use(A, true));
+    s.hub.next = 'answer lost';
+    s.hub.list = 'fails';
+    s.open();
+    fireEvent.click(s.card.getByTestId('subuse.measure'));
+    s.send();
+    await s.card.findByTestId('subuse.failed');
+    expect(await s.held()).toEqual({ pool: false, orgs: [] });
+    fireEvent.click(s.card.getByTestId('subuse.shared'));
+    expect(s.box(name(s.A))).toBeChecked();
+    expect(s.card.getByTestId('subuse.doubt')).toBeVisible();
+    return { ...s, choice: name(s.A) };
+  };
+
+  it.each(CHOICES)('gives nothing again when the person goes back and unticks B ($provider, $kind)', async (row) => {
+    const { toggle, saved, held, card } = await measured(row);
+    toggle(B);
+    // the other choice is still named
+    expect(card.getByTestId('subuse.doubt')).toBeVisible();
+    await saved();
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+
+  it.each(CHOICES)('gives again what the person toggles ($provider, $kind)', async (row) => {
+    const { A, toggle, saved, held, choice } = await measured(row);
+    toggle(choice, choice, B);
+    await saved();
+    expect(await held()).toEqual(only(row.use(A, true)));
+  });
+
+  it.each(CHOICES)('withdraws all when it is saved again ($provider, $kind)', async (row) => {
+    const { card, saved, held } = await measured(row);
+    fireEvent.click(card.getByTestId('subuse.measure'));
+    await saved();
+    expect(await held()).toEqual({ pool: false, orgs: [] });
+  });
+});
+
+describe('a choice in doubt whose right the person lost', () => {
+  it.each(CHOICES)('keeps its check box, so it can be withdrawn ($provider, $kind)', async ({ name, use, ...one }) => {
+    role.operator = true;
+    const s = await scene(one as unknown as One, (A) => use(A, false));
+    const choice = name(s.A);
+    s.hub.next = 'answer lost';
+    s.hub.list = 'fails';
+    s.open();
+    s.toggle(choice);
+    s.send();
+    await s.card.findByTestId('subuse.failed');
+    expect(await s.held()).toEqual(use(s.A, true));
+    s.close();
+    role.operator = false;
+    flush(() => setProfile(s.w.t.store, { ...s.w.t.store.getState().me.profile, orgs: [] }));
+    s.open();
+    expect(s.card.getByTestId('subuse.doubt')).toBeVisible();
+    expect(s.box(choice)).not.toBeChecked();
+    s.toggle(choice, choice);
+    await s.saved();
+    expect(await s.held()).toEqual({ pool: false, orgs: [B] });
   });
 });
