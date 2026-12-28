@@ -686,6 +686,9 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync` and `setup-token` then write into the own record of the same token, else of the same address, by its ID.
+    Its name, note, use and mailbox stay, and a record that is no `login_token` is kept as above (`setup_token_kept`).
+    While an own record does not open or names no address, `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
 - Command: `claude setup-token --email`
