@@ -27,6 +27,7 @@ import {
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
+  PlatformFleetOrgsScreen,
   PlatformFleetVmsScreen,
   POLL_MS,
   VM_FIRST,
@@ -72,6 +73,7 @@ const at = [
   { path: '/platform/fleet/all', element: <PlatformFleetAllScreen /> },
   { path: '/platform/fleet/:device', element: <PlatformFleetDeviceScreen /> },
   { path: '/platform/fleet/:device/vms', element: <PlatformFleetVmsScreen /> },
+  { path: '/platform/fleet/:device/orgs', element: <PlatformFleetOrgsScreen /> },
 ];
 
 const GIB = 2 ** 30;
@@ -1313,7 +1315,10 @@ describe('platform overview: one device', () => {
       within(orgs[2]!).getByRole('button', { name: 'Copy the ID of an organization without a readable name' }),
     ).toBeInTheDocument();
     // the hub cut the orgs this device serves: the list says so
-    expect(within(studio).getByTestId('platform-fleet.device.orgs-truncated')).toHaveTextContent('and more');
+    expect(within(studio).getByTestId('platform-fleet.device.orgs-list.show-all')).toHaveAttribute(
+      'href',
+      `/platform/fleet/${DEVICE}/orgs`,
+    );
     // the hub cut neither its VMs nor the descriptions of the organizations: no note
     expect(screen.queryByTestId('platform-fleet.vms-truncated')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.orgs-truncated')).toBeNull();
@@ -1808,6 +1813,66 @@ describe('platform overview: one device', () => {
     expect(address(router)).toContain('group=agent');
   });
 
+  it('shows the core limit of a VM the page of its device does not list', async () => {
+    const w = await adminWorld();
+    const assignment = { role: 'task', image: 0, activity: 'idle', reported_at: new Date().toISOString(), ci: null };
+    w.client.on(GET, () => ({
+      part: 'vms',
+      vms: [vmJson('wvm-c1000011', { kind: 'work', group: 'work', session_id: OWNER, task_id: OWNER, assignment })],
+      orgs: [],
+      images: ['work-2026.12.20'],
+      ci_pulls: [],
+      assignment_cap: { cpus_max: 1, roles: ['browser', 'session', 'task'] },
+      next_before: null,
+      total: 1,
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}/vms?group=work`);
+    openValues(await screen.findByTestId('platform-fleet.vm'));
+    expect(screen.getByTestId('platform-fleet.vm.cpus-max')).toHaveTextContent(/1$/);
+  });
+
+  it('shows ten organizations of a device and leads to the page of all, read page by page', async () => {
+    const w = await adminWorld();
+    const id = (index: number) => `01930001-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
+    const org = (index: number) => ({ org_id: index === 0 ? w.org : id(index), private: false, owner_id: null });
+    const all = Array.from({ length: 12 }, (_, index) => org(index));
+    w.client.on(GET, (_body, target) => {
+      const query = new URL(`https://hub.invalid${target}`).searchParams;
+      if (query.get('part') !== 'orgs')
+        return {
+          devices: [
+            deviceJson({
+              org_ids: all.slice(0, 10).map((item) => item.org_id),
+              org_ids_truncated: true,
+              orgs_total: 12,
+            }),
+          ],
+          vms: [],
+          orgs: all.slice(0, 10),
+          summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+        };
+      const page = { part: 'orgs', total: 12 };
+      return query.has('before')
+        ? { ...page, orgs: all.slice(10), next_before: null }
+        : { ...page, orgs: all.slice(0, 10), next_before: 'next' };
+    });
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device.values.toggle');
+    openDeviceValues();
+    const orgs = within(screen.getByTestId('platform-fleet.device.orgs'));
+    expect(orgs.getAllByTestId('platform-fleet.org')).toHaveLength(10);
+    const link = orgs.getByTestId('platform-fleet.device.orgs-list.show-all');
+    expect(link).toHaveTextContent('Show all 12');
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(10));
+    readOn('platform-fleet.orgs.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(12));
+    // the search matches the name this admin reads
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search organizations' }), { target: { value: 'dfx' } });
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(1));
+    expect(screen.getByTestId('platform-fleet.orgs.all.back')).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
+  });
+
   it('says that a device has no such VM, and names a failed read of them with its code on request', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => ({ part: 'vms', vms: [], orgs: [], images: [], ci_pulls: [], next_before: null, total: 0 }));
@@ -1819,8 +1884,21 @@ describe('platform overview: one device', () => {
       throw new HubError('unavailable', 503);
     });
     mount(failing, at, `/platform/fleet/${DEVICE}/vms`);
-    expect(await screen.findByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('platform-fleet.vms.failed')).toHaveTextContent('could not be read');
     expect(screen.queryByTestId('platform-fleet.vms.none')).toBeNull();
+    // the read can be tried again in place
+    failing.client.on(GET, () => ({
+      part: 'vms',
+      vms: [vmJson('vm-00000001', { org_id: null, wg_id: null })],
+      orgs: [],
+      images: [],
+      ci_pulls: [],
+      next_before: null,
+      total: 1,
+    }));
+    fireEvent.click(screen.getByTestId('platform-fleet.vms.reload'));
+    expect(await screen.findByTestId('platform-fleet.vm')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.vms.failed')).toBeNull();
   });
 
   it('shows a device the admin cannot name, owned by a private organization, never seen and without values', async () => {

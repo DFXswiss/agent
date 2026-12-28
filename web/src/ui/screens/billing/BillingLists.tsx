@@ -1,8 +1,8 @@
 // The list pages of the billing of an organization (12-billing.md section 9), below its page "Billing": every credit
 // entry, day with usage, workgroup, person, model price and market price, each in the order of the hub and read page by
 // page as the list is scrolled (`GET /v1/orgs/{org}/billing?part=…`, `GET /v1/orgs/{org}/market-prices`). The figures
-// are the hub's; the pages sum nothing. Each has a search and the hub's order first; every other order is one of the
-// whole list, which is read to its end while such an order is chosen (`useWholeList`).
+// are the hub's; the pages sum nothing. Each has a search and stands in the hub's order alone: it holds no other one of a
+// sum, and a page orders nothing itself (KONZEPT E-101).
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -21,8 +21,8 @@ import { parseTime } from '../../../core/encoding/time';
 import type { ListId } from '../../../core/lists/ids';
 import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { selectDirectory } from '../../../core/tasks/directory';
-import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { asGiven, byText, useWholeList } from '../../calm/orders';
+import { FullListPage } from '../../calm/FullListPage';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { ShortId } from '../../calm/ShortId';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useNow } from '../../countdown/useNow';
@@ -32,7 +32,6 @@ import { useI18n } from '../../i18n';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { MarketAmount, MarketSource, useMarketName } from '../../settings/sections/billing/market';
 import { type BillingList, billingPath } from '../../settings/sections/billing/paths';
-import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { REFRESH_MS } from '../../shell/header/billing';
 import { usePeople } from '../../task-tabs/people';
@@ -41,12 +40,18 @@ import { type PagedList, usePagedList } from '../members/usePagedList';
 
 const useOrg = (): string => (useParams() as { readonly org: string }).org;
 
+type Pages<T, M = unknown> = PagedList<T, M> & { readonly reload: () => void };
+
 /** The list `read` reads page by page, read again as often as the page "Billing" reads its figures. */
-function useFreshPages<T>(read: (before: string | null) => Promise<ListPage<T>>, keyOf: (row: T) => string) {
+function useFreshPages<T, M = unknown>(
+  read: (before: string | null) => Promise<ListPage<T, M>>,
+  keyOf: (row: T) => string,
+): Pages<T, M> {
   const { app } = useAppEnv();
   const [turn, setTurn] = useState(0);
-  useFreshReload(app.store, () => setTurn((value) => value + 1), REFRESH_MS);
-  return usePagedList(read, keyOf, turn);
+  const reload = useCallback(() => setTurn((value) => value + 1), []);
+  useFreshReload(app.store, reload, REFRESH_MS);
+  return { ...usePagedList(read, keyOf, turn), reload };
 }
 
 function useBillingPart<P extends BillingPart>(org: string, part: P, keyOf: (row: BillingParts[P]) => string) {
@@ -58,11 +63,7 @@ function useBillingPart<P extends BillingPart>(org: string, part: P, keyOf: (row
   return useFreshPages(read, keyOf);
 }
 
-/** An order by a figure, the highest first. */
-const byFigure =
-  <T,>(figure: (item: T) => number) =>
-  (a: T, b: T): number =>
-    figure(b) - figure(a);
+const READ = { failed: 'billing.load-failed', loading: 'billing.loading', testId: 'billing.list' } as const;
 
 interface PageProps<T> {
   readonly org: string;
@@ -71,46 +72,36 @@ interface PageProps<T> {
   readonly title: string;
   /** The one sentence of an empty list. */
   readonly empty: string;
-  readonly pages: PagedList<unknown>;
+  readonly pages: Pages<unknown>;
   readonly items: readonly T[];
   readonly getKey: (item: T) => string;
   readonly Row: (props: RowProps<T>) => ReactNode;
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** What the search looks through (stable while the texts are the same). */
   readonly text: (item: T) => string;
-  /** The orders, the hub's own first (stable). */
-  readonly sorts: readonly SortDef<T>[];
 }
 
 function BillingListPage<T>(props: PageProps<T>) {
-  const { org, list, pages, sorts } = props;
+  const { org, list, pages } = props;
   const { t } = useI18n();
-  const reason = useReason();
-  useWholeList(sorts, pages.paging);
+  const read = { answer: pages.rows, error: pages.code, reload: pages.reload };
   const testId = `billing.list.${list}`;
   return (
     <FullListPage<T>
       listId={props.listId}
       title={props.title}
       back={{ to: billingPath(org), label: t('billing.title') }}
-      {...(pages.code !== null && {
-        intro: (
-          <p role="alert" className="text-sm text-red-800" data-testid="billing.load-failed" data-code={pages.code}>
-            {t('billing.load-failed', { reason: reason(pages.code) })}
-          </p>
-        ),
-      })}
+      intro={<StaleFailure read={read} {...READ} />}
       items={props.items}
       getKey={props.getKey}
       Row={props.Row}
       same={sameValue}
       {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
       text={props.text}
-      sorts={sorts}
       ready={pages.rows !== null}
       empty={
         pages.rows === null ? (
-          pages.code === null && <p data-testid="billing.loading">{t('billing.loading')}</p>
+          <ReadState read={read} {...READ} />
         ) : (
           <p className="text-sm text-gray-600" data-testid={`${testId}.empty`}>
             {props.empty}
@@ -149,31 +140,6 @@ const usageKey = (item: UsageItem): string => item.id;
 /** The name, or the ID the row shows the start of. */
 const usageText = (item: UsageItem): string => item.name ?? item.id;
 
-/** The orders of a consumption list by its figures. The hub sends the days newest first (`days`), the workgroups and the
- *  people by their total. */
-function useUsageSorts(days: boolean): readonly SortDef<UsageItem>[] {
-  const { t, locale } = useI18n();
-  return useMemo(() => {
-    const total = t('billing.usage.total');
-    const figures: readonly SortDef<UsageItem>[] = [
-      { id: 'tokens', label: t('billing.usage.tokens'), compare: byFigure((item) => item.usage.tokensMicroUsd) },
-      { id: 'runtime', label: t('billing.usage.runtime'), compare: byFigure((item) => item.usage.runtimeMicroUsd) },
-      { id: 'time', label: t('billing.usage.time'), compare: byFigure((item) => item.usage.runtimeMs) },
-    ];
-    return days
-      ? [
-          { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
-          { id: 'total', label: total, compare: byFigure((item) => item.usage.totalMicroUsd) },
-          ...figures,
-        ]
-      : [
-          { id: 'total', label: total, compare: asGiven },
-          { id: 'name', label: t('calm.list.sort.name'), compare: byText(usageText, locale) },
-          ...figures,
-        ];
-  }, [t, locale, days]);
-}
-
 function UsageRow({ item }: RowProps<UsageItem>) {
   const { t, locale } = useI18n();
   const { id, name, usage } = item;
@@ -194,7 +160,6 @@ export function BillingDaysScreen() {
   const org = useOrg();
   const { t } = useI18n();
   const pages = useBillingPart(org, 'days', dayKey);
-  const sorts = useUsageSorts(true);
   const items = useMemo(
     () => (pages.rows ?? []).map((row): UsageItem => ({ id: row.day, name: row.day, usage: row })),
     [pages.rows],
@@ -211,7 +176,6 @@ export function BillingDaysScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
-      sorts={sorts}
     />
   );
 }
@@ -223,7 +187,6 @@ export function BillingWorkgroupsScreen() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const pages = useBillingPart(org, 'workgroups', groupKey);
-  const sorts = useUsageSorts(false);
   const names = useStore(selectDirectory(org), app.store).workgroups;
   const items = useMemo(
     () => (pages.rows ?? []).map((row): UsageItem => ({ id: row.wgId, name: names.get(row.wgId) ?? null, usage: row })),
@@ -241,7 +204,6 @@ export function BillingWorkgroupsScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
-      sorts={sorts}
     />
   );
 }
@@ -254,7 +216,6 @@ export function BillingPeopleScreen() {
   const org = useOrg();
   const { t } = useI18n();
   const pages = useBillingPart(org, 'people', personKey);
-  const sorts = useUsageSorts(false);
   const { me, name } = usePeople(org);
   const items = useMemo(() => {
     const named = (user: string | null): string => {
@@ -275,7 +236,6 @@ export function BillingPeopleScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
-      sorts={sorts}
       rowAttributes={personAttributes}
     />
   );
@@ -306,14 +266,6 @@ export function BillingCreditsScreen() {
   const { t } = useI18n();
   const pages = useBillingPart(org, 'credits', creditKey);
   const text = useCallback((row: CreditEntry) => `${t(`billing.credit.kind.${row.kind}`)} ${row.reason ?? ''}`, [t]);
-  const sorts = useMemo(
-    (): readonly SortDef<CreditEntry>[] => [
-      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
-      { id: 'amount', label: t('billing.credits.amount'), compare: byFigure((row) => row.amountMicroUsd) },
-      { id: 'balance', label: t('billing.credits.balance'), compare: byFigure((row) => row.balanceMicroUsd) },
-    ],
-    [t],
-  );
   return (
     <BillingListPage<CreditEntry>
       org={org}
@@ -326,7 +278,6 @@ export function BillingCreditsScreen() {
       getKey={creditKey}
       Row={CreditRow}
       text={text}
-      sorts={sorts}
     />
   );
 }
@@ -351,15 +302,6 @@ export function BillingPricesScreen() {
   const org = useOrg();
   const { t } = useI18n();
   const pages = useBillingPart(org, 'token_prices', priceKey);
-  // the hub sends the models by their name
-  const sorts = useMemo(
-    (): readonly SortDef<PriceRow>[] => [
-      { id: 'name', label: t('calm.list.sort.name'), compare: asGiven },
-      { id: 'input', label: t('billing.prices.input'), compare: byFigure((row) => row.input) },
-      { id: 'output', label: t('billing.prices.output'), compare: byFigure((row) => row.output) },
-    ],
-    [t],
-  );
   return (
     <BillingListPage<PriceRow>
       org={org}
@@ -372,7 +314,6 @@ export function BillingPricesScreen() {
       getKey={priceKey}
       Row={ModelPriceRow}
       text={priceKey}
-      sorts={sorts}
     />
   );
 }
@@ -384,7 +325,6 @@ interface MarketItem {
 
 const marketKey = (price: MarketPrice): string => String(price.priceId);
 const marketItemKey = (item: MarketItem): string => marketKey(item.price);
-const marketName = (item: MarketItem): string => item.name;
 const marketText = ({ price, name }: MarketItem): string =>
   `${name} ${price.provider} ${price.product} ${price.region} ${price.readOn}`;
 const marketAttributes = (item: MarketItem): RowAttributes => ({ 'data-price': marketKey(item.price) });
@@ -415,35 +355,29 @@ const NONE_IN_FORCE: MarketPrices['inForce'] = {};
 export function MarketPricesScreen() {
   const org = useOrg();
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  // every page names the prices in force of the whole list
-  const [inForce, setInForce] = useState(NONE_IN_FORCE);
+  const { t } = useI18n();
   const read = useCallback(
-    async (before: string | null): Promise<ListPage<MarketPrice>> => {
+    async (before: string | null): Promise<ListPage<MarketPrice, MarketPrices['inForce']>> => {
       const page = await loadMarketPrices(app.tasks, org, before, LIMIT);
-      setInForce(page.inForce);
       return {
         rows: [...page.prices],
         nextBefore: page.nextBefore,
         truncated: false,
         ...(page.total !== undefined && { total: page.total }),
+        // every page names the prices in force of the whole list
+        meta: page.inForce,
       };
     },
     [app, org],
   );
-  const pages = useFreshPages(read, marketKey);
-  const named = useMarketName(inForce);
+  const found = useFreshPages(read, marketKey);
+  // a failed read is an alert, never the list of an earlier read (12-billing.md section 9)
+  const gone = found.code !== null && !found.paging.failed;
+  const pages = gone ? { ...found, rows: null, paging: { ...found.paging, hasMore: false } } : found;
+  const named = useMarketName(pages.meta ?? NONE_IN_FORCE);
   const items = useMemo(
     () => (pages.rows ?? []).map((price): MarketItem => ({ price, name: named(price) })),
     [pages.rows, named],
-  );
-  const sorts = useMemo(
-    (): readonly SortDef<MarketItem>[] => [
-      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
-      { id: 'name', label: t('billing.market.resource'), compare: byText(marketName, locale) },
-      { id: 'price', label: t('billing.market.price'), compare: byFigure(({ price }) => Number(price.priceUsd)) },
-    ],
-    [t, locale],
   );
   return (
     <BillingListPage<MarketItem>
@@ -457,7 +391,6 @@ export function MarketPricesScreen() {
       getKey={marketItemKey}
       Row={MarketRow}
       text={marketText}
-      sorts={sorts}
       rowAttributes={marketAttributes}
     />
   );

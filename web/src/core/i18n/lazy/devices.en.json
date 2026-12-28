@@ -113,6 +113,8 @@
   "filter.retired": "Retired",
   "retired.none": "No retired devices.",
   "vms.title": "VMs on {name}",
-  "vms.filter": "VM",
+  "vms.sessions": "Sessions on the VM {vm}",
+  "vms.sessions.none": "No session runs on this VM.",
+  "vms.failed": "The list could not be read. {reason}",
   "device.not-found": "This device was not found."
 }

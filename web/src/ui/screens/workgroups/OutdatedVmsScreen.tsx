@@ -2,7 +2,7 @@
 // section 7.2, ADR-093): a row per hold of each VM (one row for a VM nothing holds), per paused session that moves along
 // and per session that continues without the state of the old VM. `?vm=` and `?kind=` choose one VM and one of these
 // kinds, as the row of the workgroup and the confirmation of "Switch now" link them. The hub serves the switch status
-// with the devices of the workgroup, whole. The first row of each VM offers "Switch now" (`VmSwitchDialog.tsx`), as the
+// with the devices of the workgroup, whole. The first row of each VM the filter shows offers "Switch now" (`VmSwitchDialog.tsx`), as the
 // row of the workgroup does for the first ten VMs; the hub refuses members without administration rights.
 import '../../../core/i18n/lazy/workgroups';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -19,7 +19,9 @@ import {
 } from '../../../core/tasks/vmswitch';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { RowMenu } from '../../calm/RowMenu';
+import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
@@ -27,48 +29,46 @@ import { KIND_KEY, VM_KEY, VM_KINDS, type VmKind, workgroupsPath } from './paths
 import { VmSwitchDialog } from './VmSwitchDialog';
 import { HoldLine, VmLine, WithoutLine } from './vmholds';
 
-type Entry = {
-  readonly vm: OutdatedVm;
-  readonly key: string;
-  /** "Switch now" of the VM: on its first row, unless it switches already. */
-  readonly onSwitch: ((vm: OutdatedVm) => void) | null;
-} & (
+type Listed = { readonly vm: OutdatedVm; readonly key: string } & (
   | { readonly kind: 'held'; readonly hold: VmUpgradeHold | null }
   | { readonly kind: 'moves'; readonly session: string }
   | { readonly kind: 'without'; readonly item: WithoutState }
 );
 
-/** The rows of the VMs in the order of the hub. */
-function entriesOf(vms: readonly OutdatedVm[], choose: (vm: OutdatedVm) => void): readonly Entry[] {
+/** `onSwitch`: "Switch now" of the VM, on the first of its rows the chosen kind shows, unless it switches already. */
+type Entry = Listed & { readonly onSwitch: ((vm: OutdatedVm) => void) | null };
+
+/** The rows of the VMs in the order of the hub; `kind`: the one the filter shows, '' for every one. */
+function entriesOf(vms: readonly OutdatedVm[], kind: string, choose: (vm: OutdatedVm) => void): readonly Entry[] {
   return vms.flatMap((vm): Entry[] => {
     const { holds, sessions, without_state: without } = vm.upgrade;
-    const key = (kind: VmKind, id: string) => `${vm.device_id}.${vm.vm_id}.${kind}.${id}`;
-    return [
-      ...(holds.length === 0 ? [null] : holds).map((hold, index): Entry => ({
+    const key = (of: VmKind, id: string) => `${vm.device_id}.${vm.vm_id}.${of}.${id}`;
+    const listed = [
+      ...(holds.length === 0 ? [null] : holds).map((hold): Listed => ({
         vm,
-        onSwitch: index === 0 && vm.upgrade.status !== 'switching' ? choose : null,
         kind: 'held',
         hold,
         key: key('held', hold === null ? '' : `${hold.reason}.${hold.session_id ?? ''}`),
       })),
-      ...sessions.map((session): Entry => ({
+      ...sessions.map((session): Listed => ({
         vm,
-        onSwitch: null,
         kind: 'moves',
         session,
         key: key('moves', session),
       })),
-      ...without.map((item): Entry => ({
+      ...without.map((item): Listed => ({
         vm,
-        onSwitch: null,
         kind: 'without',
         item,
         key: key('without', item.session_id),
       })),
     ];
+    const first = vm.upgrade.status === 'switching' ? -1 : listed.findIndex((row) => kind === '' || row.kind === kind);
+    return listed.map((row, index): Entry => ({ ...row, onSwitch: index === first ? choose : null }));
   });
 }
 
+const READ = { failed: 'workgroups.vms.failed', loading: 'workgroups.vms.loading', testId: 'workgroups.vms' } as const;
 const entryKey = (entry: Entry) => entry.key;
 const attributesOf = (entry: Entry) => ({
   'data-testid': 'workgroups.vms.item',
@@ -121,7 +121,7 @@ function EntryRow({ item: entry }: RowProps<Entry>) {
 export function OutdatedVmsScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const [read, setRead] = useState<{
     readonly wg: string;
     readonly vms: readonly OutdatedVm[] | null;
@@ -136,7 +136,14 @@ export function OutdatedVmsScreen() {
     let current = true;
     loadWorkgroupDevices(app.tasks, wg).then(
       (found) => current && setRead({ wg, vms: outdatedVms(found.devices), code: null }),
-      (failure: unknown) => current && setRead({ wg, vms: null, code: requestErrorCode(failure) }),
+      // a failed re-read keeps the VMs shown so far and says so above them
+      (failure: unknown) =>
+        current &&
+        setRead((before) => ({
+          wg,
+          vms: before?.wg === wg ? before.vms : null,
+          code: requestErrorCode(failure),
+        })),
     );
     return () => {
       current = false;
@@ -144,7 +151,9 @@ export function OutdatedVmsScreen() {
   }, [app, wg, version]);
   const found = read?.wg === wg ? read : null;
   const vms = found?.vms ?? null;
-  const items = useMemo(() => entriesOf(vms ?? [], (vm) => setChosen({ vm, address })), [vms, address]);
+  const [kind] = useQueryParam(KIND_KEY);
+  const items = useMemo(() => entriesOf(vms ?? [], kind, (vm) => setChosen({ vm, address })), [vms, kind, address]);
+  const view = { answer: vms, error: found?.code ?? null, reload: () => setVersion((n) => n + 1) };
   const text = useCallback(
     (entry: Entry) =>
       [
@@ -184,14 +193,13 @@ export function OutdatedVmsScreen() {
         rowAttributes={attributesOf}
         text={text}
         ready={vms !== null}
+        intro={<StaleFailure read={view} {...READ} />}
         empty={
-          found !== null && found.code !== null ? (
-            <p role="alert" className="text-red-800" data-testid="workgroups.vms.error" data-code={found.code}>
-              {error(found.code).title}
-            </p>
+          vms === null ? (
+            <ReadState read={view} {...READ} />
           ) : (
-            <p className="text-gray-600" data-testid={vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty'}>
-              {t(vms === null ? 'workgroups.vms.loading' : 'workgroups.vms.empty')}
+            <p className="text-gray-600" data-testid="workgroups.vms.empty">
+              {t('workgroups.vms.empty')}
             </p>
           )
         }

@@ -380,7 +380,7 @@ export function useTaskColumns(state = false): Column<TaskItem>[] {
             {
               id: 'state',
               header: t('costs.col.state'),
-              kind: 'extra' as const,
+              kind: 'status' as const,
               cell: (item: TaskItem) => <TaskState task={item.task} />,
             },
           ]

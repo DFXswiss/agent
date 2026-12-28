@@ -796,7 +796,7 @@ async def get_pr_links(
     it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person; `age` (the
     feature `pulls_age_filter`, likewise, one of `agent_hub.pulls.age.AGES`) keeps the links whose pull request is
     older than that (ADR-1516 section 11). `sort`, `kept`, `auto` and `people` belong to the workgroup's open list,
-    `total` to every list (contracts/changes/LISTS-LINKED-PULLS.md)."""
+    `sort` by time to its open obligations as well, `total` to every list (contracts/changes/LISTS-LINKED-PULLS.md)."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
@@ -814,7 +814,9 @@ async def get_pr_links(
     )
     found_people, counted = _people(people), _one_of("total", total, ("true",)) is not None
     chosen = any(value is not None for value in (sort, kept, auto, people))
-    if chosen and (found_task is not None or found_state != "open"):
+    # the open obligations of a workgroup take the orders by the time of the links, and nothing else of these
+    owed = found_state == "obligation" and sort in store.OWED_SORTS and (kept, auto, people) == (None, None, None)
+    if chosen and (found_task is not None or (found_state != "open" and not owed)):
         # the facts these parameters order, filter and count by are read for the open links of a workgroup only
         raise HubError("request_invalid")
     count = _count(limit, store.LIST_DEFAULT, store.LIST_MAX)

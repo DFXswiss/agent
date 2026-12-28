@@ -23,6 +23,7 @@ export const COVERS = [
   'route:/o/:org/w/:wg/pulls/release-keys',
   'list:release.keys',
   'tab:pulls',
+  'route:/o/:org/t/:task/pulls/linked',
   'list:task.pulls',
 ];
 
@@ -113,6 +114,16 @@ test('tab:pulls', async ({ volume }, info) => {
     path: `${orgPath(volume.data, `/t/${volume.data.big_task}`)}?tab=pulls`,
     ready: (page) => page.getByTestId('task.pulls').getByTestId('pulls.item').first(),
     primary: (page) => page.getByTestId('task.pulls').getByTestId('pulls.link.input'),
+  });
+});
+
+// every pull request linked to the task: the list page behind "Show all" of the ten of the tab
+test('route:/o/:org/t/:task/pulls/linked', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/pulls/linked',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/pulls/linked`),
+    ready: (page) => page.getByTestId('task.pulls.page.rows').getByTestId('pulls.item').first(),
+    primary: (page) => page.getByTestId('task.pulls.page.back'),
     also: ['list:task.pulls'],
   });
 });
