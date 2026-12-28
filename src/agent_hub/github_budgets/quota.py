@@ -592,7 +592,7 @@ def _row(found: Sequence[Any], now: datetime) -> Row:
 
 
 def _page(
-    connection: Any, now: datetime, start: datetime, sort: Sort, after: str | None, count: int
+    connection: Any, now: datetime, start: datetime, sort: Sort, after: str | None, *, count: int
 ) -> tuple[list[Row], bool] | None:
     """At most `count` kept rows of the window from `start` on in the order `sort` after `after`, and whether more
     follow; None when the hub knows no such identity."""
@@ -613,7 +613,7 @@ def _page(
 def identities(connection: Any, range_id: str, now: datetime, sort: Sort, after: str | None = None) -> Rows | None:
     """A page of all identities of the range as the job kept them (module docstring); None for an unknown `after`."""
     kept, _scarcest, _free = _kept(connection, now)  # before the rows: a pass in between shows on the next page
-    found = _page(connection, now, range_window(range_id, now, RANGES)[0], sort, after, ROWS)
+    found = _page(connection, now, range_window(range_id, now, RANGES)[0], sort, after, count=ROWS)
     return None if found is None else Rows(kept, *found)
 
 
@@ -624,12 +624,12 @@ def read(
     and the kept figures of all of them (module docstring); None for an unknown `after`."""
     start, end, step = found_window
     kept, scarcest, free = _kept(connection, now)
-    listed = _page(connection, now, start, "name", after, PAGE)
+    listed = _page(connection, now, start, "name", after, count=PAGE)
     if listed is None:
         return None
     rows, more = listed
     held = _held(connection, start, end, step)
-    scarce = _page(connection, now, start, "scarcest", None, OVERVIEW)
+    scarce = _page(connection, now, start, "scarcest", None, count=OVERVIEW)
     overview = Rows(kept, *(scarce or ([], False)))
     on_page = [row.identity for row in rows]
     if not on_page:

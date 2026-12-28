@@ -185,7 +185,7 @@ async function everyPage<T extends { readonly after: string | null }>(
 ): Promise<readonly [T, ...T[]]> {
   const read = async (target: string) => parse(await context.client.request('GET', target));
   const pages: [T, ...T[]] = [await read(first)];
-  for (let after = pages[0].after; after !== null; ) {
+  for (let after = pages[0].after; after !== null;) {
     const page = await read(following(after, pages[0]));
     // a page that names the one before again would never end
     if (page.after !== null && pages.some((before) => before.after === page.after)) return malformed();

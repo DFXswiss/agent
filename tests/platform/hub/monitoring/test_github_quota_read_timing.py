@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import gc
 import time
+from typing import Any
 
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -135,6 +136,23 @@ def _passes(watch: Watch, name: str) -> None:
     assert not volume.over(passes)
 
 
+def _full_list(reader: Any, hub_time: HubTime) -> None:
+    """The pages of the full list in both orders, from the start and from the middle of the kept rows."""
+    places: dict[str, dict[str, str]] = {"first": {}, "middle": {"after": f"key:{MORE_ROWS // 2:032x}"}}
+    for sort in ("scarcest", "name"):
+        for place, begins in places.items():
+            hub_time.seconds.clear()
+            for run in range(RUNS):
+                extensions = {} if run == 0 else {"contract": False}
+                answer = reader.get(IDENTITIES, params={"range": "90d", "sort": sort, **begins}, extensions=extensions)
+                assert answer.status_code == 200, answer.text
+                assert (len(answer.json()["identities"]), answer.json()["next_after"] is None) == (quota.ROWS, False)
+            volume.figures(f"GET {IDENTITIES}?sort={sort} {place} page", hub_time.seconds)
+            assert len(hub_time.seconds) == RUNS
+            over = volume.over(hub_time.seconds)
+            assert not over, f"GET {IDENTITIES}?sort={sort} {place} page: {len(over)} requests over 100 ms: {over}"
+
+
 @pytest.mark.timing
 def test_every_request_of_every_period_holds_the_bound(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -192,16 +210,4 @@ def test_every_request_of_every_period_holds_the_bound(
             assert len(seconds) == RUNS
             over = volume.over(seconds)
             assert not over, f"GET {QUOTA}?range={range_id} {page} page: {len(over)} requests over 100 ms: {over}"
-    places: dict[str, dict[str, str]] = {"first": {}, "middle": {"after": f"key:{MORE_ROWS // 2:032x}"}}
-    for sort in ("scarcest", "name"):
-        for place, begins in places.items():
-            hub_time.seconds.clear()
-            for run in range(RUNS):
-                extensions = {} if run == 0 else {"contract": False}
-                answer = reader.get(IDENTITIES, params={"range": "90d", "sort": sort, **begins}, extensions=extensions)
-                assert answer.status_code == 200, answer.text
-                assert (len(answer.json()["identities"]), answer.json()["next_after"] is None) == (quota.ROWS, False)
-            volume.figures(f"GET {IDENTITIES}?sort={sort} {place} page", hub_time.seconds)
-            assert len(hub_time.seconds) == RUNS
-            over = volume.over(hub_time.seconds)
-            assert not over, f"GET {IDENTITIES}?sort={sort} {place} page: {len(over)} requests over 100 ms: {over}"
+    _full_list(reader, hub_time)
