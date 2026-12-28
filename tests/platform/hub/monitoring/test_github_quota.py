@@ -9,6 +9,8 @@ no route over more than 168 hours, none by the minute and none that named an ide
 from __future__ import annotations
 
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -448,6 +450,42 @@ def test_the_migration_fills_the_kept_figures_from_the_rows_before_it(hub_db: Hu
         connection.execute("UPDATE hub.github_budget_hour SET limit_live = true WHERE identity = 'account:7'")
         assert connection.execute(totals).fetchall() == [(60, 2, 5), (3600, 2, 10)]
         assert connection.execute(newest).fetchall() == [("account:7", 1), ("account:8", 2)]
+
+
+def test_two_passes_that_add_to_the_same_totals_wait_for_each_other(migrated_db: HubDatabase) -> None:
+    """The fold and the hub's meter run side by side. Each pass updates the one hour and inserts the other, so its two
+    triggers write the totals of both hours in opposite orders; a pause between the triggers made that a deadlock."""
+    upsert = (
+        "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min, held_read,"
+        " limit_live) SELECT %s, 'core', t, 5000, 0, 1, true FROM unnest(%s::timestamptz[]) AS t"
+        " ON CONFLICT (identity, resource, hour) DO UPDATE SET held_read = h.held_read + EXCLUDED.held_read"
+    )
+    hours = ["2026-12-27T10:00:00Z", "2026-12-27T11:00:00Z"]
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        owner.execute(
+            "CREATE FUNCTION hub.pause() RETURNS trigger LANGUAGE plpgsql AS"
+            " $$ BEGIN PERFORM pg_catalog.pg_sleep(0.5); RETURN NULL; END $$"
+        )
+        for identity, hour in zip(("account:1", "account:2"), hours, strict=True):
+            owner.execute(upsert, (identity, [hour]))
+        for name, change in (("github_budget_hour_kept_pause", "INSERT"), ("github_budget_hour_kept_rest", "UPDATE")):
+            owner.execute(
+                f"CREATE TRIGGER {name} AFTER {change} ON hub.github_budget_hour"
+                " FOR EACH STATEMENT EXECUTE FUNCTION hub.pause()"
+            )
+    together = threading.Barrier(2)
+
+    def one(identity: str) -> None:
+        with migrated_db.connect(migrated_db.writer_role) as connection:
+            together.wait(timeout=30)
+            connection.execute(upsert, (identity, hours))
+
+    with ThreadPoolExecutor(2) as threads:
+        for ended in [threads.submit(one, identity) for identity in ("account:1", "account:2")]:
+            ended.result(timeout=60)
+    with migrated_db.admin() as connection:
+        totals = connection.execute("SELECT held FROM hub.github_held_total ORDER BY seconds, start").fetchall()
+    assert totals == [(3,), (3,)]
 
 
 def _hub(watch: Watch, remaining: int, *, reset_in: int = 1800, held: int = 0, limit: int = 6750) -> None:

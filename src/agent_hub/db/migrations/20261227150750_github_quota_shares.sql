@@ -103,10 +103,15 @@ INSERT INTO hub.github_quota_identity (resource, identity, last_hour)
   SELECT resource, identity, max(hour) FROM hub.github_budget_hour
   WHERE limit_live OR held_write + held_read + held_background > 0 GROUP BY 1, 2;
 
--- One statement trigger per kind of change, in the order of the keys, so two passes take the shared rows alike.
+-- One statement trigger per kind of change. An upsert that inserts and updates hours fires both, and each writes the
+-- shared rows in the order of its own keys, so together they have no common order. The advisory lock gives one: the
+-- first trigger of a pass takes it before any shared row and the pass holds it to its end, so of the fold and the hub's
+-- meter one writes them after the other. Whoever holds it has written its hours already and waits for no row of the
+-- other.
 CREATE FUNCTION hub.github_quota_kept() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('hub.github_quota_kept', 0));
   INSERT INTO hub.github_quota_identity AS k (resource, identity, last_hour)
     SELECT n.resource, n.identity, max(n.hour) FROM after_rows n
     WHERE n.limit_live OR n.held_write + n.held_read + n.held_background > 0 GROUP BY 1, 2 ORDER BY 1, 2

@@ -3685,6 +3685,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
 After a crash, or for a request that still ran, the limit stays used up (`403`).

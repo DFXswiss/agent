@@ -593,7 +593,10 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     already have, whichever reporter of the device reports first in an hour (Review 2 of d833f1e). A word that GitHub
     gave after the device's word and that leaves a lower share is needed too, although it shows less used (GitHub
     lowered the limit): the hour keeps the lowest share (`_merged_word`). So is one GitHub gave within `NEW_WORD_S`,
-    whichever of the device's reporters told first; an idle reporter that goes on repeating it keeps no more reports."""
+    whichever of the device's reporters told first; an idle reporter that goes on repeating it keeps no more reports.
+    One case is left: the word is of the earlier of two live windows and newer than the device's word of the later one.
+    `WORD_UPSERT` notes no time for it, so each repetition is kept until the earlier window ends, an hour at most; the
+    figures stay the same."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:

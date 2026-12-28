@@ -3,12 +3,16 @@
 Every column of schema `hub` has one entry below: the row of 04-crypto.md section 7 it belongs to (`CATEGORIES`) and
 its content type (`CONTENT`). The check compares the live schema with this map - a column without an entry, an entry
 without a column, or a column whose SQL type does not fit its content type is a deviation - and checks the values of
-every text-like column: identifiers, states, kinds, codes, hashes and signed JSON documents (strings and object keys)
-consist of tokens only (`TOKEN`: no white space, nothing outside ASCII). That rules out free text with spaces or
-non-ASCII letters in a column the map calls metadata; a single ASCII word would pass, which is why the canary scan
-(`plaintext_scan.py`, whose canaries include a single-word ASCII one per field) is the check for content itself.
+the content types `PATTERNS` names: identifiers, states, kinds, codes, hashes and signed JSON documents (strings and
+object keys) consist of tokens only (`TOKEN`: no white space, nothing outside ASCII); a model ID, a route or a target
+may hold any printable ASCII character but a space (`WORD`), a detail of the audit a space as well (`PRINTABLE`). That
+rules out free text with spaces or non-ASCII letters in a column the map calls metadata; a single ASCII word would pass,
+which is why the canary scan (`plaintext_scan.py`, whose canaries include a single-word ASCII one per field) is the
+check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`, `entry`) hold
+words by a recorded decision, and their values are not checked.
 Confidential content is only allowed as ciphertext (`ciphertext` category: sealed under keys the hub never holds,
-04-crypto.md section 4). Columns that section 7 does not name literally are listed in ADR-046 with their reasons.
+04-crypto.md section 4). This map is the complete list; ADR-046 gives the reasons where the row of a column does not
+follow from the text of section 7.
 
 `report(columns, bad)` builds the report from the live columns (`COLUMNS_SQL`) and the result of `values_sql(...)`.
 """
@@ -86,6 +90,9 @@ CATEGORIES: dict[str, str] = {
     "corepulls": "Pull requests of the core repositories (ADR-1137 section 4, rule E-83) in the clear: repositories, "
     "branches, titles, authors, labels, checks and reviews, the hub's decisions and orders about them (merge, merge "
     "request, review claim, pull request record), links a device named (ADR-1316 D-2)",
+    "outsidepulls": "Pull requests outside the core repositories (docs/platform/pull-request-records.md, last step of "
+    "the order of the work) in the clear: repository, number, head, task, state, checks and merge of each pull request "
+    "a task creates, pushes to or rebases",
     "corelists": "The lists of test results and response times of a core repository (ADR-2784) and the tests it skips "
     "(ADR-3234): paths, names of test runs and endpoints, results, times",
     "measuring": "Measuring runs of a core repository (ADR-2852): commits, test runs, endpoints, the lines the "
@@ -134,7 +141,14 @@ CONTENT: dict[str, frozenset[str]] = {
     "numbers": frozenset({"ARRAY"}),
     # a list of flags (`boolean[]`: whether the samples of a packed row of steps read their token file)
     "flags": frozenset({"ARRAY"}),
+    # one word of printable ASCII: a model ID (it may hold `@`), a route with its parameters in braces, ranges of
+    # positions, `owner/name#number`; and a list of such words
+    "word": frozenset({"text"}),
+    "words": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
+    # the detail of an audit row, whose strings the schemas of `agent_hub.audit.detail_schemas` bound: tokens, a route,
+    # and the filter of a read of the DFX database, which holds spaces
+    "detail": frozenset({"jsonb"}),
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
     # reason a platform operator gave for closing a device for new sessions
@@ -153,13 +167,24 @@ CONTENT: dict[str, frozenset[str]] = {
     # checked. Never for content `00-overview.md` section 3 calls confidential
     "clear": frozenset({"text", "jsonb", "ARRAY"}),
 }
-CHECKED = ("code", "codes", "json", "lines")
 TOKEN = r"^[A-Za-z0-9_.:/+=-]*$"
+WORD = r"^[!-~]*$"
+PRINTABLE = r"^[ -~]*$"
+# Content type → the pattern every one of its values (string, item, line, JSON string or object key) has to match.
+PATTERNS = {
+    "code": TOKEN,
+    "codes": TOKEN,
+    "json": TOKEN,
+    "lines": TOKEN,
+    "word": WORD,
+    "words": WORD,
+    "detail": PRINTABLE,
+}
 
 # table: default category | column:content[@category] ...
 _MAP = """
 audit: audit | seq:number at:time actor_id:uuid actor_kind:code action:code result:code org_id:uuid wg_id:uuid
-  task_id:uuid session_id:uuid device_id:uuid target_kind:code target_id:code detail:json event_id:uuid prev_hash:code
+  task_id:uuid session_id:uuid device_id:uuid target_kind:code target_id:code detail:detail event_id:uuid prev_hash:code
   hash:code agent_id:uuid@agents on_behalf_of:uuid@mainagents
 agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bundle_ct:bytes@ciphertext
   label_ct:bytes@ciphertext claim_hash:bytes claim_misses:number source:code source_net:code created_at:time
@@ -406,7 +431,7 @@ scope_epoch: logs | scope:code scope_id:uuid epoch:number created_at:time create
 scope_head: events | scope_id:uuid scope:code seq:number
 session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid device_id:uuid vm_id:code
   parent_session_id:uuid origin_operation_id:uuid depth:number state:code state_reason:code model_access:code
-  model_id:code agent_kind:code agent_version:code estimate_ms:number created_at:time ready_at:time
+  model_id:word agent_kind:code agent_version:code estimate_ms:number created_at:time ready_at:time
   first_working_at:time ended_at:time context_restore:code@contexts context_reason:code@contexts not_before:time
   github_identity:uuid wait_until:time dfx_choice:flag wait_at:time triggered_by:uuid@shared
   interrupted_at:time interruption_ended_at:time failover_of:uuid redeliver_event_id:uuid restore_object:uuid@contexts
@@ -418,8 +443,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_seen_at:time local_control:code draft_missing_since:time@contexts
   release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
   release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
-  requested_model:code subagent_setting_model:code
-  github_wait_until:time github_wait_at:time bound_family:code bound_model_id:code outside_claimed_at:time
+  requested_model:word subagent_setting_model:word
+  github_wait_until:time github_wait_at:time bound_family:code bound_model_id:word outside_claimed_at:time
   outside_claim_position:number overflow_at:time compaction_started_at:time compaction_finished_at:time
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
@@ -435,9 +460,9 @@ session_access: tasks | session_id:uuid seq:number kind:code source:code key:cod
 access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
   source:code chosen:code wait:json reason:code candidates:json applied:flag decided_at:time
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
-  status:code model:code effect:code at:time received_at:time
+  status:code model:word effect:code at:time received_at:time
   retry_after:number record_version:number
-access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
+access_limit: tasks | id:uuid access_key:code kind:code model:word identity:code at:time until:time ended_at:time
   org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code ended_by:code
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
@@ -446,7 +471,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   completed_by:code moved_at:time move_after_turn:time estimate_seconds:number@worklogs
   remaining_seconds:number@worklogs start_date:time@dates due_date:time@dates sprint_id:uuid@sprints
   points:number@sprints spent_seconds:number@worklogs
-  model_id:code status_id:uuid@workflows resolution_id:uuid@workflows status_at:time@workflows handling:code
+  model_id:word status_id:uuid@workflows resolution_id:uuid@workflows status_at:time@workflows handling:code
   model_by_role:flag issue_type:code@issuetypes type_id:uuid@issuetypes parent_id:uuid@issuetypes
   color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
@@ -473,7 +498,7 @@ task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid ca
 task_counter: mainagents | org_id:uuid last:number
   rank_last:number rank_offset:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
-token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number
+token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:word requests:number
   input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
 token_usage_access_day: metrics | org_id:uuid access:code minute:number day:time h0:number h1:number h2:number
   h3:number h4:number h5:number h6:number h7:number h8:number h9:number h10:number h11:number h12:number h13:number
@@ -485,7 +510,7 @@ token_usage_person_day: metrics | org_id:uuid user_id:uuid minute:number day:tim
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time
-usage_model_counter: metrics | session_id:uuid model_id:code requests:number input_tokens:number
+usage_model_counter: metrics | session_id:uuid model_id:word requests:number input_tokens:number
   output_tokens:number cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number
 usage_daily: metrics | org_id:uuid day:time device_id:uuid cost_micro_usd:number
 subscription_usage: metrics | credential_id:uuid owner_id:uuid user_id:uuid org_id:uuid session_id:uuid slot:time
@@ -527,9 +552,9 @@ charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code
   quantity:number
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time
   id_sig:bytes@logs id_invite_seq:number@logs
-user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
+user_settings: settings | user_id:uuid model_access:code model_id:word locale:code updated_at:time
   fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code work_notifications:json@watchers
-  subagent_model_id:code
+  subagent_model_id:word
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid
@@ -558,13 +583,13 @@ audit_count_closed: audit | wg_id:uuid org_id:uuid minutes:number start:time act
 audit_count_cursor: audit | id:number seq:number
 audit_count_open: audit | wg_id:uuid org_id:uuid minutes:number start:time action:code result:code rows:number
   first_seq:number last_seq:number
-audit_piece_window: audit | id:number route:code object_id:uuid actor_id:uuid actor_kind:code org_id:uuid wg_id:uuid
-  task_id:uuid session_id:uuid device_id:uuid agent_id:uuid opened_at:time last_at:time positions:code requests:number
+audit_piece_window: audit | id:number route:word object_id:uuid actor_id:uuid actor_kind:code org_id:uuid wg_id:uuid
+  task_id:uuid session_id:uuid device_id:uuid agent_id:uuid opened_at:time last_at:time positions:word requests:number
   repeated:json ended_at:time written_at:time
 audit_prefix_count: audit | wg_id:uuid org_id:uuid prefix:code minutes:number start:time rows:number first_seq:number
   last_seq:number
 audit_read_wait: audit | id:number at:time actor_id:uuid actor_kind:code action:code result:code org_id:uuid wg_id:uuid
-  task_id:uuid session_id:uuid device_id:uuid target_kind:code target_id:code detail:json event_id:uuid agent_id:uuid
+  task_id:uuid session_id:uuid device_id:uuid target_kind:code target_id:code detail:detail event_id:uuid agent_id:uuid
   on_behalf_of:uuid chained_seq:number
 auto_merge_order: corepulls | id:uuid org_id:uuid wg_id:uuid person_id:uuid repo:code base:clear until:time set_by:uuid
   set_at:time ended_by:uuid ended_at:time
@@ -627,7 +652,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   review1_head_sha:code review1_on_head:flag review2_count:number review2_result:code review2_head_sha:code
   review2_on_head:flag comments:number comment_id:number comment_author:clear comment_at:time class:code counted:flag
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
-  review2_model:code node_id:code responsible_task:uuid changed_files:number changed_files_head:code
+  review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
@@ -661,15 +686,15 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
-  result:code defects:number author:clear at:time read_at:time model:code model_read:flag blocks_merge:flag
+  result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
 core_skip: corelists | org_id:uuid repo_id:uuid path:clear line:number kind:code gone_at:time
 core_skip_read: corelists | org_id:uuid repo_id:uuid branch:clear started_at:time head_sha:code markers:number
   read_at:time failed_at:time failure:code
 cost_day: billing | org_id:uuid day:time source:code spread:flag quantity:numbers amount:numbers unpriced:number
-cost_day_delta: billing | id:number org_id:uuid hour:time session_id:uuid task_id:uuid source:code model_id:code
+cost_day_delta: billing | id:number org_id:uuid hour:time session_id:uuid task_id:uuid source:code model_id:word
   spread:flag quantity:number amount:number unpriced:number
-cost_day_model: billing | org_id:uuid day:time model_id:code tokens:number value:number
+cost_day_model: billing | org_id:uuid day:time model_id:word tokens:number value:number
 cost_day_org: billing | org_id:uuid state:code cursor_day:time ready_at:time checked_at:time drifts:number
   drift_at:time
 cost_day_session: billing | org_id:uuid day:time session_id:uuid tokens:number value:number
@@ -679,15 +704,15 @@ cost_day_task: billing | org_id:uuid day:time task_id:uuid amount_tokens:number 
   unpriced_vcpu:number unpriced_memory:number unpriced_disk:number unpriced_mac:number unpriced_egress:number
   amount_spread:number
 cost_day_task_hours: billing | org_id:uuid day:time task_id:uuid amount:numbers
-cost_day_task_model: billing | org_id:uuid day:time task_id:uuid model_id:code tokens:number value:number
-cost_hour: billing | hour:time session_id:uuid task_id:uuid org_id:uuid wg_id:uuid source:code model_id:code
+cost_day_task_model: billing | org_id:uuid day:time task_id:uuid model_id:word tokens:number value:number
+cost_hour: billing | hour:time session_id:uuid task_id:uuid org_id:uuid wg_id:uuid source:code model_id:word
   price_id:number quantity:number value_micro_usd:number spread:flag
 credit_origin: billing | org_id:uuid purchased_micro_usd:number other_micro_usd:number deficit_micro_usd:number
   deficit_runtime_micro_usd:number entry_n:number referral_earned_micro_usd:number referral_credited_micro_usd:number
   referral_day:time updated_at:time
 deploy_attention: deploys | target_id:uuid user_id:uuid org_id:uuid wg_id:uuid request:code not_after:time since:time
 deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid kind:code request:code
-  fingerprint:code not_after:time deployed:code by_user:uuid entry:code@ciphertext received_at:time
+  fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
   updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time
@@ -704,7 +729,7 @@ event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
   marks:clear form:number
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
-  defects:number model:code blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
+  defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code
 gh_check_run: webhooks | id:number repository_id:number head_sha:code name:clear suite_id:number app_id:number
   app_slug:code status:code conclusion:code fact_digest:bytes seq:number as_of:time written_at:time source:code
@@ -758,10 +783,12 @@ gh_workflow_run: webhooks | id:number repository_id:number head_sha:code attempt
 github_app_word: webhooks | device_id:uuid slug:code events:codes received_at:time
 github_budget_count: metrics | identity:code resource:code minute:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
-  held_background:number longest_write:number longest_read:number longest_background:number
+  held_background:number longest_write:number longest_read:number longest_background:number share_min:number
+  limit_live:flag
 github_budget_hour: metrics | identity:code resource:code hour:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
   held_background:number longest_write:number longest_read:number longest_background:number limit_live:flag
+  share_min:number hub_share_min:number
 github_budget_report: metrics | id:number device_id:uuid received_at:time budgets:json
 github_budget_window: metrics | identity:code resource:code reset_at:time sessions:uuids
 github_budget_word: metrics | device_id:uuid identity:code resource:code rate_limit:number remaining:number
@@ -773,11 +800,16 @@ github_delivery_count: webhooks | day:time outcome:code reason:code count:number
 github_delivery_raw: webhooks | seq:number delivery_id:code hook_id:uuid event:code action:code owner:code
   repository:code headers:clear body:bytes size:number digest:bytes received_at:time
 github_delivery_relay: webhooks | id:number seq:number relayed_at:time
+github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
+github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
+  written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
+github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number
@@ -881,7 +913,7 @@ operation_count_delta: operations | id:number wg_id:uuid hour:time type:code sta
   operations:number
 orchestrator_claim: mainagents | user_id:uuid holder_agent:uuid holder_name:code since:time expires_at:time way:code
   ended_at:time
-orchestrator_lead: mainagents | user_id:uuid target:code task_id:uuid repo:code number:number holder_agent:uuid
+orchestrator_lead: mainagents | user_id:uuid target:word task_id:uuid repo:code number:number holder_agent:uuid
   holder_name:code since:time until:time way:code ended_at:time
 orchestrator_passes: mainagents | user_id:uuid paused_at:time not_before:time pass_id:uuid cause:code ordered_at:time
   event_tasks:uuids event_kinds:codes led_tasks:uuids last_pass:uuid last_cause:code last_at:time last_session:uuid
@@ -892,7 +924,7 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes author_key:bytes created_at:time
-org_task_handling: tasks | org_id:uuid orchestrator_model:code executor_model:code session_model:code
+org_task_handling: tasks | org_id:uuid orchestrator_model:word executor_model:word session_model:word
   default_handling:code set_by:uuid set_at:time default_modes:codes
 org_unique_name: logs | name:code org_id:uuid set_by:uuid set_at:time
 platform_cred_wrap: platformkey | user_id:uuid cred_epoch:number platform_epoch:number wrap:bytes@ciphertext
@@ -921,7 +953,7 @@ pr_link_pull: corepulls | wg_id:uuid epoch:number tag:code org_id:uuid repo:code
 pull_finding: corepulls | record_id:uuid position:number org_id:uuid class:code harm:code todo_id:uuid
 pull_person_wait: corepulls | pull_id:uuid org_id:uuid login:clear set_at:time ended_at:time ended_by:uuid
 pull_record: corepulls | id:uuid org_id:uuid wg_id:uuid repo_id:uuid number:number kind:code head_sha:code
-  session_id:uuid task_id:uuid at:time run:number passes:number models:codes blockers:number todos:number hints:number
+  session_id:uuid task_id:uuid at:time run:number passes:number models:words blockers:number todos:number hints:number
   base_sha:code ran_at:time runner_version:number ci_private:flag ci_omitted:code ci_jobs:clear ci_outcomes:codes
   ci_exits:numbers ci_durations_ms:numbers ci_timeouts_ms:numbers ci_digests:codes codes:codes login:clear
   release_type:code release_outcome:code release_findings:number release_base:clear visual_base_sha:code
@@ -929,7 +961,7 @@ pull_record: corepulls | id:uuid org_id:uuid wg_id:uuid repo_id:uuid number:numb
   carried_from:uuid carried_head:code carried_proof:code
 pull_record_comparison: corepulls | org_id:uuid repo_id:uuid pull_id:uuid number:number head_sha:code run:number
   reviewed_head:code record_id:uuid proof:code reason:code old_base:code new_base:code at:time kept_base:code
-pull_record_pull: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code task_id:uuid
+pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code task_id:uuid
   head_at:time open_blockers:number todos_left:number created_at:time updated_at:time state:code facts:clear
   read_at:time ready_head:code ready_operation:uuid ready_actor:number ready_at:time ready_outcome:code light_head:code
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
@@ -981,22 +1013,22 @@ report_task: tasks | task_id:uuid wg_id:uuid topic_id:uuid category:code status_
 report_topic: tasks | topic_id:uuid wg_id:uuid bucket:time created:number resolved:number flow:json
 report_worklog: tasks | worklog_id:uuid sprint_id:uuid wg_id:uuid
 request_binding: operations | request_id:uuid credential_id:uuid
-request_picture: operations | request_id:uuid frame:number after_seq:number envelope:code@ciphertext received_at:time
+request_picture: operations | request_id:uuid frame:number after_seq:number envelope:json@ciphertext received_at:time
 resolution: workflows | id:uuid org_id:uuid position:number created_by:uuid created_at:time archived_at:time
 review2_fallback: tasks | id:uuid task_id:uuid program:code preferred:code model:code reason:code operation_id:uuid
   created_at:time
 review_claim: corepulls | operation_id:uuid wg_id:uuid epoch:number tag:code head:code run:code defects:number
-  blocks_merge:flag created_at:time released_at:time model:code model_read:flag
+  blocks_merge:flag created_at:time released_at:time model:word model_read:flag
 row_history: audit | id:uuid table_name:code op:code row_key:clear old_values:clear sel_kind:code sel_id:uuid
   changed_at:time xact:number
 run_placement: operations | id:uuid work_start:number operation_id:uuid session_id:uuid task_id:uuid source:uuid
   target:uuid cpus:number memory_mib:number disk_mib:number state:code reason:code start_nonce:code outcome:code
   created_at:time expires_at:time accepted_at:time started_at:time ended_at:time
-run_relay_ask: operations | operation_id:uuid session_id:uuid models:codes max_tokens:number created_at:time
+run_relay_ask: operations | operation_id:uuid session_id:uuid models:words max_tokens:number created_at:time
 run_relay_grant: operations | placement_id:uuid grant_id:uuid session_id:uuid executor_id:uuid sealed:bytes@ciphertext
   created_at:time
 run_relay_key: operations | placement_id:uuid session_id:uuid run_key:bytes reported_at:time
-session_combination: tasks | session_id:uuid agent_program:code provider_family:code access_kind:code model_id:code
+session_combination: tasks | session_id:uuid agent_program:code provider_family:code access_kind:code model_id:word
   created_at:time
 session_figure: metrics | session_id:uuid wg_id:uuid task_id:uuid started_at:time requests:number input_tokens:number
   output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
@@ -1070,7 +1102,7 @@ vm_image_build: operations | id:uuid kind:code source_commit:code task_id:uuid c
   size_bytes:number created_at:time placed_at:time ended_at:time checked_at:time ordinal:number disk_mib:number
   started_at:time memory_mib:number refused:uuids refused_at:times
 vm_image_executor: operations | executor_id:uuid verified_at:time
-wg_agent_default: tasks | wg_id:uuid org_id:uuid agent_program:code provider_family:code access_kind:code model_id:code
+wg_agent_default: tasks | wg_id:uuid org_id:uuid agent_program:code provider_family:code access_kind:code model_id:word
   set_by:uuid set_at:time
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
@@ -1175,29 +1207,29 @@ def _quote(name: str) -> str:
 
 
 def _offending(entry: Column) -> str:
-    """SQL condition: the value of `entry` is not made of tokens only."""
-    col = _quote(entry.column)
-    if entry.content == "code":
-        return f"{col} !~ '{TOKEN}'"
-    if entry.content == "codes":
-        return f"EXISTS (SELECT 1 FROM unnest({col}) AS v(x) WHERE x !~ '{TOKEN}')"
+    """SQL condition: a value of `entry` does not match the pattern of its content type."""
+    col, pattern = _quote(entry.column), PATTERNS[entry.content]
+    if entry.content in ("code", "word"):
+        return f"{col} !~ '{pattern}'"
+    if entry.content in ("codes", "words"):
+        return f"EXISTS (SELECT 1 FROM unnest({col}) AS v(x) WHERE x !~ '{pattern}')"
     if entry.content == "lines":
-        return f"EXISTS (SELECT 1 FROM regexp_split_to_table({col}, E'\\n') AS v(x) WHERE x !~ '{TOKEN}')"
+        return f"EXISTS (SELECT 1 FROM regexp_split_to_table({col}, E'\\n') AS v(x) WHERE x !~ '{pattern}')"
     strings = f"jsonb_path_query({col}::jsonb, 'strict $.**') AS v(x) WHERE jsonb_typeof(x) = 'string'"
     keys = f"jsonb_path_query({col}::jsonb, 'strict $.** ? (@.type() == \"object\").keyvalue().key') AS k(x)"
     return (
-        f"(EXISTS (SELECT 1 FROM {strings} AND x #>> '{{}}' !~ '{TOKEN}') "
-        f"OR EXISTS (SELECT 1 FROM {keys} WHERE x #>> '{{}}' !~ '{TOKEN}'))"
+        f"(EXISTS (SELECT 1 FROM {strings} AND x #>> '{{}}' !~ '{pattern}') "
+        f"OR EXISTS (SELECT 1 FROM {keys} WHERE x #>> '{{}}' !~ '{pattern}'))"
     )
 
 
 def values_sql(columns: Iterable[Column]) -> str | None:
-    """One query over every checked column: `table`, `column`, `bad` (rows with a value that is not made of tokens:
+    """One query over every checked column: `table`, `column`, `bad` (rows with a value its content type refuses:
     a string or, in JSON, a string or an object key). No value is returned (the report goes into the artefacts).
     None when there is nothing to check."""
     parts = []
     for entry in columns:
-        if entry.content not in CHECKED:
+        if entry.content not in PATTERNS:
             continue
         where = f"{_quote(entry.column)} IS NOT NULL AND {_offending(entry)}"
         source = f"hub.{_quote(entry.table)}"
@@ -1238,10 +1270,10 @@ def report(columns: Iterable[Mapping[str, Any]], bad: Iterable[Mapping[str, Any]
         if live["type"] not in CONTENT[entry.content]:
             problems.append(f"{key[0]}.{key[1]}: type {live['type']} does not hold {entry.content}")
         found = findings.get(key)
-        row["values_checked"] = entry.content in CHECKED
+        row["values_checked"] = entry.content in PATTERNS
         if found is not None and int(found["bad"]):
             row["bad"] = int(found["bad"])
-            problems.append(f"{key[0]}.{key[1]}: {found['bad']} value(s) not made of tokens")
+            problems.append(f"{key[0]}.{key[1]}: {found['bad']} value(s) its content type refuses")
         rows.append(row)
     for key in sorted(set(MAP) - seen):
         problems.append(f"{key[0]}.{key[1]}: mapped but not in the schema")

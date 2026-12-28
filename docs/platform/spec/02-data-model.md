@@ -3386,7 +3386,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's limit and remaining of the word with the most used -
     the lowest remaining while the limit stays -, `20261212160512_github_budgets`), `github_hub_word` (the hub's own newest word on a GitHub budget; `github_budget_hour` keeps each hour's, `20261227150750_github_quota_shares`), `github_quota_identity` (each GitHub identity's newest hour, only moved forward; same migration),
-    `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
+    `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; both `20261212160512_github_budgets`),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
