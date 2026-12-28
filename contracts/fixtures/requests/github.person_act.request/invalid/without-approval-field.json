@@ -7,5 +7,6 @@
   "method": "squash",
   "run_id": null,
   "workflow": null,
-  "branch": null
+  "branch": null,
+  "node_id": null
 }

@@ -1034,7 +1034,7 @@ EXCLUDED: Mapping[str, str] = {
     "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
     "github_held_total": "the platform's held GitHub requests per hour and minute (ADR-1914): no org's data",
     "github_quota_identity": "the newest hour of each GitHub identity of the platform (ADR-1914): no org's data",
-    "github_quota_scarcest": "the GitHub identity of the platform with the least quota left (ADR-1914): no org's data",
+    "github_quota_scarcest": "the platform's free GitHub quota and its scarcest identity (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",

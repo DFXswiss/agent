@@ -173,7 +173,18 @@ describe('the answer', () => {
     ['an exception out of form', { exception: true }],
     ['an unknown reason against the exception', { exception: { reason: 'because', checks: [] } }],
     ['an own act out of form', { own: { act: 'close', refusal: null, conditions: [] } }],
-    ['an own act without the right', { own: { act: 'merge', refusal: null, conditions: [] } }],
+    ['an own act without the right', { own: { act: 'merge', refusal: null, conditions: [], node_id: null } }],
+    [
+      'an own act without its node ID',
+      {
+        own: {
+          act: 'merge',
+          refusal: null,
+          conditions: [],
+          right: { account_id: 42, role: 'admin', read_at: null, reason: null },
+        },
+      },
+    ],
     ['no names of the required checks', { exception: { reason: 'github_requires_checks', checks: null } }],
   ])('refuses %s', (_name, change) => {
     expect(() => read(change)).toThrow('unavailable');
@@ -275,6 +286,7 @@ describe("the person's own act", () => {
     refusal: null,
     conditions: ['checks_red'],
     right,
+    node_id: 'PR_kwDOexample2274' as string | null,
     ...change,
   });
   const offer = (value: unknown, change: Partial<Parameters<typeof ownOffer>[0]> = {}) =>

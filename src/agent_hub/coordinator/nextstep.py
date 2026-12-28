@@ -329,6 +329,17 @@ class Kept:
         return _at(self.value.get("since"))
 
     @property
+    def until(self) -> datetime | None:
+        """The end the machine itself named for its wait (`machine.State.wait_until`): it goes before every bound this
+        module works out from the reason and the step."""
+        return _at(self.value.get("wait_until"))
+
+    @property
+    def endless(self) -> bool:
+        """The machine says that no time ends its wait (`machine.State.endless`)."""
+        return self.value.get("endless") is True
+
+    @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
 
@@ -395,7 +406,7 @@ def _working(live: Live, kept: Kept | None) -> Next:
     if kept.reason in WORK_BOUNDS and not live.beside:
         return Next(RUNNING, kept.reason, live.by, live.id, live.since, _bound(kept))
     step = WORK if kept.step in machine.STEPS else kept.step
-    return Next(RUNNING, step, live.by, live.id, live.since, rerun)
+    return Next(RUNNING, step, live.by, live.id, live.since, kept.until or rerun)
 
 
 WORK_BOUNDS: Mapping[str | None, timedelta] = {
@@ -407,9 +418,12 @@ head before its first job (`machine._authored`)."""
 
 
 def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
-    """Until when the machine waits at the latest for the work of the step: of its delivered job, else of the task.
+    """Until when the machine waits at the latest for the work of the step: the end it named itself (`Kept.until`), else
+    that of its delivered job, else that of the work of the task.
     Where the hub does not lead the workgroup it orders no fix job again: it asks after `machine.FIX_WAIT` unless
     somebody works on it (`worked`, `machine._unpushed`), and its question waits for a new head without an end."""
+    if kept.until is not None or kept.endless:
+        return kept.until
     if kept.job is None:
         return _after(kept.since, WORK_BOUNDS.get(kept.reason))
     if kept.delivered is None:
@@ -442,15 +456,16 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
 
 def _rerun(kept: Kept) -> Next:
     """The wait for a re-run: the hub's second start of a run its time limit ended, the hub's own re-run, whose newest
-    claim the kept state does not name (no `until`), or the job `rerun`, also in the step of the review it left running
-    (`machine._rerun_began`)."""
+    claim only the machine knows (`Kept.until`; none in a state stored before it), or the job `rerun`, also in the step
+    of the review it left running (`machine._rerun_began`)."""
     limited, own = _at(kept.value.get("limited_since")), _at(kept.value.get("rerun_since"))
     if limited is not None:
-        return Next(WAITING, machine.RERUN_PENDING, HUB, None, limited, limited + machine.RERUN_WAIT)
+        return Next(WAITING, machine.RERUN_PENDING, HUB, None, limited, kept.until or limited + machine.RERUN_WAIT)
     if own is not None:
-        return Next(WAITING, machine.RERUN_PENDING, HUB, None, own)
+        return Next(WAITING, machine.RERUN_PENDING, HUB, None, own, kept.until)
     given = kept.delivered if kept.kind == machine.RERUN else kept.began
-    return Next(WAITING, machine.RERUN_PENDING, CHECKS, None, given, _after(given, machine.RERUN_WAIT))
+    until = kept.until or _after(given, machine.RERUN_WAIT)
+    return Next(WAITING, machine.RERUN_PENDING, CHECKS, None, given, until)
 
 
 def _wait(kept: Kept, main: Session | None, around: Around) -> Next:
@@ -509,7 +524,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.reviews and began is not None:
+        if until is not None and kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
@@ -535,9 +550,10 @@ def _event(kept: Kept, reason: str | None) -> Next:
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
-        return Next(IDLE, reason, since=kept.since)  # a reason that lasts, or one this module does not know
+        # a reason that lasts, or one this module does not know; in `checks` the machine asks after its own time
+        return Next(IDLE, reason, since=kept.since, until=kept.until)
     by, since, bound = waits[reason]
-    return Next(WAITING, reason, by, None, since, _after(since, bound))
+    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound))
 
 
 def _started(kept: Kept) -> Next:

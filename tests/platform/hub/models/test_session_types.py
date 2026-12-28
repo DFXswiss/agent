@@ -21,7 +21,13 @@ import pytest
 from agent_hub.agents import combinations, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    PROGRAM_SESSIONS,
+)
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
@@ -441,6 +447,24 @@ def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_o
     assert _hosted(keys) == CHOSEN[True]
 
 
+@EITHER
+def test_the_operators_pool_brings_its_program_only_with_a_platform_device(keys: Keys, second: bool) -> None:
+    """The walk reads the pool on a platform device alone, for either program: without one an unused pooled record
+    neither beats a fuller one of the other program nor brings its own while it is all there is."""
+    writer = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    kind = "openai_subscription" if second else "claude_subscription"
+    _further(keys, writer, 0, orgs=[], pool=True, kind=kind)
+    _grant_operator_subscriptions(keys, writer)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.bill.platform(keys.device)
+    assert _hosted(keys) == CHOSEN[second]
+
+
 @BOTH
 def test_the_hosted_orchestrator_walks_its_programs_subscriptions_of_an_organization_of_its_owner(
     keys: Keys, bound: None, named: dict[str, str]
@@ -550,6 +574,13 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
     assert judged() == ({}, False, False, True)
+    # one a person released for the organization serves it by the same rule on a device that opens it (`shared.lent`)
+    lent = _further(keys, writer, 20, kind=case.kind)
+    stored(lent, 1)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS, PROGRAM_PERSONAL)
+    assert judged() == ({failed: True}, True, True, True)
+    stored(lent, -1)
+    assert judged() == ({failed: True}, True, False, False)
 
 
 @BOTH

@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
@@ -31,6 +32,7 @@ from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.markdown_merges import MERGES
 from tests.platform.hub.records.test_decide import columns, decide, reviews
@@ -1298,7 +1300,8 @@ def test_the_statements_read_by_key_with_many_records(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
 ) -> None:
     """ADR-1191: 200 open pull requests with 30 reviewed heads each beside 3000 ended ones; each statement reads by key,
-    and the execution time of its plan is printed and judged by no test (ADR-3753)."""
+    and its time, run once more after its plan, is printed and judged by no test (ADR-3753): the row
+    `WORK review_carry.statements` of the response times takes the slowest."""
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
@@ -1319,16 +1322,17 @@ def test_the_statements_read_by_key_with_many_records(
     owner.execute("ANALYZE hub.core_pull, hub.pull_record, hub.pull_record_comparison")
     pull = {"repo": scene.repo, "number": 9, "head": HEAD}
     head = (scene.repo, 9, HEAD)
-    for query, params in (
-        (review_carry.DUE, {"repos": [scene.repo]}),
-        (review_carry.PENDING, pull),
-        (review_carry.LOCK, head[:2]),
-        (review_carry.BLOCKED, head[:2]),
-        (store.REVIEW_CARRIES, head),
+    for name, query, params in (
+        ("DUE", review_carry.DUE, {"repos": [scene.repo]}),
+        ("PENDING", review_carry.PENDING, pull),
+        ("LOCK", review_carry.LOCK, head[:2]),
+        ("BLOCKED", review_carry.BLOCKED, head[:2]),
+        ("REVIEW_CARRIES", store.REVIEW_CARRIES, head),
     ):
         plan = "\n".join(row[0] for row in writer.execute("EXPLAIN (ANALYZE) " + query, params).fetchall())
         # the comparisons are an empty table here: PostgreSQL reads it whole
         assert "Seq Scan on pull_record " not in plan, plan
-        took = float(plan.rsplit("Execution Time: ", 1)[1].split()[0])
-        print(f"Execution Time: {took:.3f} ms")  # reported, never judged (ADR-3753)
+        started = time.perf_counter()
+        writer.execute(query, params).fetchall()
+        measured("review_carry.statements", time.perf_counter() - started, name)  # reported, never judged
     assert len(review_carry.due(writer, [scene.repo])) == 193 * 2

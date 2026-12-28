@@ -272,6 +272,7 @@
     "subscriptions.failure.rate_limited": "error",
     "subscriptions.failure.unopened": "error",
     "subscriptions.failure.unreachable": "error",
+    "subscriptions.github.empty": "empty",
     "subscriptions.github.none": "state",
     "subscriptions.history.incomplete": "state",
     "subscriptions.history.unprepared": "state",

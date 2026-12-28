@@ -21,8 +21,9 @@ Beside the own access the walk of a task (`agent_hub.models.access`) takes the s
 the task's organization (`agent_hub.subscriptions.shared.released_in`, ADR-788; for an admin's private organization also
 those of the organizations it is served for, ADR-1907). So a further subscription of the owner counts for a task exactly
 where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
-and the task waits for a login. Neither does one of a kind the walk does not take yet, though the rule releases both
-programs (`agent_hub.subscriptions.shared.walk_kinds`, the one place that says which).
+and the task waits for a login. The same holds for both programs; one that only some devices open
+(`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does, and one that
+reaches it through the operator's pool alone while it has a platform device.
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
@@ -139,17 +140,21 @@ STORED_SINCE = (
 def _pool_records(connection: Connection, facts: access.Facts, org: UUID) -> list[UUID]:
     """The subscriptions of `org` the hosted orchestrator of `facts` may run on: those `access.pool_org` found the
     organization by - of a further program the records the organization holds while their use names it
-    (`shared.SERVES_OWNER`), else the releases its device opens -, each only while the hub's verdict verifies it."""
+    (`shared.SERVES_OWNER`) and those persons released for it (`shared.lent`), as far as the device takes them, else the
+    releases of the first program -, each only while its device opens it and the hub's verdict verifies it."""
     pinned = facts.pinned
     if pinned is not None and pinned.further:
         kind = replace(pinned, kind=combinations.SUBSCRIPTION).credential_kind
         primary = access.org_record(connection, org, kind)
         further = shared.org_further(connection, org, kind) if facts.takes_further else ()
+        releases = shared.lent(connection, [org], facts.platform, kind) if facts.takes_lent else []
         held = [(record, org) for record in (*(() if primary is None else (primary,)), *further)]
     else:
         releases = shared.released_in(connection, [str(org)], facts.platform, kinds=shared.walk_kinds())
-        opened = access.released_owners(connection, facts.device, [release.owner for release in releases])
-        held = [(release.id, release.owner) for release in releases if release.owner in opened]
+        held = []
+    held += [(release.id, release.owner) for release in releases]
+    opened = access.released_owners(connection, facts.device, [owner for _record, owner in held])
+    held = [(record, owner) for record, owner in held if owner in opened]
     judged = verdict.of_records(connection, held, facts.platform, kinds=SUBSCRIPTION_KINDS)
     return [record for record, _owner in held if judged[record] == verdict.VERIFIED]
 
@@ -199,15 +204,14 @@ only those stored after the session was created."""
 
 def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
     """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
-    organization (module docstring); with `since_start` one stored after the session was created. A few statements for
-    all of them, one while no owner holds a subscription that serves the session, none while no session takes one of a
-    kind whose releases the walk reads (`shared.walk_kinds`)."""
-    walked = frozenset(shared.walk_kinds())
-    asked = {session: item for session, item in waiting.items() if item.kinds & walked}
+    organization and one of its devices opens (module docstring); with `since_start` one stored after the session was
+    created. A few statements for all of them, one while no owner holds a subscription that serves the session, none
+    while no session takes a subscription."""
+    asked = {session: item for session, item in waiting.items() if item.kinds & SUBSCRIPTION_KINDS}
     if not asked:
         return set()
     owners = [item.owner for item in asked.values()]
-    kinds = sorted({kind for item in asked.values() for kind in item.kinds & walked})
+    kinds = sorted({kind for item in asked.values() for kind in item.kinds & SUBSCRIPTION_KINDS})
     rows = connection.execute(FURTHER, (list(asked), owners, kinds, since_start)).fetchall()
     held = [(session, record) for session, record, kind in rows if kind in asked[session].kinds]
     if not held:
@@ -219,11 +223,23 @@ def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_s
         served[private] += orgs
     platform = None if known is None else platform_state(connection, known.root_key)
     orgs_asked = sorted({org for orgs in served.values() for org in orgs})
-    releases = shared.released_in(connection, orgs_asked, platform, kinds=shared.walk_kinds())
-    to = {release.id: release.orgs() for release in releases}
-    return {
-        session for session, record in held if not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
+    releases = {item.id: item for item in shared.released_in(connection, orgs_asked, platform, kinds=kinds)}
+    given = []
+    for session, record in held:
+        org = str(asked[session].org)
+        if record not in releases or set(served[org]).isdisjoint(releases[record].orgs()):
+            continue
+        # one that names none of them reaches the session through the operator's pool: on a platform device alone
+        pooled = set(served[org]).isdisjoint(releases[record].named)
+        given.append((session, org, (releases[record].needs(), pooled)))
+    opening = {
+        needed: shared.taking_further(
+            connection, {org for _session, org, found in given if found == needed}, needed[0], platform=needed[1]
+        )
+        for needed in dict.fromkeys(needed for _session, _org, needed in given)
+        if needed != (None, False)
     }
+    return {session for session, org, needed in given if needed not in opening or org in opening[needed]}
 
 
 def released_to(

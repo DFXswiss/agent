@@ -45,6 +45,13 @@ of no route goes, named on standard error. The routes are those of the hub call 
 `tests/platform/test_response_times.py` fails while a route has no row or a row has no route.
 `scripts/response_times_check.py` judges the values.
 
+Beside the routes the list holds a row for each piece of the hub's work that `measured-work.csv` beside the file names
+(`WORK_FILE`, columns `work,test`): work that is no route of its own, such as a statement of a job, whose time a test
+measured and whose bound the test no longer judges (ADR-3753). Its row is `WORK <name>`, and `--routes` gives it one
+like a route. The test writes its figure as one line `hub.measured work=<name> ms=<ms> kind=work` on the hub's timing
+logger (`tests/platform/hub/measured.py`), and the line is fed like a `hub.request` line. A file without
+`measured-work.csv` beside it holds routes alone.
+
     python3 scripts/response_times.py --ignore "<endpoint>" 2027-01-10T00:00:00Z
     python3 scripts/response_times.py --unignore "<endpoint>"
 
@@ -149,8 +156,17 @@ OVER = re.compile(r"\sbudget=over(?:\s|$)")
 OVER_ROUNDED = "100.01"
 """The duration of a flagged request written as `BOUND_MS`: the hub writes one decimal, so it took more than 100.0 and
 less than 100.05 ms, and this value in between keeps its row over the bound."""
-REQUEST = re.compile(r"\bhub\.request\s")
-"""Any `hub.request` line, also one that `LINE` does not take (it is counted as skipped)."""
+WORK_LINE = re.compile(r"^(?P<at>\S+)\s.*?\bhub\.measured\s+work=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)")
+"""A timestamped `hub.measured` line of a test: its timestamp, the name of the work and its duration in ms."""
+REQUEST = re.compile(r"\bhub\.(?:request|measured)\s")
+"""Any `hub.request` or `hub.measured` line, also one that `LINE` or `WORK_LINE` does not take (counted as skipped)."""
+WORK = "WORK"
+"""What stands in the place of the method in the row of measured work (`WORK <name>`)."""
+WORK_FILE = "measured-work.csv"
+"""The file beside the list that names the measured work, each with the pytest ID of the test that measures it."""
+WORK_HEADER = ("work", "test")
+WORK_NAME = re.compile(r"[A-Za-z0-9_.:-]+", re.ASCII)
+"""The name of a piece of work: one word, as the line of its figure writes it."""
 FRACTION = re.compile(r"\.(\d+)")
 """The fraction of a second of a timestamp, which `datetime` takes with at most six digits."""
 NUMBER = re.compile(r"[0-9]{1,18}")
@@ -322,6 +338,32 @@ def endpoints(root: Path = ROOT) -> set[str]:
     return found
 
 
+def work_of(path: Path) -> dict[str, str]:
+    """The measured work beside the list at `path` (`WORK_FILE`): each row name (`WORK <name>`) with the pytest ID of
+    the test that measures it; none when the file is missing. ValueError for a file of another shape."""
+    file = path.with_name(WORK_FILE)
+    if not file.exists():
+        return {}
+    lines = cells(file.read_text(encoding="utf-8"))
+    if not lines or tuple(lines[0]) != WORK_HEADER:
+        raise ValueError(f"the header of {WORK_FILE} is not {','.join(WORK_HEADER)}")
+    found: dict[str, str] = {}
+    for number, fields in enumerate(lines[1:], start=2):
+        if not fields:
+            continue
+        name = f"{WORK} {fields[0]}"
+        if len(fields) != len(WORK_HEADER) or not WORK_NAME.fullmatch(fields[0]) or not fields[1] or name in found:
+            raise ValueError(f"line {number} of {WORK_FILE} is no row of its own of {','.join(WORK_HEADER)}")
+        found[name] = fields[1]
+    return found
+
+
+def listed(root: Path = ROOT) -> set[str]:
+    """Every name the list of the checkout `root` holds a row for: the routes of the hub (`endpoints`) and the measured
+    work beside the list (`work_of`)."""
+    return set(endpoints(root)) | set(work_of(root / FILE.relative_to(ROOT)))
+
+
 def timestamp(text: str) -> datetime | None:
     """The UTC time of an ISO-8601 timestamp with a time zone (`Z` or an offset), else None; digits of the fraction
     beyond milliseconds are cut."""
@@ -355,9 +397,10 @@ def duration(text: str) -> str | None:
 
 
 def measurement(line: str) -> Row | None:
-    """The measurement of a timestamped `hub.request` line, else None. A request the hub flags over the bound
-    (`budget=over`) is over it here too, also when its written duration rounds down to the bound (`OVER_ROUNDED`)."""
-    found = LINE.match(line)
+    """The measurement of a timestamped `hub.request` or `hub.measured` line, else None. A request the hub flags over
+    the bound (`budget=over`) is over it here too, also when its written duration rounds down to the bound
+    (`OVER_ROUNDED`)."""
+    found = LINE.match(line) or WORK_LINE.match(line)
     if found is None:
         return None
     moment, ms = timestamp(found.group("at")), duration(found.group("ms"))
@@ -365,8 +408,9 @@ def measurement(line: str) -> Row | None:
         return None
     if float(ms) == BOUND_MS and OVER.search(line):
         ms = OVER_ROUNDED
+    method = found.group("method") if found.re is LINE else WORK
     # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
-    return Row(f"{found.group('method')} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
+    return Row(f"{method} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
 
 
 def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
@@ -966,11 +1010,12 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
         if args.column or args.show or args.fold or args.new:
             as_file(args)
             return 0
+        named = set(endpoints()) | set(work_of(args.file))
         if args.resolve:
-            resolve(args.file, endpoints())
+            resolve(args.file, named)
             return 0
         if args.routes:
-            missing, gone = complete(args.file, endpoints())
+            missing, gone = complete(args.file, named)
             print(
                 f"{args.file}: {len(missing)} rows without a measurement added, {len(gone)} rows removed",
                 file=sys.stderr,
@@ -979,7 +1024,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
                 print(f"removed, no route of the hub: {name}", file=sys.stderr)
             return 0
         lines = stdin if stdin is not None else sys.stdin
-        replaced, added, skipped, foreign, over = update(args.file, lines, endpoints(), keep=args.keep_production)
+        replaced, added, skipped, foreign, over = update(args.file, lines, named, keep=args.keep_production)
     except (OSError, ValueError) as error:
         print(f"{args.file}: {error}; nothing was written", file=sys.stderr)
         return 2

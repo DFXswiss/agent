@@ -6,7 +6,9 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -709,6 +711,53 @@ def test_the_newest_answer_of_a_test_is_entered_alone(
     assert capsys.readouterr().out.endswith(request(NEW, "/a", "7.5") + "\n")
 
 
+def figure(at: str, work: str, ms: str) -> str:
+    return f"{at} hub.measured work={work} ms={ms} kind=work"
+
+
+def test_work_is_measured_by_its_test_alone_and_its_slowest_figure_is_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`measured-work.csv` beside the file names the one test of the work; a test that measures it several times gives
+    the slowest figure, since the bound holds for each; an answer of a route in it is no figure of the work."""
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,0,0\nWORK x.y,0,0\n", "utf-8")
+    file.with_name(measure.times.WORK_FILE).write_text("work,test\nx.y,tests/x.py::test_x\n", "utf-8")
+    ran: list[str] = []
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        ran.append(test)
+        lines = (figure(OLD, "x.y", "120.5"), request(NEW, "/a", "900.0"), figure(NEW, "x.y", "7.5"))
+        log.write_text("\n".join(lines) + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: pytest.fail("a route's tests were asked"))
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["WORK x.y", "--file", str(file)]) == 0
+    assert ran == ["tests/x.py::test_x"]
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,0,0,\nWORK x.y,120.5,{OLD},\n"
+    said = capsys.readouterr().out.splitlines()
+    head = f"WORK x.y: 120.5 ms, over 100 ms, measured {OLD} in tests/x.py::test_x"
+    assert said == [head, figure(OLD, "x.y", "120.5")]
+    monkeypatch.setattr(measure, "run_test", lambda test, postgres, log: 0)
+    assert measure.main(["WORK x.y", "--file", str(file)]) == 2
+    assert "WORK x.y: not measured: its test wrote no line `hub.measured work=x.y`" in capsys.readouterr().err
+    assert measure.main(["WORK z", "--file", str(file)]) == 2
+    assert "no work of docs/platform/measurements/measured-work.csv" in capsys.readouterr().err
+
+
+def test_the_measuring_run_of_the_hub_takes_the_line_of_measured_work() -> None:
+    """`.agent/measuring.json` picks the last line of the output and its milliseconds (ADR-2852), `hub.measured` too."""
+    part = json.loads((measure.ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
+    line = figure(NEW, "x.y", "120.5")
+    assert re.match(part["line"], line)
+    found = re.search(part["milliseconds"], line)
+    assert found is not None
+    assert float(found.group(1)) == 120.5
+
+
 def test_what_was_not_measured_is_said_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1016,8 +1065,13 @@ def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
                 route,
                 status,
             )
+        from tests.platform.hub import measured  # noqa: PLC0415 - the hub's package only for this test
+
+        measured.measured("x.y", 0.0125, "a figure of work that is no route")  # as a test of the hub writes it
+        logger.info("hub.slow method=GET route=/a ms=2000.0")  # no line of a measurement
     finally:
         logger.setLevel(before[0])
         logger.handlers[:] = before[1]
     found, skipped = measure.times.newest(log.read_text("utf-8").splitlines())
-    assert (sorted(found), skipped) == (["GET /a", "GET /c"], 0)
+    assert (sorted(found), skipped) == (["GET /a", "GET /c", "WORK x.y"], 0)
+    assert found["WORK x.y"].duration_ms == "12.50"

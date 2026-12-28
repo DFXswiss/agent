@@ -14,6 +14,9 @@ One run measures one endpoint and depends on no other run:
   the database like production's; then the others.
 - The first test in which the hub answers the endpoint with success decides. The value is the hub's own figure of its
   newest such answer (`scripts/response_times_recorder.py`).
+- A row of measured work (`WORK <name>`, `measured-work.csv` beside the file) is measured by the one test that file
+  names for it. That test may measure the work several times, each figure a line `hub.measured`; the slowest one is the
+  value, because the bound holds for each.
 - It changes only the row of this endpoint. Two runs may go at the same time, also in one checkout: writing the file
   waits for a lock (`scripts/response_times.py`).
 - Its last line of standard output is the hub's own line of the measurement. A test VM keeps no file, so the checkout
@@ -70,6 +73,8 @@ VOLUME_OPTIONS = ("-m", "volume", "-n", "0")
 """What a measuring run of the scenes adds: the tests marked `volume`, one after the other (`make platform-volume`)."""
 POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
+WORK = "docs/platform/measurements/measured-work.csv"
+"""Where the measured work is named, beside the response-time file (`scripts/response_times.py`, `WORK_FILE`)."""
 BOUND_MS = 100.0
 SEGMENT = "x"
 """What stands for a value a test puts into a path."""
@@ -255,6 +260,21 @@ def run_test(test: str | Sequence[str], postgres: str, log: Path, options: Seque
     return subprocess.run(command, cwd=ROOT, env=env, check=False, stdout=sys.stderr).returncode
 
 
+def chosen(endpoint: str, lines: Sequence[str]) -> str | None:
+    """The line of `lines` that measures `endpoint`, None without one: the newest answer of a route, and the slowest
+    figure of measured work, whose test may measure it several times."""
+    if not endpoint.startswith(f"{times.WORK} "):
+        found, _ = times.newest(lines)
+        row = found.get(endpoint)
+        return None if row is None else next(line for line in lines if times.measurement(line) == row)
+    figures = [
+        (row, line) for line in lines if (row := times.measurement(line)) is not None and row.endpoint == endpoint
+    ]
+    if not figures:
+        return None
+    return str(max(figures, key=lambda figure: float(figure[0].duration_ms))[1])
+
+
 def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
     """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when one of the
     tests that ran failed."""
@@ -269,11 +289,10 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
                 if test.startswith(CALLS):  # an answer of its preparation is none of the call
                     raise Unmeasured(f"the call of its line in {LINES} was not answered as the line says")
             lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-            found, _ = times.newest(lines)
-            if endpoint not in found:
+            line = chosen(endpoint, lines)
+            if line is None:
                 continue
-            row = found[endpoint]
-            line = next(line for line in lines if times.measurement(line) == row)
+            row = times.measurement(line)
             # that line alone: a test may first measure what it compares the endpoint with, which is no call of it
             replaced, added, *_ = times.update(file, [line], [endpoint])
             if not replaced + added:
@@ -282,6 +301,8 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
             return failed
+    if endpoint.startswith(f"{times.WORK} "):
+        raise Unmeasured(f"its test wrote no line `hub.measured work={endpoint.partition(' ')[2]}`")
     raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it: add a line to {LINES}")
 
 
@@ -292,7 +313,7 @@ def slowest(lines: Sequence[str]) -> list[str]:
     found: dict[str, tuple[float, str]] = {}
     last: dict[str, tuple[Any, str]] = {}
     for line in lines:
-        row, parts = times.measurement(line), times.LINE.match(line)
+        row, parts = times.measurement(line), times.LINE.match(line) or times.WORK_LINE.match(line)
         if row is None or parts is None:
             continue
         name, at, rest = row.endpoint, parts.group("at"), line[parts.end("at") :]
@@ -338,9 +359,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.volume is not None:
         return volume(args.volume or [str(VOLUME)], args.file, args.dry_run)
     try:
-        if args.endpoint not in times.endpoints():
-            raise Unmeasured("no endpoint of the hub (docs/platform/hub-call-inventory/routes/)")
-        tests = candidates(args.endpoint)
+        work = times.work_of(args.file)
+        if args.endpoint not in set(times.endpoints()) | set(work):
+            raise Unmeasured(f"no endpoint of the hub (docs/platform/hub-call-inventory/routes/) and no work of {WORK}")
+        tests = [work[args.endpoint]] if args.endpoint in work else candidates(args.endpoint)
         if not tests:
             raise Unmeasured(f"no test of {TESTS} calls it: add a line to {LINES}")
         if args.dry_run:

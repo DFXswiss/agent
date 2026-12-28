@@ -11,7 +11,8 @@
   in that transaction (the owner's exception to E-66 of 2026-12-22, ADR-1914 gap G6). A failed pass folds and deletes
   nothing; the next one takes the same reports.
 - `github_budgets.quota` (every `QUOTA_SECONDS`): keeps the identity with the smallest current share of the `core` quota
-  (`quota.keep_scarcest`), a figure over all identities that no request of `GET /v1/platform/github-quota` computes.
+  and the free share of all of them together (`quota.keep_scarcest`), figures over all identities that no request of
+  `GET /v1/platform/github-quota` computes.
 """
 
 from __future__ import annotations
