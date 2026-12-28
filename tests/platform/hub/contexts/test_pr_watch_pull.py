@@ -10,18 +10,21 @@ request (`pull` was refused as an unknown field), so every watching device read 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import hubfacts
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -619,3 +622,79 @@ def reopened(
     assert desk.rows("SELECT state FROM hub.pr_link_watch") == [("merged",)]
     assert [frame["watch"]["state"] for frame in watch_frames(checkpoints, published)] == ["merged"]
     assert open_list(checkpoints)["counts"]["open"] == 0
+
+
+SETTLED = 1000
+"""The links of the scene below: five passes of `READER_ENDED_MAX`, enough rows that an index beats a scan."""
+ENDED_LINKS = """
+UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(task)s;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, n, 'a title', 'someone', false, 'merged', 'develop', 'feature',
+  repeat('a', 40), %(now)s, %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'read'
+  FROM generate_series(1, %(links)s) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, n, %(task)s, 'title', %(now)s FROM generate_series(1, %(links)s) n;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)
+SELECT %(wg)s, 1, lpad(n::text, 42, '0') || 'A', %(task)s, %(person)s, %(now)s FROM generate_series(1, %(links)s) n;
+INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)
+SELECT %(wg)s, 1, lpad(n::text, 42, '0') || 'A', 'clean', %(now)s, %(now)s, %(repo)s, n
+  FROM generate_series(1, %(links)s) n;
+ANALYZE hub.task, hub.core_repo, hub.core_pull, hub.core_pull_task, hub.pr_link, hub.pr_link_watch
+"""
+"""`SETTLED` links of a closed task, each naming a merged pull request the hub ties to the task, and the statistics."""
+REOPENED = """
+UPDATE hub.core_pull SET state = 'open', merged_at = NULL;
+UPDATE hub.pr_link_watch SET state = 'clean';
+ANALYZE hub.core_pull, hub.pr_link_watch
+"""
+"""Every watch row back in the index `pr_link_watch_reader`, its pull request open: none is due."""
+
+
+def reader_plan(owner: psycopg.Connection[Any], now: datetime) -> str:
+    """The plan of the statement of `watch.reader_ended`, run and rolled back: the candidates come from the index
+    `pr_link_watch_reader`, each link by the primary key of `hub.pr_link`, and neither table is read by a sequential
+    scan (ADR-1191, REVIEW.md E-87); its first line, with the rows it settled."""
+    with owner.transaction(force_rollback=True):
+        rows = owner.execute(
+            "EXPLAIN (ANALYZE, BUFFERS) " + hub_watch._READER_ENDED, (hub_watch.READER_ENDED_MAX, now, now)
+        ).fetchall()
+    text = "\n".join(str(row[0]) for row in rows)
+    assert "Index Scan using pr_link_watch_reader on pr_link_watch" in text, text
+    assert "Index Scan using pr_link_pkey on pr_link " in text, text
+    assert re.search(r"Seq Scan on pr_link(_watch)?\b", text) is None, text
+    return text.splitlines()[0]
+
+
+def test_a_pass_settles_a_bounded_number_of_ended_links_read_by_index(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """`watch.reader_ended` settles at most `READER_ENDED_MAX` links a pass until every ended one is settled, then
+    none, and reads its candidates by index (`reader_plan`), with links to settle and with every watch row in the
+    index and none due."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    values = {
+        "org": scene_.org,
+        "wg": scene_.wg,
+        "person": scene_.writer.id,
+        "task": checkpoints.outbox.session()[0],
+        "repo": core_repo(checkpoints),
+        "now": hub.clock(),
+        "links": SETTLED,
+    }
+    for statement in ENDED_LINKS.split(";\n"):
+        owner.execute(statement, values if "%(" in statement else None)
+    most = hub_watch.READER_ENDED_MAX
+    assert f" rows={most} loops=1)" in reader_plan(owner, hub.clock())
+    passes = []
+    for _ in range(SETTLED // most + 1):
+        with transaction(hub.pool) as connection:
+            passes.append(len(hub_watch.reader_ended(connection, now=hub.clock())))
+    assert passes == [most] * (SETTLED // most) + [0]
+    states = "SELECT state, count(*) FROM hub.pr_link_watch GROUP BY state"
+    assert checkpoints.outbox.desk.rows(states) == [("merged", SETTLED)]
+    for statement in REOPENED.split(";\n"):
+        owner.execute(statement)
+    assert " rows=0 loops=1)" in reader_plan(owner, hub.clock())
+    with transaction(hub.pool) as connection:
+        assert hub_watch.reader_ended(connection, now=hub.clock()) == []
