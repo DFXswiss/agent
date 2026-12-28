@@ -3,9 +3,11 @@
 // card and 128 px high (lower in a compact card), never a small drawing beside a label. A row above the drawing names
 // its value range from 0 to the top of its scale, a row below it the start and the end of its time axis (`xRange`, the
 // axis of the wide chart), and hairlines mark the top and 0. Every point stands at its time on that axis, so a time has
-// the same x as in a chart that shares the axis (`ChartAxis`); gaps break the line, a point between two gaps is a dot
-// (`ChartProps.isolated`). With a preview (`ChartPreview`, ADR-091 section 3d) the measured part is solid up to the line
-// "now", the foreseen part dashed as steps on the preview's background, with a dot where a line reaches the top; each
+// the same x as in a chart that shares the axis (`ChartAxis`); gaps break the line, and a point without a neighbour in
+// its line is a dot in every chart, so a series with one value is never invisible (`isolatedIndices`, ADR-3670 point 7;
+// `ChartProps.isolated` asks for it only on the wide chart). With a preview (`ChartPreview`, ADR-091 section 3d) the
+// measured part is solid up to the line "now", the foreseen part dashed as steps on the preview's background, with a
+// point alone in its part as a dot (`aloneInParts`) and a dot where a line reaches the top; each
 // line is named with its value at now (`nowValues`; none where it has no figure now), named as now, and the caption of
 // the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
 // (`stacked`), up to the end of the last bar. The names with their values stand below the drawing, each beside its
@@ -67,10 +69,26 @@ export function sparkPath(
 }
 
 /** The indices of the points that stand between two gaps (or a gap and an end): a value whose neighbours are null or
- *  missing. A line draws nothing for such a point, so a chart with `isolated` gives it a dot. */
+ *  missing. A line draws nothing for such a point, so the narrow drawing always gives it a dot, and the wide chart with
+ *  `isolated`. */
 export function isolatedIndices(values: readonly (number | null | undefined)[]): number[] {
   const alone = (at: number) => at < 0 || at >= values.length || values[at] == null;
   return values.flatMap((value, at) => (value != null && alone(at - 1) && alone(at + 1) ? [at] : []));
+}
+
+/** The indices of the points of a line with a preview that no part draws a line through: the measured part (up to
+ *  `from`) and the foreseen part (from `from` on) are two paths, so a point counts as alone where it has no neighbour
+ *  with a value in any part it belongs to; the point at `from` belongs to both and is alone only when it is in both. */
+export function aloneInParts(values: readonly (number | null)[], x: readonly number[], from: number): number[] {
+  const parts = [(at: number) => x[at]! <= from, (at: number) => x[at]! >= from];
+  const near = (at: number, inPart: (at: number) => boolean) =>
+    at >= 0 && at < values.length && inPart(at) && values[at] != null;
+  return values.flatMap((value, at) =>
+    value != null &&
+    parts.every((inPart) => !inPart(at) || (!near(at - 1, inPart) && !near(at + 1, inPart)))
+      ? [at]
+      : [],
+  );
 }
 
 /**
@@ -289,22 +307,21 @@ export function Sparkline(
           strokeDasharray={dash(index)?.join(' ')}
           {...stroke}
         />,
-        // with `isolated`, a point between two gaps is a dot: a path of one point draws nothing
-        ...(props.isolated === true
-          ? isolatedIndices(item.values).map((at) => (
-              <Dot
-                key={`${item.metric}:${at}`}
-                x={place(at).toFixed(1)}
-                y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
-                r={2}
-                fill={seriesColor(colors, index)}
-                part="isolated"
-              />
-            ))
-          : []),
+        // a point between two gaps is a dot in every line: a path of one point draws nothing
+        ...isolatedIndices(item.values).map((at) => (
+          <Dot
+            key={`${item.metric}:${at}`}
+            x={place(at).toFixed(1)}
+            y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
+            r={2}
+            fill={seriesColor(colors, index)}
+            part="isolated"
+          />
+        )),
       ]);
     }
     const ahead = sparkAhead(props.data, props.preview, max, box, span);
+    const from = props.preview.from;
     return (
       <>
         {background(ahead.now)}
@@ -327,6 +344,17 @@ export function Sparkline(
             data-part="preview"
             {...stroke}
           />,
+          // a point that neither part draws a line through is a dot at its time
+          ...aloneInParts(item.values, x, from).map((at) => (
+            <Dot
+              key={`${item.metric}:${at}`}
+              x={timePlace(x[at]!, span, box.width).toFixed(1)}
+              y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
+              r={2}
+              fill={seriesColor(colors, index)}
+              part="isolated"
+            />
+          )),
         ])}
         {nowLine(ahead.now)}
         {ahead.dots.map((dot) => (

@@ -93,20 +93,25 @@ describe('the narrow drawing', () => {
         { metric: 'openai', values: [100, null] },
       ],
     };
-    // with isolated, a point between two gaps is a dot, also the one point of a series of one value
+    // a point between two gaps is a dot in every line, with `isolated` (which only the wide chart reads) and without
     const alone = { x: [1, 2, 3], series: [{ metric: 'open', values: [null, 4, null] }] };
-    const dotted = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" isolated />));
-    // at its time on the axis from 1 to 3 s: the middle of the drawing
-    expect(dotted.container.querySelector('[data-part="isolated"]')).toHaveAttribute('d', 'M600.0 0.0 h0.01');
-    dotted.unmount();
+    for (const isolated of [true, undefined]) {
+      const dotted = render(
+        wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" isolated={isolated} />),
+      );
+      // at its time on the axis from 1 to 3 s: the middle of the drawing
+      expect(dotted.container.querySelector('[data-part="isolated"]')).toHaveAttribute('d', 'M600.0 0.0 h0.01');
+      dotted.unmount();
+    }
     // one point: an axis without a length, the point in the middle and its one time named once
     const single = { x: [1], series: [{ metric: 'open', values: [2] }] };
-    const one = render(wrap(<Sparkline {...props} data={single} labels={['Open']} emptyLabel="none" isolated />));
+    const one = render(wrap(<Sparkline {...props} data={single} labels={['Open']} emptyLabel="none" />));
     expect(one.container.querySelector('[data-part="isolated"]')).toHaveAttribute('d', 'M600.0 0.0 h0.01');
     expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent(/^k1$/);
     one.unmount();
-    // without isolated, no dot
-    const plain = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" />));
+    // a point beside another is no dot: the line draws it
+    const joined = { x: [1, 2, 3], series: [{ metric: 'open', values: [3, 4, null] }] };
+    const plain = render(wrap(<Sparkline {...props} data={joined} labels={['Open']} emptyLabel="none" />));
     expect(plain.container.querySelector('[data-part="isolated"]')).toBeNull();
     plain.unmount();
     const none = { x: [1], series: [{ metric: 'claude', values: [null] }] };
@@ -114,12 +119,16 @@ describe('the narrow drawing', () => {
     expect(names()).toBe('Claude: none');
     empty.unmount();
     const view = render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" />));
-    const paths = view.container.querySelectorAll('path');
+    const paths = view.container.querySelectorAll('path:not([data-part])');
     expect([...paths].map((path) => path.getAttribute('d'))).toEqual(['M0.0 160.0 L1200.0 240.0', 'M0.0 0.0']);
     expect([...paths].map((path) => path.getAttribute('stroke'))).toEqual([
       seriesColor(LIGHT, 0),
       seriesColor(LIGHT, 1),
     ]);
+    // the second line's one value before its gap is a dot in its colour
+    const dot = view.container.querySelector('[data-part="isolated"]');
+    expect(dot).toHaveAttribute('d', 'M0.0 0.0 h0.01');
+    expect(dot).toHaveAttribute('stroke', seriesColor(LIGHT, 1));
     expect(names()).toBe('Claude: 25 c · ChatGPT: 100 c');
     view.unmount();
     render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
