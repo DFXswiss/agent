@@ -11,8 +11,9 @@
   model (the parts of the central relay's Responses wire, ``agent_runner.relay.program_families.REFUSAL_PARTS``).
 
 Which of the two forms an answer has is read from the answer itself, never from its ``Content-Type``: a JSON answer is
-an object and begins with ``{``, which no line of an event stream does. The provider's endpoint for a subscription
-login streams its events without naming a ``Content-Type``; read as JSON, every such answer had zero tokens.
+an object and begins with ``{``, which no line of an event stream does. A stream that names no ``Content-Type`` was
+read as JSON before and had zero tokens. That the provider's endpoint for a subscription login answers so is inferred
+from reports of other projects, not captured in the platform's own traffic.
 
 The Responses usage counts cached input inside ``input_tokens`` and reasoning inside ``output_tokens``
 (``input_tokens_details.cached_tokens``, ``output_tokens_details.reasoning_tokens``); the record keeps the first

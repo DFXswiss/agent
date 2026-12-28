@@ -272,14 +272,20 @@ def test_the_gemini_wire_forwards_only_alt_and_never_its_key_header(
 def test_without_a_relay_provisioning_both_routes_are_combination_unavailable_relay(
     api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch, credential: str
 ) -> None:
-    """No provisioning, or one that is not the relay form: nothing leaves the VM - there is no other upstream."""
-    gateway(monkeypatch, None if credential == "none" else provisioning(relayed.port, "openai-responses", relay=False))
+    """No provisioning, or one that is not the relay form: nothing leaves the VM - there is no other upstream. The
+    second program's request is journaled as the gateway's own refusal, as the first program's is."""
+    held = None if credential == "none" else provisioning(relayed.port, "openai-responses", relay=False)
+    found = gateway(monkeypatch, held)
     for target, body in ((OPENAI, RESPONSES), (GOOGLE, {"contents": []})):
         status, raw = post(api_port, target, body)
         assert status == 503
         assert error(raw)["code"] == "combination_unavailable"
         assert error(raw)["detail"] == "relay"
     assert relayed.seen == []
+    [(kind, usage, sid)] = found.journaled  # the relay-only program's is not (known gap, issue #1398)
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 503, True)
+    assert (usage["model"], usage["context_window_tokens"]) == (RESPONSES["model"], 0)
+    assert "subscription_id" not in usage
 
 
 def test_a_model_outside_the_provisioning_never_reaches_the_relay(
@@ -607,8 +613,8 @@ def test_the_usage_is_read_whatever_content_type_the_answer_names(
     form: str,
     named: str | None,
 ) -> None:
-    """The provider's endpoint for a subscription login streams its events without a ``Content-Type``: the tokens count
-    all the same, and the program is told the form it asked for."""
+    """A stream that names no ``Content-Type`` (inferred of the provider's endpoint for a subscription login) or a wrong
+    one: the tokens count all the same, and the program is told the form it asked for when none was named."""
     relayed.content_type = named
     relayed.answer = (
         b"event: response.completed\ndata: "
@@ -853,12 +859,53 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
-    unnamed = "agent-guest-api: an answered model request named no usage\n"
+    unnamed = "agent-guest-api: an answered model request named no usage content_type=malformed\n"
     failed = "agent-guest-api: journal usage failed: journal_full\n"
-    assert errors.getvalue() == unnamed + failed
+    assert errors.getvalue() == failed + unnamed  # the record first
     meter.usage = dict(USAGE)  # an answer whose usage was read says nothing
     relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
-    assert errors.getvalue() == unnamed + failed + failed
+    assert errors.getvalue() == failed + unnamed + failed
+
+
+@pytest.mark.parametrize(
+    ("named", "kind"),
+    [
+        (None, "absent"),
+        ("text/event-stream; charset=utf-8", "text/event-stream"),
+        ("Application/JSON", "application/json"),
+        (f"text/plain {ACCESS_TOKEN}", "malformed"),
+    ],
+)
+def test_an_answer_without_a_readable_usage_says_which_content_type_it_named(
+    monkeypatch: pytest.MonkeyPatch, named: str | None, kind: str
+) -> None:
+    """The line names the media type or that there was none, never another value of the header. An answer without a
+    ``Content-Type`` leaves a line of its own once per process, also when its usage was read."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_guest.responses_usage import ResponsesMeter  # noqa: PLC0415
+
+    monkeypatch.setattr(relay_gateway, "_UNTYPED", threading.Event())
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    appended: list[str] = []
+    call = SimpleNamespace(
+        checked=SimpleNamespace(model="gpt-6-codex"),
+        raw=b"{}",
+        control=SimpleNamespace(append=lambda record, _body, _session: appended.append(record)),
+        session_id=SESSION_ID,
+    )
+    upstream = SimpleNamespace(status=200, getheader=lambda name: named if name == "Content-Type" else None)
+    journal = relay_gateway._journal(call, direct(9, "subscription"), upstream)  # type: ignore[arg-type]
+    read = ResponsesMeter(status=200)
+    read.usage = dict(USAGE)
+    untyped = "agent-guest-api: an answered model request came without a Content-Type\n" if named is None else ""
+    journal(read)
+    assert errors.getvalue() == untyped
+    journal(ResponsesMeter(status=200))
+    line = f"agent-guest-api: an answered model request named no usage content_type={kind}\n"
+    assert errors.getvalue() == untyped + line
+    assert appended == ["usage", "usage"]
 
 
 @pytest.mark.parametrize(

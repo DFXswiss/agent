@@ -1032,7 +1032,12 @@ def _drain(stream: _Stream) -> None:
     timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's
     slot (``routing.Handler._run``), while the request still holds its model-request slot (``_Stream.slot``), so
     reads on are bounded by the same limit as every open model request. A broken upstream ends it; the cost then stays
-    unknown, as for a relayed answer."""
+    unknown, as for a relayed answer.
+
+    Only a ``platform`` answer is read on, whichever program asked: its cost is charged against the organization's
+    budget. An answer on a person's own subscription or key is closed at once, here and in ``relay_gateway._Metered``:
+    the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped
+    it, for a count alone. Its record keeps what the answer had named by then."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
             stream.meter.feed(chunk)
