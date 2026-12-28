@@ -28,7 +28,7 @@ import pytest
 from agent_hub.agents import combinations, pinning
 from agent_hub.contexts import watch
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
-from agent_hub.sessions import model_kinds, model_retry, recovery
+from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _further, _private_org, _session, _task
@@ -90,7 +90,7 @@ def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_
         for _index in range(SUBSCRIPTIONS):
             _further(keys, writer, 20)
     attempt = object()
-    monkeypatch.setattr(model_retry.retry, "planned", lambda *_args: attempt)
+    monkeypatch.setattr(retry, "planned", lambda *_args: attempt)
     first, now = UUID(sessions[0]), keys.hub.clock()
     figures: dict[str, float] = {}
     with keys.hub.pool.connection() as connection, connection.transaction():

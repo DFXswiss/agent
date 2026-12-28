@@ -52,7 +52,9 @@ by itself; nobody repeats the instruction.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -296,6 +298,12 @@ def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: bool | None) -> b
     return not kinds.isdisjoint(model_kinds.serving(facts)) if pool is None else pool
 
 
+def _served(connection: Connection, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]) -> bool:
+    """`_takes` of the one session, with its own read of `model_kinds.pooled`."""
+    pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True)
+    return _takes(facts, kinds, pool.get(session_id))
+
+
 def _continue(
     connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects
 ) -> tuple[int, bool, bool]:
@@ -358,22 +366,20 @@ def after_org_credential(connection: Connection, org: UUID, kind: str, now: date
 
 
 def _attempt(
-    context: Any, owner: UUID, task_id: UUID, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]
+    context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection], bool]
 ) -> int | None:
     """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
-    lock, when a login of `kinds` serves the session (`_takes`) and by the rules of `retry.planned` (still the task's
-    newest main session, not stopped by a person, prompts pending), so a task another path continued meanwhile gets
-    none; its effects go out after the commit (its
-    `core.WAITING_SIGNAL` queues the placement). 1 when it was created, 0 when the rules refuse it; a failure is logged
-    and gives None, so one task never stops the others (ADR-2431)."""
+    lock, when a marked login serves the session (`serves`: `_served`) and by the rules of `retry.planned` (still the
+    task's newest main session, not stopped by a person, prompts pending), so a task another path continued meanwhile
+    gets none; its effects go out after the commit (its `core.WAITING_SIGNAL` queues the placement). 1 when it was
+    created, 0 when the rules refuse it; a failure is logged and gives None, so one task never stops the others
+    (ADR-2431)."""
     effects = Effects()
     try:
         with transaction(context.pool) as connection:
             lock_owner(connection, owner)
             task = cast(TaskRow, lock_task(connection, task_id))
-            pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True)
-            takes = _takes(facts, kinds, pool.get(session_id))
-            due = retry.planned(connection, task, session_id, context.clock()) if takes else None
+            due = retry.planned(connection, task, session_id, context.clock()) if serves(connection) else None
             if due is not None:
                 retry.start(connection, task, due, effects, REASON, later=True)
         effects.flush()
@@ -396,7 +402,7 @@ def _walk(context: Any, owner: UUID, written: dict[str, datetime], writes: int, 
     # a task of another kind, and an attempt created after the marked write that failed again, wait for the next write
     # (module docstring)
     results = [
-        (task, _attempt(context, owner, task, session, facts, kinds))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, _at, created, facts in batch
         if (kinds := _due(facts, created, written))
     ]
@@ -430,7 +436,7 @@ def _retry(context: Any, owner: UUID, mark: tuple[Any, ...], found: list[Any]) -
     _at, writes, taken, failures, *_rest = mark
     written = _written(mark)
     results = [
-        (task, _attempt(context, owner, task, session, facts, kinds))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, created, facts in found
         if (kinds := _due(facts, created, written))
     ]
