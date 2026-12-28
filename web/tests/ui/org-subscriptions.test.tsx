@@ -123,10 +123,14 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(await screen.findByTestId('claude.verify.clicked')).toBeVisible();
     expect(await d.opened(1)).toEqual({ click: { x: 0.25, y: 0.5 }, owner: t.org });
     expect(d.sent[1]!.posted).toMatchObject({ org_id: t.org });
-    // the device logged it in: the login closes and the list is read again
-    const reads = t.client.of(list(t)).length;
+    // the device logged it in: the one that does not open here is named as not compared, and closing that reads the
+    // list again
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
-    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+    const skipped = within(await screen.findByTestId('sublogin.not-compared')).getAllByRole('listitem');
+    expect(skipped.map((item) => item.dataset.code)).toEqual(['decrypt_failed']);
+    const reads = t.client.of(list(t)).length;
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
@@ -145,10 +149,13 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await d.respond(0, { step: 'needs_human', vnc_available: true });
     fireEvent.click(await screen.findByTestId('browser.takeover.start'));
     await waitFor(() => expect(d.sent).toHaveLength(2));
-    const reads = t.client.of(list(t)).length;
+    const before = t.client.of(list(t)).length;
     await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
     expect(await screen.findByTestId('claude.done')).toBeVisible();
-    expect(t.client.of(list(t))).toHaveLength(reads);
+    // the check of its account reads it once and stays shown: one subscription does not open here
+    await screen.findByTestId('sublogin.not-compared');
+    const reads = t.client.of(list(t)).length;
+    expect(reads).toBe(before + 1);
     fireEvent.click(within(row(A)).getByTestId(way));
     expect(screen.queryByTestId('sublogin.flow')).toBeNull();
     await waitFor(() => expect(t.client.of(list(t))).toHaveLength(reads + 1));
@@ -159,7 +166,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(d.sent).toHaveLength(2);
   });
 
-  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second provider in, and offers its own mailbox', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -169,7 +176,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
-    expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+    expect(within(row(named)).getByTestId('orgsubs.row.mailbox')).toBeVisible();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
     // each names its provider, also the one that does not open here
     const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
@@ -184,7 +191,32 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     // the device logged it in: the login closes and the list is read again
     await screen.findByTestId('openai-login.waiting');
     await d.respond(1, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
+  });
+
+  // the plain login keeps nothing of the primary record, also not a mailbox the list on the screen does not name yet
+  it('logs a primary one of the second provider in by its ID after a mailbox save without an answer', async () => {
+    const world = await orgWorld();
+    const { t } = world;
+    const { plain } = await orgPrograms(world);
+    const d = device(t);
+    orgDevices(t, t.device.id, ['program_login']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    const request = t.client.request.bind(t.client);
+    t.client.request = async (...sent: Parameters<typeof request>) => {
+      if (sent[1].endsWith(`/subscriptions/${plain}`)) throw new HubError('unavailable', 0);
+      return request(...sent);
+    };
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.mailbox'));
+    for (const [name, value] of Object.entries({ host: 'imap.example.org', user: 'box', password: 'not-real' }))
+      fireEvent.change(await screen.findByTestId(`submailbox.fields.${name}`), { target: { value } });
+    fireEvent.change(screen.getByTestId('submailbox.fields.email'), { target: { value: 'box@example.org' } });
+    fireEvent.click(screen.getByTestId('submailbox.save'));
+    expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(within(row(plain)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toMatchObject({ kind: 'openai_subscription', owner: t.org, subscription_id: plain });
   });
 
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {

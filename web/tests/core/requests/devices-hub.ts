@@ -8,12 +8,14 @@ import { isRecord } from '../../../src/core/registry';
 type Row = Record<string, unknown>;
 
 /** What a device with these announced features can serve (`purposes.can`): no subscription purpose while it announced
- *  that its login program is missing (`login.cli_missing`); the second program's login with `login.program` only; no
- *  login at all without `subscriptions.addresses` (a login is stored only with its account's address). */
+ *  that its login program is missing (`login.cli_missing`); the second program's login with `login.program` only, its
+ *  options with `login.program_options` as well; no login at all without `subscriptions.addresses` (a login is stored
+ *  only with its account's address). */
 export function capabilities(features: readonly unknown[]): string[] {
   const announced = new Set(features);
   const addressed = announced.has('subscriptions.addresses');
   const logins = addressed && announced.has('subscriptions') && !announced.has('login.cli_missing');
+  const program = addressed && announced.has('login.program');
   const served: [string, boolean][] = [
     [
       'github_sign_in',
@@ -24,7 +26,9 @@ export function capabilities(features: readonly unknown[]): string[] {
     ['subscription_parallel', logins && announced.has('subscriptions.parallel')],
     ['subscription_screen', logins && announced.has('subscriptions.parallel') && announced.has('vnc')],
     // the second program's login: by its own announcement only (`login.program`)
-    ['program_login', addressed && announced.has('login.program')],
+    ['program_login', program],
+    ['program_parallel', program && announced.has('login.program_options')],
+    ['program_screen', program && announced.has('login.program_options') && announced.has('vnc')],
     // the GitHub approval of a release (ADR-1821 section 7): by its own announcement only
     ['release_review', announced.has('github.release_review')],
   ];

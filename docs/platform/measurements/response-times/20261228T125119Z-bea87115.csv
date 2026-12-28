@@ -1,0 +1,3 @@
+bea87115,2026-12-28T12:47:33.787Z,3.1,,GET /v1/device-requests/{id}
+bea87115,2026-12-28T12:48:39.876Z,11.5,,PUT /v1/device/credentials/{owner}/{kind}
+bea87115,2026-12-28T12:47:42.019Z,27.7,,PUT /v1/device/subscriptions/{id}

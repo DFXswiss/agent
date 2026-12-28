@@ -521,32 +521,38 @@ def continuing(connection: Connection, newest: Newest, switches: Switches | None
 
 
 _LEADING = (
-    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} FROM hub.task_mode tm"
-    " JOIN hub.task lt ON lt.id = tm.task_id JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
+    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED}, {hubleads.on('lt.wg_id')}"
+    " FROM hub.task_mode tm JOIN hub.task lt ON lt.id = tm.task_id"
+    " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND {hubleads.on('lt.wg_id')} AND p.id = %s"
+    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s"
     f" AND {_TASK_LINK}{UNHANDED}{SOLE} LIMIT 1"
 )
-"""The hub leads the pull requests of the task's workgroup (`hubleads`), the task is in the mode and the machine drives
-exactly this pull request for it: the driver state, the pull request's name and head, and whether the machine gives it
-no conflict job now, since its head has no change (`leading`)."""
+"""The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
+request's name and head, whether the machine gives it no conflict job now, since its head has no change, and whether
+the hub leads the pull requests of the task's workgroup (`hubleads`; `leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
-    """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
-    the pull requests of the task's workgroup (`_LEADING`, `agent_hub.autofix.store`; off, never: one statement that
-    finds no row): the machine orders it for the task, or it was ordered on this head already
-    (`machine.conflict_ordered`) - never a second time, whatever the machine's question says since. A head the machine
-    gives no conflict job - without a change, or asked about for a reason a conflict does not end (`machine.asks_on`) -
-    stays auto-fix's."""
+    """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine (`_LEADING`,
+    `agent_hub.autofix.store`, one statement). While the hub leads the pull requests of the task's workgroup: the
+    machine orders it for the task, or it was ordered on this head already (`machine.conflict_ordered`) - never a
+    second time, whatever the machine's question says since; a head the machine gives no conflict job - without a
+    change, or asked about for a reason a conflict does not end (`machine.asks_on`) - stays auto-fix's. Whatever the
+    setting says since: a conflict the machine ordered on this very head while the hub led
+    (`machine.conflict_ordered_led`), so switching the setting off never brings a second order of it. Every other
+    conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led,
+    stays auto-fix's, as before."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
     if row is None:
         return False
-    stored, repo, number, head, idle = row
+    stored, repo, number, head, idle, leads = row
     states = [stored or {}, ((stored or {}).get(OTHERS) or {}).get(key_of(repo, number)) or {}]
     kept = [
         state for state in states if (state.get("repo"), state.get("number"), state.get("head")) == (repo, number, head)
     ]
+    if not leads:
+        return any(machine.conflict_ordered_led(state) for state in kept)
     if any(machine.conflict_ordered(state) for state in kept):
         return True
     return not idle and not any(machine.asks_on(state) for state in kept)

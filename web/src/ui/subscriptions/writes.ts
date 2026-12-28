@@ -2,7 +2,7 @@
 // page takes a card out of the document and brings a new one, while a write of the first one still runs. They are kept
 // per subscription and owner (the person or an organization), as long as the browser is unlocked with the same keys.
 //
-// - `inTurn`: the saves of name and note, use and mailbox run one after the other, in the order they were sent, so an
+// - `saveLabels`, `saveMailbox`, `chooseUse`: the saves of name and note, mailbox and use run one after the other, in the order they were sent, so an
 //   older one - its read, its write and its second try - never writes over a later one. A write that is not done in
 //   time is given up (`WRITE_MS`), so none holds the later ones back for ever, and none starts under other keys.
 // - `atOnce`: a logout or a removal takes no turn and has the same time.
@@ -19,6 +19,7 @@
 //
 // - `startLabels`, `changes`: what the form "Name and note" opens with, and what a save has to write.
 // - `useNow`, `chooseUse`: the same for the form "Use".
+// - `holdsNothing`, `settled`: whether a login that keeps neither name nor note nor mailbox loses nothing.
 // - `rest`: what of a failure is still to say.
 //
 // The second rule: a write that waits is settled when it is sent. What it is to write is decided then, once; at its turn
@@ -107,7 +108,8 @@ export interface LabelStart {
   readonly marks: Readonly<Record<keyof Labels, Mark>>;
 }
 
-/** What is known of one value of the subscription - its name, its note or its use - beside the record a card shows. */
+/** What is known of one value of the subscription - its name, its note, its use or whether it has an own mailbox - beside
+ *  the record a card shows. */
 class Known<T> {
   /** What the last answered write stored and when it ended, until a record proves more. */
   private stored: { readonly value: T; readonly at: number } | null = null;
@@ -255,6 +257,7 @@ export class Writes {
   private last: Promise<unknown> = Promise.resolve();
   private current: Outcome = NOTHING;
   private readonly label = { name: new Known<string>(), note: new Known<string>() };
+  private readonly mailbox = new Known<boolean>();
   private readonly use = new Known<SubscriptionUse>();
   /** The choices of every write of the use without an answer since the last one that had one. */
   private useDoubt: Doubt = NO_DOUBT;
@@ -281,7 +284,7 @@ export class Writes {
   }
 
   private known(): readonly Known<unknown>[] {
-    return [this.label.name, this.label.note, this.use];
+    return [this.label.name, this.label.note, this.mailbox, this.use];
   }
 
   private drop(): void {
@@ -329,11 +332,7 @@ export class Writes {
     return work;
   }
 
-  /** Runs the requests of `write` once the ones before are over, through the `context` it is given. */
-  inTurn<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
-    return this.turn(() => this.bounded(context, write));
-  }
-
+  /** Runs `work` once the saves before are over. */
   private turn<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.last.then(work);
     const over = () => undefined;
@@ -422,10 +421,17 @@ export class Writes {
     return { values: this.labels(item), marks: { name: name.mark(item), note: note.mark(item) } };
   }
 
-  /** Whether the subscription surely has neither a name nor a note. */
-  unlabelled(item: Subscription): boolean {
+  /** Whether the subscription surely has neither a name nor a note nor an own mailbox. */
+  holdsNothing(item: Subscription): boolean {
     const held = this.labels(item);
-    return FIELDS.every((field) => this.label[field].sure(item) && held[field] === '');
+    const boxed = this.mailbox.now(item, item.mailbox !== null) || !this.mailbox.sure(item);
+    return !boxed && FIELDS.every((field) => this.label[field].sure(item) && held[field] === '');
+  }
+
+  /** Whether no save of name, note or mailbox runs or waits, and none left something no record has proved yet: for a list
+   *  that shows no record of its own to compare with. */
+  settled(): boolean {
+    return [this.label.name, this.label.note, this.mailbox].every((known) => known.pending === 0 && !known.open());
   }
 
   /** What of `typed`, the fields the person typed in, a save sent now has to write: a field that differs from what its
@@ -446,18 +452,38 @@ export class Writes {
     send: (context: RequestsContext) => Promise<void>,
   ): Promise<void> {
     const sent = FIELDS.filter((field) => labels[field] !== undefined);
-    for (const field of sent) this.label[field].pending += 1;
+    const parts = sent.map((field) => ({ known: this.label[field], value: labels[field]! }));
+    return this.save(context, parts, send, (error) => this.failed(labels, error));
+  }
+
+  /** Sets the own mailbox with `send`, or removes it (`held` false). */
+  saveMailbox(
+    context: RequestsContext,
+    held: boolean,
+    send: (context: RequestsContext) => Promise<void>,
+  ): Promise<void> {
+    return this.save(context, [{ known: this.mailbox, value: held }], send);
+  }
+
+  /** Runs `send` at its turn, which stores `parts`, and keeps what is known of them then; `failed` says a failure. */
+  private save<T>(
+    context: RequestsContext,
+    parts: readonly { readonly known: Known<T>; readonly value: T }[],
+    send: (context: RequestsContext) => Promise<void>,
+    failed: (error: unknown) => void = () => undefined,
+  ): Promise<void> {
+    for (const { known } of parts) known.pending += 1;
     return this.turn(async () => {
       try {
         await this.bounded(context, send);
-        if (this.unlocked.open()) for (const field of sent) this.label[field].store(labels[field]!);
+        if (this.unlocked.open()) for (const { known, value } of parts) known.store(value);
       } catch (error) {
         if (this.unlocked.open() && unanswered(failureCode(error)))
-          for (const field of sent) this.label[field].doubt(this.endOf(error));
-        this.failed(labels, error);
+          for (const { known } of parts) known.doubt(this.endOf(error));
+        failed(error);
         throw error;
       } finally {
-        for (const field of sent) this.label[field].pending -= 1;
+        for (const { known } of parts) known.pending -= 1;
       }
     });
   }

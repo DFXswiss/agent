@@ -50,6 +50,15 @@ const MAILBOX = {
   imap_password: 'not-real',
   email: 'box@example.com',
 };
+/** An own further subscription and one of the organization, of either provider. */
+const BOXED = [SEAT, SECOND, A, P2];
+/** Stores the one of `BOXED` with its own mailbox. */
+const boxed = (w: ManageWorld, id: string) => {
+  const program = id === SECOND || id === P2;
+  const login = program ? programBody : body;
+  const content = { name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX };
+  return w.put(id, login(content), { program, own: id === SEAT || id === SECOND });
+};
 /** The time a write gets (`WRITE_MS`). */
 const BOUND = 45_000;
 
@@ -320,10 +329,9 @@ describe('a write that never ends', () => {
     },
   );
 
-  // the second provider has no mailbox form until #3379
-  it.each([SEAT, A])('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
+  it.each(BOXED)('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
     const w = await page();
-    await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+    await boxed(w, id);
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
     const time = bounds();
@@ -527,18 +535,14 @@ describe('how a write ends', () => {
     },
   );
 
-  // the second provider has no mailbox form until #3379, an organization's subscription no use to choose
+  // an organization's subscription has no use to choose
   it.each([
-    { form: 'mailbox', id: SEAT },
-    { form: 'mailbox', id: A },
+    ...BOXED.map((id) => ({ form: 'mailbox', id })),
     { form: 'use', id: SEAT },
     { form: 'use', id: SECOND },
   ])('given up while checked: a late one closes no form ($form, $id)', async ({ form, id }) => {
-    const w = await page((world) =>
-      id === SECOND
-        ? world.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true })
-        : world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
-    );
+    const own = id === SEAT || id === SECOND;
+    const w = await page((world) => boxed(world, id));
     await card(id);
     const time = bounds();
     const sent = answerLater(w, 'PUT', id);
@@ -553,14 +557,14 @@ describe('how a write ends', () => {
     }
     fireEvent.click(found.getByTestId(button!));
     await sent.begun();
-    const before = sent.lists(id !== A);
+    const before = sent.lists(own);
     time.end();
     expect(await found.findByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
-    await waitFor(() => expect(sent.lists(id !== A)).toBe(before + 1));
+    await waitFor(() => expect(sent.lists(own)).toBe(before + 1));
     await sent.end();
     // the form is open with its message, and can be used again
     expect(found.getByTestId(failed!)).toHaveAttribute('data-code', 'unavailable');
-    expect(sent.lists(id !== A)).toBe(before + 1);
+    expect(sent.lists(own)).toBe(before + 1);
     if (form === 'use') {
       expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
       fireEvent.click(found.getByTestId(button!));
@@ -1093,10 +1097,8 @@ describe('a record whose read started before a write ended says nothing of that 
       expect(await w.opened(id)).toMatchObject({ name: 'Renamed', use: { orgs: [w.t.org] } });
     });
 
-    // the second provider has no mailbox form until #3379
-    it.each([SEAT, A])('a mailbox is removed, though its card is replaced (%s)', async (id) => {
-      const content = { name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX };
-      const w = await page((world) => world.put(id, body(content), id === SEAT ? { own: true } : {}));
+    it.each(BOXED)('a mailbox is removed, though its card is replaced (%s)', async (id) => {
+      const w = await page((world) => boxed(world, id));
       const { hub, release } = await busy(w, id);
       fireEvent.click((await act(id, 'mailbox.open')).getByTestId('submailbox.remove'));
       await again(w);
@@ -1512,15 +1514,12 @@ describe('the focus after a save that failed', () => {
   });
 
   it.each([
-    { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: SEAT },
-    { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: A },
+    ...BOXED.map((id) => ({ form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id })),
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SEAT },
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SECOND },
   ])('is back on $button ($id)', async ({ form, button, failed, id }) => {
     const w = await page();
-    if (id === SECOND)
-      await w.put(id, programBody({ name: 'Further', email: 'further@example.com' }), { own: true, program: true });
-    else await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+    await boxed(w, id);
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
     const read = await holdRead(w, id);
@@ -1593,17 +1592,14 @@ describe('what is kept of a subscription once its card is gone', () => {
     expect(held.texts()).not.toContain('Earlier');
   });
 
-  // the second provider has no mailbox form until #3379
   it.each(
-    [SEAT, A].flatMap((id) => [
+    BOXED.flatMap((id) => [
       { id, end: 'sign-out' },
       { id, end: 'other keys' },
     ]),
   )('is no mailbox save that hangs nor one that waits after $end ($id)', async ({ id, end }) => {
-    const w = await page((world) =>
-      world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
-    );
-    const turns = vi.spyOn(Writes.prototype, 'inTurn');
+    const w = await page((world) => boxed(world, id));
+    const turns = vi.spyOn(Writes.prototype, 'saveMailbox');
     const found = await act(id, 'mailbox.open');
     const lost = silent(w, 'PUT', id);
     for (const [field, value] of [

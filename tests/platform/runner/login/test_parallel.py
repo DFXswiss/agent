@@ -6,7 +6,8 @@ record, its own mailbox and its own browser sandbox - the real platform browser 
 The helper runs with Node and the Playwright of the web client (`web/node_modules`) as in the helper suite of the
 work image; without them the test is skipped, unless `WORKVM_BROWSER_TEST_REQUIRED=1` says the machine must run it.
 The auth-page double serves plain HTTP on loopback here (the sandbox's Chromium trusts no private CA): the legacy
-link poll takes only `https://` links, so these logins sign in with the code of the mail."""
+link poll takes only `https://` links, so these logins sign in with the code of the mail. The same test runs for both
+providers (`conftest.Provider`)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -30,12 +32,13 @@ from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.testca import DoubleCA
 from agent_runner.crypto.ids import uuid7
+from agent_runner.login import program_login
 from agent_runner.login.sandbox import HelperSandbox
 from agent_runner.workvm.jobs import ShellResult
 
 from ..credentials.kit import ALICE, seal_request
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
-from .conftest import FAST, MAIL_FROM, PASSWORD, Run, run_request
+from .conftest import FAST, MAIL_FROM, PASSWORD, PROGRAM_MAIL_FROM, Provider, Run, run_request
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HELPER = REPO_ROOT / "images" / "workvm" / "files" / "usr" / "local" / "bin" / "workvm-browser"
@@ -134,7 +137,14 @@ def world(login_ca: DoubleCA, monkeypatch: pytest.MonkeyPatch) -> Iterator[World
     for address in addresses:
         mail.add_account(address, PASSWORD)
     assert mail.smtp is not None
-    auth = AuthPageDouble(smtp=(mail.smtp.host, mail.smtp.port), mail_from=MAIL_FROM, scenario=Scenario()).start()
+    # the second program's prompt is read for an `https://` address, which this double does not serve (module docstring)
+    monkeypatch.setattr(program_login, "URL_RE", re.compile(r"https?://[!-~]{1,2000}"))
+    auth = AuthPageDouble(
+        smtp=(mail.smtp.host, mail.smtp.port),
+        mail_from=MAIL_FROM,
+        program_mail_from=PROGRAM_MAIL_FROM,
+        scenario=Scenario(),
+    ).start()
     try:
         yield World(mail, auth, addresses)
     finally:
@@ -142,17 +152,8 @@ def world(login_ca: DoubleCA, monkeypatch: pytest.MonkeyPatch) -> Iterator[World
         mail.stop()
 
 
-def full_argv(world: World) -> tuple[str, ...]:
-    return (
-        sys.executable,
-        "-m",
-        "agent_doubles.login_cli",
-        "auth",
-        "login",
-        "--claudeai",
-        "--auth-url",
-        world.auth.page_url,
-    )
+def argv(world: World, *command: str) -> tuple[str, ...]:
+    return (sys.executable, "-m", "agent_doubles.login_cli", *command, "--auth-url", world.auth.page_url)
 
 
 def own_mailbox(world: World, address: str) -> dict[str, Any]:
@@ -168,13 +169,13 @@ def own_mailbox(world: World, address: str) -> dict[str, Any]:
 
 
 def test_five_subscriptions_log_in_at_once_each_with_its_own_mailbox_and_sandbox(
-    store_dsn: str, tmp_path: Path, world: World, vms: Vms
+    store_dsn: str, tmp_path: Path, world: World, vms: Vms, provider: Provider
 ) -> None:
     records = [uuid7() for _ in range(COUNT)]
 
     async def login(run: Run, record_id: str) -> str:
-        body = {"mode": "automatic", "extended": True, "subscription_id": record_id}
-        request_id: str = run.env.hub.add_request(seal_request("claude.login", body))
+        body = provider.root(mode="automatic", extended=True, subscription_id=record_id)
+        request_id: str = run.env.hub.add_request(seal_request(provider.request, body))
         await run.service.process(request_id)
         return request_id
 
@@ -182,7 +183,7 @@ def test_five_subscriptions_log_in_at_once_each_with_its_own_mailbox_and_sandbox
         hub = SubscriptionHub(run.env.hub).install()
         for record_id, address in zip(records, world.addresses, strict=True):
             body = subscription_body(None, kind="oauth_login", email=address, mailbox=own_mailbox(world, address))
-            hub.add(body, owner=ALICE, record_id=record_id)
+            hub.add(body, owner=ALICE, kind=provider.record, record_id=record_id)
         first = await login(run, records[0])
         requests = [first, *[await login(run, record_id) for record_id in records[1:]]]
         assert len([flow for flow in run.service.flows.values() if not flow.finished]) == COUNT
@@ -217,5 +218,6 @@ def test_five_subscriptions_log_in_at_once_each_with_its_own_mailbox_and_sandbox
         check,
         automation=True,
         opts=dataclasses.replace(opts, sandbox=vms),
-        config={"subscription_login_argv": full_argv(world)},
+        argv=argv(world, "login", "--device-auth"),
+        config={"subscription_login_argv": argv(world, "auth", "login", "--claudeai")},
     )

@@ -45,7 +45,8 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
    A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
    The page keeps calm-page rule C2 with the charts open, without an exception.
-   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   It shows two compact charts, the platform load and the work carried, one below the other at every width, each in the full width of the section, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   Amended on 2026-12-28 (section below): until then they stood side by side from `lg` on.
    Their cards are compact and draw no legend: each chart has one line, whose name repeats the card's title, and the tooltip and the data table still name it.
    Below 861 px the phone measurements of the table below were taken with the small drawings beside their labels; since [ADR-3670](3670-every-chart-spans-its-card.md) each compact card draws its chart across its width, 64 px high, with its value range and newest value in one row above it and its time range below it, and the page keeps C2 on the phone with them, as ADR-3670 measures.
    The range switch stands on the line of the section's heading while the charts are open.
@@ -106,3 +107,10 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 - The overview loses the columns CPU, RAM and disk; they move to the device's page.
 - The chart of a range longer than the history shows steps that are not computed until the back-fill reached them.
 - No feature switch: the change is on wherever it is deployed.
+
+## Amendment of 2026-12-28
+
+[ADR-3757](3757-every-chart-fills-the-full-width.md) forbids two charts side by side and requires every chart to fill the full width of its content area, at every width.
+
+- Point 4: the charts of the platform load and of the work carried stand one below the other in the section "Load over time", each in the full width of the section, also from `lg` on.
+- The figures of the table of point 4 were measured with the two charts side by side on the desktop; the pull request that sets them one below the other measures the page again and keeps C2 or names its exception as ADR-3757 point 9 says.
