@@ -56,23 +56,25 @@ def test_every_page_of_the_worst_trees_answers_within_100_ms(
     by_id = _leaf("task", "in", list={"fn": "linkedTasks", "args": [scene.hub_task]})
     empty = _leaf("situation", "empty")
     mixed = [by_handle, empty, _leaf("overview", "=", value="waiting"), {**by_id, "op": "not_in"}]
-    for name, tree in (
+    small: list[tuple[str, dict[str, Any]]] = [
         ("linkedTasks by handle x50", {"where": {"or": [by_handle] * 50}}),
         ("linkedTasks by ID x50", {"where": {"or": [by_id] * 50}}),
         ("linkedTasks not in x50", {"where": {"and": [{**by_handle, "op": "not_in"}] * 50}}),
         ("situation empty x50", {"where": {"and": [empty] * 50}}),
         ("linkedTasks and situation x48", {"where": {"or": mixed * 12}}),
-    ):
+    ]
+    for name, tree in small:
         assert listed(name, tree, 10) == 10, name
     for name, tree in _field_trees():
         listed(name, tree, 10)
     derived = _most(empty, "or")
-    for name, tree in (
+    full: list[tuple[str, dict[str, Any]]] = [
         ("order", {"order": ORDER}),
         ("order and linkedTasks", {"where": {"or": [by_handle] * 50}, "order": ORDER}),
         ("order and situation", {**derived, "order": ORDER}),
         ("list and situation", derived),
-    ):
+    ]
+    for name, tree in full:
         assert listed(name, tree, 200) == 200, name
     taken = sorted(zip(timer.seen, asked_for, strict=True), reverse=True)
     print("ms, the slowest:", [(round(seconds * 1000, 1), name) for seconds, name in taken[:5]])  # the measurement
