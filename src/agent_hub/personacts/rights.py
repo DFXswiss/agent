@@ -1,0 +1,163 @@
+"""The right GitHub gives a person's account in a repository (ADR-3726 points 2 and 5).
+
+- **Named** (`name`, `PUT /v1/me/github-account`): the person's client names the account of the person's own record,
+  which the hub cannot open. A name proves nothing: it decides what the page offers. The central executor, which opens
+  the record, **confirms** it before every write (`confirm`); another account than the named one takes its place, so
+  the right is always judged for the account that writes.
+- **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
+  of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
+  GitHub does not list has none (`none`). A failed read leaves the rights to age out.
+- **Used** (`of`): only within `MAX_AGE` of the read. No request reads GitHub (E-93, ADR-1191).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.db.pool import transaction
+from agent_hub.pulls.github_app import GitHubAppError
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.personacts")
+ROLES = ("none", "read", "triage", "write", "maintain", "admin")
+"""GitHub's roles in a repository, each with every right of the ones before it."""
+PERMISSIONS = {"pull": "read", "triage": "triage", "push": "write", "maintain": "maintain", "admin": "admin"}
+"""GitHub's permissions of a collaborator and the role each stands for: a custom role is what it permits."""
+MAX_AGE = timedelta(minutes=15)
+PAGES = 10
+REPOS_PER_PASS = 50
+UNNAMED, UNREAD, MISSING = "account_unknown", "right_unread", "right_missing"
+"""Why no right is known or enough."""
+_NAME = (
+    "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
+    " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
+    " confirmed_at = NULL WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
+)
+_CONFIRM = (
+    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%(user)s, %(account)s,"
+    " %(now)s, %(now)s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
+    " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at"
+)
+_OF = (
+    "SELECT a.account_id, a.confirmed_at IS NOT NULL, g.role, g.read_at FROM hub.github_account a"
+    " LEFT JOIN hub.github_right g ON g.account_id = a.account_id AND g.repo_id = (SELECT r.id FROM hub.core_repo r"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated)"
+    " WHERE a.user_id = %(user)s"
+)
+"""The person's account and its right in one repository, each by its key."""
+_REPOS = (
+    "SELECT r.id, r.full_name, (SELECT array_agg(DISTINCT a.account_id) FROM hub.org_member m"
+    " JOIN hub.github_account a ON a.user_id = m.principal_id WHERE m.org_id = r.org_id AND m.removed_seq IS NULL)"
+    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated"
+    " ORDER BY (SELECT min(g.read_at) FROM hub.github_right g WHERE g.repo_id = r.id) NULLS FIRST, r.full_name"
+    " LIMIT %(limit)s"
+)
+"""The repositories to read, the one read longest ago first, with the accounts the organization's members named."""
+_KEEP = (
+    "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, %s, %s, %s, %s)"
+    " ON CONFLICT (repo_id, account_id) DO UPDATE SET role = EXCLUDED.role, read_at = EXCLUDED.read_at"
+)
+
+
+@dataclass(frozen=True)
+class Right:
+    """What the hub knows of a person's right in a repository; `role` None with `reason` while it knows none."""
+
+    account: int | None = None
+    confirmed: bool = False
+    role: str | None = None
+    read_at: datetime | None = None
+    reason: str | None = UNNAMED
+
+    def allows(self, needed: str) -> bool:
+        """The right is known and is `needed` or a higher one."""
+        return self.role is not None and ROLES.index(self.role) >= ROLES.index(needed)
+
+    def refusal(self, needed: str) -> str | None:
+        """Why the person may not, None when the right is enough."""
+        return None if self.allows(needed) else self.reason or MISSING
+
+
+def name(connection: Connection, user: UUID, account: int, now: datetime) -> bool:
+    """The person's client names the account of the person's record; False when it is the kept one already."""
+    params = {"user": user, "account": account, "now": now}
+    return connection.execute(_NAME, params).fetchone() is not None
+
+
+def confirm(connection: Connection, user: UUID, account: int, now: datetime) -> None:
+    """The central executor opened the person's record and found `account` in it."""
+    connection.execute(_CONFIRM, {"user": user, "account": account, "now": now})
+
+
+def of(connection: Connection, user: UUID, org: UUID, repo: str, now: datetime) -> Right:
+    """The right of the person's account in `repo` (lower case) of the organization."""
+    row = connection.execute(_OF, {"user": user, "org": org, "repo": repo}).fetchone()
+    if row is None:
+        return Right()
+    account, confirmed, role, read_at = row
+    if read_at is None or read_at < now - MAX_AGE:
+        return Right(int(account), bool(confirmed), reason=UNREAD)
+    return Right(int(account), bool(confirmed), str(role), read_at, None)
+
+
+def role_of(item: Any) -> tuple[int, str]:
+    """The account and the role of one collaborator in GitHub's answer; `ValueError` for another form."""
+    held = item.get("permissions") if isinstance(item, dict) else None
+    if not isinstance(held, Mapping) or type(item.get("id")) is not int:
+        raise ValueError("a collaborator out of form")
+    roles = [role for permission, role in PERMISSIONS.items() if held.get(permission) is True]
+    return int(item["id"]), max(roles, key=ROLES.index, default="none")
+
+
+async def read(github: Any, repo: str) -> dict[int, str]:
+    """The role of every collaborator of `repo`; `GitHubAppError` when the answer does not read or is out of form."""
+    items = await github.items(f"/repos/{repo}/collaborators", max_pages=PAGES)
+    found: dict[int, str] | None = None
+    try:
+        found = dict(role_of(item) for item in items)
+    except ValueError:
+        LOG.warning("personacts.rights: a list of collaborators is out of form")
+    if found is None:
+        raise GitHubAppError("invalid_answer")
+    return found
+
+
+def run_pass(
+    pool: Any,
+    clock: Callable[[], datetime],
+    guard: Any,
+    github: Any,
+    org: UUID,
+    *,
+    permitted: Callable[[str], bool],
+    run: Callable[[Any], dict[int, str]],
+) -> int:
+    """Read and keep the rights of the named accounts in every repository of `org` (module docstring); the number of
+    repositories read. The pass ends while the App's budget is low."""
+    with transaction(pool) as connection:
+        rows = connection.execute(_REPOS, {"org": org, "limit": REPOS_PER_PASS}).fetchall()
+    done = 0
+    for repo_id, repo, accounts in rows:
+        if not accounts or not permitted(str(repo)):
+            continue
+        if guard.state(clock().timestamp()) != "ok":
+            break
+        asked = clock()  # the age counts from before the request
+        try:
+            roles = run(read(github, str(repo)))
+        except GitHubAppError as error:
+            LOG.warning("personacts.rights read failed code=%s", error.code)
+            continue
+        with transaction(pool) as connection:
+            for account in cast(list[int], accounts):
+                connection.execute(_KEEP, (repo_id, account, org, roles.get(int(account), "none"), asked))
+        done += 1
+    return done

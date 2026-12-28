@@ -623,13 +623,17 @@ class QuotaNeed(Strict):
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
-    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`)."""
+    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`). The
+    third form is no reading: `unopened` names the version of `subscription_id` the device repeatedly could not open
+    (only towards `subscriptions.renewal_claims`)."""
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
     """A further subscription of the owner (KOR-69, ADR-090 section 4); absent: the owner's primary record."""
     windows: list[QuotaWindow] = Field(default_factory=list, max_length=16)
     unavailable: Literal[True] | None = None
+    unopened: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)] | None = None
+    """The version of the record the elected device could not open (`agent_hub.usage.polling`)."""
     failure: (
         Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
         | None
@@ -650,9 +654,12 @@ class QuotaBody(Strict):
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(
-            self, ("subscription_id", "unavailable", "failure", "limited", "account_ref", "need", "family")
-        )
+        optional = ("subscription_id", "unavailable", "failure", "unopened", "limited", "account_ref", "need", "family")
+        _absent_not_null(self, optional)
+        if self.unopened is not None:
+            if self.model_fields_set != {"owner_id", "subscription_id", "unopened", "fetched_at"}:
+                raise ValueError("an unopened record names itself, its version and the time alone")
+            return self
         if self.failure is not None:
             others = (self.account_ref, self.limited, self.need, self.unavailable)
             if "windows" in self.model_fields_set or any(value is not None for value in others):

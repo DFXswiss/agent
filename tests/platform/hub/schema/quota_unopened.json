@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["device_id", "uuid"],
+    ["version", "integer"],
+    ["failed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["credential_id", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "which device could not open a subscription record (migration 20261228114003_renewal_claim)"
+    ]
+  }
+}

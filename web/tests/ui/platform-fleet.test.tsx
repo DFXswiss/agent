@@ -3502,8 +3502,8 @@ describe('platform overview: short names, the model below them and the rows of a
     const order = () => devices().map((item) => item.dataset.device);
     sortBy('load');
     // the first five of the order stand on the page, as cards on a phone and as table rows from `md` on: the table
-    // renders them and no more (its `limit`, Review 2 of #3035), so the page with its charts open stays within C2
-    // (06-web.md §12.3c, ADR-3035) and no hidden row is in the page
+    // renders them and no more (its `limit`, Review 2 of #3035), so the page with its charts open stays as low as the
+    // rows can (06-web.md §12.3c, ADR-3035; above C2 on the desktop by ADR-3757 point 9) and no hidden row is in the page
     await waitFor(() => expect(order()).toEqual([8, 7, 6, 5, 4].map(id)));
     expect(devices()).toHaveLength(LANDING_ROWS);
     for (const item of devices()) expect(item).not.toHaveClass('hidden');

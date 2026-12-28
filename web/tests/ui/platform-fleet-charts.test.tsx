@@ -170,7 +170,8 @@ describe('the charts of the platform overview', () => {
     expect(JSON.parse(load.dataset.labels!)).toEqual(['Load of the platform']);
     expect(JSON.parse(work.dataset.values!)).toEqual([[1.5, null, null]]);
     expect(JSON.parse(work.dataset.labels!)).toEqual(['Core hours']);
-    // two compact charts: lower than a chart of the monitoring page, so the overview keeps its height (C2)
+    // two compact charts: lower than a chart of the monitoring page, so the overview stays as low as it can (C2; one
+    // below the other it is an accepted exception on the desktop, ADR-3757 point 9)
     expect([load.dataset.height, work.dataset.height]).toEqual([String(OVERVIEW_HEIGHT), String(OVERVIEW_HEIGHT)]);
     // one line each, whose name repeats the title: no legend, and compact cards
     expect([load.dataset.legend, work.dataset.legend]).toEqual(['false', 'false']);

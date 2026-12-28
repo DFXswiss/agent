@@ -98,6 +98,9 @@ def refused(
             extra["expires_at"] = expires
     if code == "forbidden" and found.get("reason") in ("confirmation_declined", "human_only"):
         extra["reason"] = found["reason"]
+    if code == "combination_fixed":
+        # a pinned task's model of another program: its `next` names the way out, a new task (ADR-1027)
+        extra["reason"] = "combination_fixed"
     if code == "conflict" and found.get("reason") in ORCHESTRATION_REASONS:
         extra["reason"] = found["reason"]
         extra.update({name: found[name] for name in ("holder", "until") if name in found})

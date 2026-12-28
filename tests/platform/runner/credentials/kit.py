@@ -6,7 +6,7 @@ context whose org logs are verified by the real reconcile steps.
 answer) with `GET /v1/device/requests/{id}`, `POST /v1/device/requests/{id}/responses` (gapless `seq`, identical
 retries, `403 forbidden` once a final response arrived or the request was closed), `POST
 /v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `POST
-/v1/device/requests/{id}/release-review` (whether a release's GitHub approval may be written, `judge`), `GET|PUT
+/v1/device/requests/{id}/{release-review,person-act}` (whether the write at GitHub may happen, `judge`), `GET|PUT
 /v1/device/credentials/{owner}/{kind}` (author signature with the device key, `expected_version`, the current `CK`
 epoch, an active request of the owner - or, for `renewal: true`, the rule the hub must keep for it: only kind
 `openai_subscription` and only for an owner the hub names this device for, `renewers`, else `403 forbidden`;
@@ -219,7 +219,7 @@ class CredHub(PlatformHub):
     bot_ids: dict[str, int]
     """The hub's mirror `hub.telegram_bot_use`: the stored `bot_id` of each owner's `telegram_bot` record."""
     judge: Callable[[], tuple[int, dict[str, Any]]]
-    """What the hub answers a `github.release_review` that asks whether it may write."""
+    """What the hub answers a `github.release_review` or `github.person_act` that asks whether it may write."""
     renewers: set[str]
     """The owners whose subscription login this device renews (the hub names them in `quota_poll_owners`): the only
     owners a write with `renewal: true` is accepted for."""
@@ -255,8 +255,8 @@ class CredHub(PlatformHub):
             self.check("api/device-request-get.response.json", answer)
             return 200, answer
         if parts[:3] == ["v1", "device", "requests"] and len(parts) == 5 and method == "POST":
-            if parts[4] == "release-review":
-                return self.release_review(parts[3], body)
+            if parts[4] in ("release-review", "person-act"):
+                return self.asked(parts[4], parts[3], body)
             return self.picture(parts[3], body) if parts[4] == "picture" else self.response(parts[3], body)
         if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5:
             owner, kind = parts[3], parts[4]
@@ -304,15 +304,15 @@ class CredHub(PlatformHub):
                     other.closed = True
         return 200, {}
 
-    def release_review(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
-        """`POST /v1/device/requests/{id}/release-review` of an active request: `judge`, checked by the contract."""
-        self.check("api/device-request-release-review.request.json", body)
+    def asked(self, kind: str, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
+        """`POST /v1/device/requests/{id}/<kind>` of an active request: `judge`, checked by the contract."""
+        self.check(f"api/device-request-{kind}.request.json", body)
         found = self.stored_requests.get(request_id)
         if found is None or found.closed:
             return 403, {"error": "forbidden"}
         status, answer = self.judge()
         if status == 200:
-            self.check("api/device-request-release-review.response.json", answer)
+            self.check(f"api/device-request-{kind}.response.json", answer)
         return status, answer
 
     def picture(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:

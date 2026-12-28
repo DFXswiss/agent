@@ -110,7 +110,9 @@ export type Capability =
   /** ... and its screen (`vnc`). */
   | 'program_screen'
   /** The GitHub approval of a release (`github.release_review`, ADR-1821 section 7). */
-  | 'release_review';
+  | 'release_review'
+  /** An act of the person on GitHub through their own account (`github.person_act`, ADR-3726). */
+  | 'person_act';
 
 /**
  * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and

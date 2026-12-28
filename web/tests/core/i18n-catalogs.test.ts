@@ -96,20 +96,14 @@ describe('the subscriptions of both providers in the texts', () => {
     'credentials.program-subscription.title',
     'credentials.program-login.title',
     'credentials.model.openai.subscription',
-    // why a token of a Claude record cannot be renewed, shown for that record only
+    // why the token of a local Claude Code login cannot be renewed, shown for a record with that origin only
     'credentials.list.renew.why.login_token',
-    'credentials.list.renew.why.setup_token',
     // which access serves a model of the family
     'claude.binding.claude',
     'claude.binding.openai',
-    // the access preference `subscription`, which the hub reads as the Claude subscription only
-    'model.access.subscription',
-    'model.access.subscription.hint',
     // the quota a paused task waits for: the figure of the subscriptions of exactly that provider
     'model.urgency.quota.general',
     'model.urgency.quota.openai',
-    // the hub refuses this for a Claude account only
-    'errors.subscription_duplicate_account.body',
   ].sort();
 
   it.each(LOCALES)('%s calls none of them the second program or a program record', (locale) => {
@@ -133,9 +127,18 @@ describe('the subscriptions of both providers in the texts', () => {
     expect(found.sort()).toEqual(ONE_PROVIDER);
   });
 
-  it.each(LOCALES)('%s names no program in the failures the sessions of both report', (locale) => {
-    const texts = textsOf(locale).filter(([key]) => /^errors\.agent_(exited|start_failed)\./.test(key));
-    expect(texts).toHaveLength(6);
+  /** The texts shown for either provider without naming one: the failures the logins and the sessions of both report,
+   *  the start of a session and the access preference. */
+  const NEUTRAL = [
+    /^errors\.(agent_exited|agent_start_failed|login_automation_failed|subscription_duplicate_account)\./,
+    /^guest-error\.subagent_hook_seen$/,
+    /^hosted\.(session\.agent_starting|terminal)(\.unknown)?$/,
+    /^model\.access\.(subscription|api_key)$/,
+  ];
+
+  it.each(LOCALES)('%s names no provider in the texts shown for both', (locale) => {
+    const texts = textsOf(locale).filter(([key]) => NEUTRAL.some((shown) => shown.test(key)));
+    expect(texts).toHaveLength(4 * 3 + 1 + 4 + 2);
     expect(texts.filter(([, text]) => CLAUDE.test(text) || CHATGPT.test(text))).toEqual([]);
   });
 });

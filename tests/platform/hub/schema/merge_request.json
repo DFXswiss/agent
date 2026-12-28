@@ -26,11 +26,13 @@
     ["claim_id", "uuid"],
     ["enqueued_at", "timestamp with time zone"],
     ["looked_at", "timestamp with time zone"],
-    ["blockers", "ARRAY"]
+    ["blockers", "ARRAY"],
+    ["person_act", "uuid"]
   ],
   "indexes": [
     "(org_id, repo, number, created_at DESC, id DESC)",
-    "(wg_id, created_at DESC, id DESC) WHERE (state = ANY (ARRAY['merged'::text, 'refused'::text, 'cancelled'::text, 'failed'::text]))"
+    "(wg_id, created_at DESC, id DESC) WHERE (state = ANY (ARRAY['merged'::text, 'refused'::text, 'cancelled'::text, 'failed'::text]))",
+    "(person_act) WHERE ((person_act IS NOT NULL) AND (state = 'queued'::text))"
   ],
   "plaintext_allowed": [
     "repo"
@@ -38,11 +40,13 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "hub migration 20261219171500_merge_request_blockers (ADR-1822)"
+      "hub migration 20261219171500_merge_request_blockers (ADR-1822)",
+      "20261228123000_person_acts (ADR-3726): the act of a person whose own account merges"
     ],
     "indexes": [
       "the newest request of a pull request (migration 20261224120100_merge_tree_indexes)",
-      "the ended requests of a workgroup in the order of the list (migration 20261227134100_merge_list_ended)"
+      "the ended requests of a workgroup in the order of the list (migration 20261227134100_merge_list_ended)",
+      "the waiting merges of persons' own accounts (migration 20261228123000_person_acts)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261218170000_merge_requests)"

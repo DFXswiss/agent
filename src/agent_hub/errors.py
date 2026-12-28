@@ -134,6 +134,7 @@ DETAIL_KEYS = frozenset(
         "modes",
         "checks",
         "conditions",
+        "open_conditions",
         "readers",
         "status",
         "reasons",

@@ -75,7 +75,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, refusals, renewal
+from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
@@ -172,7 +172,7 @@ class FurtherPoller(OwnLogins):
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
-        self.renewer.client = self.client
+        self.renewer.client, self.renewer.desired = self.client, self.desired
         return self.renewer
 
     async def renew_due(self, item: subscriptions.Subscription, now: float, *, force: bool = False) -> bool:
@@ -348,7 +348,11 @@ class FurtherPoller(OwnLogins):
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             self.unopened[item.id] = told
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
+            )
             return None
+        unopened.opened(self.context, item.id, item.version)
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.over(item)  # settled: a record without token is not read

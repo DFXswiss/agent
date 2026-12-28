@@ -1055,7 +1055,10 @@ describe('chart panel', () => {
     await cards();
     const first = within(device(DEV));
     fireEvent.click(first.getAllByTestId('monitoring.device.charts-toggle')[0]!);
-    const panel = within(await first.findByTestId('monitoring.charts'));
+    const charts = await first.findByTestId('monitoring.charts');
+    // the panel takes its own line and may be narrower than the range switch, so no chart runs past the row (ADR-3757)
+    expect(charts.parentElement).toHaveClass('min-w-0', 'basis-full');
+    const panel = within(charts);
     // what the hub read for the range, once its first chart is loaded
     expect(await panel.findByTestId('monitoring.range.source')).toHaveTextContent('Raw samples, one point per 15 s');
     const cpu = await waitFor(() => panel.getAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'cpu')!);
@@ -1135,6 +1138,68 @@ describe('chart panel', () => {
   });
 });
 
+/** A class of a horizontal margin or padding, with or without a variant (ADR-3757 point 6.8); `-0` is none. */
+const HORIZONTAL = /(^|\s)([\w[\]&>*-]+:)*-?(m|mx|ml|mr|ms|me|p|px|pl|pr|ps|pe|space-x)-(?!0(\s|$))\S+/;
+
+describe('charts of the tree rows (ADR-3757)', () => {
+  it('opens the charts of a VM, a session and a work VM (levels 1 to 3) without a margin or padding around them', async () => {
+    const t = await setup({
+      path: devicesPath,
+      body: (w) => ({
+        ...overview(w, Date.now()),
+        workvms: [
+          {
+            workvm_id: 'wvm-0000000a',
+            device_id: DEV,
+            session_id: S1,
+            task_id: TASK,
+            wg_id: w.world.defaultWg,
+            state: 'running',
+            latest: sample(Date.now(), { uptime_seconds: 90 }),
+            stale: false,
+          },
+        ],
+      }),
+    });
+    t.w.client.on('GET /v1/monitoring/series', () => ({
+      points: [],
+      from: iso(Date.now() - 3_600_000),
+      to: iso(Date.now()),
+      step: 15,
+      rollup: false,
+    }));
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
+    const rows = [
+      { row: () => vm('vm-00000001'), kind: 'vm', level: '1' },
+      { row: () => session(S1), kind: 'session', level: '2' },
+      { row: () => screen.getByTestId('monitoring.workvm'), kind: 'workvm', level: '3' },
+    ];
+    const page = screen.getByTestId('devices.screen');
+    for (const { row, kind, level } of rows) {
+      const item = within(row());
+      // the level stands on the row's head: its indentation and the left border of its kind
+      expect(item.getByTestId('monitoring.row.head')).toHaveAttribute('data-level', level);
+      fireEvent.click(item.getByTestId(`monitoring.${kind}.charts-toggle`));
+      const charts = await within(row()).findByTestId('monitoring.charts');
+      expect(within(row()).getByTestId('monitoring.row.head')).not.toContainElement(charts);
+      // from the charts up to their row (the row included) no element has a horizontal margin or padding, and up to
+      // the page none has a horizontal margin; the own padding of the device card around the tree is allowed
+      // (ADR-3757 point 3)
+      const between: string[] = [];
+      const own = row();
+      for (let node = charts.parentElement; node !== null && node !== page; node = node.parentElement) {
+        const classes = node.getAttribute('class') ?? '';
+        const inRow = own.contains(node);
+        const margin = /(^|\s)([\w[\]&>*-]+:)*(m|mx|ml|mr|ms|me|space-x)-(?!0(\s|$)|auto(\s|$))\S+/.test(classes);
+        if ((inRow && HORIZONTAL.test(classes)) || margin) between.push(classes);
+      }
+      expect(between, kind).toEqual([]);
+    }
+  });
+});
+
 describe('work VMs (KOR-29)', () => {
   it('shows the work VMs of a session below it, with resources, runtime, freshness and charts', async () => {
     const t = await setup({
@@ -1173,7 +1238,9 @@ describe('work VMs (KOR-29)', () => {
     expect(items.map((node) => node.dataset.session)).toEqual([S1, S1]);
     expect(session(S1).nextElementSibling).toBe(items[0]);
     expect(items[0]!.nextElementSibling).toBe(items[1]);
-    expect(items[0]).toHaveClass('ml-12');
+    // the level is the indentation of the row's head, never of the row around its charts (ADR-3757 point 6.8)
+    expect(within(items[0]!).getByTestId('monitoring.row.head')).toHaveClass('ml-12');
+    expect(items[0]!.className).not.toMatch(/(^|\s)(ml|pl)-/);
     const first = within(items[0]!);
     expect(first.getByTestId('monitoring.workvm.name')).toHaveTextContent('Work VMID: wvm-0000000a');
     expect(first.getByTestId('monitoring.workvm.state')).toHaveTextContent('running');

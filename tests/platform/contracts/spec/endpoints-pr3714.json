@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of pull request #3714: a device claims the renewal of a subscription login before it asks the provider (03-api.md section 6.1, ADR-092 section 2).",
+  "rights": [
+    "device_eligible"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-claims",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

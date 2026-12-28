@@ -1371,7 +1371,7 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
+A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
 Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
@@ -1541,6 +1541,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
+What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
+GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
@@ -1869,8 +1871,8 @@ same count, and equal devices take turns.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
-printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
-printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token; --email <address> when the token names none
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1884,9 +1886,9 @@ agent-platform claude watch [--interval 300]                     # sync in a loo
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
-agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
+agent-platform program login           # your ChatGPT subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
-agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
 agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
@@ -2850,7 +2852,7 @@ The dry run names this in each entry, and the answer lists in `left_out` what st
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
-`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+`subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.

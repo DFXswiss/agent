@@ -611,12 +611,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'list page and its detail dialog',
   },
-  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
+  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`); an ended CI check
+  // opens its own in the row below its row of the tab "CI" (`JobMemoryButton`, `JobMemoryPanel`, ADR-3757)
   OpenJobMemory: {
-    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx', 'src/ui/task-tabs/ci/CiTab.tsx'],
+    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx'],
     reason:
       'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
-      'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
+      'workvm_exec on their cards of the conversation',
   },
   // the sentence of what is missing for an agent combination (ADR-1027 section 6)
   CombinationUnavailable: {

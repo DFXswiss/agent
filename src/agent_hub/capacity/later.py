@@ -680,7 +680,7 @@ def _judged(  # noqa: PLR0911 - every end of a try answers apart
 def _closed(entry: Entry) -> Literal["row"] | None:
     """One try of a `close` its request left (module docstring): the request was checked already, so it only ends the
     ticket, without the placement lock. A run ticket that was not committed yet may turn out to belong to another
-    operation: then it is not the caller's to close.
+    operation or to name other vault items (`starts._bound`): then it is not the caller's to close.
 
     The limit: a try that fails unexpectedly (the database is gone) is logged as `work_start.judgement_failed`, and the
     `close` is not tried again. What the ticket holds then ends as when no `close` came: a grant by its lease
@@ -693,7 +693,7 @@ def _closed(entry: Entry) -> Literal["row"] | None:
     key = (req.session_id, req.ticket, entry.device, req.kind)
     try:
         with transaction(entry.context.pool) as db:
-            starts._close(db, key, entry.context.clock(), operation=req.operation_id)
+            starts._close(db, key, entry.context.clock(), operation=req.operation_id, items=req.vault)
     except starts.Held:
         return "row"
     except HubError:

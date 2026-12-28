@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/github.person_act.response.json",
+  "title": "device response body github.person_act",
+  "description": "Plaintext body of the central executor's one final response to github.person_act (ADR-3726): what came of the act, and the GitHub login that wrote it. outcome is the same code the executor posts beside the sealed response (api/device-request-responses.request.json). failed: the request ended before the handler decided; forbidden from a device that is no central executor.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "outcome": {
+          "$ref": "../common.json#/$defs/person_act_outcome"
+        },
+        "login": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,39}$"
+        }
+      },
+      "required": [
+        "step",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
