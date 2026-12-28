@@ -10,10 +10,14 @@ Additive change (ADR-027 section 3).
 - The hub reads `free` in the background build of the stored answer, never in a request; `part=summary` and `limit` carry it as well.
 - The optional `summary.usable` counts the devices usable by their state alone: `online`, or `restricted` by `capacity_low` alone, which is a warning (`agent_hub.platform.fleet_state.usable`).
   A device whose starts keep failing still counts, since failed starts are no reason of a state.
+  It is the count of the newest build, never one made in a request (KONZEPT E-101): after an operator paused, retired or changed a device it is absent until the next build, which that read asks for.
 - `devices[].load_use` gains the optional `free_pct`, 100 less `pct`.
 - `devices[]` gains the optional `free_shares` with the free parts 0 to 1 of `cpu`, `memory` and `disk`, each 1 less the share of the use the row carries.
 - `api/platform-fleet-series.response.json`: every point gains the optional `free_pct`, 100 less `load_pct`.
 - `api/platform-fleet-device-series.response.json`: every point gains the optional `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct`, 100 less `load_pct`, `cpu_pct`, `memory_pct` and `disk_pct`.
-- Every free figure is null exactly while its figure of the use is null; every figure of the use stays as it is for older clients.
-- An answer an earlier release stored has none of the fields and still fits the contract, so `fleet_store.FORM` stays 2.
+- The free figures of both series are stored with their step and a request only reads them (KONZEPT E-101, hub migration `20261228174450_fleet_step_free`).
+- Every free figure is null while its figure of the use is null; every figure of the use stays for older clients.
+  In a step stored before that migration the free figures are null until the background pass wrote the step again, backwards by six hours every 300 seconds.
+- The stored answer has the form 3 (`fleet_store.FORM`): a hub of the release before reads the form 2 only, since it cannot subtract a changed device from a summary with `usable`.
+  This release also reads an answer of the form 2 (`fleet_store.READABLE`): it has none of the fields and still fits the contract.
 - Operational data only: percentages, counts and a time.

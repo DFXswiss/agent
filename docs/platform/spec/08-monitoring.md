@@ -1301,7 +1301,8 @@ Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no hos
 `status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
 Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
 The pages show what is free, never the use: `load_use.free_pct` = 100 less that figure per device, and `free` for the whole platform.
-`free` is the newest computed 300-s step of the platform's chart: per device the averaged figure of the resource it has least of left (CPU, memory or disk), weighted by its CPU cores, taken from 100 (`agent_hub.platform.fleet_series.free_pct`, the one definition of the head figure and both charts).
+`free` is the newest computed 300-s step of the platform's chart: per device the averaged figure of the resource it has least of left (CPU, memory or disk), weighted by its CPU cores, taken from 100.
+The free percentages of the platform and of each device lie in the stored steps as the pages show them (KONZEPT E-101): the database writes them with every step the job stores (hub migration `20261228174450_fleet_step_free`), and the head figure and both charts read them.
 The background build of the stored answer reads it (`agent_hub.platform.fleet_series.newest_free`); it is null while the newest step ended more than 15 minutes before, so a pass that stands still shows as no measurement, never as 0 % free or as an older value.
 `summary.usable` counts the devices usable by their state alone: the `online` ones and those `restricted` by `capacity_low` alone (`agent_hub.platform.fleet_state.usable`).
 A device whose starts keep failing still counts, since failed starts are no reason of a state.
@@ -1319,6 +1320,7 @@ It recomputes the platform steps of each marked step it computed before that end
 It takes a mark in only up to the count of marks it read, right before it moves its cursor, so a mark set again while it computes stays open; no mark is deleted.
 The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
+Hub migration `20261228174450_fleet_step_free` sets it once more, so the steps stored before take their free percentages; until then their free figures are a gap in the charts, for the 24 hours of the default range about 25 minutes.
 That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and, at every length, exactly the cores it was computed with, also none.
 No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
 The central executors' hosts count for neither, also one removed since.

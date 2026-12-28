@@ -467,7 +467,7 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('home.availability.free')).toBeNull();
   });
 
-  it('says with nothing left when the next subscription frees up, and turns the share bar red', async () => {
+  it('says with nothing left when the next subscription frees up, and turns the figure red', async () => {
     const t = await world();
     // the 5 hours of the measured subscription used up until `RESET`
     const rows = [
@@ -496,11 +496,13 @@ describe('the start page of net free', () => {
     t.client.on(SUMMARY, (_body, target) => spent(target));
     await assertServedPair(t.client);
     start(t);
-    expect(await screen.findByTestId('home.availability.free')).toHaveTextContent('0% free');
+    // the warning is the red figure: the bar is empty
+    const now = await screen.findByTestId('home.availability.free');
+    expect(now).toHaveTextContent('0% free');
+    expect(now).toHaveClass('text-red-800');
     expect(screen.getByTestId('home.availability.usable')).toHaveTextContent(/^0 of 3 subscriptions usable$/);
     expect(screen.getByTestId('home.availability.release')).toHaveTextContent(/^Frees up .*\d\d:\d\d$/);
     const bar = screen.getByTestId('home.availability.summary').querySelector('[aria-hidden="true"] > span');
-    expect(bar).toHaveClass('bg-red-700');
     expect(bar).toHaveStyle({ width: '0%' });
   });
 
@@ -1382,6 +1384,9 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       'Konto Example-User',
     ]);
     expect(within(rows[0]!).getByTestId('subscriptions.github.row.free')).toHaveTextContent(/^0\s%\sfrei$/);
+    // nothing left is red at the figure: its bar is empty
+    expect(within(rows[0]!).getByTestId('subscriptions.github.row.free')).toHaveClass('text-red-800');
+    expect(within(rows[1]!).getByTestId('subscriptions.github.row.free')).toHaveClass('text-gray-900');
     expect(within(rows[1]!).getByTestId('subscriptions.github.row.free')).toHaveTextContent(/^73,5\s%\sfrei$/);
     expect(within(rows[1]!).getByTestId('subscriptions.github.row.reset')).toHaveTextContent(
       /^wieder voll um \d\d:\d\d$/,

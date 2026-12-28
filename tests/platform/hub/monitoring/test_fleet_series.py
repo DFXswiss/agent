@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -23,6 +24,7 @@ from agent_hub.platform import fleet_series, fleet_steps
 from agent_hub.platform.fleet_steps import LONGEST, ceil_to, floor_to
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.scheduler.load import use_pct
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.monitoring.test_fleet import admin
 
@@ -138,11 +140,11 @@ def test_the_pass_sums_the_measurements_per_device_and_weights_the_platform_by_c
     assert device == [(2, 2, 80, 140, 300 + 100, 800 + 600, 4)]
     platform = rows(
         watch,
-        "SELECT devices, measured, cores, use_core_milli, core_seconds FROM hub.fleet_platform_step"
+        "SELECT devices, measured, cores, use_core_milli, core_seconds, free_pct FROM hub.fleet_platform_step"
         " WHERE step = 300 AND ts = %s",
         step,
     )
-    devices, measured, weight, use_core_milli, core_seconds = platform[0]
+    devices, measured, weight, use_core_milli, core_seconds, _ = platform[0]
     assert (devices, measured, weight) == (2, 2, 16)
     # (700 x 4 + 100 x 12) / 16 = 250 thousandths: 25.0 %
     assert float(use_core_milli) / weight / 10 == pytest.approx(25.0)
@@ -366,11 +368,11 @@ def test_the_free_capacity_now_is_the_newest_computed_step_of_the_series(watch: 
     run(watch, now)
     # (80 x 4 + 11 x 12) / 16 = 28.25 % in use
     found = newest_free(watch, now)
-    assert found == {"pct": 71.8, "ts": format_time(step), "devices": 2, "measured": 2, "cores": 16}
+    assert found == {"pct": 71.7, "ts": format_time(step), "devices": 2, "measured": 2, "cores": 16}
     with watch.hub.pool.connection() as connection:
         series = fleet_series.platform_series(connection, "1h", capacity.parse_window("1h", now))
     (point,) = [point for point in series["points"] if point["ts"] == format_time(step)]
-    assert (point["free_pct"], point["load_pct"]) == (71.8, 28.2)
+    assert (point["free_pct"], point["load_pct"]) == (71.7, 28.3)  # a half of the use is rounded up
     assert [item["computed"] for item in series["points"]][-2:] == [True, False]  # the newest computed one
     # so it equals the last computed point in every range with 300-s steps, the page's default 24h among them; a longer
     # range averages longer steps and is no part of the statement (Review 1 of #3811, point 2)
@@ -400,9 +402,117 @@ def test_without_a_measurement_the_free_capacity_has_no_figure(watch: Watch) -> 
     assert newest_free(watch, now) == {"pct": None, "ts": format_time(step), "devices": 1, "measured": 0, "cores": 0}
 
 
-@pytest.mark.parametrize(("used", "free"), [(0.0, 100.0), (28.2, 71.8), (99.9, 0.1), (100.0, 0.0), (None, None)])
-def test_the_free_share_is_what_the_use_leaves(used: float | None, free: float | None) -> None:
-    assert fleet_series.free_pct(used) == free
+FREE_PLATFORM = "SELECT free_pct FROM hub.fleet_platform_step WHERE step = %s AND ts = %s"
+FREE_DEVICE = (
+    "SELECT free_pct, free_cpu_pct, free_memory_pct, free_disk_pct FROM hub.fleet_device_step"
+    " WHERE device_id = %s AND step = %s AND ts = %s"
+)
+
+
+@pytest.mark.parametrize(
+    ("cores", "use_core_milli", "free"),
+    [(16, 0, 100.0), (16, 4520, 71.7), (8, 8000, 0.0), (8, 9000, 0.0), (0, 0, None)],
+    ids=["idle", "half-up", "full", "over", "no-cores"],
+)
+def test_a_platform_step_holds_what_is_free_whoever_writes_it(
+    watch: Watch, cores: int, use_core_milli: int, free: float | None
+) -> None:
+    """KONZEPT E-101: the free percentage lies in the row as the page shows it. The insert and the overwrite are those
+    of the release before, which knows no such column (a rollout); together with the figure of the use it is 100."""
+    step = floor_to(watch.now(), 300)
+    write = (
+        "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+        " VALUES (300, %s, 2, 2, %s, %s, NULL) ON CONFLICT (step, ts) DO UPDATE SET cores = EXCLUDED.cores,"
+        " use_core_milli = EXCLUDED.use_core_milli"
+    )
+    watch.desk.execute(write, step, cores, use_core_milli)
+    assert rows(watch, FREE_PLATFORM, 300, step) == [(free,)]
+    watch.desk.execute(write, step, 4, 1000)
+    assert rows(watch, FREE_PLATFORM, 300, step) == [(75.0,)]
+    watch.desk.execute(write, step, cores, use_core_milli)
+    assert rows(watch, FREE_PLATFORM, 300, step) == [(free,)]
+    used = fleet_series.pct(use_core_milli, cores, 10)
+    assert (used is None) is (free is None)
+    assert used is None or free is None or used + free == pytest.approx(100)
+
+
+def test_a_device_step_holds_what_is_free_whoever_writes_it(watch: Watch) -> None:
+    """KONZEPT E-101: the same for the four figures of a device; without a free figure in the step the load and the disk
+    have none."""
+    step = floor_to(watch.now(), 300)
+    write = (
+        "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum, memory_use_sum,"
+        " disk_use_milli_sum, use_milli_sum, cores) VALUES (%s, 300, %s, 4, %s, 101, 250, %s, %s, 8)"
+        " ON CONFLICT (device_id, step, ts) DO UPDATE SET figures = EXCLUDED.figures,"
+        " disk_use_milli_sum = EXCLUDED.disk_use_milli_sum, use_milli_sum = EXCLUDED.use_milli_sum"
+    )
+    # 101 / 4 = 25.25 and 250 / 4 = 62.5 in use; 100 / 3 thousandths of the disk and 1850 / 3 of the load
+    watch.desk.execute(write, watch.own.id, step, 3, 100, 1850)
+    assert rows(watch, FREE_DEVICE, watch.own.id, 300, step) == [(38.3, 74.7, 37.5, 96.7)]
+    watch.desk.execute(write, watch.own.id, step, 0, 0, 0)
+    assert rows(watch, FREE_DEVICE, watch.own.id, 300, step) == [(None, 74.7, 37.5, None)]
+
+
+def test_a_request_serves_the_stored_free_figures(watch: Watch, migrated_db: HubDatabase) -> None:
+    """KONZEPT E-101: both routes and the figure of the overview read the stored columns and compute none. Figures that
+    fit no sum of their rows (written past the triggers) are served as they stand."""
+    now = watch.now()
+    end = floor_to(now, 300)
+    own = watch.world.device("platform").id
+    _cores(watch, own, 4)
+    measure(watch, own, end - timedelta(seconds=290), 40, 60, free=250, binding="disk", disk=250)
+    run(watch, now)
+    step = end - timedelta(seconds=300)
+    with migrated_db.admin() as connection, connection.transaction():
+        connection.execute("SET LOCAL session_replication_role = replica")
+        connection.execute("UPDATE hub.fleet_platform_step SET free_pct = 12.3")
+        connection.execute(
+            "UPDATE hub.fleet_device_step SET free_pct = 1.1, free_cpu_pct = 2.2, free_memory_pct = 3.3,"
+            " free_disk_pct = 4.4"
+        )
+    reader = admin(watch)
+    platform = {point["ts"]: point for point in answer(reader, ROUTE, "1h")["points"]}[format_time(step)]
+    assert platform["free_pct"] == 12.3
+    device = {point["ts"]: point for point in answer(reader, f"/v1/platform/fleet/{own}/series", "1h")["points"]}
+    names = ("free_pct", "free_cpu_pct", "free_memory_pct", "free_disk_pct")
+    assert [device[format_time(step)][name] for name in names] == [1.1, 2.2, 3.3, 4.4]
+    found = newest_free(watch, now)
+    assert found is not None
+    assert found["pct"] == 12.3
+
+
+def test_the_redo_gives_the_steps_stored_before_their_free_figures(watch: Watch, migrated_db: HubDatabase) -> None:
+    """Migration `20261228174450_fleet_step_free` rewrites no step: its statement asks the pass for a redo, which gives
+    every stored step of both tables and every length its free figures. Until then the request has none to serve."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    own = watch.own.id
+    _cores(watch, own, 4)
+    old = floor_to(now, LONGEST) - timedelta(seconds=2 * LONGEST) + timedelta(seconds=60)
+    measure(watch, own, old, 40, 61, free=399, binding="memory", disk=700)
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+    with migrated_db.admin() as connection, connection.transaction():  # as the release before stored them
+        connection.execute("SET LOCAL session_replication_role = replica")
+        connection.execute("UPDATE hub.fleet_platform_step SET free_pct = NULL")
+        connection.execute(
+            "UPDATE hub.fleet_device_step SET free_pct = NULL, free_cpu_pct = NULL, free_memory_pct = NULL,"
+            " free_disk_pct = NULL"
+        )
+    with watch.hub.pool.connection() as connection:
+        window = capacity.parse_window("24h", now)
+        points = fleet_series.device_series(connection, UUID(own), "24h", window)["points"]
+    (point,) = [point for point in points if point["ts"] == format_time(floor_to(old, 300))]
+    assert (point["computed"], point["load_pct"], point["free_pct"]) == (True, 61.0, None)
+    watch.desk.execute(redo_statement(FREE_MIGRATION))
+    passes = 0
+    while rows(watch, "SELECT redo_before FROM hub.fleet_step_cursor")[0][0] is not None:
+        run(watch, now)
+        passes += 1
+        assert passes <= 4
+    for length in fleet_steps.STEPS:
+        ts = floor_to(old, length)
+        assert rows(watch, FREE_DEVICE, own, length, ts) == [(39.0, 60.0, 39.0, 70.0)], length
+        assert rows(watch, FREE_PLATFORM, length, ts) == [(39.0,)], length
 
 
 def test_only_platform_admins_read_the_series(watch: Watch) -> None:
@@ -469,13 +579,15 @@ def test_the_chart_rounds_each_measurement_as_the_table_does(watch: Watch) -> No
     assert weighted[0][0] >= 610 * 4
 
 
-REDO_MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261227221157_fleet_step_late_and_redo.sql"
+MIGRATIONS = Path(agent_hub.db.__file__).parent / "migrations"
+REDO_MIGRATION = MIGRATIONS / "20261227221157_fleet_step_late_and_redo.sql"
+FREE_MIGRATION = MIGRATIONS / "20261228174450_fleet_step_free.sql"
 
 
-def redo_statement() -> str:
-    """The statement of migration `20261227221157_fleet_step_late_and_redo` that sets `redo_before`, read from the file
-    the hub applies (Review 2 of #3523, point 6): no copy of it in the test."""
-    (statement,) = [line for line in REDO_MIGRATION.read_text().splitlines() if line.startswith("UPDATE ")]
+def redo_statement(migration: Path = REDO_MIGRATION) -> str:
+    """The statement of `migration` that sets `redo_before`, read from the file the hub applies (Review 2 of #3523,
+    point 6): no copy of it in the test."""
+    (statement,) = [line for line in migration.read_text().splitlines() if line.startswith("UPDATE ")]
     return statement.rstrip(";")
 
 
@@ -1029,3 +1141,4 @@ def test_the_computed_flag_follows_the_cursor() -> None:
     assert fleet_series.computed(at - 2 * hour, at, at - hour) is False  # before the back-fill reached
     assert fleet_series.pct(0, 0) is None
     assert fleet_series.pct(1001, 10, 1) == 100.0
+    assert fleet_series.pct(113, 4) == 28.3  # 28.25: a half is rounded up, as the database rounds the free figures

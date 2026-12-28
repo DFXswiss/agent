@@ -4623,8 +4623,9 @@ all still shown, in these places:
 
 - **The landing page** `/platform/fleet`: the free capacity of the platform, the tiles, the charts, the filters, at most five devices as one row each, "Show all" and the work starts, in this order.
   **The free capacity** opens the card of the tiles, before every tile (contracts/changes/FLEET-FREE-CAPACITY.md): the hub's `free.pct` as "38.1% free" / "38,1 % frei" with a short bar whose fill is the free part.
+  It always shows its one decimal place ("38.0% free"); with nothing free the bar is empty and the figure is red.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
-  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out.
+  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out, and so does the hub after an operator's change until its next build.
   On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2).
   The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
   It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
@@ -4699,7 +4700,7 @@ all still shown, in these places:
   That is no state and no reason of one: it describes the device, so it stands with its name, never beside its one state.
   The page compares no devices; without the field, or with a malformed one, it shows nothing.
   **One figure of the free capacity**: the column "Free capacity" / "Freie Kapazität" shows the hub's `load_use.free_pct` as one percentage with one bar, "38% free" / "38 % frei", the bar the free part; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
-  The bar warns from 20 % free down and is red at 0 %, the limits of the meter (§12.3a) read from the free side.
+  The bar warns from 20 % free down, the limit of the meter (§12.3a) read from the free side; at 0 % it is empty and the figure itself is red, grey once it is the last report.
   No row states the use: every percentage of a device on these pages is what is free of it.
   The i symbol beside the head of the column says in one sentence what the figure is (C15).
   Below `md` the table has no head row, so the i symbol beside the heading of the devices (`platform-fleet.devices.info`) says the same sentence there (`platform-fleet.devices.info.load`, hidden from `md`), on the landing page and the full list.
@@ -4737,7 +4738,7 @@ all still shown, in these places:
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device - name with its model, one state, its free capacity, active work and VMs - in the hub's order, the newest enrolment first (the default, "newest first").
   It has a search by name, the further orders by state (offline first), name, least free, most active sessions and most VMs, and the filters state (the four states, visible), kind and "needs attention" (`?attention=yes`, the host needs attention as before the one state; both behind "More filters").
-  It keeps the orders it had before the one state, with their address values (`FULL_LIST_SORTS`): type, model, chip, variant, most CPU cores (`cores`), most memory (`ram`), largest disk (`disk`), least CPU, memory and disk free (`cpu`, `memory`, `disk_use`).
+  It keeps the orders it had before the one state, with their address values (`FULL_LIST_SORTS`): type, model, chip, variant, most CPU cores (`cores`), most memory (`ram`), largest disk (`disk`), least CPU, memory and disk free (`cpu`, `memory`, `disk_use`, by the hub's `free_shares`, which the page of the device shows).
   A device without the value comes last in an order of a number and first in an order of a text.
   These orders and the filter stand on the full list only: its rows show no column of them, and the landing page offers neither.
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.

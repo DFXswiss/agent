@@ -1130,6 +1130,80 @@ def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: py
         assert connection.execute("SELECT form FROM hub.fleet_answer").fetchone() == (fleet_store.FORM,)
 
 
+def closed(watch: Watch, reader: Actor, device: str) -> None:
+    """`device` closed for new sessions by an operator, after the build of the stored answer."""
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        reader.id,
+        device,
+    )
+
+
+def test_the_answer_of_the_release_before_is_served_with_a_changed_device(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3811, point 2: during a rollout this release reads the answer the hub of the release before stored
+    (form 2, without a field of the free capacity), also while an operator's change is laid over it."""
+    reader = admin(watch)
+    before = read(reader)["summary"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build of this release replaces it
+    with watch.hub.pool.connection() as connection:
+        row = connection.execute("SELECT overview FROM hub.fleet_answer").fetchone()
+        assert row is not None
+        older = json.loads(bytes(row[0]))
+        del older["free"], older["summary"]["usable"]
+        for device in older["devices"]:
+            del device["free_shares"]
+            if device["load_use"] is not None:
+                del device["load_use"]["free_pct"]
+        connection.execute(
+            "UPDATE hub.fleet_answer SET seq = seq + 1, overview = %s, form = 2, pages = NULL, pages_of = NULL",
+            (fleet.encode(older),),
+        )
+    assert "usable" not in reader.browser.get(ROUTE).json()["summary"]
+    closed(watch, reader, watch.own.id)
+    response = reader.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    assert {"free", "usable"}.isdisjoint({*found, *found["summary"]})
+    assert (found["summary"]["paused"], found["summary"]["devices"]) == (before["paused"] + 1, before["devices"])
+    assert {device["device_id"]: device["status"]["state"] for device in found["devices"]}[watch.own.id] == "paused"
+
+
+def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3811, point 2: the hub of the release before reads the form 2 alone and fails on a summary with
+    `usable` once a device changed, so it must find no answer of this release: `503 unavailable`, not a failure."""
+    reader = admin(watch)
+    assert "usable" in read(reader)["summary"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)
+    assert fleet_store.READ_SQL.count("f.form IN (2, 3)") == 1
+    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace("f.form IN (2, 3)", "f.form = 2"))
+    closed(watch, reader, watch.own.id)
+    assert reader.browser.get(ROUTE).status_code == 503
+
+
+def test_no_request_counts_the_usable_devices(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-101, Review 2 of #3811, point 1: `summary.usable` is what a build stored. After an operator's change
+    the request neither counts it anew nor serves the count from before; the next build stores the new one."""
+    reader = admin(watch)
+    before = read(reader)["summary"]
+    settled(reader)
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        assert reader.browser.get(ROUTE).json()["summary"]["usable"] == before["usable"]
+        closed(watch, reader, watch.own.id)
+        for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1"):
+            summary = reader.browser.get(path).json()["summary"]
+            assert (summary["paused"], "usable" in summary) == (before["paused"] + 1, False), path
+    after = read(reader)["summary"]
+    assert (after["paused"], after["usable"]) == (before["paused"] + 1, before["usable"] - 1)
+
+
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:
     """A read on `builder`'s own event loop, then `seconds` of its span, then its stop."""
     builder.ask()

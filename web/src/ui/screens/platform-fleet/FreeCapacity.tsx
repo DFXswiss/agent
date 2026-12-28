@@ -5,7 +5,7 @@
 //
 // Every figure is the hub's (rule E-58): `free` is the newest computed 300-s step of the series the chart "Free capacity
 // of the platform" draws, `summary.usable` its count of the devices. Without a current measurement the page says so in
-// words: no bar, never 0 % and never an older value.
+// words: no bar, never 0 % and never an older value. The figure always shows its one decimal place ("38.0% free").
 import '../../../core/i18n/lazy/platform-fleet';
 import type { Fleet } from '../../../core/platform/fleet';
 import { fleetCounts } from '../../../core/platform/fleet-view';
@@ -18,7 +18,7 @@ import { useFreeText, useMeasuredTime } from './FleetState';
 export function FreeCapacity({ fleet }: { readonly fleet: Fleet }) {
   const { t } = useI18n();
   const units = useUnits();
-  const freeText = useFreeText();
+  const freeText = useFreeText(true);
   const { devices, usable } = fleetCounts(fleet);
   const free = fleet.free;
   return (

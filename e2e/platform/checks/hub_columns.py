@@ -317,8 +317,9 @@ device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:num
   mem_limit_bytes:number
 fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
   cpu_use_sum:number memory_use_sum:number disk_use_milli_sum:number use_milli_sum:number cores:number
+  free_pct:number free_cpu_pct:number free_memory_pct:number free_disk_pct:number
 fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
-  use_core_milli:number core_seconds:number
+  use_core_milli:number core_seconds:number free_pct:number
 fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
   received_through:time redo_before:time
 fleet_work_mark: metrics | ts:time marks:number done:number

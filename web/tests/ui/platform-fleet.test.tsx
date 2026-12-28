@@ -1156,9 +1156,20 @@ describe('platform overview: the free capacity of the platform', () => {
     expect(measured().line).toMatch(/^Stand .+, aus den Messungen von 1 Gerät\.$/);
     free = await page({ free: freeJson(0), summary: { devices: 1, usable: 0 } });
     // measured and nothing free: 0 % is a figure here
-    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(/^0% free$/);
-    expect(within(free).getByTestId(`${FREE}.pct.bar`).firstElementChild).toHaveClass('bg-red-700');
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(/^0\.0% free$/);
+    // red where it is seen: the figure, since the bar has nothing to fill
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveClass('text-red-800');
+    expect(within(free).getByTestId(`${FREE}.pct.bar`).firstElementChild).toHaveStyle({ width: '0%' });
     expect(within(free).getByTestId(`${FREE}.usable`)).toHaveTextContent(/^0 of 1 device usable$/);
+  });
+
+  it.each([
+    ['de', 38, /^38,0\s?% frei$/],
+    ['de', 0, /^0,0\s?% frei$/],
+    ['en', 100, /^100\.0% free$/],
+  ] as const)('always shows the one decimal place of the figure (%s, %d)', async (locale, pct, text) => {
+    const free = await page({ free: freeJson(pct) }, locale);
+    expect(within(free).getByTestId(`${FREE}.pct`)).toHaveTextContent(text);
   });
 
   it('says plainly that there is no measurement: no bar, no 0 % and no older value', async () => {

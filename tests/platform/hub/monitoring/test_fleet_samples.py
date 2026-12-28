@@ -580,7 +580,8 @@ def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
     """A pause, a class and a removal since the build are in every page and figure as in the whole answer, whose figures
-    are those of the lists it holds then."""
+    are those of the lists it holds then. `usable` alone is no figure of the request (KONZEPT E-101): it is absent until
+    a build after the change has stored it, and never another count than the one of the lists."""
     reader = admin(watch).browser
     scene(watch)
     built(reader)
@@ -594,10 +595,18 @@ def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
         watch.own.id,
     )
 
+    def counted(answer: dict[str, Any], usable: int) -> dict[str, Any]:
+        """The summary without `usable`; a build may end between two reads, so each may have it or not."""
+        summary = dict(answer["summary"])
+        assert summary.pop("usable", usable) == usable
+        return summary
+
     def check(devices: int) -> None:
         whole = reader.get(PATH).json()
         assert (len(whole["devices"]), whole["summary"]["devices"]) == (devices, devices)
-        assert whole["summary"] == fleet.summary_of(whole["devices"], whole["vms"])
+        expected = fleet.summary_of(whole["devices"], whole["vms"])
+        usable = expected.pop("usable")
+        assert counted(whole, usable) == expected
         assert whole["hardware_total"] == fleet.hardware_total(whole["devices"])
         assert whole["work_state"] == fleet.work_state_of(whole["devices"], whole["vms"])
         paused = [device["device_id"] for device in whole["devices"] if device["pause"] is not None]
@@ -617,8 +626,9 @@ def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
         first = reader.get(PATH, params={"limit": "200"}).json()
         for found in (figures, first):
             assert (found["devices_total"], found["vms_total"]) == (devices, len(whole["vms"]))
-            assert {name: found[name] for name in ("summary", "hardware_total", "work_state")} == {
-                name: whole[name] for name in ("summary", "hardware_total", "work_state")
+            assert counted(found, usable) == expected
+            assert {name: found[name] for name in ("hardware_total", "work_state")} == {
+                name: whole[name] for name in ("hardware_total", "work_state")
             }
 
     check(len(before["devices"]))

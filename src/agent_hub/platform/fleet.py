@@ -99,7 +99,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   of that step (null while no device was measured in it), its start `ts`, the `devices` that reported, those `measured`
   and their `cores` -, null while no current step is computed. Beside it `summary.usable` counts the devices usable by
   their state alone, `online` or `restricted` by `capacity_low` alone, also one whose starts keep failing
-  (`agent_hub.platform.fleet_state.usable`).
+  (`agent_hub.platform.fleet_state.usable`); an answer laid over with an operator's change has it no more until the next
+  build (`figures_after`).
 
 Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
 1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
@@ -1301,10 +1302,14 @@ def figures_after(
     counted them, less those of the `devices` and `vms` that left it (a retired device leaves with its VMs), and with
     each `changed` device (its row before and now) counted as it stands now. Each figure is a sum over devices or VMs,
     so what is left is what the lists count then (`summary_of`, `hardware_total`, `work_state_of`); a changed `Marks`
-    moves only the `summary`, its `paused`, its `states` and its `usable`."""
+    moves only the `summary`, its `paused` and its `states`. `usable` is served only as a build stored it, never
+    counted in a request (KONZEPT E-101): after a change the stored count may be the one from before it, so the summary
+    leaves it out until the build this very read asked for has stored the new one. A figure the stored answer does not
+    have (one of an older form, `fleet_store.READABLE`) stays absent."""
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
-    summary = _less(figures["summary"], _less(summary_of(before, vms), summary_of(now, [])))
+    stored = {name: value for name, value in figures["summary"].items() if name != "usable"}
+    summary = _less(stored, _less(summary_of(before, vms), summary_of(now, [])))
     hardware = _less(figures["hardware_total"], hardware_total(devices))
     for name, count in _COUNTED_BY.items():
         hardware[name] = hardware[name] if hardware[count] else None
