@@ -24,6 +24,7 @@ from agent_guest import gateway as guest_gateway
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.model.catalog import load_catalog
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, loop, runs, server
 
@@ -482,8 +483,12 @@ def test_a_withdrawal_holds_over_a_restart_before_a_settled_pass(
 # -- the limits and the usage ------------------------------------------------------------------------------------------
 
 
+def unpriced(_model: str, _counts: Mapping[str, int]) -> int:
+    return 0
+
+
 def meter(max_tokens: int = 100, used: int = 0) -> runs.Meter:
-    return runs.Meter((MODEL, SECOND_MODEL), max_tokens, used=used, until=NOW + runs.LIFETIME)
+    return runs.Meter((MODEL, SECOND_MODEL), max_tokens, used=used, until=NOW + runs.LIFETIME, cost=unpriced)
 
 
 def test_a_meter_lets_only_what_the_run_asked_for_through() -> None:
@@ -567,6 +572,50 @@ def test_the_usage_goes_out_once_with_the_count_and_waits_when_it_cannot(
         await again.relay.run_pass(listing(run_entry(model={"models": [MODEL], "max_tokens": 30})))
         assert again.placed.meters[PLACEMENT].begin(MODEL, NOW) == runs.USED_UP
         assert again.hub.posted == []
+
+    asyncio.run(main())
+
+
+def test_each_request_is_priced_before_it_is_summed(store_dsn: str) -> None:
+    """A model whose price rises above 272,000 input tokens of one request (8 and 16 USD per million): two requests of
+    150,000 stay below it although their sum is above, and a flush that is repeated keeps the prices it had."""
+    made = scene(store_dsn)
+    model = "gpt-6.3-astra"
+    made.placed.cost = load_catalog(None).list_cost_micro_usd
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(model={"models": [model], "max_tokens": 10_000_000})))
+        found = made.placed.meters[PLACEMENT]
+
+        def request(tokens: int) -> None:
+            counts = dict.fromkeys(runs.COUNTS, 0) | {"input_tokens": tokens}
+            assert found.begin(model, NOW) is None
+            found.finish(model, ACCESS, runs.Used(1, counts, 0.0, grants.time_text(NOW)))
+
+        def written() -> list[tuple[int, int, int]]:
+            deltas = [body["delta"] for body in made.used()]
+            return [(delta["requests"], delta["input_tokens"], delta["cost_micro_usd"]) for delta in deltas]
+
+        request(150_000)
+        request(150_000)
+        await made.placed.flush()
+        assert written() == [(2, 300_000, 2 * 150_000 * 8)]
+        real = made.placed.enqueue
+
+        async def broken(*_args: Any) -> None:
+            raise RuntimeError("outbox")
+
+        request(150_000)
+        request(300_000)  # above the step by itself
+        made.placed.enqueue = broken
+        await made.placed.flush()
+        request(150_000)  # joins what the failed flush put back
+        await made.placed.flush()
+        assert len(written()) == 1
+        made.placed.enqueue = real
+        await made.placed.flush()
+        await made.placed.flush()
+        assert written()[1:] == [(3, 600_000, 2 * 150_000 * 8 + 300_000 * 16)]
 
     asyncio.run(main())
 
@@ -751,7 +800,7 @@ def test_a_stream_is_counted_to_its_end_also_without_its_client(rig: Rig, provid
         (b"[]", meter(), 400, runs.BODY),
         (json.dumps({"model": "model-c"}).encode(), meter(), 400, runs.NOT_LISTED),
         (BODY, meter(used=100), 403, runs.USED_UP),
-        (BODY, runs.Meter((MODEL,), 100, used=0, until=NOW), 401, books.GRANT_ENDED),
+        (BODY, runs.Meter((MODEL,), 100, used=0, until=NOW, cost=unpriced), 401, books.GRANT_ENDED),
     ],
 )
 def test_a_request_outside_the_limits_never_reaches_the_provider(

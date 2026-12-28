@@ -15,6 +15,8 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
   base require (`required_contexts`). The setting is the trusted source of the gate: a ruleset that does not name it -
   removed, disabled or never set - never makes it `none` (Review 2 of #1688 at d71606b). Null when the rules of the
   base (every page of them) or the checks of the head did not read completely.
+- `gate_asked`: whether the setting asks for the release gate of the base, so that a check only a ruleset requires is
+  never taken for a missing gate (`agent_hub.release.exception.completed`).
 
 Paths, names of people and texts are not kept, only branch names, workflow paths of the trusted file and words (E-67).
 A failure of the budget (`rules.read.HOLDING`) is raised like every other read of the build.
@@ -44,6 +46,8 @@ LIGHT_WORKFLOWS = "light_workflows"
 CONDITIONAL_WORKFLOWS = "conditional_workflows"
 """The lifecycle's key of the workflows a base or a label requires, kept only where the trusted file names one: the
 start of the light checks on facts of an earlier head must not read such a base as requiring none (`prflow.start`)."""
+GATE_ASKED = "gate_asked"
+"""The key below `KEY` that says whether the setting asked for the release gate of the base (module docstring)."""
 GATE_STATUS = "release gate"
 """The overall commit status of a repository's own release gate workflow (ADR-1065, CONTRIBUTING.md "Merge"), which a
 base with the setting `release_gate` waits for. Which repositories' releases wait for it is that setting alone, never a
@@ -189,4 +193,5 @@ async def with_inputs(read: Any, repo: str, built: Built, *, gated: Collection[s
         except ValueError:
             config = None
     gate = await release_gate(read, repo, built.base_ref, built.head_sha, gated=gated)
-    return replace(built, facts={**built.facts, KEY: {"config": config, "release_gate": gate}})
+    policy = {"config": config, "release_gate": gate, GATE_ASKED: built.base_ref in gated}
+    return replace(built, facts={**built.facts, KEY: policy})
