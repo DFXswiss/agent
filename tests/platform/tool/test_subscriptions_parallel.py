@@ -159,19 +159,18 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(
     runs_both(hub, device, side=False)
     found = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--register-name", "Ada")[1]
     assert (found["error"], found["reason"]) == ("no_device", "device_outdated")
-    # the new login of a record with its own mailbox too; without one the device from before is fine
+    # the new login of a stored record too, with a mailbox or without: one may be stored until the device writes
     boxed = add(hub, account.id, sealed(hub, account, login_of(kind, name="Boxed", mailbox=BOX), kind=kind))
     assert tool.run("subscriptions", "login", "--id", boxed)[1]["reason"] == "device_outdated"
     automatic = tool.run("subscriptions", "add", "--program", "--automatic")[1]  # the second program's needs it too
     assert automatic["reason"] == "device_outdated"
-    relay(hub).script[program.request] = [[(program.authorize, False)]]
     plain = add(hub, account.id, sealed(hub, account, login_of(kind, name="Plain"), kind=kind))
-    again = tool.run("subscriptions", "login", "--id", plain, "--wait", "5")[1]
-    assert opened(hub, again["request_id"]) == program.root(plain, side=False)
-    # an older device of the first program runs one login at a time; the second program's ID always goes with its slot
-    assert slot_of(hub, again["request_id"]) == (None if program is FIRST else plain)
+    assert tool.run("subscriptions", "login", "--id", plain)[1]["reason"] == "device_outdated"
+    assert relay(hub).requests == {}
     runs_both(hub, device)
-    relay(hub).script[program.request] = [[(program.authorize, False)]]
+    relay(hub).script[program.request] = [[(program.authorize, False)]] * 2
+    again = tool.run("subscriptions", "login", "--id", plain, "--wait", "5")[1]
+    assert opened(hub, again["request_id"]) == program.root(plain)
     boxed_again = tool.run("subscriptions", "login", "--id", boxed, "--automatic", "--wait", "5")[1]
     assert opened(hub, boxed_again["request_id"]) == program.root(boxed, mode="automatic")
     assert slot_of(hub, boxed_again["request_id"]) == boxed

@@ -151,6 +151,7 @@ from agent_hub.credentials import notices, orgkas, personal_rules, records, rene
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS

@@ -825,7 +825,7 @@ def test_a_login_stays_when_the_compared_record_changed_since(
 
     def changed() -> None:
         if change == "gone":
-            del routes._held(other)[other]
+            routes._remove(routes._held(other), other, {})
         elif change == "owner":
             routes.hub.owners[other] = found.user_id
         else:
