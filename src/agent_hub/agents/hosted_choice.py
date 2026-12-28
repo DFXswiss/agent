@@ -195,7 +195,8 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
 
 
 def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The second program's: the organization's primary login and its further ones, those the hub verified."""
+    """The second program's: the organization's primary login and its further ones, each while its use names the
+    organization, as the walk reads them (`access.org_record`, `shared.org_further`), and those the hub verified."""
     primary = access.org_record(connection, org, SECOND_KIND)
     records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, SECOND_KIND)]
     judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(SECOND_KIND,))
