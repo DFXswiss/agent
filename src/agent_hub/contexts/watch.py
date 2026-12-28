@@ -1217,8 +1217,7 @@ _START_FACTS = (
     + health.DEVICE_ACCESS.format(session="s")
     + " ELSE false END,"
     " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) THEN ARRAY(SELECT DISTINCT c.kind"
-    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)"
-    " AND c.is_primary) END,"
+    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s) AND <serves>) END,"
     " COALESCE(u.untold, false),"
     f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"
     " CASE WHEN s.state = 'failed' AND (s.state_reason = ANY(%(recovery_causes)s)"
@@ -1238,11 +1237,12 @@ transition's reason, and the task's closing after the session started through `a
 the session (`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session), and the facts of HOT-51's
 own decision (`recovery._applies`) that it reads per session: whether the session is the newest main session of its
 task (`recovery._eligible`), whether its start got no model access because of its device (`health.DEVICE_ACCESS`, as
-`health.device_access` reads it) and which primary model credentials the owner holds (`recovery._model_credential`) -
-the last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with `LIMIT 1` and the
-credentials an array of the owner's kinds, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality
-alone into a hashed subplan that reads every `session.control` row of the index, or every model credential, once per
-statement (their generic plans did). Then the two facts `_conflict` decides before it wakes a task: whether a reported
+`health.device_access` reads it) and which model credentials the owner holds (`recovery._model_credential`,
+`model_kinds.SERVES` in place of `<serves>`) - the last two only for a failure whose reason needs them (`CASE`). The
+stop is a scalar subquery with `LIMIT 1` and the credentials an array of the owner's kinds, never `EXISTS`: the planner
+may turn an `EXISTS` correlated by equality alone into a hashed subplan that reads every `session.control` row of the
+index, or every model credential, once per statement (their generic plans did). Then the two facts `_conflict` decides
+before it wakes a task: whether a reported
 conflict of the session's task is untold - the key a session of the task was told of (`_TOLD`) differs from the
 item's key; an item whose key was told is answered `told` - read once per reported link (each watch row by its
 primary key in a scalar subquery) and aggregated per session (`u`, joined by the session), so the
@@ -1265,7 +1265,8 @@ def start_facts() -> str:
         from agent_hub.sessions import model_kinds, recovery  # noqa: PLC0415 - recovery imports this area
 
         attempts = recovery.ATTEMPT_NUMBER_SQL.format(task="t.id")
-        _START_SQL["sql"] = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        composed = _START_FACTS.replace("<attempts>", attempts).replace("<access>", model_kinds.FACTS)
+        _START_SQL["sql"] = composed.replace("<serves>", model_kinds.SERVES)
     return _START_SQL["sql"]
 
 
@@ -1324,7 +1325,8 @@ def _startable(
     report, so a task they refuse never takes a place of the bound (ADR-2431 decision 7). One statement for every
     candidate (`start_facts`, with the facts of HOT-51's decision, `recovery.applies_on`, and HOT-51's count of
     attempts, `recovery.ATTEMPT_NUMBER_SQL`), run in a savepoint that is rolled back after its read, so its probe of the
-    task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals, and its one
+    task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals - a few more
+    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`) -, and its one
     read is bounded by the report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope:
     `_conflict` and `_wake` decide every condition again under the report's locks, and a task whose facts changed in
     between waits for the next report."""
@@ -1352,6 +1354,19 @@ def _startable(
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
         facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
+    # whose owner has no own access that serves the session, but a subscription released to the task's organization, as
+    # `recovery._applies` counts it: read at once for the whole report
+    kinds = {session: model_kinds.serving(row[18]) for session, row in facts.items() if row[18] is not None}
+    released = model_kinds.released(
+        connection,
+        {
+            session: model_kinds.Waiting(facts[session][2], facts[session][4], served)
+            for session, served in kinds.items()
+            if served.isdisjoint(facts[session][14])
+        },
+    )
+    # a hosted orchestrator an organization serves runs on that organization's subscriptions alone
+    pool = model_kinds.pooled(connection, {session: facts[session][18] for session in kinds})
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1359,12 +1374,12 @@ def _startable(
             continue
         task = TaskRow(row[1], row[2], row[3], row[4], row[5], row[6])
 
-        def applies(cause: str | None, row: tuple[Any, ...] = row) -> bool:
+        def applies(cause: str | None, row: tuple[Any, ...] = row, session: UUID = session) -> bool:
             # `recovery._applies` on the facts read above: the task is open (checked), the session the newest
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: not model_kinds.serving(row[18]).isdisjoint(row[14]),
+                credential=lambda: pool.get(session, session in released or not kinds[session].isdisjoint(row[14])),
             )
 
         attempts = None if row[17] is None else int(row[17])

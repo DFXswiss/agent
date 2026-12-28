@@ -99,6 +99,10 @@ What existed (and is reused, not duplicated):
   `model_access_unavailable` or, for a pinned task of either agent program, `combination_unavailable` with the detail
   `credential` **when the owner holds a model credential that serves the task** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
+  A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
+  A further subscription released to nobody or only to another organization starts no attempt.
+  A person's released one of the second program counts by the same rule while a device of the task's organization opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md); `agent_hub.subscriptions.shared.Release.needs`).
+  For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

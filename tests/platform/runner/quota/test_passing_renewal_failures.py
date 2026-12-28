@@ -21,8 +21,8 @@ import pytest
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.quota import need, program_quota, program_renewal
 from agent_runner.quota.further import FurtherPoller
-from agent_runner.quota.renewal import EARLY_RETRY_S, RETRY_S
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, SubscriptionPoller
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -324,18 +324,18 @@ def test_an_outage_of_the_token_endpoint_never_takes_the_login_out_of_service(
 
 
 @EVERY_LOGIN
-def test_a_login_that_stays_refused_is_renewed_once_and_then_only_after_a_day(
+def test_a_login_that_stays_refused_is_read_every_round_and_renewed_again_only_after_a_day(
     store_dsn: str, kind: str, owner: str
 ) -> None:
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused |= {"access-1", "access-2"}
         for at in range(int(NOW), int(NOW + 3600), 30):
             await scene.tick(float(at))
-        assert (provider.asked, provider.reads) == (1, ["access-0", "access-1"])
-        assert await scene.causes() == ["renewal_failed"]
-        await scene.tick(NOW + 30 + UNAVAILABLE_S)
-        await scene.tick(NOW + 60 + UNAVAILABLE_S)
-        assert (provider.asked, provider.reads[2:]) == (2, ["access-1", "access-2"])
+        assert (provider.asked, provider.reads) == (1, ["access-0", *4 * ["access-1"]])
+        assert set(await scene.causes()) == {"renewal_failed"}
+        await scene.tick(NOW + 30 + REFUSED_AGAIN_S)
+        await scene.tick(NOW + 60 + REFUSED_AGAIN_S)
+        assert (provider.asked, provider.reads[5:]) == (2, ["access-1", "access-2"])
 
     run(store_dsn, kind, owner, body)
 
@@ -348,13 +348,13 @@ def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
         provider.refused, provider.forbidden = set(), {"access-0"}
         for at in range(int(NOW), int(NOW + 3600), 30):
             await scene.tick(float(at))
-        assert (provider.asked, provider.reads) == (0, ["access-0"])
-        items = await scene.items()  # the renewal of the second program reports the need with an item of its own
-        assert (set(items), len(items)) == ({(False, None)}, 2 if scene.record_kind == PROGRAM_KIND else 1)
+        assert (provider.asked, provider.reads) == (0, 4 * ["access-0"])
+        items = await scene.items()  # the renewal of the second program reports the need once with an item of its own
+        assert (set(items), len(items)) == ({(False, None)}, 5 if scene.record_kind == PROGRAM_KIND else 4)
         [(record, since, wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
         provider.forbidden.clear()
-        await scene.tick(NOW + UNAVAILABLE_S)
+        await scene.tick(NOW + 3600)
         assert (True, None) in await scene.items()
         assert need.unmeasurable(scene.env.context) == []
 
@@ -368,7 +368,7 @@ def test_a_403_withdraws_no_need_the_provider_proved_before(store_dsn: str, kind
         await scene.tick(NOW)
         assert await scene.causes() == ["renewal_failed"]
         provider.refused, provider.forbidden = set(), {"access-0"}
-        await scene.tick(NOW + UNAVAILABLE_S)
+        await scene.tick(NOW + POLL_S)
         assert provider.reads == ["access-0", "access-0"]
         reports = [item for item in await quota_items(scene.env) if "family" not in item]
         assert reports[-1]["need"]["cause"] == "renewal_failed"
@@ -430,7 +430,7 @@ def test_a_need_stays_while_the_renewal_fails_for_a_passing_reason_and_ends_with
         await scene.tick(NOW + 1)  # the renewed login is refused as well
         assert await scene.causes() == ["renewal_failed"]
         before = await scene.items()
-        again = NOW + 1 + UNAVAILABLE_S
+        again = NOW + 1 + REFUSED_AGAIN_S
         provider.renewals.append(httpx.ConnectError)
         await scene.tick(again)
         assert await scene.items() == before  # neither withdrawn nor reported again

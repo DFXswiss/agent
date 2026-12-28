@@ -15,7 +15,8 @@
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's, of either provider, opens on "Model access".
+//   subscription's, of either provider, opens on "Model access". One that is in no list, because nobody knows its
+//   address, is logged in by its ID the same way (`UnlistedLogin.tsx`).
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
@@ -52,7 +53,6 @@ import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { OrgProgramLogin } from '../../subscriptions/OrgProgramLogin';
@@ -76,6 +76,7 @@ import {
   useStateText,
 } from '../../subscriptions/SubscriptionRows';
 import { useTexts } from '../../subscriptions/texts';
+import { UnlistedLogin } from '../../subscriptions/UnlistedLogin';
 import { AddLink, FABLE_KEY, FableSwitch, LINK, useFable, WAITING_KEY } from './parts';
 
 const CATEGORY_KEY = 'category';
@@ -100,11 +101,10 @@ function useListPage() {
   const [fable, setFable] = useFable();
   // the list shows no chart: its figures are read without a course
   const read = useSubscriptionsRead(null, fable);
-  const { locked, rows, late, now, page, current, load, reload, addresses } = read;
+  const { locked, rows, late, now, page, current, load, reload } = read;
   const bare = useMemo(() => unfigured(rows, late, page?.entries ?? null), [rows, late, page]);
   // an older hub's list that names nobody's subscription says so before the figures
   const none = page === null && bare?.length === 0;
-  const notes = useMemo(() => notesById(addresses), [addresses]);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -147,6 +147,13 @@ function useListPage() {
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);
+  // the list is read and does not hold it: a subscription without an address (module comment)
+  const unlisted =
+    loginKey !== null &&
+    rows !== null &&
+    !rows.some((row) => opening(row) || (row.key === loginKey && row.source === 'record'))
+      ? loginKey
+      : null;
   return {
     locked,
     rows,
@@ -164,12 +171,10 @@ function useListPage() {
     load: none ? { ...load, rows } : load,
     onLogin,
     login,
+    unlisted,
     round,
     closeLogin: () => setLoginKey(null),
     reload,
-    addresses,
-    // each own record's outcome for its own row (`AddressNote`), the same object while the outcomes stay
-    notes,
   };
 }
 
@@ -204,16 +209,18 @@ const LOGINS: Readonly<Record<string, ((props: LoginProps) => ReactNode) | undef
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
-  const { login } = state;
+  const { login, unlisted } = state;
+  const done = () => {
+    state.closeLogin();
+    state.reload();
+  };
+  if (unlisted !== null)
+    return <UnlistedLogin key={`${unlisted}:${state.round}`} id={unlisted} onDone={done} onClose={state.closeLogin} />;
   // no login of a provider this version does not know or the hub does not name
   const Login = LOGINS[login?.provider ?? ''];
   if (login === null || Login === undefined) return null;
   // every click is a new login
   const key = `${login.key}:${state.round}`;
-  const done = () => {
-    state.closeLogin();
-    state.reload();
-  };
   return (
     <section
       className="flex flex-col gap-1"
@@ -228,7 +235,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
 }
 
 /** What stands above the filters: "Fable only", "Add subscription" and for an admin the way to the subscriptions of the
- *  organizations, the state of the load, the login that runs and the addresses that could not be stored. */
+ *  organizations, the state of the load and the login that runs. */
 function Intro({ state }: { readonly state: ListState }) {
   const { t } = useTexts();
   const { app } = useAppEnv();
@@ -258,10 +265,7 @@ function Intro({ state }: { readonly state: ListState }) {
         )}
       </div>
       <SubscriptionsLoadState {...state.load} />
-      {listed && <LoginSection state={state} />}
-      {/* the members' addresses of the own records this load could not store: one line per kind with how many and
-          the step, each record's own row says why (ADR-1892 section 6c, `AddressOutcomes`) */}
-      <AddressOutcomes outcomes={state.addresses} testId="subscriptions.addresses" />
+      {(listed || state.unlisted !== null) && <LoginSection state={state} />}
     </>
   );
 }
@@ -445,21 +449,18 @@ export function SubscriptionsAllScreen() {
   }, [filters, only, category, provider]);
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
-    // each own record's row says why its address was not stored for the members (`AddressNote`)
-    <AddressNotes.Provider value={state.notes}>
-      <FullListPage
-        title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
-        back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
-        // the search, the order and further filters only once there is something to search, order and filter
-        search={listed}
-        searchLabel={t('subscriptions.all.search')}
-        localSearch
-        filters={listed ? filters : active}
-        {...(listed && { sorts })}
-        intro={<Intro state={state} />}
-        body={(view) => <ListBody state={state} view={view} only={only} />}
-        testId="subscriptions.all"
-      />
-    </AddressNotes.Provider>
+    <FullListPage
+      title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
+      back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
+      // the search, the order and further filters only once there is something to search, order and filter
+      search={listed}
+      searchLabel={t('subscriptions.all.search')}
+      localSearch
+      filters={listed ? filters : active}
+      {...(listed && { sorts })}
+      intro={<Intro state={state} />}
+      body={(view) => <ListBody state={state} view={view} only={only} />}
+      testId="subscriptions.all"
+    />
   );
 }

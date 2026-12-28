@@ -43,8 +43,7 @@ tool's.
   in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
-  with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
-  with its ID, beside its label (`shared_label`: `shared-` and the last eight characters of its ID), never by its
+  with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by its ID, never by its
   owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
   category and the line "Action needed".
@@ -221,17 +220,38 @@ def _variant(answer: dict[str, Any], fable: bool) -> dict[str, Any]:
     return found
 
 
-def shared_label(record_id: str) -> str:
-    """The label of another owner's subscription (ADR-703): `shared-` and the last eight characters of its record ID,
-    the random part of the UUIDv7 - no owner, no name, no address."""
-    return f"shared-{record_id[-8:]}"
+FAILURE_TEXTS = {
+    "rate_limited": "Measurement failed: the provider refuses further requests for now (429); the next round reads it.",
+    "unreachable": "Measurement failed: the provider did not answer; the next round reads it.",
+    "provider_error": "Measurement failed: the provider answered with an error; the next round reads it.",
+    "invalid_answer": "Measurement failed: the provider's answer could not be read.",
+    "no_windows": "Measurement failed: the provider named no quota for this subscription.",
+    "unopened": "Measurement failed: the measuring device cannot open this subscription.",
+    "no_login": "Measurement failed: the subscription holds no login; log it in.",
+    "no_device": "Measurement failed: no device reported a reading.",
+}
+"""Why the newest measurement of a subscription failed, by the hub's cause (ADR-1892 section 6d; the page's
+`subscriptions.failure.*`)."""
+FAILURE_OTHER = "Measurement failed."
+
+
+def failure_of(found: object) -> dict[str, Any] | None:
+    """The hub's `failure` of a row as the tool shows it, `{cause, at, text}`; None for a row whose newest
+    measurement gave a reading or from an older hub, `response_invalid` when malformed."""
+    if found is None:
+        return None
+    cause = found.get("cause") if isinstance(found, dict) else None
+    at = found.get("at") if isinstance(found, dict) else None
+    if not isinstance(cause, str) or not (at is None or isinstance(at, str)):
+        raise unverified("response_invalid")
+    return {"cause": cause, "at": at, "text": FAILURE_TEXTS.get(cause, FAILURE_OTHER)}
 
 
 def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
-NAMING_REASONS = ("address_missing", "address_fallback")
+NAMING_REASONS = ("address_fallback",)
 """The fields that give the reason of a title (`naming_of`)."""
 
 
@@ -246,24 +266,21 @@ def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] 
 def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The naming of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`):
     `title`, its e-mail address - an own record's from the opened record, one of another owner from the address the
-    hub returns with its row -, else why there is none with its ID and the repair, and then `address_missing` with the
-    reason; one that does not verify never by what it claims; never an owner's name."""
+    hub returns with its row -, else its ID; one that does not verify by its ID, never by what it claims; never an
+    owner's name."""
     key = str(item["key"])
     entry = entries.get(key, {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
-        return subaddresses.missing("unverifiable", key)
+        return subaddresses.title(key, None)
     if isinstance(entry.get("title"), str):
         return naming_of(entry)
-    if item["source"] == SHARED:
-        # one the list of `subscriptions list` does not hold (its titles name every one it holds)
-        return subaddresses.missing("gone", key)
+    # the titles name every subscription of another owner the caller's lists hold
     return subaddresses.own_title({"id": key, **entry})
 
 
 def naming_of(found: dict[str, Any]) -> dict[str, Any]:
-    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` or `address_fallback` when
-    it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
-    only inside a text."""
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_fallback` when it names a reason, so
+    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
     naming = {"title": str(found["title"])}
     for reason in NAMING_REASONS:
         if isinstance(found.get(reason), str):
@@ -278,9 +295,9 @@ def _line_name(part: dict[str, Any]) -> str:
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
-    no address can be shown, `address_fallback` when it is the stored one of an undecodable token, and `name`,
-    the same text as `title`, which earlier answers carried."""
+    """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_fallback` when
+    it is the stored one of an undecodable token, and `name`, the same text as `title`, which earlier answers
+    carried."""
     naming = naming_of(_naming(item, entries))
     return {"name": naming["title"], **naming}
 
@@ -336,6 +353,8 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
         # a subscription of another owner the user's sessions may use (`shared` of `subscriptions list`)
         "shared": item["source"] == SHARED,
         "measured_at": item["measured_at"],
+        # why it has no reading (ADR-1892 section 6d), null with one
+        "failure": failure_of(item.get("failure")),
         "windows": [
             {
                 "window": factor["window"],
@@ -395,9 +414,9 @@ def login_command(record_id: str) -> str:
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
     """One subscription behind a reason of `held`: its key; its provider (`_provider`); its name by `_naming` from its
     item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
-    of it (its address, or why it shows none with its ID); and `next` exactly when that entry has the login command as
-    `next` (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key),
-    an entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
+    of it (its address, else its ID); and `next` exactly when that entry has the login command as `next`
+    (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key), an entry without
+    `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a shared one never is
@@ -463,7 +482,7 @@ def _asking_line(found: Json) -> str:
 
 def _held_text(item: dict[str, Any]) -> str:
     """One reason of the line: its count and text, then in brackets the action it needs and the names of the
-    subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
+    subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b)"; a reason the
     tool does not know as the hub names it."""
     text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
     names = ", ".join(_line_name(part) for part in item.get("subscriptions", []))
@@ -598,9 +617,7 @@ def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, dict[str,
     shared = [item for group in found["shared"] for item in group["subscriptions"]]
     opener = subaddresses.Opener(account)
     titles = {
-        str(item["id"]): naming_of(
-            subaddresses.named(opener, str(item["id"]), addresses.get(str(item["id"])), item.get("owner_id"))
-        )
+        str(item["id"]): naming_of(subaddresses.named(opener, str(item["id"]), addresses.get(str(item["id"]))))
         for item in shared
     }
     return entries, titles

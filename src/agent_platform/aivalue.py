@@ -30,8 +30,8 @@ Every figure, share and order is the hub's; the tool computes nothing. It adds o
 integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
 `owner_name` of a subscription's `owner_id`, which is the organization's own name when the organization itself holds
 the subscription; from the organization's verified names, null when they do not name them or cannot be read, or the hub
-names no owner) and the `label` of a subscription (`shared-` and the last eight
-characters of its ID, ADR-703). Each subscription names its `provider` as the hub sends it: `claude`, `openai` or, in
+names no owner) and the `title` of a subscription (its address, else its ID,
+`subscriptions.OwnNames.title`). Each subscription names its `provider` as the hub sends it: `claude`, `openai` or, in
 the settings, null for a record that no longer exists. The assumption codes (`assumptions`) are printed as the hub
 sends them.
 
@@ -54,7 +54,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
-from agent_platform.subsummary import shared_label
+from agent_platform.subscriptions import OwnNames
 
 FEATURE = "ai_value"
 REASON = "ai_value_off"
@@ -205,17 +205,18 @@ def value(account: Account, org: str, query: dict[str, str]) -> dict[str, Any]:
         "models": models,
     }
     if subscriptions is not None:
-        shown["subscriptions"] = [_subscription(row, names) for row in subscriptions]
+        titles = OwnNames(account)
+        shown["subscriptions"] = [_subscription(row, names, titles) for row in subscriptions]
     return shown
 
 
-def _label(subscription: object) -> str | None:
-    return shared_label(subscription) if isinstance(subscription, str) else None
-
-
-def _subscription(row: dict[str, Any], names: costs._People) -> dict[str, Any]:
-    """A subscription row with its `label` and the name of its owner (`owner_name`: a member or the organization)."""
-    return {**row, "label": _label(row.get("subscription_id")), "owner_name": names.owner(row.get("owner_id"))}
+def _subscription(row: dict[str, Any], names: costs._People, titles: OwnNames) -> dict[str, Any]:
+    """A subscription row with its `title` (its address) and the name of its owner (`owner_name`: a member
+    or the organization)."""
+    record = row.get("subscription_id")
+    title = titles.addressed(record, row)["title"] if isinstance(record, str) else None
+    shown = {key: value for key, value in row.items() if key != "address"}  # sealed: opened for the title
+    return {**shown, "title": title, "owner_name": names.owner(row.get("owner_id"))}
 
 
 def settings(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:
@@ -234,11 +235,12 @@ def settings(account: Account, org: str, prices: list[str], tiers: list[str]) ->
     if answer.get("org_id") != org or not written:
         raise unverified("response_invalid")
     names = costs._People(account, org)
+    titles = OwnNames(account)
     return {
         **answer,
         "prices": [{**row, "set_by_name": names.name(row.get("set_by"))} for row in stored_prices],
         "assignments": [
-            {**_subscription(row, names), "set_by_name": names.name(row.get("set_by"))} for row in assignments
+            {**_subscription(row, names, titles), "set_by_name": names.name(row.get("set_by"))} for row in assignments
         ],
     }
 

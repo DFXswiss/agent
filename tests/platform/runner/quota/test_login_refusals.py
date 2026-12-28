@@ -15,8 +15,8 @@ from agent_runner.login import unattended
 from agent_runner.quota import program_renewal, refusals
 from agent_runner.quota.further import RETRY_S as RETRY_AFTER
 from agent_runner.quota.program_quota import RECORDS_API
-from agent_runner.quota.renewal import EARLY_RETRY_S, RENEW_BEFORE_S, RETRY_S
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RENEW_BEFORE_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -161,7 +161,7 @@ def test_a_renewal_the_hub_takes_late_is_the_only_one_after_a_401(
         assert (provider.reads, provider.asked, await scene.items()) == (["access-0"], 1, [])
         if restart:
             scene.start()
-        await ticks(scene, NOW + 1, 1200)
+        await ticks(scene, NOW + 1, int(POLL_S))  # the refused login is read again only with its next round
         assert (provider.reads[-1], provider.reads.count("access-1"), provider.asked) == ("access-1", 1, 1)
         assert await scene.causes() == ["renewal_failed"]
         [(renewed, refused)] = await scene.env.rows("SELECT renewed_version, refused_version FROM runner.login_refusal")
@@ -183,7 +183,7 @@ def test_a_restart_renews_a_login_that_stays_refused_no_second_time_within_a_day
         await scene.tick(NOW + 60)
         assert (provider.reads[-1], provider.asked, await last_need(scene)) == ("access-1", 1, "renewal_failed")
         scene.start()
-        await scene.tick(NOW + 1 + UNAVAILABLE_S)
+        await scene.tick(NOW + 1 + REFUSED_AGAIN_S)
         assert provider.asked == 2
 
     run(store_dsn, kind, owner, body)
@@ -252,7 +252,7 @@ def test_a_403_keeps_the_need_of_its_own_version_and_withdraws_the_one_of_anothe
         provider.refused, provider.forbidden = set(), {"access-0", "access-new"}
         read = len(provider.reads)
         await ticks(scene, NOW + 1, 120)
-        await scene.tick(NOW + DAY + 200)  # a running device reads the refused version again after a day only
+        await scene.tick(NOW + POLL_S + 200)  # a running device reads the refused version again with its round
         assert (len(provider.reads) > read, provider.asked) == (True, 1)
         assert await last_need(scene) == ("renewal_failed" if version == "same" else None)
 
@@ -430,16 +430,17 @@ def test_a_renewal_that_waits_is_written_after_the_hub_named_another_device(
     """Only what is stored is written, at its own time and to a hub that takes it; the provider is not asked again."""
 
     async def body(scene: Scene, provider: Provider) -> None:
+        placed = at_hub(scene)
         refuse_one_write(scene)
         await scene.tick(NOW)
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
         reads, level = list(provider.reads), scene.api
         scene.named, scene.central = False, central
         await scene.tick(NOW + 1)
-        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        assert (await waiting_rows(scene), at_hub(scene)) == (1, placed)
         scene.takes, scene.api = False, 6
         await scene.tick(NOW + RETRY_S)
-        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        assert (await waiting_rows(scene), at_hub(scene)) == (1, placed)
         scene.takes, scene.api = True, level
         await scene.tick(NOW + RETRY_S)
         assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (0, "access-1")
@@ -691,7 +692,7 @@ def test_a_failing_read_while_a_refusal_is_marked_is_tried_again(store_dsn: str,
 
 
 @EVERY_LOGIN
-@pytest.mark.parametrize(("after", "asked"), [(UNAVAILABLE_S - 60, 1), (UNAVAILABLE_S, 2)], ids=["within", "later"])
+@pytest.mark.parametrize(("after", "asked"), [(REFUSED_AGAIN_S - 60, 1), (REFUSED_AGAIN_S, 2)], ids=["within", "later"])
 def test_a_renewed_login_first_read_after_a_day_gets_another_renewal(
     store_dsn: str, kind: str, owner: str, after: float, asked: int
 ) -> None:
@@ -735,11 +736,11 @@ def test_only_a_document_with_windows_ends_the_marks(store_dsn: str, kind: str, 
         assert await last_need(scene) == "renewal_failed"
         before = await scene.items()
         provider.refused, provider.empty = set(), True
-        await scene.tick(NOW + UNAVAILABLE_S)
+        await scene.tick(NOW + REFUSED_AGAIN_S)
         marks = "SELECT refused_version FROM runner.login_refusal"
         assert (len(provider.reads), await scene.env.rows(marks), await scene.items()) == (2, [(1,)], before)
         provider.empty = False
-        await scene.tick(NOW + UNAVAILABLE_S + POLL_S)
+        await scene.tick(NOW + REFUSED_AGAIN_S + POLL_S)
         assert (len(provider.reads), await scene.env.rows(marks), await last_need(scene)) == (3, [], None)
 
     run(store_dsn, kind, owner, body)
@@ -793,8 +794,11 @@ def test_a_restart_keeps_the_blocker_and_the_next_try_of_a_failed_own_login(
         assert again == []  # still within its time
         await login_ticks(scene, NOW + 6 * 3600 + 300)
         assert again == [scene.id]
+        if status == 403:
+            provider.forbidden = set()
         await login_ticks(scene, NOW + 6 * 3600 + 330)
-        assert await scene.env.rows(FAILED) == [(None, None)]  # it worked; the refusal itself stays
+        # it worked, and the failure is over; a refusal of the token right after it is a failed login of its own
+        assert await scene.env.rows(FAILED) == ([(1, unattended.LOGIN_FAILED)] if status == 401 else [])
 
     run(store_dsn, KIND, owner, body, login={**login_of(KIND, "0"), "mailbox": MAILBOX})
 
@@ -1249,8 +1253,8 @@ def test_a_waiting_renewal_never_goes_into_the_record_that_took_its_place(
         await scene.tick(NOW + 2 * RETRY_S)
         [dropped] = [line for line in scene.env.log().splitlines() if "pending_dropped" in line and "gone" in line]
         assert dropped.endswith("reason=gone")
-        # towards an older hub a `401` starts no renewal, and the login refused there is read again only a day later
-        settled_until = UNAVAILABLE_S if proof == "no-list" else 0
+        # towards an older hub a `401` starts no renewal, and the login refused there is read again with its next round
+        settled_until = POLL_S if proof == "no-list" else 0
         await ticks(scene, NOW + 2 * RETRY_S + 1 + settled_until, 120)
         if place == "same-refresh-token":  # its access token is refused as well: it gets a renewal of its own
             renewed = scene.hub.opened(scene.id)

@@ -24,6 +24,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
+from agent_hub.credentials.given import KINDS, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -33,13 +34,15 @@ from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSC
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import addresses, checks, refusals, verdict
+from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
     OWNER_RELATIONS,
@@ -159,6 +162,7 @@ def _write(studio: Studio, record: Json, expected: int, device: Any = None, **ex
 
 
 def _list(studio: Studio, person: Any = None, query: str = "") -> Json:
+    seen(studio.hub)
     answer = (person or studio.scene.admin).browser.get(f"/v1/orgs/{studio.org}/subscriptions{query}")
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
@@ -664,7 +668,7 @@ def test_the_contract_names_the_addresses_of_every_record_a_person_can_hold() ->
     the first program only."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "subscriptions-list.response.json"
     named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
-    everything = records.MAX_SUBSCRIPTIONS * len(addresses.KINDS)
+    everything = records.MAX_SUBSCRIPTIONS * len(KINDS)
     before, one = (form["maxItems"] for form in named["subscriptions"]["anyOf"])
     # the bound of the one list also covers an owner of 200 further records beside a primary one (PR-3381)
     assert everything <= named["own_addresses"]["maxItems"] == one
@@ -732,6 +736,7 @@ def _fill(studio: Studio, kind: str, count: int) -> None:
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
             )
+    seen(studio.hub)
 
 
 def _counts(studio: Studio) -> tuple[int, int]:
@@ -878,6 +883,7 @@ def _creating(studio: Studio, kind: str) -> Callable[[Any], Any]:
             root_key=studio.hub.config.platform_root_key,
             kind=kind,
             org_subscriptions=True,
+            given=Given(address=(1, SEALED)),
         )
 
     return create

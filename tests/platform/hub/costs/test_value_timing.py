@@ -17,6 +17,7 @@ from tests.platform.hub.costs.lists_volume import BOUND_MS, WHOLE, H, _named, ai
 from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.credentials.login_timing import TRIES
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.subscriptions.test_org_owned_timing import AtHub
 
 __all__ = ["ai", "many"]
@@ -39,6 +40,7 @@ def test_the_value_and_its_settings_answer_within_100_ms_with_both_programs_at_t
             " FROM generate_series(1, %s::int) AS n",
             (many.org, list(value.PLANS), created, created, routes.ASSIGNMENTS_MAX),
         )
+        all_measured(owner.execute)
     quiet(migrated_db, "hub.credential")
     named = [
         (str(record), value.PLANS[kind])

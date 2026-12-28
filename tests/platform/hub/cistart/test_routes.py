@@ -116,7 +116,8 @@ def test_the_head_of_a_release_starts_without_a_review_1(
 
     Red on the old state: `review1_missing` for every release, so checks that ended `error` could not start again."""
     writer = checkpoints.scene.writer
-    release(checkpoints, 70, head, base, fork=False if proof == "facts" else None, branch=HEAD)
+    fork, branch = (False, None) if proof == "facts" else (None, HEAD)
+    release(checkpoints, 70, head, base, fork=fork, branch=branch)
     assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head")
     status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
     assert status == 200, body

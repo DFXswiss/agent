@@ -1,7 +1,8 @@
 """A request the hub refuses for the rate (`429 rate_limited`) against the hub double: the tool waits it out and sends
 the same request again (`agent_platform.hub`), and a command that fails after it already wrote something says what it
 did instead of leaving a second record to the caller's retry (production 2026-12-07: `subscriptions add` answered 429
-after its record was written, and the retry created a second subscription of the same name)."""
+after its record was written, and the retry created a second subscription of the same name). Since ADR-1892 section 6e
+`add` writes no record at all before its login completed, so only the login's own request can be left behind."""
 
 from __future__ import annotations
 
@@ -17,14 +18,18 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.relay import relay
-from .fakes.subscriptions import state_of
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, Request, User
+from .test_admit import team
 from .test_resource_choice import private_org
+from .test_subscriptions import body, completes, sealed
 from .test_subscriptions_parallel import AUTHORIZE, ORG, parallel_device
 from .test_tasks import default_wg
 
 LIMITED = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
 REQUESTS = ("POST", "/v1/device-requests")
+RELEASED = ("--org", ORG, "--email", "seat@example.com")
+"""The options of a subscription whose use follows its login (ADR-1892 section 6e)."""
 
 
 @pytest.fixture(autouse=True)
@@ -50,87 +55,49 @@ def refused(times: int, answer: tuple[Any, ...] = LIMITED) -> Any:
     return hook
 
 
-def test_add_waits_out_the_rate_and_writes_one_record(
+def test_add_waits_out_the_rate_and_sends_one_login(
     tool: Tool, hub: HubFake, account: User, quick: list[float]
 ) -> None:
-    """The incident: the record is written, the login request is refused for the rate. The refusal had no effect, so
-    the tool sends the login again after `Retry-After` and the command succeeds with the one record it wrote."""
+    """The login request is refused for the rate. The refusal had no effect, so the tool sends the login again after
+    `Retry-After` and the command succeeds with one login and no record of its own."""
     parallel_device(tool, hub, account)
     relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
     hub.hooks[REQUESTS] = refused(2)
-    code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    code, added = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")
     assert code == 0, added
     assert added["step"] == "authorize"
-    assert list(state_of(hub).records) == [added["subscription_id"]]
+    assert state_of(hub).records == {}
     assert len(relay(hub).requests) == 1
     assert quick == [1.0, 1.0]
 
 
-def test_add_names_the_written_record_when_its_login_cannot_be_sent(
+def test_add_leaves_nothing_behind_when_its_login_cannot_be_sent(
     tool: Tool, hub: HubFake, account: User, quick: list[float]
 ) -> None:
     """Still refused after the waits of one request (`RATE_WAIT_MAX_S`): a refusal for the rate may answer a repeat of
-    a send whose answer was lost, so the failure names the record it wrote, the login's request and the command that
-    follows it; that one answers `not_found` (nothing was sent), and `login --id` logs the record in without a second
-    one."""
+    a send whose answer was lost, so the failure names the login's request and the command that follows it; that one
+    answers `not_found` (nothing was sent). No record was written, so the command may simply be run again."""
     parallel_device(tool, hub, account)
     hub.hooks[REQUESTS] = refused(1000)
-    code, failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    code, failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")
     assert (code, failed["error"], failed["hub_error"], failed["retry_after"]) == (1, "hub_refused", "rate_limited", 1)
-    record, request = failed["subscription_id"], failed["request_id"]
-    assert list(state_of(hub).records) == [record]
-    assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
+    assert failed["resume"] == f"agent-platform subscriptions check --request {failed['request_id']}"
+    assert ("subscription_id" in failed, state_of(hub).records, state_of(hub).puts) == (False, {}, [])
     assert sum(quick) == hub_client.RATE_WAIT_MAX_S
     del hub.hooks[REQUESTS]
     code, checked = tool.run(*failed["resume"].split()[1:])
     assert (code, checked["error"], checked["hub_error"]) == (1, "hub_refused", "not_found"), checked
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
-    code, resumed = tool.run("subscriptions", "login", "--id", record, "--wait", "0")
-    assert code == 0, resumed
-    assert resumed["subscription_id"] == record
-    assert list(state_of(hub).records) == [record]
 
 
-def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
+def test_a_use_whose_first_answer_was_lost_is_answered_as_unchanged_on_the_resend(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The record's own write: its first send takes effect, its answer is lost and every send again is refused for the
-    rate (the signed client's repeat on a reused connection). The failure names the record, and its `resume` logs it
-    in without a second record."""
+    """The write of the use after the login: its first send takes effect, its answer is lost, the repeat is refused once
+    for the rate and the resend of the identical record is answered as unchanged (as the hub does): one record, one
+    login, the use set."""
     parallel_device(tool, hub, account)
-    handle = hub.handle
-    sends: list[str] = []
-
-    def lost(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
-        if method != "PUT" or not target.startswith("/v1/subscriptions/"):
-            return handle(method, target, headers, raw)
-        if not sends:
-            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
-        sends.append(target)
-        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
-        return (*LIMITED[:2], signed, LIMITED[2])
-
-    with monkeypatch.context() as patched:
-        patched.setattr(hub, "handle", lost)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
-    assert len(sends) > 1
-    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "rate_limited")
-    [stored] = state_of(hub).records
-    assert failed["subscription_id"] == stored
-    assert failed["resume"] == f"agent-platform subscriptions login --id {stored}"
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
-    resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")[1]
-    assert resumed["subscription_id"] == stored, resumed
-    assert list(state_of(hub).records) == [stored]
-
-
-def test_a_record_whose_first_answer_was_lost_is_answered_as_unchanged_on_the_resend(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The record's own write: its first send takes effect, its answer is lost, the repeat is refused once for the rate
-    and the resend of the identical record is answered as unchanged (as the hub does): one record, one login."""
-    parallel_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    acme = team(tool, "Acme")
+    relay(hub).script["claude.login"] = [[(completes(hub, account), True)]]
     handle = hub.handle
     sends: list[str] = []
 
@@ -145,61 +112,25 @@ def test_a_record_whose_first_answer_was_lost_is_answered_as_unchanged_on_the_re
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", lost_once)
-        code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
-    assert code == 0, added
+        code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", acme, "--wait", "5")
+    assert (code, added["use"]) == (0, {"pool": False, "orgs": [acme]}), added
     assert len(sends) == 2
     assert list(state_of(hub).records) == [added["subscription_id"]]
     assert len(relay(hub).requests) == 1
 
 
-def test_a_written_record_whose_login_the_hub_refused_is_named(tool: Tool, hub: HubFake, account: User) -> None:
-    """The record is written, the hub refuses its login (verified, nothing sent): the failure names the record and the
-    command that sends its login, no request; that command logs it in without a second record."""
-    parallel_device(tool, hub, account)
-    hub.hooks[REQUESTS] = refused(1, (403, {"error": "forbidden"}))
-    failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
-    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
-    [record] = state_of(hub).records
-    assert failed["subscription_id"] == record
-    assert failed["resume"] == f"agent-platform subscriptions login --id {record}"
-    assert "request_id" not in failed
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
-    resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")[1]
-    assert resumed["subscription_id"] == record, resumed
-    assert list(state_of(hub).records) == [record]
-
-
-def test_a_record_whose_write_the_hub_refused_is_not_named(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("extra", [(), RELEASED])
+def test_a_login_the_hub_refused_leaves_nothing_behind(
+    tool: Tool, hub: HubFake, account: User, extra: tuple[str, ...]
 ) -> None:
-    """A verified refusal of the record's own write (`PUT /v1/subscriptions/{id}`) wrote nothing: the failure names no
-    record and no `resume`, and the command may simply be run again."""
-    parallel_device(tool, hub, account)
-    handle = hub.handle
-
-    def forbidden(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
-        if method != "PUT" or not target.startswith("/v1/subscriptions/"):
-            return handle(method, target, headers, raw)
-        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
-        return (403, {"error": "forbidden"}, signed, {})
-
-    with monkeypatch.context() as patched:
-        patched.setattr(hub, "handle", forbidden)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
-    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
-    assert not {"subscription_id", "resume", "request_id"} & set(failed)
-    assert state_of(hub).records == {}
-    assert relay(hub).requests == {}
-
-
-def test_add_without_a_record_of_its_own_fails_as_before(tool: Tool, hub: HubFake, account: User) -> None:
-    """A login that writes no record before it is sent (the device stores it) names nothing when it cannot be sent."""
+    """The hub refuses the login (verified, nothing sent): no record was written, so the failure names nothing and the
+    command may simply be run again."""
     parallel_device(tool, hub, account)
     hub.hooks[REQUESTS] = refused(1, (403, {"error": "forbidden"}))
-    failed = tool.run("subscriptions", "add", "--name", "Plain", "--wait", "0")[1]
+    failed = tool.run("subscriptions", "add", "--name", "Plain", *extra, "--wait", "0")[1]
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
-    assert not {"subscription_id", "resume"} & set(failed)
-    assert state_of(hub).records == {}
+    assert not {"subscription_id", "resume", "request_id", "then"} & set(failed)
+    assert (state_of(hub).records, state_of(hub).puts, relay(hub).requests) == ({}, [], {})
 
 
 def test_a_login_whose_send_may_have_taken_effect_is_named(
@@ -256,29 +187,31 @@ def test_a_failure_after_the_login_was_sent_names_the_request(
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", broken)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+        failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")[1]
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
     [request] = relay(hub).requests
-    [record] = state_of(hub).records
-    assert (failed["request_id"], failed["subscription_id"]) == (request, record)
+    assert state_of(hub).records == {}
+    assert (failed["request_id"], failed["subscription_id"]) == (request, relay(hub).requests[request]["slot"])
     assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
     relay(hub).script["claude.login"] = [[({"step": "failed", "code": "timeout"}, True)]] * 2
-    lost = tool.run("subscriptions", "add", "--name", "Ida", "--org", ORG, "--wait", "5")[1]
+    known = add(hub, account.id, sealed(hub, account, body(token=None, name="Ida")))
+    lost = tool.run("subscriptions", "login", "--id", known, "--wait", "5")[1]
     assert (lost["error"], lost["failure"]) == ("device_request_failed", "timeout")
-    assert lost["subscription_id"] in state_of(hub).records
-    assert lost["resume"] == f"agent-platform subscriptions login --id {lost['subscription_id']}"
-    plain = tool.run("subscriptions", "add", "--name", "Ida", "--wait", "5")[1]
+    assert lost["subscription_id"] == known
+    assert lost["resume"] == f"agent-platform subscriptions login --id {known}"
+    plain = tool.run("subscriptions", "add", "--name", "Ida", *RELEASED, "--wait", "5")[1]
     assert (plain["error"], plain["failure"]) == ("device_request_failed", "timeout")
-    assert not {"subscription_id", "resume"} & set(plain)
+    assert not {"subscription_id", "resume", "then"} & set(plain)
+    assert list(state_of(hub).records) == [known]
 
 
-@pytest.mark.parametrize("extra", [(), ("--org", ORG)])
+@pytest.mark.parametrize("extra", [(), RELEASED])
 def test_a_failed_screen_take_over_names_the_login_that_goes_on(
     tool: Tool, hub: HubFake, account: User, extra: tuple[str, ...]
 ) -> None:
     """`--vnc`: the device has no screen for the check for humans (`vnc.open` fails). That is no failure of the login,
     which still runs at the device: the failure names the login's request and the command that follows it, with or
-    without a record written first."""
+    without a use to set after it."""
     device = parallel_device(tool, hub, account)
     state_of(hub).screens.add(device)
     relay(hub).script["claude.login"] = [[({"step": "needs_human", "vnc_available": True}, False)]]
@@ -289,7 +222,7 @@ def test_a_failed_screen_take_over_names_the_login_that_goes_on(
     [login] = [key for key, row in relay(hub).requests.items() if row["kind"] == "claude.login"]
     assert failed["request_id"] == login
     assert failed["resume"] == f"agent-platform subscriptions check --request {login}"
-    assert list(state_of(hub).records) == ([failed["subscription_id"]] if extra else [])
+    assert state_of(hub).records == {}
 
 
 def test_the_waits_of_one_request_are_bounded(tool: Tool, hub: HubFake, account: User, quick: list[float]) -> None:

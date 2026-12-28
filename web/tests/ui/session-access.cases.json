@@ -63,7 +63,7 @@
       "chosen": { "free_percent": null, "measured_at": null, "rank": null },
       "more": { "most_free": true },
       "key": "decision.chosen.unread",
-      "text": "Runs on max-01 – its quota has not been read yet.",
+      "text": "Runs on max-01 – no figure of its quota.",
       "wait": null
     },
     {
@@ -79,7 +79,7 @@
       "chosen": { "source": "shared", "label": null, "free_percent": null, "measured_at": null, "rank": null },
       "more": { "source": "shared" },
       "key": "decision.chosen.unread",
-      "text": "Runs on a subscription of the organization – its quota has not been read yet.",
+      "text": "Runs on a subscription of the organization – no figure of its quota.",
       "wait": null
     },
     {

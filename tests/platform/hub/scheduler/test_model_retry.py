@@ -23,11 +23,15 @@ from tests.platform.hub.scheduler.access_cases import (
     FIRST,
     FIRST_PINNED,
     PROGRAMS,
+    RELEASES,
     SECOND,
+    WALKS,
     Case,
+    further,
     lacking,
     started,
     stored,
+    walked,
 )
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -196,10 +200,37 @@ def test_the_writes_of_both_programs_share_one_mark(desk: Desk, monkeypatch: pyt
     assert _kinds(desk) == []
     _forget(desk, writer, SECOND.kind)
     third, _session = _failed(desk, SECOND)
+    _forget(desk, writer, FIRST.kind)
+    fourth, _session = _failed(desk, FIRST)
     assert _store(desk, writer, FIRST.kind) == 0
-    assert desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due") == [([FIRST.kind],)]
-    assert model_retry.continue_later(context, UUID(writer)) == 0
-    assert len(mains(desk, third)) == 1
+    assert _kinds(desk) == [FIRST.kind]
+    assert model_retry.continue_later(context, UUID(writer)) == 1
+    assert [len(mains(desk, task)) for task in (third, fourth)] == [1, 2]
+
+
+@both_programs
+def test_a_login_none_of_the_waiting_tasks_waits_for_leaves_no_mark(desk: Desk, case: Case) -> None:
+    """However many tasks of the other program wait: a hub from before `kinds` reads only the time of a mark, so one
+    would have it try them all."""
+    other = SECOND if case is FIRST else FIRST
+    tasks = [_failed(desk, other)[0] for _ in range(model_retry.IN_REQUEST + 2)]
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
+    assert desk.rows("SELECT count(*) FROM hub.model_retry_due") == [(0,)]
+    assert [len(mains(desk, task)) for task in tasks] == [1] * len(tasks)
+
+
+@pytest.mark.parametrize("batch", [20, 2], ids=["among the tasks read", "behind them"])
+@both_programs
+def test_a_task_behind_those_of_the_other_program_is_continued(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, batch: int
+) -> None:
+    """The write reads at most `RETRY_BATCH + 1` tasks: a task it serves is never lost, also when it did not read it."""
+    monkeypatch.setattr(model_retry, "RETRY_BATCH", batch)
+    other = SECOND if case is FIRST else FIRST
+    tasks = [_failed(desk, found)[0] for found in (other, other, other, case)]
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
+    assert [len(mains(desk, task)) for task in tasks] == [1, 1, 1, 2]
+    assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(False,)]
 
 
 def test_a_mark_without_kinds_is_one_of_the_first_program(desk: Desk) -> None:
@@ -258,18 +289,30 @@ def test_a_write_that_leaves_nothing_closes_the_mark(desk: Desk, monkeypatch: py
     assert (_kinds(desk), len(mains(desk, task))) == ([], 2)
 
 
-@pytest.mark.parametrize("written", ["its own", "the other program's", "a further one"])
+@pytest.mark.parametrize("in_request", [2, 0], ids=["in the write", "after the answer"])
+@both_programs
+def test_a_login_continues_a_hosted_orchestrator_only_with_a_subscription_that_serves_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, in_request: int
+) -> None:
+    """While an organization serves it (`model_kinds.pooled`) its owner's own login starts nothing."""
+    task, first = _failed(desk, case)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
+    for serves, sessions in ((False, 1), (True, 2)):
+        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, serves=serves, **_k: {UUID(first): serves})
+        _store(desk, desk.scene.writer.id, case.kind)
+        assert len(mains(desk, task)) == sessions
+
+
+@pytest.mark.parametrize("written", ["its own", "the other program's"])
 @both_programs
 def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:
-    """`model_retry.planned`, with the audit row of its attempt; a further subscription of the owner is no own access
-    (`access.has_record`), so the attempt it would start could only fail again."""
+    """`model_retry.planned`, with the audit row of its attempt."""
     task, first = started(desk, case)
     [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
     on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
     desk.walk(first, "vm_assigning", device=on)
-    kinds = {"its own": case.kind, "a further one": case.subscription}
-    kind = kinds.get(written, (SECOND if case is FIRST else FIRST).kind)
-    stored(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1), primary=written != "a further one")
+    kind = case.kind if written == "its own" else (SECOND if case is FIRST else FIRST).kind
+    stored(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
     lacking(desk, case, first)
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", case.reason, device=on)
@@ -282,6 +325,25 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     else:
         assert found == [("failed", None)]
         assert _attempts(desk, first) == []
+
+
+@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
+@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
+def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task(
+    desk: Desk, case: Case, release: str | None
+) -> None:
+    """`model_retry.planned`: a further subscription stored while the start ran continues the task only when the walk
+    may take it (`walked`)."""
+    task, first = started(desk, case)
+    [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+    on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", device=on)
+    further(desk, case, desk.scene.writer.id, desk.hub.clock.advance(1), release)
+    lacking(desk, case, first)
+    desk.hub.clock.advance(1)
+    desk.transition(first, "failed", case.reason, device=on)
+    expected = [("failed", None), ("requested", REASON)] if walked(release) else [("failed", None)]
+    assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
 
 
 @both_programs

@@ -45,11 +45,13 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
+from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import choice
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import addresses, choice
 from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
@@ -66,6 +68,7 @@ MIRRORS = (
     "hub.subscription_use",
     "hub.subscription_account",
     "hub.subscription_need",
+    "hub.subscription_failure",
     "hub.mailbox_write",
 )
 """The tables that keep the current owner of a subscription next to its record ID, one row per record; a transfer
@@ -130,10 +133,13 @@ def program_rows(
     """The rows of `store.rows_for` of the records `found` (`org_records`) apart: those of the first program as they
     are, and those of the second program as `program_records` lists them - `{kind, record}` with the sealed record,
     which a client from before reads alone, and the same metadata, reading, state and need as a first-program row. The
-    two fields that judge a first-program account (`fable_state`, `duplicate`) are left out."""
+    two fields that judge a first-program account (`fable_state`, `duplicate`) are left out. A record without a row is
+    not listed yet (its measurement has no outcome, `agent_hub.subscriptions.outcomes`)."""
     first: list[Mapping[str, Any]] = []
     second: list[dict[str, Any]] = []
-    for identity, row in zip(found, rows, strict=True):
+    identities = {str(identity.id): identity for identity in found}
+    for row in rows:
+        identity = identities[str(row["id"])]
         if identity.kind == KIND:
             first.append(row)
             continue
@@ -154,9 +160,9 @@ def limited(
     rows_of: Callable[[list[records.Identity]], list[dict[str, Any]]],
     asked: choice.Choice = choice.EVERY,
 ) -> dict[str, Any]:
-    """The two lists of an answer with `limit` or `part`: `held` every record (`org_records`), `kas` the KAS login after
-    them, `rows_of` the rows of the records of a page (`store.rows_for`), so only a page's rows are read - unless the
-    request filters or sorts by what the hub judges (`asked`), which needs the row of every record once."""
+    """The two lists of an answer with `limit` or `part`: `held` every listed record (`store.listed`), `kas` the KAS
+    login after them, `rows_of` the rows of the records of a page (`store.rows_for`), so only a page's rows are read -
+    unless the request filters or sorts by what the hub judges (`asked`), which needs the row of every record once."""
     answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
     judged = {record.id: row for record, row in asked.chosen(held, rows_of)} if asked.judges else None
 
@@ -623,11 +629,14 @@ def put_item(
     now: datetime,
     root_key: bytes,
     create_further: bool = False,
+    given: Given = NONE,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
     and the next version. A done item answers its stored version again (an idempotent retry). What a login of the second
-    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`)."""
+    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`).
+    `given`: the account's address sealed for the new owner and, for an organization, for its members (ADR-1892 section
+    6e); the former owner's addresses end with the move."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     _lock_owners(connection, user, org)  # the owners first, then the job, the item and the record
     job = _job(connection, org, transfer_id, lock=True)
@@ -666,9 +675,10 @@ def put_item(
     header = found.header
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
+    address = given.checked(kind, header["epoch"], new=True)
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
-        " ct = %s, sig = %s, updated_at = %s, is_primary = %s WHERE id = %s",
+        " ct = %s, sig = %s, updated_at = %s, is_primary = %s, address_epoch = %s, address = %s WHERE id = %s",
         (
             target,
             target_kind,
@@ -679,8 +689,18 @@ def put_item(
             found.sig,
             now,
             not further,
+            *address,
             record_id,
         ),
+    )
+    to_org = target_kind == records.ORG
+    addresses.with_record(
+        connection,
+        addresses.Record(record_id, int(header["version"]), user, now),
+        given.addresses,
+        allowed=lambda: [str(target)] if to_org else [str(item.id) for item in member_orgs(connection, user)],
+        replace=True,
+        required=(target,) if to_org else (),
     )
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)

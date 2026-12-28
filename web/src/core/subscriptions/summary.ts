@@ -27,7 +27,16 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import { ownFigures } from './onelist';
-import { byName, type QuotaWindow, type SubscriptionRow } from './subscriptions';
+import {
+  byName,
+  type Failure,
+  failureOf,
+  needStatus,
+  type QuotaWindow,
+  refusedNeed,
+  type SubscriptionRow,
+  unverifiable,
+} from './subscriptions';
 
 export const SUMMARY = '/v1/me/subscriptions/summary';
 
@@ -118,8 +127,12 @@ export interface Account {
   /** Unix ms of the reading the figure is computed from, null without one. */
   readonly measuredAt: number | null;
   readonly unreadable: boolean;
-  /** The hub's state, null while it knows none. */
-  readonly state: 'usable' | 'exhausted' | null;
+  /** Why the newest measurement failed: always without a reading (`measuredAt` null), beside one when it failed after
+   *  that reading - then the reading and every figure of it stay; else, and from an older hub, null. */
+  readonly failure: Failure | null;
+  /** The hub's state: `other` one whose reading the provider refused (never usable, in no figure), null while it knows
+   *  none. */
+  readonly state: 'usable' | 'exhausted' | 'other' | null;
   readonly release: number | null;
   readonly figure: Figure | null;
   readonly factors: readonly Factor[];
@@ -127,9 +140,13 @@ export interface Account {
   readonly uncounted: readonly QuotaWindow[];
 }
 
-/** Why a subscription is not counted in the headline of its category. */
-export type LeftOut = 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
-export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
+/** Why a subscription is not counted in the headline of its category: it does not verify, it has no reading because its
+ *  measurement failed (`Account.failure`; never one with a reading), its reading was refused, or its reading gives no
+ *  figure. */
+export type LeftOut = 'unverifiable' | 'failed' | 'unreadable' | 'no-figure';
+export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'failed', 'unreadable', 'no-figure'];
+/** What an older hub calls `failed`. */
+const OLDER_FAILED = 'unmeasured';
 
 /** One subscription in the mean of a headline: its figure, or why it is left out. */
 export interface Part {
@@ -388,7 +405,7 @@ function figure(value: unknown): Figure | null | undefined {
 }
 
 const VERDICTS: readonly string[] = ['verified', 'unverifiable'];
-const STATES: readonly (string | null)[] = ['usable', 'exhausted', null];
+const STATES: readonly (string | null)[] = ['usable', 'exhausted', 'other', null];
 
 const SOURCES: readonly Account['source'][] = ['record', 'shared'];
 
@@ -413,6 +430,7 @@ export function parseAccount(value: unknown): Account | null {
     verdict: verdict as Verdict,
     measuredAt,
     unreadable: value.unreadable,
+    failure: failureOf(value.failure),
     state: value.state as Account['state'],
     release,
     figure: found,
@@ -424,7 +442,7 @@ export function parseAccount(value: unknown): Account | null {
 function part(value: unknown): Part | null {
   if (!isRecord(value) || typeof value.key !== 'string') return null;
   const free = value.free_percent;
-  const left = value.left;
+  const left = value.left === OLDER_FAILED ? 'failed' : value.left;
   if (left === null) return isPercent(free) ? { key: value.key, freePercent: free, left: null } : null;
   return LEFT_OUT.includes(left as LeftOut) && free === null
     ? { key: value.key, freePercent: null, left: left as LeftOut }
@@ -441,8 +459,10 @@ function headline(value: unknown): Headline | null | undefined {
 
 /** The counts of `left_out` per reason: null when it is absent (an older hub) or malformed. */
 function leftOut(value: unknown): Record<LeftOut, number> | null {
-  if (!isRecord(value) || !LEFT_OUT.every((reason) => isCount(value[reason]))) return null;
-  return Object.fromEntries(LEFT_OUT.map((reason) => [reason, value[reason]])) as Record<LeftOut, number>;
+  if (!isRecord(value)) return null;
+  const counts = { ...value, failed: value.failed ?? value[OLDER_FAILED] } as Readonly<Record<string, unknown>>;
+  if (!LEFT_OUT.every((reason) => isCount(counts[reason]))) return null;
+  return Object.fromEntries(LEFT_OUT.map((reason) => [reason, counts[reason]])) as Record<LeftOut, number>;
 }
 
 /** A count an older hub does not send: null then, and when it is malformed. */
@@ -635,14 +655,24 @@ export interface Entry {
   readonly account: Account;
 }
 
+/** `row` with the need of the refused reading the summary names (`Account.unreadable`) when the list names none: the
+ *  list and the summary are two reads, and the provider may have refused the reading between them. One that does not
+ *  verify stays as it is: the page says nothing else of it (ADR-082 section 9.14). */
+function withRefusal(row: SubscriptionRow, { unreadable, measuredAt }: Account): SubscriptionRow {
+  if (!unreadable || measuredAt === null || row.need !== null || unverifiable(row)) return row;
+  const found = refusedNeed(measuredAt);
+  return { ...row, need: found, status: needStatus(found) };
+}
+
 /** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a record the browser has
- *  not listed (yet) is left out until the next read. */
+ *  not listed (yet) is left out until the next read.
+ *  Every one with a refused reading has a need (`withRefusal`). */
 export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map<string, Entry> {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   return new Map(
     variant.accounts.flatMap((account): [string, Entry][] => {
       const row = byKey.get(account.key);
-      return row === undefined ? [] : [[account.key, { row, account }]];
+      return row === undefined ? [] : [[account.key, { row: withRefusal(row, account), account }]];
     }),
   );
 }
