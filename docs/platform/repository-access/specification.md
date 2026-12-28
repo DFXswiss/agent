@@ -1501,21 +1501,17 @@ The condition for releasing RA-05 to an environment is a query with the result 0
 
 It runs in one transaction of the deployment of RA-05:
 
-1. It locks the rows of `hub.repository_cutover_count`, so nothing is published, excluded or confirmed beside it, and computes the proposal once more from the newest rows:
-   empty list → every record the connection reaches, without those first seen after the confirmation, plus the used repositories; list → exactly the list.
-2. **It assigns exactly what was confirmed.**
-   It inserts one assignment with `origin = 'cutover'` per ID in `repository_ids` of the workgroup's confirmation and sets `applied_at` on confirmation and entry.
-   - Left out is a confirmed repository that the newest list no longer names, that an admin has excluded since or whose record is gone: the recomputation can only narrow.
-   - Withheld is every entry that is not in the confirmation, whatever its reason; it is listed to the admins and assigned by them, if at all.
-   - Assignments admins made before stay.
+1. It locks the rows of `hub.repository_cutover_count`, so nothing is published, excluded or confirmed beside it, and checks each confirmation; it computes no list.
+   A confirmation is **valid** when its `digest` is that of the live proposal, its source event is the workgroup's newest `settings.workgroup` event, and the list is neither `unknown` nor `disputed`.
+2. **It applies exactly the confirmed version.**
+   For a valid confirmation it inserts one assignment with `origin = 'cutover'` per ID in `repository_ids`, and sets `applied_at` on confirmation and entry.
+   Assignments admins made before stay.
 3. It sets `effective_at` on the rule rows, computed from the assigned workgroups with the strictness of section 2.10; a row an admin already set keeps the admin's values.
-4. **The condition of section 10.2 keeps the rest from happening**, and between its query and the migration little time passes.
-   If it happens nevertheless, the migration opens nothing and does not fail, because a failed migration would stop the deployment for everybody:
-   - a workgroup whose proposal has another version by then gets what was confirmed and still stands;
-   - a workgroup whose list became `unknown` or `disputed` since gets what was confirmed, because the newest list cannot be compared;
-   - a workgroup without a confirmation gets nothing but the assignments admins made;
-   - the hub notifies the admins at its start, and what a task then asks for waits and is released in one step.
-5. It counts, per workgroup, confirmed, left out, withheld and made assignments into one audit row, with the ID and the digest of the confirmation.
+4. **A workgroup without a valid confirmation gets none of its proposal entries**, also not the repositories it verifiably used; assignments admins made stay.
+   - At a regular release this cannot occur, because the condition of section 10.2 is checked right before, so nobody is interrupted.
+   - The migration does not fail on it, because a failed migration would stop the deployment for everybody.
+   - The hub notifies the admins at its start and names the workgroup; what its tasks then ask for waits and is released in one step.
+5. It counts, per workgroup, the assignments made and the entries not applied into one audit row, with the ID and the digest of the confirmation.
 
 A name of a published list without a record is not assigned.
 It is shown to the admins as unresolved, before and after the cutover.
@@ -1527,9 +1523,10 @@ Its first use after the cutover is held and can be released in one step.
 
 "Reach before equals reach after plus what admins took out or did not confirm", per workgroup and repository:
 
-- **Test:** a database with workgroups of every list state, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup, all confirmed, runs the migration; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
+- **Test:** a database with confirmed workgroups of the list states `empty` and `listed`, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup runs the migration; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
 - **Test of the confirmation:** a list published after the confirmation adds a private repository, removes one, or is disputed; an admin excludes an entry; a workgroup was never confirmed.
-  No repository outside the confirmation is assigned in any case, and publication, exclusion and confirmation run against the migration in both orders give the same.
+  In each case the workgroup gets no entry of its proposal, the admins are told, and the other workgroups get exactly their confirmed versions.
+  Publication, exclusion and confirmation also run against the migration at the same time, in both orders: no repository outside a valid confirmation is assigned.
 - **Query before:** `repository_ids` of the confirmations, per workgroup the sorted IDs and their number, kept in the release note.
 - **Query after:** the active assignments per workgroup.
   Both must be equal, apart from repositories created or assigned in between, which the query names.
@@ -1876,7 +1873,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 2. A request lasts 14 days, then it lapses with all its holds; a hold has no deadline of its own, and a withdrawal ends the holds too (section 4.5).
 3. The uses of a workgroup are recorded before the cutover, because the hub cannot know which repositories a person's own account reaches.
 4. The cutover assigns only what an organization admin confirmed in person, version by version; the release of RA-05 waits for every confirmation, so nobody is interrupted (section 10.2).
-   What changes between the release condition and the migration is withheld and does not fail the migration (section 10.3).
+   A workgroup whose confirmation is not valid at the migration gets none of its entries, and the migration does not fail (section 10.3).
 5. RA-08 is deployed before RA-05.
 6. Rules without an order of strictness are chosen by an admin, and the cutover waits for that choice and for every rule that would stop merges.
 7. A merge an admin asks for in person needs no assignment.
