@@ -71,8 +71,9 @@ def place(
         )
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
-        # the hub decides the model access of the session it places (ADR-818 section 1)
-        access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects)
+        # the hub decides the model access of the session it places (ADR-818 section 1); a first wait on an access
+        # that refuses the session's model writes its event on the task locked here (`access._first_wait`)
+        access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects, placing=task)
     else:
         # a session left for the scheduler's worker waits without a reason until the worker decides (`AFTER_ANSWER`)
         reason = decision.reason or None
