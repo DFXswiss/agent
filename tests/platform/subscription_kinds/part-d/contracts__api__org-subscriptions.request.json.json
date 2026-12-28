@@ -1,0 +1,7 @@
+{
+  "source": "contracts/api/org-subscriptions.request.json",
+  "why": "The records of one program are a part of the answer of their own.",
+  "found": {
+    "term": 2
+  }
+}
