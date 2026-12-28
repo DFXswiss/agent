@@ -12,7 +12,8 @@ open. Measured, every call and never an average: the three statements of the que
 link), the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
 count, so it writes - and its mark, on a row a request opened again before each call, so each mark writes. The plans of
 the count and of the job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding`
-and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`.
+and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`,
+each entered by its key columns (`Index Cond`); the job's read walks its index of the open rows up to its limit.
 
 The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls beside the smaller
 seed `PLANNED`, with the same plans, counts and written rows, and judges no time.
@@ -20,6 +21,7 @@ seed `PLANNED`, with the same plans, counts and written rows, and judges no time
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -171,7 +173,18 @@ def _each_call(times: Times, label: str, call: Callable[[], object]) -> None:
 
 
 def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
-    return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+    return "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+
+
+def _enters(plan: str, index: str, *conditions: str) -> None:
+    """Every scan of `index` in `plan` enters it by `conditions`: the line below the scan is its `Index Cond` and holds
+    each of them, so a walk of the whole index that only names it fails."""
+    lines = plan.splitlines()
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], plan
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), plan
+        assert [condition for condition in conditions if condition not in key] == [], plan
 
 
 def _statements(
@@ -185,13 +198,17 @@ def _statements(
     contained_task = task_id(task_of(MERGED))  # linked to pull requests outstanding at `main`
     # the queue, in the transactions of the writers
     task_params = {"task": contained_task, "now": now}
-    assert "core_pull_task_task" in _plan(writer, contained.TASK, task_params)
+    _enters(_plan(writer, contained.TASK, task_params), "core_pull_task_task", "(task_id = ")
     _each_call(times, "queue of a task", lambda: writer.execute(contained.TASK, task_params))
     _each_call(times, "queue of a repository", lambda: writer.execute(contained.REPO, {"repo": REPO, "now": now}))
     linked = {"org": ORG, "name": NAME, "number": MERGED, "now": now}
     _each_call(times, "queue of a device's link", lambda: writer.execute(contained.LINKED, linked))
     # the job
-    assert "release_todos_due_open" in _plan(writer, contained.DUE, (contained.TAKE,))
+    # the index holds only the open rows in the order of the read: no condition, no sort, no further than the limit
+    due = _plan(writer, contained.DUE, (contained.TAKE,)).splitlines()
+    assert len(due) == 2, due
+    assert due[0].startswith("Limit "), due
+    assert "Index Scan using release_todos_due_open on release_todos_due " in due[1], due
     found = writer.execute(contained.DUE, (contained.TAKE,)).fetchall()
     assert len(found) == contained.TAKE
     _each_call(times, "open rows", lambda: writer.execute(contained.DUE, (contained.TAKE,)).fetchall())
@@ -202,8 +219,8 @@ def _statements(
 
     _each_call(times, "claim", claim)
     plan = _plan(writer, contained.COUNT, {"repo": REPO})
-    assert "core_pull_open_release" in plan, plan
-    assert "core_pull_stage_outstanding" in plan, plan
+    _enters(plan, "core_pull_open_release", "(repo_id = ")
+    _enters(plan, "core_pull_stage_outstanding", "(repo_id = o.repo_id)", "(branch = o.base)")
     with writer.transaction():
         assert writer.execute(contained.COUNT, {"repo": REPO}).rowcount == 2
     assert _counted(writer) == _expected(owner)
@@ -252,6 +269,14 @@ def _mark_each_call(writer: psycopg.Connection[Any], requests: int, now: Any, ti
     assert marked == [1] * (CALLS + 1)
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_every_statement_of_the_count_reads_by_its_index_and_writes_only_a_changed_count(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
@@ -261,6 +286,7 @@ def test_every_statement_of_the_count_reads_by_its_index_and_writes_only_a_chang
 ) -> None:
     for name, small in PLANNED.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     # the queue's three statements, the job's four and the count of a changed task
     assert len(_statements(writer, owner, clock, migrated_db)) == 8 * PLANNED["CALLS"]
 
