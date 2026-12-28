@@ -97,10 +97,13 @@ def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(
     hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The scene is repeated when a stall of the machine spoiled it: when the backend flushed before the report of the
-    passed call was read (over a second after its last flush the next command does), or when the wait ended without a
-    reading after the idle flush. A report that never waits long enough spoils every scene, and the test fails."""
+    passed call was read (over a second after its last flush the next command does), when the first reading of the wait
+    can hold the idle flush already (the report then rightly names no later change), or when the wait ended without a
+    reading after that flush. A report that never waits long enough spoils every scene, and the test fails."""
     snapshot = io_figures.snapshot
-    looks: list[tuple[float, bool]] = []  # when each reading began, and whether the inserts were flushed before it
+    # when each reading began, whether the inserts were flushed before it, and whether any were right after it: the
+    # tables' counters are added before those of the WAL, so a reading with none after it holds nothing of the flush
+    looks: list[tuple[float, bool, bool]] = []
     missed: list[str | None] = []
     inserted = 0
     with hub_db.admin() as writer, hub_db.admin() as watcher:
@@ -108,8 +111,10 @@ def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(
         inserts = Inserts(writer, watcher)
 
         def look() -> io_figures.Snapshot | None:
-            looks.append((time.monotonic(), inserts.all_flushed(inserted)))
-            return snapshot()
+            began, before = time.monotonic(), inserts.all_flushed(inserted)
+            taken = snapshot()
+            looks.append((began, before, inserts.flushed() > inserted - 5))
+            return taken
 
         monkeypatch.setattr(io_figures, "snapshot", look)
         while True:  # a hang ends at the test's hard limit
@@ -129,7 +134,7 @@ def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(
             waited_began = time.monotonic()
             flushed = io_figures.report(started, failed=True)
             waited_took = time.monotonic() - waited_began
-            if flushed is not None and looks[-1][1]:
+            if flushed is not None and not looks[0][2] and looks[-1][1]:
                 break
             missed.append(flushed)
             assert len(missed) < 5, missed
