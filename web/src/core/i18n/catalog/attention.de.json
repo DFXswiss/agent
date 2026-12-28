@@ -180,6 +180,7 @@
   "overview.elsewhere.sort.newest": "Neueste Organisation zuerst",
   "overview.elsewhere.sort.count": "Meiste Tasks zuerst",
   "overview.elsewhere.empty": "Keine andere Organisation hat einen solchen Task.",
+  "overview.elsewhere.failed": "Die Zahlen der anderen Organisationen konnten nicht gelesen werden: {reason}",
   "new": "Neuer Task",
   "item.next": "Nächster Schritt",
   "item.since": "Seit {time}",
