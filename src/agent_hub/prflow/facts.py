@@ -13,6 +13,8 @@ The mapping:
   While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
+- `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
+  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
 - `heavy_rows_open`: the check of the rows of the heavy runs is not green (`checks.LIGHT_ALONE`, ADR-3478). It is no
   light check, so `light` is judged without it.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
@@ -73,6 +75,7 @@ from agent_hub.automerge import conditions, holds, hubfacts, review_columns, sel
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
+from agent_hub.coordinator import store as coordinator
 
 from .plan import Assessment, LightState, ReviewState
 from .store import LIVE_WINDOW, Pull
@@ -81,7 +84,7 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
+    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -93,7 +96,7 @@ _FACTS_RECORDED = (
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + ", (r.unlisted_at IS NULL AND r.coordinated)"
+    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -103,6 +106,9 @@ _FACTS_RECORDED = (
 _IN_SCOPE = 13 + review_columns.COUNT
 """The column of `_FACTS_RECORDED` that says whether the repository is listed and coordinated (the scope of
 `records_decide`)."""
+_UNCHANGED = 13
+"""The column of `_FACTS` that says whether the head adds nothing to its base; in `_FACTS_RECORDED` the one after
+`_IN_SCOPE`."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -323,6 +329,7 @@ class FactsAssessor:
             facts = from_records(facts, row)
         after = selfmerge.review2_after(kept.facts, pull.view.base)
         found = assessment_of(facts, now, kept.facts, review2_after=after)
+        found = replace(found, unchanged=row[_IN_SCOPE + 1 if records else _UNCHANGED] is True)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))

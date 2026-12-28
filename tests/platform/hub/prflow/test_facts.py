@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import checks, draft_hold
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
@@ -202,6 +203,23 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
     found = facts.FactsAssessor().assess(owner, pull)
     assert found is not None
     assert (found.head_sha, found.merge_allowed) == (HEAD, True)
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_a_head_the_reader_counts_no_changed_file_of_is_unchanged(
+    owner: psycopg.Connection[Any], records: bool
+) -> None:
+    """Red before: nothing told the planner what the coordinator waits for. A count of another head says nothing."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (pull.repo_id,))
+    for count, head, expected in ((None, None, False), (0, HEAD, True), (0, "b" * 40, False), (1, HEAD, False)):
+        owner.execute(
+            "UPDATE hub.core_pull SET changed_files = %s, changed_files_head = %s WHERE repo_id = %s AND number = 7",
+            (count, head, pull.repo_id),
+        )
+        found = facts.FactsAssessor(records=records).assess(owner, pull)
+        assert found is not None
+        assert found.unchanged is expected, (count, head)
 
 
 def test_the_assessor_reads_the_fork_approval_the_build_kept(owner: psycopg.Connection[Any]) -> None:
@@ -480,8 +498,11 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
+    unchanged = f", {coordinator.UNCHANGED}"
+    assert columns.endswith(unchanged)
+    columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
+    assert columns + scope + unchanged + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
