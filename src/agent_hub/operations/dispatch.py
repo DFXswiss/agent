@@ -41,7 +41,8 @@ The match is one statement per registration (`decide`, ADR-1191): at most `MAX_T
 `hub.pr_link` with the tag in the index condition (`PROBE`), so its time does not grow with the links of the workgroup
 or the task; `register` computes the
 `Decision` once and reuses it for the refusal and for the answer, and a repetition looks it up once more only when it
-was accepted (`tests/platform/hub/operations/test_dispatch_volume.py` checks its plan).
+was accepted (`tests/platform/hub/operations/test_dispatch_volume.py` checks its plan in every run and
+measures it at a volume like production's).
 
 A device that names false facts is not caught here, since the hub cannot see the parameters; a device that names none
 is refused. A tag is keyed with the workgroup's current epoch: a link registered under an earlier epoch does not match
