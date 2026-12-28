@@ -1328,9 +1328,14 @@ describe('the names and the quick filters while they are read', () => {
     const w = await boardWorld();
     listed(w, [boardBody(w), { ...boardBody(w), board_id: '0190f000-0000-7000-8000-00000000b003' }]);
     await opened(w);
-    expect(within(screen.getByTestId('board.choice')).getAllByRole('option', { name: 'Unnamed board' })).toHaveLength(
-      2,
-    );
+    // two boards of one name are told apart by their number
+    const names = within(screen.getByTestId('board.choice'))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(names.filter((name) => name!.startsWith('Unnamed board'))).toEqual([
+      'Unnamed board – no. 1',
+      'Unnamed board – no. 2',
+    ]);
   });
 
   it('reads no part of the board before its quick filters are known, and nothing after the page was left', async () => {

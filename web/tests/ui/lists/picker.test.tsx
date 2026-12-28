@@ -1,7 +1,7 @@
 // U-WEB-ui-picker (ADR-086 section 1): the searchable picker of dialog choices – at most `limit` rows rendered, a search
 // field only when there are more items, matching case-insensitively anywhere in the item's text, the number of matches
-// always said, every chosen item named also while the search hides it, and no control for further rows. And the check
-// boxes of names built on it (`CheckPicker`).
+// always said, every chosen item named also while the search hides it, no control for further rows, the best match first
+// and items of one text told apart by a number. And the check boxes of names built on it (`CheckPicker`).
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -118,6 +118,101 @@ describe('Picker', () => {
     expect(shown()).toHaveLength(10);
   });
 
+  /** "Team 10" to "Team 19", then `rest`. */
+  const teams = (...rest: readonly Item[]): Item[] => [
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `t${index}`, name: `Team ${10 + index}` })),
+    ...rest,
+  ];
+  const find = (text: string) => fireEvent.change(screen.getByTestId('pick.search'), { target: { value: text } });
+
+  it('shows the item named exactly so first, although more than ten names before it hold the text', () => {
+    mount(teams({ id: 'one', name: 'Team 1' }));
+    // without a search the order of the source stays
+    expect(shown()).not.toContain('Team 1');
+    find('team 1');
+    expect(shown()[0]).toBe('Team 1');
+    expect(shown().slice(1)).toEqual(Array.from({ length: 9 }, (_, index) => `Team ${10 + index}`));
+  });
+
+  it('ranks whole text, whole words, the start of a word, then any place, each in the order of the source', () => {
+    const names = ['Interop', 'Main shop', 'Opsgenie', 'Dev ops', 'Ops', 'Top secret', 'Ops team', 'My opera'];
+    mount([...make(10), ...names.map((name) => ({ id: name, name }))]);
+    find('ops');
+    expect(shown()).toEqual(['Ops', 'Dev ops', 'Ops team', 'Opsgenie']);
+    find('op');
+    expect(shown()).toEqual([
+      'Opsgenie',
+      'Dev ops',
+      'Ops',
+      'Ops team',
+      'My opera',
+      'Interop',
+      'Main shop',
+      'Top secret',
+    ]);
+  });
+
+  it('numbers items of one name by their keys, beside the row and in the search', () => {
+    const same = Array.from({ length: 12 }, (_, index) => ({
+      id: `s${String(12 - index).padStart(2, '0')}`,
+      name: index === 0 ? 'OPS' : 'Ops',
+    }));
+    mount([...same, { id: 'x', name: 'Ops team' }]);
+    find('ops');
+    expect(shown()).toHaveLength(10);
+    // more of one name than are shown: the number finds each of them
+    find('ops – no. 1');
+    // the number typed in full comes first
+    expect(screen.getAllByTestId('pick.number').map((node) => node.textContent)).toEqual([
+      'no. 1',
+      'no. 12',
+      'no. 11',
+      'no. 10',
+    ]);
+    find('no. 12');
+    expect(shown()).toEqual(['OPS']);
+    expect(within(screen.getByRole('group', { name: 'OPS – no. 12' })).getByTestId('pick.row')).toBeInTheDocument();
+    find('team');
+    expect(screen.queryByTestId('pick.number')).toBeNull();
+    expect(screen.queryByRole('group')).toBeNull();
+  });
+
+  it('numbers items of one name without a search as well, in German', () => {
+    mount([...make(2), { id: 'b', name: 'Name 0' }], undefined, 'de');
+    expect(screen.queryByTestId('pick.search')).toBeNull();
+    expect(screen.getAllByRole('group').map((node) => node.getAttribute('aria-label'))).toEqual([
+      'Name 0 – Nr. 2',
+      'Name 0 – Nr. 1',
+    ]);
+  });
+
+  it.each([
+    ['en', 'no.'],
+    ['de', 'Nr.'],
+  ] as const)('leaves out a number whose name another item really has, in %s', (locale, word) => {
+    const names = ['Ops', `OPS –  ${word} 1`, 'Ops', `Ops – ${word} 3`, ' ops'];
+    mount([...names.map((name, index) => ({ id: `k${index}`, name })), ...make(8)], undefined, locale);
+    const numbers = () => screen.queryAllByTestId('pick.number').map((node) => node.textContent);
+    expect(numbers()).toEqual([`${word} 2`, `${word} 4`, `${word} 5`]);
+    // each number finds its one item, and each real name the item called so
+    for (const number of [2, 4, 5]) {
+      find(`ops – ${word} ${number}`);
+      expect(numbers()).toEqual([`${word} ${number}`]);
+      expect(shown()).toHaveLength(1);
+    }
+    find(`ops – ${word} 3`);
+    expect(shown()).toEqual([`Ops – ${word} 3`]);
+    expect(numbers()).toEqual([]);
+  });
+
+  it('numbers items whose names differ in white space alone, which look the same', () => {
+    mount([
+      { id: 'a', name: 'Ops team' },
+      { id: 'b', name: 'Ops  team' },
+    ]);
+    expect(screen.getAllByTestId('pick.number').map((node) => node.textContent)).toEqual(['no. 1', 'no. 2']);
+  });
+
   it('offers no control for further rows', () => {
     mount(make(50));
     expect(screen.queryAllByRole('button')).toEqual([]);
@@ -205,5 +300,23 @@ describe('CheckPicker', () => {
     }
     expect(seen).toHaveBeenLastCalledWith([]);
     expect(screen.queryByTestId('checks.chosen')).toBeNull();
+  });
+
+  it('names a chosen entry with its number where another one has the same name', () => {
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <CheckPicker
+          options={[...make(10), { id: 'z1', name: 'Twin' }, { id: 'z2', name: 'Twin' }]}
+          chosen={['z2']}
+          onToggle={() => undefined}
+          attributes={(id) => ({ 'data-testid': `check.${id}` })}
+          testId="checks"
+          label="Search names"
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('checks.chosen')).toHaveTextContent('Chosen (1): Twin – no. 2');
+    fireEvent.change(screen.getByTestId('checks.search'), { target: { value: 'twin – no. 2' } });
+    expect(screen.getAllByRole('checkbox')).toEqual([screen.getByTestId('check.z2')]);
   });
 });

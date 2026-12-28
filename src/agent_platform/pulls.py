@@ -170,12 +170,12 @@ AUTO_MERGE_CLASS_REASONS = (
 no class, also why the class its pull request declares does not hold."""
 _ASKED = "a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders)"
 AUTO_MERGE_PERSON = {
-    "not_admin": f"no task of an admin created it: {_ASKED}",
+    "not_admin": f"the hub could not confirm that a task of an admin created it: {_ASKED}",
     "not_eligible": _ASKED,
     "fork": "it comes from a fork: a person merges it",
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
-    "protected_path": "it changes a protected path: a person merges it",
+    "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""

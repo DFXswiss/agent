@@ -760,7 +760,7 @@
       "additionalProperties": false
     },
     "variant": {
-      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course; for a page (`limit`, `sort` or `before`) `subscriptions`, `orders` and `sections` hold only the entries of the listed subscriptions, with the ranks and figures of all",
+      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course; for a page (`limit`, `sort` or `before`) `subscriptions` and `orders` hold only the entries of the listed subscriptions, with the ranks and figures of all; `sections` does not follow the listed subscriptions: each of its totals, of a category and of a provider, holds its own first `limit` parts, the least free first and what is left out last, whatever `sort` and `before` say, with the figures of all",
       "type": "object",
       "properties": {
         "total": {

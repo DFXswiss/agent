@@ -68,6 +68,15 @@ workgroup, owner and kind (`HOUR_KINDS`: a session, a work VM, a CI VM that `hub
 history the same way (`backfill_hours`, `HOURS_RANGE`, `metric_rollup_cursor.hours_before`), never below the bound of
 `runner_usage_entity`. A key an hour no longer holds keeps its row with 0; no job deletes such a row.
 
+The marks of the fleet's charts (`hub.fleet_work_mark`, migrations `20261228004001_fleet_work_mark` and
+`20261228015409_fleet_marked_through`, read by `agent_hub.platform.fleet_steps`): at the end of the pass, in its
+transaction, the pass marks every longest step of the fleet's charts (`FLEET_STEP_SECONDS`) but the one that holds its
+clock whose sessions' and work VMs' rollups it wrote (`mark_fleet_steps`), and records in
+`metric_rollup_cursor.fleet_marked_through` the cursor up to which it marked. A pass that finds that column NULL or
+before the cursor it locked follows a writer that set no marks (the release before, during a rolling update): it marks
+every longest step of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's
+steps recomputes them at eight per pass. No mark is deleted.
+
 Every statement of the pass stays within ADR-1191's 100 ms (#2074, #2752): the pass reads the buckets of the received
 samples once (`read_touched`, in slices), and every recompute takes the keys that follow from them as parameters, a
 chunk, an hour, a two-hour bucket or a day per statement; the back-fills, the fold and the prunes go in such steps
@@ -1031,7 +1040,7 @@ def backfill_coarse(connection: Connection, now: datetime) -> int:
 @dataclass(frozen=True)
 class RollupPass:
     """What one pass did: rollup rows written, raw rows and rollups pruned, entities folded into the totals, two-hour
-    rows and device steps recomputed and back-filled."""
+    rows and device steps recomputed and back-filled, and the longest steps of the fleet's charts marked."""
 
     rolled_up: int
     samples_pruned: int
@@ -1045,6 +1054,7 @@ class RollupPass:
     usage_backfilled: int = 0
     hours: int = 0
     hours_backfilled: int = 0
+    fleet_marks: int = 0
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -1182,6 +1192,49 @@ def fill_usage(connection: Connection, touched: Touched, kept: datetime) -> int:
     return written
 
 
+FLEET_STEP_SECONDS = 21600
+"""The longest step of the fleet's charts, the steps the marks stand for; `agent_hub.platform.fleet_steps.STEPS` ends
+with it (one source: that module imports this one)."""
+FLEET_MARK = (
+    "INSERT INTO hub.fleet_work_mark AS m (ts) SELECT s.ts FROM (SELECT unnest(%(steps)s::timestamptz[]) AS ts"
+    " UNION SELECT generate_series(%(first)s::timestamptz, %(before)s::timestamptz - make_interval(secs => %(step)s),"
+    " make_interval(secs => %(step)s))) s ORDER BY s.ts ON CONFLICT (ts) DO UPDATE SET marks = m.marks + 1"
+)
+"""Mark longest steps of the fleet's charts whose work changed (`hub.fleet_work_mark`, migration
+`20261228004001_fleet_work_mark`): those of `steps`, and after a writer without marks every step from `first` up to
+`before` (`generate_series`; none while `first` is NULL), each once and in key order, as the fleet's pass takes the
+rows. A new row, or one mark more on a row there, done or open; idempotent in what it means (the step is open until the
+pass of the fleet's steps took in this mark)."""
+FLEET_MARKED = (
+    "UPDATE hub.metric_rollup_cursor c SET fleet_marked_through = c.received_through FROM"
+    " (SELECT fleet_marked_through FROM hub.metric_rollup_cursor WHERE id = 1) o WHERE c.id = 1"
+    " RETURNING o.fleet_marked_through"
+)
+"""Record that the pass marked up to the cursor it moved (`received_through`, its start) and return the point the
+pass before recorded (migration `20261228015409_fleet_marked_through`); the caller holds the row."""
+
+
+def mark_fleet_steps(connection: Connection, touched: Touched, now: datetime, since: datetime) -> int:
+    """Mark the longest steps of the fleet's charts (`agent_hub.platform.fleet_steps`) the samples of sessions and work
+    VMs of this pass touch (`FLEET_MARK`), in the pass's transaction, so a mark exists exactly when the rollups it
+    stands for do, also once the raw samples are pruned. Not the step that holds `now`: the fleet's pass recomputes the
+    hour before its own cursor in every pass, and that step's end is after `now`, so whichever fleet pass comes next
+    after this one commits still recomputes it. A writer without marks worked since the pass before that marked when
+    the point that pass recorded (`FLEET_MARKED`) is NULL or before `since`, the cursor this pass locked (a cursor of
+    `NEVER`: no pass took anything in yet): then every longest step from the one that holds the rollups' retention edge
+    is marked too, so the late work that writer took in reaches its steps. The caller moved the cursor to its start
+    and holds it; how many rows."""
+    current = _start(now, FLEET_STEP_SECONDS)
+    steps = sorted(step for step in touched.starts(TOTAL_KINDS, FLEET_STEP_SECONDS) if step < current)
+    marked = cast(tuple[datetime | None], connection.execute(FLEET_MARKED).fetchone())[0]
+    gap = since > NEVER and (marked is None or marked < since)
+    first = _start(now - ROLLUP_RETENTION, FLEET_STEP_SECONDS) if gap else None
+    if not steps and first is None:
+        return 0
+    params = {"steps": steps, "first": first, "before": current, "step": FLEET_STEP_SECONDS}
+    return connection.execute(FLEET_MARK, params).rowcount
+
+
 def roll_up(connection: Connection, now: datetime) -> RollupPass:
     """One pass of the rollup and the retention (module docstring); `now` is the hub clock."""
     with connection.transaction():
@@ -1217,6 +1270,9 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         connection.execute(KEPT_PLANS)
         samples = prune_samples(connection, bound, PRUNE_BATCH)
         rollups = prune_rollups(connection, min(kept, bound))
+        # the fleet's charts: the longest steps whose work changed, last, so the pass holds the rows of the marks
+        # only until it commits, in the same transaction as the rollups and the prune
+        marks = mark_fleet_steps(connection, touched, now, locked[0])
     return RollupPass(
         rolled_up=rolled,
         samples_pruned=samples,
@@ -1230,4 +1286,5 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         usage_backfilled=usage_backfilled,
         hours=hours,
         hours_backfilled=hours_backfilled,
+        fleet_marks=marks,
     )

@@ -2,10 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/deploy-entries-list.request.json",
   "title": "GET /v1/deploy-targets/{id}/entries request",
-  "description": "Query (ADR-849 section 3.5): the entries after the seq after (decimal from 0, default 0), at most limit (1 to 50, default 20). An unsigned request is the device's, authenticated by its X-Deploy-Time, X-Deploy-Nonce and X-Deploy-Signature headers (section 3.6); a signed one a member's who reads the target's workgroup.",
+  "description": "Query (ADR-849 section 3.5): the entries after the seq after (decimal from 0, default 0) in ascending order, or with before instead those before that seq, the newest first (a value above every seq starts at the newest entry; both together are 400 request_invalid), at most limit (1 to 50, default 20). An unsigned request is the device's, authenticated by its X-Deploy-Time, X-Deploy-Nonce and X-Deploy-Signature headers (section 3.6); a signed one a member's who reads the target's workgroup.",
   "type": "object",
   "properties": {
     "after": {
+      "$ref": "../common.json#/$defs/q_seq"
+    },
+    "before": {
       "$ref": "../common.json#/$defs/q_seq"
     },
     "limit": {
