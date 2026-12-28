@@ -403,7 +403,8 @@ WORK_BOUNDS: Mapping[str | None, timedelta] = {
     machine.WORK_RUNNING: machine.AUTHOR_WAIT,
 }
 """The longest wait of the machine for work of the task without a job of the step: for a review, or for the author of a
-head before its first job (`machine._authored`)."""
+head before its first job (`machine._authored`). A conflict without a job, whose repair auto-fix ordered before
+(`machine._repaired`), waits for work as a fix job does: until `machine.CHECKS_WAIT` (`machine._unpushed`)."""
 
 
 def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
@@ -411,7 +412,8 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
     Where the hub does not lead the workgroup it orders no fix job again: it asks after `machine.FIX_WAIT` unless
     somebody works on it (`worked`, `machine._unpushed`), and its question waits for a new head without an end."""
     if kept.job is None:
-        return _after(kept.since, WORK_BOUNDS.get(kept.reason))
+        repair = kept.step == machine.CONFLICT and kept.reason == machine.WORK_RUNNING
+        return _after(kept.since, machine.CHECKS_WAIT if repair else WORK_BOUNDS.get(kept.reason))
     if kept.delivered is None:
         return None
     bound = JOB_BOUNDS.get(kept.job)
@@ -519,10 +521,12 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
 def _event(kept: Kept, reason: str | None) -> Next:
     """The wait for a named event (module docstring, 5)."""
     began = kept.began
+    # where the hub leads, only an order auto-fix gave before is waited for, as long as for a fix (`machine._repaired`)
+    first = kept.job is None and not kept.hub
     waits: dict[str | None, tuple[str, datetime | None, timedelta | None]] = {
         machine.CHECKS_PENDING: (CHECKS, began, machine.CHECKS_WAIT),
         machine.LIGHT_MISSING: (HUB, began, machine.CHECKS_WAIT),
-        machine.AUTO_FIX: (HUB, began, machine.AUTO_FIX_WAIT if kept.job is None else machine.FIX_WAIT),
+        machine.AUTO_FIX: (HUB, began, machine.AUTO_FIX_WAIT if first else machine.FIX_WAIT),
         machine.CONFLICT_LIST: (HUB, began, machine.PREPARE_WAIT),
         machine.MERGE_UNKNOWN: (GITHUB, _at(kept.value.get("merge_since")), machine.MERGE_WAIT),
         machine.CHANGE_UNREAD: (HUB, kept.since, machine.CARRY_WAIT),

@@ -220,7 +220,7 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
     [
         ("checks", {"wait_reason": "checks_pending"}, "checks", ago(minutes=5), machine.CHECKS_WAIT),
         ("checks", {"wait_reason": "light_missing"}, "hub", ago(minutes=5), machine.CHECKS_WAIT),
-        ("conflict", {"wait_reason": "auto_fix"}, "hub", ago(minutes=5), machine.AUTO_FIX_WAIT),
+        ("conflict", {"wait_reason": "auto_fix"}, "hub", ago(minutes=5), machine.FIX_WAIT),
         ("conflict", {"wait_reason": "conflict_list"}, "hub", ago(minutes=5), machine.PREPARE_WAIT),
         (
             "observe",
@@ -811,6 +811,33 @@ def test_work_beside_a_rerun_without_a_job_ends_with_the_wait_for_it() -> None:
     # the end of the hub's own re-run is unknown
     own = state("checks", NOW, wait_reason="rerun_pending", rerun_since=format_time(NOW))
     assert derive(Pull(HEAD), own, LIVE, NOW).until is None
+
+
+def test_a_conflict_auto_fix_repairs_ends_when_the_machine_acts_again() -> None:
+    """The machine itself, while the hub leads and an order auto-fix gave before stands (`machine._repaired`). Red
+    before: the field named the wait for auto-fix without the hub's lead, and for work that of an author (Review 2 of
+    #3795)."""
+    found = cases.facts(leads=True, mergeable="conflict", fix_open=True)
+    busy, pull = replace(found, operating=True), Pull(found.head, hub=True)
+    second = timedelta(seconds=1)
+    waits = cases.step(found, State())
+    assert (waits.step, waits.order, waits.wait_reason) == ("conflict", None, machine.AUTO_FIX)
+    shows = derive(pull, waits.json(cases.NOW), None, cases.NOW)
+    assert (shows.kind, shows.step, shows.until) == ("waiting", "auto_fix", cases.NOW + machine.FIX_WAIT)
+    ends = [cases.step(found, waits, machine.FIX_WAIT + late).order for late in (0 * second, second)]
+    assert [order is None for order in ends] == [True, False]
+    works = cases.step(busy, waits, machine.FIX_WAIT + second)
+    assert (works.order, works.wait_reason) == (None, machine.WORK_RUNNING)
+    now = cases.NOW + machine.FIX_WAIT + second
+    shows = derive(pull, works.json(now), Live(nextstep.OPERATION, OP, cases.NOW), now)
+    assert (shows.kind, shows.step, shows.until) == ("running", "work_running", cases.NOW + machine.CHECKS_WAIT)
+    ends = [cases.step(busy, works, machine.CHECKS_WAIT + late).order for late in (0 * second, second)]
+    assert [order is None for order in ends] == [True, False]
+    # without the hub's lead auto-fix has its own time, then the session gets the job
+    own = replace(found, leads=False, fix_open=False, fixer=True)
+    waits = cases.step(own, State())
+    shows = derive(replace(pull, hub=False), waits.json(cases.NOW), None, cases.NOW)
+    assert (shows.step, shows.until) == ("auto_fix", cases.NOW + machine.AUTO_FIX_WAIT)
 
 
 def test_the_first_review_job_waits_for_a_subagent_and_never_for_an_operation() -> None:
