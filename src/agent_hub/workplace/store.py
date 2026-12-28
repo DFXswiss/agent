@@ -287,10 +287,10 @@ def admit(
     placement (`place`), also the caller's own device: the VM then takes the same placed path as on any other device.
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
-    device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
-    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
-    is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
-    this moves a session or a task.
+    device may take it: the feature, the keys, the class, or the caller itself takes no part), `refused` (only a device
+    held back after its refusal or loss could), `disk` (no eligible device holds the disk now), `busy` (one does, but
+    the order of a decision (`ranked`), its grant, CPU or RAM holds it back) - and is judged again after the retry time;
+    `impossible` only when no eligible device can ever hold the disk. Nothing of this moves a session or a task.
 
     `unready`: the caller's own device said with this request that it can start no work VM now (`starts.Request.
     unready`). It is left out like a device that refused the ticket (`REFUSAL_HOLD`), for as long as the ticket's
@@ -1053,6 +1053,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
+    assert reason is not None  # `admit` names a reason with every verdict but a placement
     if result in (CLOSED, starts.IMPOSSIBLE):
         ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
         return starts._end(db, seq, reason, ended, now, elsewhere=False)
@@ -1067,12 +1068,10 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
 
 
-def _held(reason: str | None, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
+def _held(reason: str, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
     """The added field `held_back` of a judged `waiting` (ML-16, `agent_hub.capacity.held`): why it waits, judged over
     every eligible device (`anywhere`), with the caller's figures that `admit` read, so nothing is read again
-    (ADR-1191); none without a reason."""
-    if reason is None:
-        return {}
+    (ADR-1191)."""
     capacity, reserved = figures or (None, disk.NONE)
     found = held_back(
         reason, capacity, cpus=cpus, memory_mib=memory_mib, disk_mib=disk_mib, reserved=reserved, anywhere=True
