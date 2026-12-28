@@ -572,6 +572,52 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(topOf(protocol, 'Line 5')).toBe(-geometry.client);
   });
 
+  it('keeps a line that begins above the view when it changes itself: a part of it opened, its text grown', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    const line = within(protocol).getByText('Line 5').closest<HTMLElement>('[data-key]')!;
+    const change = (height: number) => {
+      heights.set(line.dataset.key!, height);
+      act(() => resized());
+    };
+    scrollTo(protocol, 300);
+    const top = topOf(protocol, 'Line 5');
+    expect(top).toBeLessThan(0);
+    expect(topOf(protocol, 'Line 6')).toBeGreaterThan(0);
+    // the person opens a part of it (a click changes the size alone, as `<details>` does)
+    fireEvent.click(within(protocol).getByText('Line 5'));
+    change(LINE * 3);
+    expect(topOf(protocol, 'Line 5')).toBe(top);
+    expect(protocol.scrollTop).toBe(300);
+    // the next scroll notes the lines anew; its text grows without a click
+    change(LINE);
+    scrollTo(protocol, 300);
+    heights.set(line.dataset.key!, LINE * 2);
+    within(protocol).getByText('Line 5').append(document.createTextNode(' and more'));
+    await settle();
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    // so does a change of a text that stands there already
+    heights.set(line.dataset.key!, LINE);
+    scrollTo(protocol, 300);
+    heights.set(line.dataset.key!, LINE * 2);
+    within(protocol).getByText(/^Line 5/).lastChild!.nodeValue = ' and still more';
+    await settle();
+    expect(protocol.scrollTop).toBe(300);
+    // a click in another line changes nothing about which line is held
+    heights.set(line.dataset.key!, LINE);
+    scrollTo(protocol, 300);
+    fireEvent.click(within(protocol).getByText('Line 7'));
+    const next = topOf(protocol, 'Line 6');
+    change(LINE / 2);
+    expect(topOf(protocol, 'Line 6')).toBe(next);
+    expect(protocol.scrollTop).toBe(300 - LINE / 2);
+  });
+
   it('keeps the lines in view when older ones come in below a header that is wholly in view', async () => {
     const t = await taskWorld();
     await taskPage(t);

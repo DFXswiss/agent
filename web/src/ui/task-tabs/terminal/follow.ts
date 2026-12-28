@@ -6,8 +6,9 @@
 //   follows again. While the person is away, the first line that begins in view stays where it is: its place is noted on
 //   every scroll, and when the content changes (a further page of the list, which `ScrollKeeper` of `WindowedList`
 //   corrects at once, and lines that begin above the view and that the browser draws only later at their real height)
-//   the box scrolls back by the distance that line moved. Browsers with scroll anchoring do the same themselves; Safari
-//   before 27 has none.
+//   the box scrolls back by the distance that line moved. When the line over the top edge changes itself (the person
+//   opens a part of it, or its text grows), that line is held until the next scroll. Browsers with scroll anchoring
+//   keep the lines in place themselves; Safari before 27 has none.
 // - `useFillHeight`: in the page frame the protocol fills the height the window has left below its top, so its own box
 //   scrolls and the input stays docked at its bottom instead of the page growing with every line.
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
@@ -24,9 +25,15 @@ interface Line {
   readonly offset: number;
 }
 
-/** The first line that begins in view; when it is the first of all, the session's header, also the line in view `gap` rows below. */
-interface Anchor extends Line {
+/** A line that is held; when it is the first of all, the session's header, also the line in view `gap` rows below. */
+interface Place extends Line {
   readonly below: (Line & { readonly gap: number }) | null;
+}
+
+/** The line that is held while the person is away, and the line `over` the top edge above it, when there is one: that
+ *  one is held instead once it changes itself (`changed`). */
+interface Anchor extends Place {
+  readonly over: Place | null;
 }
 
 const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>('[data-key]')];
@@ -37,23 +44,40 @@ const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLE
 function firstInView(node: Element): Anchor | null {
   const { top: edge, bottom } = node.getBoundingClientRect();
   const rows = rowsOf(node);
-  const begins = (item: HTMLElement) => {
-    const { top } = item.getBoundingClientRect();
-    return top >= edge && top < bottom;
-  };
-  const row = rows.find(begins) ?? rows.find((item) => item.getBoundingClientRect().bottom > edge);
-  if (row === undefined) return null;
+  const first = rows.find((item) => item.getBoundingClientRect().bottom > edge);
+  if (first === undefined) return null;
   const line = (item: HTMLElement): Line => ({
     key: item.dataset.key!,
     offset: item.getBoundingClientRect().top - edge,
   });
-  const gap = row === rows[0] ? lineBelowFirst(rows, edge, bottom) : -1;
-  return { ...line(row), below: gap < 0 ? null : { ...line(rows[gap]!), gap } };
+  const place = (item: HTMLElement): Place => {
+    const gap = item === rows[0] ? lineBelowFirst(rows, edge, bottom) : -1;
+    return { ...line(item), below: gap < 0 ? null : { ...line(rows[gap]!), gap } };
+  };
+  const begins = rows.find((item) => {
+    const { top } = item.getBoundingClientRect();
+    return top >= edge && top < bottom;
+  });
+  return begins === undefined || begins === first
+    ? { ...place(first), over: null }
+    : { ...place(begins), over: place(first) };
+}
+
+/** The anchor after something happened at `targets`: the line over the top edge when it was in that line (the person
+ *  opens a part of it, or its text grows), so that what is opened or added comes in below the place it was opened at. */
+function changed(anchor: Anchor | null, targets: readonly (Node | null)[]): Anchor | null {
+  if (anchor === null || anchor.over === null) return anchor;
+  const { over } = anchor;
+  const inside = targets.some((target) => {
+    const element = target instanceof Element ? target : target?.parentElement;
+    return element?.closest<HTMLElement>('[data-key]')?.dataset.key === over.key;
+  });
+  return inside ? { ...over, over: null } : anchor;
 }
 
 /** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown): the
  *  line below the header once older lines came in between the two. */
-function keep(node: Element, anchor: Anchor): void {
+function keep(node: Element, anchor: Place): void {
   const rows = rowsOf(node);
   const at = rows.findIndex((item) => item.dataset.key === anchor.key);
   if (at < 0) return;
@@ -108,7 +132,7 @@ export function useFollowEnd(): {
   useLayoutEffect(() => {
     const node = box.current!;
     const inner = content.current!;
-    // at the end: to the end again; away: the first line in view back to its place
+    // at the end: to the end again; away: the line that is held back to its place
     const pin = () => {
       if (follow.current) scrollToEnd(node);
       else if (anchor.current !== null) keep(node, anchor.current);
@@ -118,10 +142,19 @@ export function useFollowEnd(): {
       anchor.current = follow.current ? null : firstInView(node);
       setAway(!follow.current);
     };
+    // a control of a line, by pointer or key; before the line changes
+    const onClick = (event: MouseEvent) => {
+      anchor.current = changed(anchor.current, [event.target as Node]);
+    };
     // the first lines and every later change of the content: new lines, a folded run opened, a page loaded
     pin();
     node.addEventListener('scroll', onScroll, { passive: true });
-    const changes = new MutationObserver(pin);
+    node.addEventListener('click', onClick, { capture: true });
+    const changes = new MutationObserver((records) => {
+      const targets = records.map((record) => record.target);
+      anchor.current = changed(anchor.current, targets);
+      pin();
+    });
     changes.observe(node, { childList: true, subtree: true, characterData: true });
     // a change of size without a change of the DOM: the window, full screen, fonts, rows drawn late
     const sizes = new ResizeObserver(pin);
@@ -129,6 +162,7 @@ export function useFollowEnd(): {
     sizes.observe(inner);
     return () => {
       node.removeEventListener('scroll', onScroll);
+      node.removeEventListener('click', onClick, { capture: true });
       changes.disconnect();
       sizes.disconnect();
     };
