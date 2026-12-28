@@ -2198,7 +2198,8 @@ describe("the person's own act (ADR-3726)", () => {
     };
     fireEvent.click(await give());
     await waitFor(() => expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the target deploys it'));
-    expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null });
+    const { account_id } = right;
+    expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null, account_id });
     expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });
 

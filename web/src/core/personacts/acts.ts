@@ -12,8 +12,8 @@
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`).
 // - `nameAccount`: tells the hub which GitHub account is the person's, from their own sealed record, so it can read the
 //   account's rights. The name proves nothing: the executor confirms it from the record before every write.
-// - `accountStore`: the account named last with its login, which the hub never learns; the page names it to the person
-//   before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
+// - `readAccount`: the account with its login, which the hub never learns, read anew each time; the page names it to the
+//   person before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
 // - `nameAccountOnce`: the same at the start of the app, so the right is known before a page asks for it.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
@@ -341,20 +341,8 @@ export interface Account {
   readonly login: string;
 }
 
-const accounts = new WeakMap<object, Account>();
-const listeners = new Set<() => void>();
-
-/** The account named last in the running app (`context`), null before; `subscribe` for `useSyncExternalStore`. */
-export const accountStore = {
-  of: (context: object): Account | null => accounts.get(context) ?? null,
-  subscribe: (listener: () => void): (() => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
-};
-
-/** Names the person's connected GitHub account to the hub; its number, null when none is connected. */
-export async function nameAccount(context: RequestsContext): Promise<number | null> {
+/** The person's connected GitHub account from their own sealed record, null when none is connected. */
+export async function readAccount(context: RequestsContext): Promise<Account | null> {
   let record: unknown;
   try {
     const answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
@@ -364,10 +352,15 @@ export async function nameAccount(context: RequestsContext): Promise<number | nu
     throw error;
   }
   const { body } = await openGithubBody(context, record);
-  accounts.set(context, { id: body.user_id, login: body.login });
-  listeners.forEach((listener) => listener());
-  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: body.user_id } });
-  return body.user_id;
+  return { id: body.user_id, login: body.login };
+}
+
+/** Names the person's connected GitHub account to the hub; its number, null when none is connected. */
+export async function nameAccount(context: RequestsContext): Promise<number | null> {
+  const account = await readAccount(context);
+  if (account === null) return null;
+  await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: account.id } });
+  return account.id;
 }
 
 /** The apps that named the account since they started. */

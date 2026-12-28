@@ -1,9 +1,9 @@
 // The words of an act of a person on GitHub (ADR-3726): what the hub names as open before it, why it is refused, and
 // why nothing came of it, with the code on request (calm pages C8). A condition is a code, or for a release a check that
 // did not pass as `<state>: <name>` (`agent_hub.release.exception.label`).
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { reasonKey, reasonValues } from '../../core/merges/model';
-import { accountStore } from '../../core/personacts/acts';
+import { type Account, readAccount } from '../../core/personacts/acts';
 import { CHECK_STATES } from '../../core/release/overview';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -88,7 +88,18 @@ export function reasonText(t: T, code: string): string {
 export function ActingAccount({ id }: { readonly id: number | null }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const known = useSyncExternalStore(accountStore.subscribe, () => accountStore.of(app.tasks));
+  const [known, setKnown] = useState<Account | null>(null);
+  useEffect(() => {
+    let live = true;
+    readAccount(app.tasks).then(
+      (account) => live && setKnown(account),
+      // a record that does not open here leaves the number
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, id]);
   if (id === null) return null;
   const account = known?.id === id ? known.login : String(id);
   return (

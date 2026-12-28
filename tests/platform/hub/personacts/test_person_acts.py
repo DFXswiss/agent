@@ -388,9 +388,9 @@ def test_the_executor_judges_the_account_it_opened(checkpoints: Checkpoints) -> 
     right(checkpoints, "write", 303)
     # the act stays bound to the account the person confirmed it for, also now that the other one has the right
     assert acts.may(request, account=303)[1]["reason"] == "account_changed"
-    acts.desk.execute("DELETE FROM hub.person_act")
     assert acts.may(acts.ordered("merge"), account=303)[1]["state"] == "write"
-    assert acts.desk.rows("SELECT account_id, role FROM hub.person_act") == [(303, "write")]
+    written = "SELECT account_id, role FROM hub.person_act WHERE written_at IS NOT NULL"
+    assert acts.desk.rows(written) == [(303, "write")]
 
 
 def test_ready_names_the_missing_reviews_and_the_draft(checkpoints: Checkpoints) -> None:

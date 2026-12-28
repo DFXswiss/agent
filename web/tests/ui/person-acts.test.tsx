@@ -272,9 +272,12 @@ describe('an act', () => {
     fireEvent.click(await screen.findByTestId('acts.do.close'));
     // the number alone while the person's own record is not open here, its login once it is
     expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
+    fireEvent.click(screen.getByTestId('acts.dialog.cancel'));
     await connectAccount(t);
-    await act(async () => nameAccountOnce(t.context));
-    expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account octo-cat writes this.');
+    fireEvent.click(screen.getByTestId('acts.do.close'));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.account')).toHaveTextContent('The GitHub account octo-cat writes this.'),
+    );
     fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
     expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent('Another GitHub account of yours');
     expect(orders(t)[0]).toMatchObject({ act: 'close', account_id: 42 });

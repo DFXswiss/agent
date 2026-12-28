@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -23,6 +24,7 @@ from tests.platform.hub.release.support import (
     BASE,
     HEAD,
     NUMBER,
+    Device,
     check,
     overview_row,
     red_checks,
@@ -242,6 +244,7 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
 def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     release_pull(checkpoints, state="closed")
+    Device(checkpoints.outbox.desk, UUID(str(checkpoints.scene.wg)))  # the offers are those of a deploy target
     worked_out(checkpoints.outbox.hub)
     right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
     own: dict[str, Any] = {"act": "rollout", "refusal": "not_merged", "conditions": [], "right": right, "node_id": None}
