@@ -1337,9 +1337,10 @@ Each entry names what leaves, who gets it today, the target rule and the package
     The views of a board take the same query (`H/boards/routes.py:240`, `:276`, `:316`), and so does the condition of a rule (`H/automation/catalog.py:158-171`, `H/automation/engine.py:582`).
     The lists and counters of tasks also take `overview`, `situation` and `work_state` as parameters of their own (`H/tasks/routes.py:606-608`, `:751-753`, `:898-900`, `:976-978`), and `GET /orgs/{org}/attention` takes the first two.
     Hiding the reason in the row is therefore not enough: whether a task is in the answer, in which group and in which count, tells the state of a hidden pull request.
-    Target: query, boards, lists, groups and counters judge the attention within the reach of the reader, which is the attention the task has without its hidden pull requests.
-    The kept counts (`H/tasks/kept.py`) follow the same attention, and a rule has no reader, so it judges within the reach of the workgroup of the task.
-    A selection by a hidden state gives the same answer as in a database without that pull request, cursors and totals included.
+    Target: query, boards, lists, groups, counters and rules judge the attention within the reach of the task's workgroup, as the filter Task does.
+    It is the attention the task has without the pull requests whose repository is not assigned to that workgroup, and it is the same for every reader, also for one whose own reach is wider.
+    The kept counts (`H/tasks/kept.py`) follow the same attention.
+    A selection by the state of such a pull request gives the same answer as in a database without it, cursors and totals included.
     Package: RA-07.
 33. **A vault item sent to GitHub.**
     `web.request` sends an item its owner released to the origin that owner named, and follows no redirect (`R/vaultuse/web.py`).
