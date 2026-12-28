@@ -809,12 +809,13 @@ def test_a_failure_that_is_no_exception_ends_the_run_and_marks_its_transaction_a
                 if orders._RUNNING.get(id(hub_context)) is ended:
                     del orders._RUNNING[id(hub_context)]
             ended.set()
-    assert "the flushing thread ended by a failure" in caplog.text
     order = orders.place(hub_context, USER, "b", lambda: b"b", leaving=True)
     order.answer.result(WAIT)
     orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=2, hash="b"))
     _settled_flush()
     assert orders.durable(order)
+    # the first run logs its end after it is marked as ended: the one thread runs the second only after that
+    assert "the flushing thread ended by a failure" in caplog.text
     assert (calls, paused) == ([1, 1], [])
 
 
