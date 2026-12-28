@@ -58,7 +58,7 @@ SEEDED = (*SEEDED_PULLS, "hub.core_pull_facts", "hub.pr_involvement", "hub.pr_li
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 
-MERGING = f"""
+MERGING = """
 INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, handed, updated_at)
 SELECT DISTINCT l.wg_id, l.epoch, l.tag, 'merging', repeat('A', 43), repeat('A', 43),
   md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, now()

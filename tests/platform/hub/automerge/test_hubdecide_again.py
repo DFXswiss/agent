@@ -147,9 +147,7 @@ def test_a_merge_of_the_executor_ends_the_link_without_a_report(checkpoints: Che
     assert hub_rows(checkpoints)[-1] == ("merged", "hub", None, None)
 
 
-def test_an_attempt_whose_request_waits_or_runs_is_not_decided(
-    checkpoints: Checkpoints, decisions: list[Any]
-) -> None:
+def test_an_attempt_whose_request_waits_or_runs_is_not_decided(checkpoints: Checkpoints, decisions: list[Any]) -> None:
     ident = handed(checkpoints)
     decisions.clear()
     assert hub_pass(checkpoints) == 0  # queued
@@ -237,7 +235,7 @@ def test_a_link_still_held_stays_left_alone_after_a_write_of_another_workgroup(c
     assert kept
     hubdecide.again(wg=uuid4())
     hubdecide.again(repo=uuid4())
-    assert hubdecide.TRIED == kept
+    assert kept == hubdecide.TRIED
     hubdecide.again(repo=repo_of(checkpoints))
     assert hubdecide.TRIED == {}
     assert hub_pass(checkpoints) == 0  # decided again, and still held by its red guard

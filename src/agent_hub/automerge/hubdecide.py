@@ -331,9 +331,7 @@ def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
 def _pulls_left_alone(now: datetime) -> list[tuple[UUID, int, datetime]]:
     """The pull requests with the build whose links the hub leaves alone now (`TRIED`, `_TRIED_PULL`), each once."""
     with _TRIED_LOCK:
-        found = {
-            (pull[0], pull[1], built) for built, until, pull in TRIED.values() if pull is not None and until > now
-        }
+        found = {(pull[0], pull[1], built) for built, until, pull in TRIED.values() if pull is not None and until > now}
     return sorted(found, key=lambda each: (str(each[0]), each[1], each[2]))
 
 
