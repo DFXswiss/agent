@@ -247,17 +247,30 @@ class Bench:
         for kind in limits.PER_MINUTE:  # the requests are measured, not the rate limits of one client
             monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
         self.over: dict[str, list[float]] = {}
+        self.spent: list[tuple[float, str]] = []
+        """The statements since the last request began, whose figures explain a slow one."""
+        counted = timing.TIMINGS.statement
+
+        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+            self.spent.append((round(seconds * 1000, 1), f"{owner} {shape.text[:60]}"))
+            counted(owner, shape, seconds)
+
+        monkeypatch.setattr(timing.TIMINGS, "statement", statement)
 
     def ask(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> None:
         """`RUNS` times the pages of a list until `limit` rows are held, the list ends or `PAGES` are read."""
         events = path.endswith("/events")
         rows, following, way = ("events", "next_after", "after") if events else ("rows", "next_before", "before")
         first, held, pages = len(self.hub_time.seconds), 0, 0
+        slowest: tuple[float, list[tuple[float, str]]] = (0.0, [])
         for _run in range(RUNS):
             held, pages, asked = 0, 0, dict(query)
             while pages < PAGES:
+                self.spent.clear()
                 response = actor.browser.get(path, params=asked, extensions={"contract": False})
                 assert response.status_code == 200, response.text
+                if self.hub_time.seconds[-1] > slowest[0]:
+                    slowest = self.hub_time.seconds[-1], sorted(self.spent, reverse=True)[:5]
                 body, pages = response.json(), pages + 1
                 held += len(body[rows])
                 if body[following] is None or held >= int(query.get("limit", "50")):
@@ -266,6 +279,8 @@ class Bench:
                 asked.pop("total", None)  # goes with the first page alone
         took = self.hub_time.seconds[first:]
         print(f"ms {name}: slowest {max(took) * 1000:.1f} of {len(took)} requests; {held} rows in {pages} pages")
+        if max(took) > BOUND / 2:
+            print(f"   {name}: {slowest[1]}")
         if max(took) > BOUND:
             self.over[name] = [round(seconds * 1000, 1) for seconds in took if seconds > BOUND]
 

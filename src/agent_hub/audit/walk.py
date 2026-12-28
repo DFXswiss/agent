@@ -19,9 +19,9 @@ instead:
   at most `EDGE`. A page with an end of its window jumps there first, every page with a window again after a step
   without a row, and it ends when no row of the window is left.
 
-The page ends when it is full, when the leading run has no further entry, or after the step in which `PAGE_SECONDS`
-have passed. In the last case it may hold fewer rows than asked for, even none, and its cursor names the place it
-reached: the next page goes on there, so no row is lost or repeated.
+The page ends when it is full, when the leading run has no further entry, or when a further step as long as its longest
+one would end after `PAGE_SECONDS`. In the last case it may hold fewer rows than asked for, even none, and its cursor
+names the place it reached: the next page goes on there, so no row is lost or repeated.
 
 **Members.** A member who is no admin reads the rows of the workgroups the member reads and own actions. Every run is
 made of such rows alone (own actions merged with the workgroups), so a cursor never names another row. The range of a
@@ -47,7 +47,7 @@ from agent_hub.events import ahead, totals
 Connection = psycopg.Connection[Any]
 clock = time.monotonic
 PAGE_SECONDS = 0.03
-"""How long a page takes further steps, as `agent_hub.events.read.PAGE_SECONDS`: a page whose rows come from the disk
+"""The time a page plans its steps for, as `agent_hub.events.read.PAGE_SECONDS`: a page whose rows come from the disk
 ends after fewer of them instead of taking longer than the 100 ms of its call."""
 ENTRIES = 5000
 """The index entries one step reads per run at most, spread over its ranges."""
@@ -65,7 +65,7 @@ RELEASED = f"{totals.RELEASED}; SET LOCAL enable_incremental_sort TO DEFAULT"
 """Around the statements of the indexes: each asks for an order only its own index yields (`scan_statement`). A table
 without statistics would otherwise be read through an index that yields the first column of the order alone, the rest
 sorted: every row of the organization for the ranges of a few actions."""
-EDGE = 20_000
+EDGE = 10_000
 """The entries `_jump` passes in the first and in the last day of a window at most."""
 DAY = "((at AT TIME ZONE 'UTC')::date)"
 """The UTC day of a row, as `audit_org_day` holds it."""
@@ -272,7 +272,8 @@ def rows_statement(asked: Asked, columns: str, seqs: list[int]) -> tuple[str, li
 def jump_statement(asked: Asked, at: int) -> tuple[str, dict[str, Any]]:
     """The statement that finds the newest row of the organization in the time window below `at`, and its parameters:
     one probe per UTC day from the organization's first to its last. In a day the window cuts it passes at most `EDGE`
-    entries outside the window and then names the last of them, from which a further search goes on."""
+    entries outside the window. The second column is the newest entry at which such a search ended without a row: when
+    it is newer than the row found, a further search goes on below it."""
     first = None if asked.since is None else asked.since.astimezone(UTC).date()
     last = None if asked.until is None else (asked.until.astimezone(UTC) - timedelta(microseconds=1)).date()
     params: dict[str, Any] = {**_named(asked, at), "first": first, "last": last}
@@ -282,11 +283,13 @@ def jump_statement(asked: Asked, at: int) -> tuple[str, dict[str, Any]]:
     rows += " ORDER BY (- seq)"
     inside = " AND ".join(_inside(asked))
     return (
-        "SELECT max(CASE WHEN d.day::date = ANY(%(cut)s::date[]) THEN coalesce("
-        f"(SELECT e.seq FROM (SELECT seq, at {rows} LIMIT {EDGE}) AS e WHERE {inside} LIMIT 1),"
-        f" (SELECT seq {rows} OFFSET {EDGE - 1} LIMIT 1)) ELSE (SELECT seq {rows} LIMIT 1) END)"
+        "SELECT max(f.seq), max(CASE WHEN f.seq IS NULL AND d.day::date = ANY(%(cut)s::date[])"
+        f" THEN (SELECT seq {rows} OFFSET {EDGE - 1} LIMIT 1) END)"
         f" FROM generate_series(greatest(%(first)s::date, {end} LIMIT 1))::timestamp,"
-        f" least(%(last)s::date, {end} DESC LIMIT 1))::timestamp, interval '1 day') AS d (day)",
+        f" least(%(last)s::date, {end} DESC LIMIT 1))::timestamp, interval '1 day') AS d (day)"
+        " CROSS JOIN LATERAL (SELECT CASE WHEN d.day::date = ANY(%(cut)s::date[])"
+        f" THEN (SELECT e.seq FROM (SELECT seq, at {rows} LIMIT {EDGE}) AS e WHERE {inside} LIMIT 1)"
+        f" ELSE (SELECT seq {rows} LIMIT 1) END AS seq OFFSET 0) AS f",
         params,
     )
 
@@ -294,18 +297,21 @@ def jump_statement(asked: Asked, at: int) -> tuple[str, dict[str, Any]]:
 def _walk(
     connection: Connection, asked: Asked, runs: Sequence[Run], at: int, *, limit: int, columns: str, seconds: float
 ) -> Page:
-    """Steps from `at` down until the page is full, the end is reached or `seconds` have passed, and always one."""
-    until, records = clock() + seconds, list[tuple[Any, ...]]()
+    """Steps from `at` down until the page is full, the end is reached or a further step would not end within `seconds`,
+    and always one."""
+    begun, longest, records = clock(), 0.0, list[tuple[Any, ...]]()
+    until = begun + seconds
     windowed = asked.since is not None or asked.until is not None
     jump = asked.until is not None
     while all(runs):  # a run without a range has no row, and each run holds every row of the page
-        if jump:
-            newest = connection.execute(*jump_statement(asked, at)).fetchall()[0][0]
-            if newest is None:
-                break
-            at = int(newest) + 1
-        low, seqs = _scan(connection, asked, runs, at, max(limit + 1 - len(records), ROWS_MIN))
-        found = list[tuple[Any, ...]]()
+        newest, edge = connection.execute(*jump_statement(asked, at)).fetchall()[0] if jump else (at - 1, None)
+        if newest is None and edge is None:
+            break
+        at = max(newest or 0, edge or 0) + 1
+        low, seqs, found = at - 1, list[int](), list[tuple[Any, ...]]()
+        if asked.reader is not None or (newest or 0) >= at - 1:  # else no row of the window lies above the edge, and
+            # the page may end there; the cursor of a member is no row of the search, but one of the member's own runs
+            low, seqs = _scan(connection, asked, runs, at, max(limit + 1 - len(records), ROWS_MIN))
         if seqs:
             connection.execute(ahead.ON)
             found = connection.execute(*rows_statement(asked, columns, seqs)).fetchall()
@@ -313,8 +319,9 @@ def _walk(
         records += sorted(found, key=lambda record: -record[0])
         if low is None or len(records) > limit:
             break
-        at, jump = low, windowed and not found
-        if clock() >= until:
+        at, jump, now = low, windowed and not found, clock()
+        begun, longest = now, max(longest, now - begun)
+        if now + longest >= until:
             return Page(records, at)
     return Page(records, None)
 
@@ -333,20 +340,22 @@ def _reach(connection: Connection, asked: Asked) -> frozenset[str]:
 
 def low_statement(asked: Asked, reach: frozenset[str], low: int, at: int) -> tuple[str, dict[str, Any]]:
     """The statement that finds the oldest row from `low` to below `at` in a workgroup the member reads, of the task or
-    session of `reach`, and its parameters."""
+    session of `reach`, among its oldest `ROWS` from `low` on, and its parameters. Its order is one only the index of
+    the task or session yields (`scan_statement`)."""
     assert asked.reader is not None
     name = min(reach)
     return (
-        f"SELECT seq FROM hub.audit WHERE {name}_id = %(key)s AND {name}_id BETWEEN %(key)s AND %(key)s"
-        " AND wg_id = ANY(%(readable)s) AND seq >= %(low)s::bigint AND seq < %(at)s::bigint ORDER BY seq LIMIT 1",
+        f"SELECT min(e.seq) FROM (SELECT seq, wg_id FROM hub.audit WHERE {name}_id >= %(key)s AND {name}_id <= %(key)s"
+        f" AND seq >= %(low)s::bigint ORDER BY {name}_id DESC, seq LIMIT {ROWS}) AS e"
+        " WHERE e.wg_id = ANY(%(readable)s) AND e.seq < %(at)s::bigint",
         {"key": asked.filters[name], "readable": sorted(asked.reader[1]), "low": low, "at": at},
     )
 
 
 def _readable_low(connection: Connection, asked: Asked, reach: frozenset[str], low: int, at: int) -> int | None:
     """The row `low_statement` finds."""
-    row = connection.execute(*low_statement(asked, reach, low, at)).fetchone()
-    return None if row is None else int(row[0])
+    found: int | None = connection.execute(*low_statement(asked, reach, low, at)).fetchall()[0][0]
+    return found
 
 
 def page(connection: Connection, asked: Asked, *, at: int, limit: int, columns: str) -> Page:

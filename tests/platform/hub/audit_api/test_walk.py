@@ -340,7 +340,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             for reached, own_index in (("task", "audit_task"), ("session", "audit_session")):
                 lowest = walk.low_statement(by_reader, frozenset({reached}), BASE + 20_000, BASE + 40_000)
                 lows = explained(walk.PINNED, lowest, mode)
-                assert lows == [(own_index, 5000)], (analyzed, mode, lows)  # the range alone, none of it readable
+                assert lows == [(own_index, walk.ROWS)], (analyzed, mode, lows)
             jumped = explained(walk.PINNED, walk.jump_statement(by_org, SEQ_MAX), mode)
             assert {index for index, _read in jumped} == {"audit_org_day"}, (analyzed, mode, jumped)
             assert sum(read for _index, read in jumped) <= 2 * walk.EDGE, (analyzed, mode, jumped)
