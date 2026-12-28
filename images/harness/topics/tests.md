@@ -59,8 +59,8 @@ row you cannot renew for such a reason.
 3. Ignore the row with its list's script: `--ignore "<name>" <time>`, at most 30 days ahead (`2027-01-10T00:00:00Z`).
    A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.
    The task repairs the row, is open, and is yours only if `task.capture` assigned it this row; a check refuses others.
-   Red only for over 100 ms, no task: `--ignore "<name>" <time> "106.2 ms: <statement or call>"`, at most 30 days.
-4. Name in the pull request the row, the time, the evidence that your change is not the cause, and its task or overrun.
+   A time over a bound never makes a test run red and is never the reason to ignore one of its rows (docs/a38.md).
+4. Name in the pull request the row, the time, the evidence that your change is not the cause, and its task.
 5. Finish your pull request now; do not wait for the repair.
 
 An ignored row holds nothing back until its time, and no review counts it as a finding.
