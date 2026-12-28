@@ -161,8 +161,10 @@ The review does not change files.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
 - **Every chart spans its card** ([ADR-3670](docs/platform/adr/3670-every-chart-spans-its-card.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout)): every chart of a time series in `web/src` is drawn with the shared `Chart` (`web/src/ui/charts`) or `LineChart` (`web/src/ui/calm`), never with an own SVG path, polyline, canvas or import of uPlot.
-  At every width it spans the content width of its card; below 861 px it is the drawing across the card with its value range above and its time range below, both naming the real ends of its scale.
-  A place narrower than its card (a table cell, a grid column, a flex item that shrinks) gives the chart the card's width on a phone.
+  At every viewport width it spans the content width of its card or container, at a height that makes its course readable: below 861 px the drawing is 128 px high, 64 px in a compact card, with its value range above and its time range below, both naming the real ends of its scale.
+  Below 861 px its container gives it the card's width: a table cell, a grid column or a flex item that shrinks takes a line of its own across the card.
+  From 861 px a chart in a cell of a table spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open, so the course stays readable without sideways scrolling of the page.
+  A small drawing beside a label is never the only drawing of a chart that has a card of its own.
   `web/tests/ui/charts-span-their-card.test.ts` names a chart drawn past the shared charts when it fails; what counts as a defect is in [REVIEW.md](REVIEW.md#every-chart-spans-its-card-web-client).
 - Branch from the current head of `develop`; stack on another pull request only as [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md) ("Draft publication") allows.
   Never push to `develop`, `staging` or `main`.

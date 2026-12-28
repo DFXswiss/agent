@@ -304,8 +304,10 @@ This is a binding rule of the owner of 2026-12-28 ([ADR-3670](docs/platform/adr/
 Each of these is a finding of the class `merge_blocker` with the harm `rule`:
 
 - A change draws a time series past the shared `Chart` (`web/src/ui/charts`) and `LineChart` (`web/src/ui/calm`): its own SVG path or polyline, its own canvas, or an import of uPlot, the sparkline or the uPlot chart outside `web/src/ui/charts`.
-- A chart is narrower than the content width of its card at some width, below 861 px included, also because its place (a table cell, a grid column, a flex item that shrinks) is narrower than the card.
-- A chart below 861 px is a small drawing beside a label, has a fixed width, or lacks the value range above or the time range below its drawing.
+- At some viewport width a chart does not span the content width of its card or container, or is lower than a readable course needs (below 861 px 128 px, 64 px in a compact card).
+- Below 861 px a chart is narrower than its card because its container (a table cell, a grid column, a flex item that shrinks) does not give it the card's width.
+- From 861 px a chart in a cell of a table does not span its cell, or the open chart's cell is narrower than 18 rem (288 px), or it makes the page scroll sideways.
+- A small drawing beside a label is the only drawing of a chart that has a card of its own, a chart below 861 px has a fixed width, or it lacks the value range above or the time range below its drawing.
 - A range does not name the real ends of the scale (the fixed top or else the largest value or highest stack, and the axis the wide chart computes), or a point does not stand at its time on that axis.
 - A screen reader hears a text of the chart twice, or a text of the visible rows is not in the drawing's name.
 - An entry is added to `ACCEPTED` of `web/tests/ui/charts-span-their-card.test.ts` for something that is a time series, or the check is weakened.

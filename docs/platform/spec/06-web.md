@@ -4513,7 +4513,7 @@ all still shown, in these places:
   Its data table also names the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load; they are no chart of their own.
   The second shows the work the platform carried per step in CPU core hours (`core_hours`).
   On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it.
-  Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range, its name and newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
+  Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
   These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
@@ -6008,20 +6008,22 @@ The long-task monitor
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
 - Every chart spans its card ([ADR-3670](../adr/3670-every-chart-spans-its-card.md), CONTRIBUTING.md "Every chart spans its card").
-  Every chart of a time series is drawn with the shared `Chart` (`web/src/ui/charts`) or the line chart `LineChart` (`web/src/ui/calm`), and at every viewport width it spans the content width of its card or container.
-  From 861 px the shared chart is the uPlot chart of §9.1.
-  Below 861 px it is an SVG drawing across the content width of its card, 128 px high (the only form of the drawing; no small drawing beside a label exists).
-  A row above the drawing names its value range from 0 to the top of its scale, written as the value axis of the wide chart writes it (`0 %–100 %`).
-  A row below the drawing names the start of its time axis at the left and its end at the right, written as the ticks of the wide chart's time axis.
+  Every chart of a time series is drawn with the shared `Chart` (`web/src/ui/charts`) or the line chart `LineChart` (`web/src/ui/calm`), and at every viewport width it spans the content width of its card or container, at a height that makes its course readable.
+  A small drawing beside a label is never the only drawing of a chart that has a card of its own.
+  From 861 px the shared chart is the uPlot chart of §9.1; in a cell of a table it spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open.
+  Below 861 px it is an SVG drawing across the content width of its card, 128 px high, 64 px in a compact card (the only form of the drawing).
+  A row above the drawing names its value range from 0 to the top of its scale, written as the value axis of the wide chart writes it, with a unit both ends share written once at the end (`0–100 %`, `0.00–4.50 core hours`).
+  A row below the drawing names the start of its time axis at the left and its end at the right, written as the ticks of the wide chart's time axis; an axis longer than 12 hours names the date of both ends, so a day back from now never reads as `11:05 – 11:00`.
   These are the real ends of the scale: the top is the fixed top of the chart or else its largest value (the highest stack of a bar chart), and the time axis is the one the chart shares with the chart above it, else the span of its preview, else up to the end of its last bar, else from its first to its last point.
   Every point stands at its time on that axis, so charts that share an axis begin and end at the same x; an axis of one point puts it in the middle and names its one time once.
   Hairlines mark the top and 0; there is no gutter at the left.
   The names of the series with their newest values (with a preview their values at now and its caption) stand below the drawing, each beside its colour.
-  A compact card (the platform overview, §7.6) draws its chart 64 px high and names its line with its value at the right of the value range instead.
+  A compact card (the platform overview, §7.6) draws its chart 64 px high and names the newest value of its line at the right of the value range instead (the name of the line repeats the card's title; the drawing's name for a screen reader keeps it); where both do not fit one line, the value wraps below the range and is never cut off.
   Its two rows stand directly against the drawing, and below 861 px the card keeps 8 px of room above and below instead of 12 px, so the platform overview stays within the height of C2 on a phone (measured in ADR-3670).
   A screen reader hears the drawing's name once: the names with their values, the value range and the time range; the visible rows are hidden from it.
   The line chart `LineChart` spans the content width of its card at 220 px, 180 px below `md`, with its largest value and 0 at the left and the first, middle and last time below it.
-  A place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card below `md`: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own on a phone (`line` of `ResponsiveTable`).
+  Below 861 px (`md`) a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own (`line` of `ResponsiveTable`).
+  From 861 px that cell is a column of the table, and the open timeline keeps a least width of 18 rem (288 px) there (`inCell` of `OpenJobMemory`), so its charts span a cell that is wide enough to read their course and the page does not scroll sideways (C12).
   `web/tests/ui/charts-span-their-card.test.ts` fails on a chart drawn past `Chart` and `LineChart` in `web/src`.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
