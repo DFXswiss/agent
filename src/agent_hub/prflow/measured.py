@@ -23,7 +23,8 @@ IS_ONE = (
 )
 """Over the row `p` of `hub.core_pull`, by the index `measuring_run_pull`."""
 KINDS: frozenset[IntentKind] = frozenset({"status", "ci_dispatch", "ci_recover", "ci_rerun", "ci_cancel"})
-"""What the flow still does: the light checks and the hub's explaining status, all without a model."""
+"""What the flow still does: the light checks and the hub's explaining status, all without a model; and it records that
+no start of the light checks helped (`kept`)."""
 
 
 def assessed(found: Assessment) -> Assessment:
@@ -33,4 +34,10 @@ def assessed(found: Assessment) -> Assessment:
 
 
 def kept(intents: Iterable[Intent]) -> tuple[Intent, ...]:
-    return tuple(intent for intent in intents if intent.kind in KINDS)
+    """The intents of `KINDS`, and the question `ci_lost` of the light checks: a record alone, without which a head
+    whose starts were all lost would end in silence."""
+    return tuple(
+        intent
+        for intent in intents
+        if intent.kind in KINDS or (intent.kind == "ask" and intent.detail.get("reason") == "ci_lost")
+    )

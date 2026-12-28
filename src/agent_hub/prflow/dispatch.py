@@ -33,9 +33,10 @@ gets no recovery (`light.manual_retry`) the head stayed without light checks unt
 A start GitHub answered with its own rate limit (`403` or `429` with the headers or the text of one, as the provider
 recognizes it) began no run either: `refused:limited_<code>` (`store.LIMITED`). The provider holds every further start
 until the reset GitHub names (`throttled`), and the planner records the next one, at most `plan.LIMITED_TRIES` times per
-head, open cycle and reason. It counts only when no workflow of the start was accepted, refused otherwise or left
-without an answer (`live.GitHubWriter._each`), so no workflow starts twice. Any other start of which one request was
-sent, a `403` for a missing permission and a lost answer among them, is never repeated so: its recovery is `ci_recover`.
+head, open cycle and reason, a budget beside `plan.TRIES`. It counts only when no workflow of the start was accepted,
+refused otherwise or left without an answer (`live.GitHubWriter._each`), so no workflow starts twice. Any
+other start of which one request was sent, a `403` for a missing permission and a lost answer among them, is never
+repeated so: its recovery is `ci_recover`.
 Nor is one refused for a lasting reason before any request (`not_found`, `cross_tenant`): the next would be refused as
 well.
 
