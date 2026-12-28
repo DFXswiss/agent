@@ -575,7 +575,7 @@ async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tupl
         raise CredentialUnavailable("missing")
     body = await _open(context, owner, kind, record)
     try:
-        yield cast(dict[str, Any], record), body
+        yield record, body
     finally:
         body.clear()
 

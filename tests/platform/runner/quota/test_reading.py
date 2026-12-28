@@ -48,7 +48,8 @@ async def readings(scene: Scene) -> list[dict[str, Any]]:
 
 
 def dead(provider: Provider) -> None:
-    provider.broken = httpx.Response(400, json={"error": "invalid_grant"})
+    """Refused without a mark of the record, so the round itself reports the need."""
+    provider.broken = httpx.Response(401, json={"error": "refresh_token_reused"})
 
 
 def works(provider: Provider) -> None:

@@ -221,18 +221,18 @@ def test_a_late_reading_of_the_record_before_never_replaces_the_one_of_the_new_l
     now = copy_of(meter, record) if names == "copy" else {"account_ref": "a" * 64}
     meter.hub.clock.advance(20)
 
-    def shown_with(seconds: float, named: dict[str, Any]) -> str:
-        body = meter.quota_body(writer.id, window("seven_day", 12), fetched=meter.time(seconds))
+    def shown_with(at: str, named: dict[str, Any]) -> str:
+        body = meter.quota_body(writer.id, window("seven_day", 12), fetched=at)
         body |= named | ({} if family is None else {"family": family})
         assert meter.status("quota", body, meter.low) == ("ok", None)
         answer = writer.browser.get("/v1/me/subscriptions", params={"list": "one"})
         [row] = [row for row in answer.json()["subscriptions"] if row["id"] == record]
         return str(row["reading"]["fetched_at"])
 
-    first = meter.time(-15)
-    assert shown_with(-15, now) == first
-    assert shown_with(-8, before) == first
-    assert shown_with(-3, now) == meter.time(-3)
+    first, late, second = (meter.time(seconds) for seconds in (-15, -8, -3))  # the clock of the scene moves on
+    assert shown_with(first, now) == first
+    assert shown_with(late, before) == first
+    assert shown_with(second, now) == second
 
 
 def test_a_removed_further_record_is_none_a_report_without_an_id_may_be_about(meter: Meter) -> None:

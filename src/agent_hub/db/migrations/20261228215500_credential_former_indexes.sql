@@ -7,7 +7,8 @@
 -- there: through `row_history_sel` the question read every kept row of the owner, more with every renewal.
 --
 -- - `row_history_credential_former`: the credential records of an owner that were removed, moved to another owner or
---   were the primary one and are no more. A renewal changes none of these, so it writes no entry.
+--   were the primary one and are no more, in the order of their IDs, which the question asks for: no other index has
+--   that order, so the database takes this one. A renewal changes none of these, so it writes no entry.
 -- - `row_history_credential_sig`: the kept versions of the credential records by their signature, which tells of the
 --   version a device measured whether it is one of the stored record. One entry per kept version.
 --
@@ -17,7 +18,7 @@
 -- data of its own: dropping one removes no row (KONZEPT E-66). The previous hub code runs on this schema unchanged.
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.row_history_credential_former;
-CREATE INDEX CONCURRENTLY row_history_credential_former ON hub.row_history (sel_id)
+CREATE INDEX CONCURRENTLY row_history_credential_former ON hub.row_history (sel_id, (row_key ->> 'id'))
   WHERE table_name = 'credential' AND (op = 'delete' OR old_values ->> 'owner_id' IS NOT NULL
     OR old_values ->> 'is_primary' = 'true');
 

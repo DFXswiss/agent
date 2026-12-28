@@ -14,7 +14,7 @@
     "(table_name, changed_at)",
     "(sel_kind, sel_id)",
     "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))",
-    "(sel_id) WHERE ((table_name = 'credential'::text) AND ((op = 'delete'::text) OR ((old_values ->> 'owner_id'::text) IS NOT NULL) OR ((old_values ->> 'is_primary'::text) = 'true'::text)))",
+    "(sel_id, ((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND ((op = 'delete'::text) OR ((old_values ->> 'owner_id'::text) IS NOT NULL) OR ((old_values ->> 'is_primary'::text) = 'true'::text)))",
     "(((old_values ->> 'sig'::text))) WHERE ((table_name = 'credential'::text) AND ((old_values ->> 'sig'::text) IS NOT NULL))"
   ],
   "writer": ["SELECT"],

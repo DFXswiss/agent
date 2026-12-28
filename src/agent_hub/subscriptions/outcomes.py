@@ -114,13 +114,15 @@ FORMER_PRIMARY = (
     " OR (h.op = 'update' AND h.row_key ->> 'id' <> %(stored)s"
     " AND (EXISTS (SELECT 1 FROM hub.credential k WHERE k.id = (h.row_key ->> 'id')::uuid AND k.kind = %(kind)s)"
     " OR EXISTS (SELECT 1 FROM hub.row_history d WHERE d.table_name = 'credential' AND d.op = 'delete'"
-    " AND d.row_key ->> 'id' = h.row_key ->> 'id' AND d.old_values ->> 'kind' = %(kind)s)))) LIMIT 1"
+    " AND d.row_key ->> 'id' = h.row_key ->> 'id' AND d.old_values ->> 'kind' = %(kind)s))))"
+    " ORDER BY h.row_key ->> 'id' LIMIT 1"
 )
 """Whether there was a record before the stored one that a report may be about: one of the same ID; for a report without
 an ID one of the owner's, of the kind, that was the primary one and was removed, moved to another owner or got a use of
 its own, which changes `is_primary` alone. The second line is the condition of the index
 `row_history_credential_former`, word for word: every renewal of a login keeps a row of its owner, and none of those is
-in the index."""
+in the index. The order means nothing; only that index has it, so the database never looks for the one row in the whole
+table instead."""
 NAMED = (
     "SELECT a.account_ref = %(account)s FROM hub.subscription_account a"
     " WHERE a.credential_id = %(stored)s AND a.account_ref IS NOT NULL"
