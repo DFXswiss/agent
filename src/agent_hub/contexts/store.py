@@ -157,6 +157,7 @@ from agent_hub.contexts import same, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
@@ -268,13 +269,50 @@ def own_session(
     row = connection.execute(
         "SELECT org_id, wg_id, task_id, id, device_id, depth FROM hub.session s WHERE s.id = %s", (session_id,)
     ).fetchone()
-    if row is None:
+    session = _own(row, view, device)
+    if main and cast(tuple[Any, ...], row)[5] != 0:
+        raise _invalid("/session_id")
+    return session
+
+
+def _own(row: tuple[Any, ...] | None, view: DeviceView, device: UUID) -> SessionRow:
+    """The session of a row `(org_id, wg_id, task_id, id, device_id, ...)`: `404 not_found` without one, `403 forbidden`
+    for one of another device or of a workgroup the device does not serve."""
+    if row is None or row[3] is None:
         raise HubError("not_found")
     if row[4] != device or not view.reads_wg(row[1]):
         raise HubError("forbidden")
-    if main and row[5] != 0:
-        raise _invalid("/session_id")
     return SessionRow(org_id=row[0], wg_id=row[1], task_id=row[2], session_id=row[3])
+
+
+_SESSION_EPOCH_OPERATION = (
+    "SELECT s.org_id, s.wg_id, s.task_id, s.id, s.device_id, EXISTS (SELECT 1 FROM hub.scope_epoch e"
+    " WHERE e.scope = 'wg' AND e.scope_id = s.wg_id AND e.epoch = %s),"
+    " o.session_id, o.type, o.state, COALESCE(o.finished_at, o.created_at)"
+    " FROM hub.session s LEFT JOIN hub.operation o ON o.id = %s WHERE s.id = %s"
+)
+"""The session, whether the epoch is one of its workgroup, and the operation, each by its primary key: one round trip
+of a request that writes a link or an involvement instead of two or three (ADR-1191)."""
+
+
+def own_session_in_epoch(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    session_id: str,
+    epoch: int,
+    *,
+    operation_id: str | None = None,
+) -> tuple[SessionRow, tuple[Any, ...] | None]:
+    """`own_session` of a main session or a subagent whose workgroup has the epoch (`400 request_invalid` at `/epoch`
+    otherwise), and the row `(session_id, type, state, end)` of the operation `operation_id`, None for one the hub does
+    not know."""
+    row = connection.execute(_SESSION_EPOCH_OPERATION, (epoch, operation_id, session_id)).fetchone()
+    session = _own(row, view, device)
+    facts = cast(tuple[Any, ...], row)
+    if not facts[5]:
+        raise _invalid("/epoch")
+    return session, None if facts[7] is None else facts[6:]
 
 
 class QuotaRefused(HubError):
@@ -565,10 +603,22 @@ def _chunk(connection: Connection, object_id: UUID, index: int) -> dict[str, Any
     return {"ct": b64u_encode(bytes(found[0]))}
 
 
+_DEVICE_CHUNK = (
+    "SELECT c.ct FROM hub.context_object o JOIN hub.context_chunk c ON c.object_id = o.id AND c.chunk_index = %s"
+    f" WHERE o.id = %s AND o.state = 'complete' AND o.kind = '{CONTEXT}' AND o.wg_id = ANY(%s::uuid[])"
+)
+"""One chunk of a complete checkpoint of the given workgroups, by the two primary keys."""
+
+
 def get_chunk(connection: Connection, view: DeviceView, object_id: UUID, index: int) -> dict[str, Any]:
-    """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup."""
-    _complete(connection, view, object_id)
-    return _chunk(connection, object_id, index)
+    """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup, in one statement whose answer comes in
+    PostgreSQL's binary format: a chunk holds up to 1 MiB, and its text form is twice as long and decoded once more
+    (ADR-1191)."""
+    wgs = uuid_array(wg for _org, wg in view.assigned())
+    found = connection.execute(_DEVICE_CHUNK, (index, object_id, wgs), binary=True).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    return {"ct": b64u_encode(bytes(found[0]))}
 
 
 def _log(connection: Connection, task_id: UUID, object_id: UUID) -> tuple[Any, ...]:
@@ -761,12 +811,7 @@ def link_pr(
     the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller after the commit).
     `aliases`, the tags of the same pull request under the workgroup's other epochs the device holds, mark its links
     with the oldest one (`same.record`, contracts/changes/PR-LINK-SAME.md), for a new link and a replay alike."""
-    session = own_session(connection, view, device, session_id, main=False)
-    known = connection.execute(
-        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
-    ).fetchone()
-    if known is None:
-        raise _invalid("/epoch")
+    session, _none = own_session_in_epoch(connection, view, device, session_id, epoch)
     places = [(epoch, tag), *aliases]
     # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
     # the link writers, `watch._reread`); after it only rows this request holds are marked: its own link (`same.join`:

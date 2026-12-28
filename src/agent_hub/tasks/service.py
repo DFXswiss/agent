@@ -1379,10 +1379,13 @@ def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
             closed = close_task(connection, task, now, actor, outcome.effects)
             stop_sessions(connection, closed, now, actor, outcome.effects)
             audit(connection, actor, "task.close", closed, now, detail={"by": "user"})
-            outcome.effects.org_frame(closed.org_id, "task", rows.task_json(connection, task_id) or {})
         else:
             unchanged()  # closing a closed task again
-        outcome.body = {"task": rows.task_json(connection, task_id)}
+        # read once, after the last change: the frame and the answer carry the same row (ADR-1191)
+        row = rows.task_json(connection, task_id)
+        if task.state != "closed":
+            outcome.effects.org_frame(task.org_id, "task", row or {})
+        outcome.body = {"task": row}
     return outcome
 
 

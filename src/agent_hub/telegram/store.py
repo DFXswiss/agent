@@ -38,8 +38,9 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   never holds a newer one: a higher version is a former record whose ID was written again); a report `ok` while
   another owner's row claims the bot is `409 id_conflict` (`bot_in_use`); both write nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
+- `standing(...)`: the outcome of a report that changes nothing, read without a lock and without a transaction.
 - `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail,
-  `audit_detail`).
+  `audit_detail`; a report's is `report_detail`).
 - `remove(connection, record_id, now)`: the record was deleted - its row stays, marked `removed_at` and unclaimed;
   `remove_owner(connection, owner, now)` the same for the owner's row when all records of a released orphaned
   registration go (`auth.jobs`).
@@ -122,21 +123,24 @@ def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, no
     return False
 
 
-def audit_detail(connection: Connection, owner: UUID, outcome: Outcome | None = None) -> dict[str, Any]:
-    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim, when a
-    report replaced the device or the counters what the row held before (`Outcome.previous`), and with a stored
-    mismatch the counters it reported (`Outcome.reported`)."""
+def audit_detail(connection: Connection, owner: UUID) -> dict[str, Any]:
+    """The detail of the `telegram.status` audit row of a write of the owner's record (`mirror`): the state and counters
+    of the owner's row and its claim."""
     stored = status(connection, owner)
     assert stored is not None  # only after a write of the owner's row
-    detail: dict[str, Any] = {
+    return {
         "state": stored["state"],
         "refused": stored["refused"],
         "blocked": stored["blocked"],
         "claimed": claimed(connection, owner),
     }
-    if outcome is not None:
-        detail.update({**(outcome.previous or {}), **(outcome.reported or {})})
-    return detail
+
+
+def report_detail(outcome: Outcome) -> dict[str, Any]:
+    """The detail of the `telegram.status` audit row of a report that changed the row, in the form of `audit_detail`
+    (`Outcome.row`): when the report replaced the device or the counters also what the row held before
+    (`Outcome.previous`), and with a stored mismatch the counters it reported (`Outcome.reported`)."""
+    return {**(outcome.row or {}), **(outcome.previous or {}), **(outcome.reported or {})}
 
 
 def stored_bot(connection: Connection, record_id: UUID) -> int | None:
@@ -181,12 +185,14 @@ class Outcome:
     replaced (E-66: every value the counters had at the hub); None for the row's first report (no device, no count
     before it) and for a report of the same device with the same counters; `reported` the counters a stored mismatch
     received (`reported_refused`, `reported_blocked`), which the row does not take (it keeps its own), so its audit row
-    keeps them (E-66); None for every other report."""
+    keeps them (E-66); None for every other report. `row` the state, the counters and the claim a changed row holds
+    after the report, so its audit row needs no further read (ADR-1191); None for an unchanged one."""
 
     changed: bool
     mismatch: bool = False
     previous: Mapping[str, Any] | None = None
     reported: Mapping[str, Any] | None = None
+    row: Mapping[str, Any] | None = None
 
 
 def report(
@@ -218,17 +224,80 @@ def report(
     if found.state == "ok" and found.bot_id is None:
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     records.lock_owner(connection, owner)
-    row = connection.execute(
-        "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
-        " FROM hub.telegram_bot_use u JOIN hub.credential c ON c.id = u.credential_id"
-        " WHERE u.owner_id = %s AND u.removed_at IS NULL FOR UPDATE OF u",
-        (owner,),
-    ).fetchone()
+    row = connection.execute(_REPORTED_ROW + " FOR UPDATE OF u", (owner,)).fetchone()
     if row is None:
         return None
-    state, refused, blocked, state_at, reporter, claimed, bot_id, record_id, version = row
+    state_at, record_id, version = row[3], row[7], row[8]
     if found.record != (record_id, version):
         raise HubError("version_conflict", detail={"expected": version, "reason": "record_outdated"})
+    outcome, written = _judged(row, device, found, may_claim=may_claim)
+    if written is None:
+        return outcome
+    try:
+        connection.execute(
+            "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s,"
+            " claimed = %s WHERE owner_id = %s AND removed_at IS NULL",
+            (
+                written.state,
+                written.refused,
+                written.blocked,
+                now if written.moved else state_at,
+                written.device,
+                written.claimed,
+                owner,
+            ),
+        )
+    except psycopg.errors.UniqueViolation as error:  # the update changes no key: `BOT_CONSTRAINT` is the bot's claim
+        if error.diag.constraint_name != BOT_CONSTRAINT:
+            raise
+        # no savepoint around the update (two round trips of every changed report): the refusal ends the transaction
+        raise _in_use() from None
+    return outcome
+
+
+_REPORTED_ROW = (
+    "SELECT u.state, u.refused, u.blocked, u.state_at, u.device_id, u.claimed, u.bot_id, u.credential_id, c.version"
+    " FROM hub.telegram_bot_use u JOIN hub.credential c ON c.id = u.credential_id"
+    " WHERE u.owner_id = %s AND u.removed_at IS NULL"
+)
+"""The owner's row with the version of its record, what a report is judged by (`_judged`)."""
+
+
+def standing(connection: Connection, owner: UUID, device: UUID, found: Report, *, may_claim: bool) -> Outcome | None:
+    """The outcome of a report that changes nothing, from one read without a lock; None for every other one - a change,
+    another record or version, no record -, which `report` decides under its locks. A row lock is a write of the
+    transaction, whose commit waits for a flush of the write-ahead log (ADR-1191 section 4), and most reports repeat
+    the last one. The one statement sees the row and the version of its record as one commit left them, so the answer
+    is the one `report` gives while no write of the record runs, or that of a report that came just before it."""
+    row = connection.execute(_REPORTED_ROW, (owner,)).fetchone()
+    if row is None or found.record != (row[7], row[8]):
+        return None
+    outcome, written = _judged(row, device, found, may_claim=may_claim)
+    return outcome if written is None else None
+
+
+@dataclass(frozen=True)
+class _Written:
+    """What a report that changes the row writes; `moved` whether `state_at` moves to now."""
+
+    state: str
+    refused: int
+    blocked: int
+    moved: bool
+    device: UUID | None
+    claimed: bool
+
+    def detail(self) -> dict[str, Any]:
+        """The row in the form of `audit_detail`."""
+        return {"state": self.state, "refused": self.refused, "blocked": self.blocked, "claimed": self.claimed}
+
+
+def _judged(
+    row: tuple[Any, ...], device: UUID, found: Report, *, may_claim: bool
+) -> tuple[Outcome, _Written | None]:
+    """The outcome of a report on the owner's row (`_REPORTED_ROW`, the record's version checked by the caller) and what
+    it writes, None when it changes nothing (`report`)."""
+    state, refused, blocked, state_at, reporter, claimed, bot_id = row[:7]
     mismatch = found.bot_id is not None and found.bot_id != bot_id
     new_state, new_refused, new_blocked = (
         ("mismatch", refused, blocked) if mismatch else (found.state, found.refused, found.blocked)
@@ -241,26 +310,17 @@ def report(
     new_device = reporter if mismatch else device
     # unchanged only with the same claim too: a correct `ok` after a released claim (a mismatch) claims again
     if not moved and not counted and (reporter, claim) == (new_device, bool(claimed)):
-        return Outcome(changed=False, mismatch=mismatch)
-    try:
-        with connection.transaction():
-            connection.execute(
-                "UPDATE hub.telegram_bot_use SET state = %s, refused = %s, blocked = %s, state_at = %s, device_id = %s,"
-                " claimed = %s WHERE owner_id = %s AND removed_at IS NULL",
-                (new_state, new_refused, new_blocked, now if moved else state_at, new_device, claim, owner),
-            )
-    except psycopg.errors.UniqueViolation as error:  # the update changes no key: `BOT_CONSTRAINT` is the bot's claim
-        if error.diag.constraint_name != BOT_CONSTRAINT:
-            raise
-        raise _in_use() from None
+        return Outcome(changed=False, mismatch=mismatch), None
+    written = _Written(new_state, new_refused, new_blocked, moved, new_device, claim)
     # a mismatch keeps the row's counters: its audit row keeps the ones the device reported (E-66)
     reported = {"reported_refused": found.refused, "reported_blocked": found.blocked} if mismatch else None
     # before the row's first report there is no device and no count; the same device's same counters replace nothing,
     # and neither does a mismatch (it keeps the row's device and counters; its own counters are in `reported`)
     if reporter is None or (reporter == new_device and not counted):
-        return Outcome(changed=True, mismatch=mismatch, reported=reported)
+        return Outcome(changed=True, mismatch=mismatch, reported=reported, row=written.detail()), written
     previous = {"previous_device_id": str(reporter), "previous_refused": refused, "previous_blocked": blocked}
-    return Outcome(changed=True, mismatch=mismatch, previous=previous, reported=reported)
+    outcome = Outcome(changed=True, mismatch=mismatch, previous=previous, reported=reported, row=written.detail())
+    return outcome, written
 
 
 def claimed(connection: Connection, owner: UUID) -> bool:

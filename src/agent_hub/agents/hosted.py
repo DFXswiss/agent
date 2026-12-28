@@ -97,9 +97,9 @@ _NEWEST_MAIN_SQL = (
 """`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
 columns only `status` judges."""
 _CHANNEL_SQL = (
-    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id FROM hub.session s"
-    " WHERE s.task_id = t.id AND s.depth = 0 AND s.device_id IS NOT NULL ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
-    f" s ON true{_THE_ONE}"
+    f"SELECT s.id, s.device_id, s.state{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id, s.state"
+    " FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 AND s.device_id IS NOT NULL"
+    f" ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true{_THE_ONE}"
 )
 """`channel`: as `_NEWEST_MAIN_SQL`, of the main sessions that have a device."""
 
@@ -192,8 +192,14 @@ def channel(connection: Connection, user: UUID) -> tuple[UUID, UUID] | None:
     main session waits for its device, or fails before it gets one, the device of the one before keeps the bot: it tells
     the chat that its messages are kept (ADR-706 section 4), where with no device serving nobody would answer and
     Telegram drops them after 24 hours. The new session's device takes the channel over as soon as it has one."""
+    found = channel_state(connection, user)
+    return None if found is None else found[:2]
+
+
+def channel_state(connection: Connection, user: UUID) -> tuple[UUID, UUID, str] | None:
+    """`channel` with the state of its session, from the same row (a status report needs both, ADR-1191)."""
     row = connection.execute(_CHANNEL_SQL, (user,)).fetchone()
-    return None if row is None or row[0] is None else (cast(UUID, row[0]), cast(UUID, row[1]))
+    return None if row is None or row[0] is None else (cast(UUID, row[0]), cast(UUID, row[1]), str(row[2]))
 
 
 _CONNECTED = (

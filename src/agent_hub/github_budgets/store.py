@@ -98,7 +98,8 @@ task."""
 WORD_UPSERT = (
     "INSERT INTO hub.github_budget_word AS w"
     " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    " SELECT %s, i, r, l, m, t, s, %s FROM unnest(%s::text[], %s::text[], %s::integer[], %s::integer[],"
+    " %s::timestamptz[], %s::timestamptz[]) AS u(i, r, l, m, t, s)"
     " ON CONFLICT (identity, resource, device_id) DO UPDATE SET"
     " rate_limit = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.rate_limit"
     f" WHEN EXCLUDED.reset_at = w.reset_at AND {_WORD_MORE_USED}"
@@ -111,7 +112,8 @@ WORD_UPSERT = (
     " reset_at = GREATEST(w.reset_at, EXCLUDED.reset_at),"
     " received_at = EXCLUDED.received_at"
 )
-"""A device's word on a budget (`hub.github_budget_word`). One device can carry two reporters of the same budget - the
+"""A device's words on its budgets (`hub.github_budget_word`), one statement for a report whose budgets are all named
+once (`_words_kept`, ADR-1191: one per budget before, a dozen round trips of a report of production). One device can carry two reporters of the same budget - the
 CI controller and its runner's daemon both report the App installation under the runner's device - so a word replaces
 the row only as GitHub's own word moves: a word of a later window (a later `reset`) replaces it, within the same window
 the limit and remaining of the word with the most used stay together (`view.limit_and_remaining`: what was used only
@@ -651,10 +653,39 @@ def _most_used(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> Item
     return replace(item, limit=int(limit), remaining=int(remaining))
 
 
+def _words_kept(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
+    """The device's words of a report (`WORD_UPSERT`), the rows sorted by budget, so two reports of one device take
+    their row locks in one order. A budget the report names again goes into a further statement, after the one before:
+    one statement changes a row only once, and the second word is judged against the row the first one left."""
+    rounds: list[dict[tuple[str, str], Item]] = []
+    for item in items:
+        name = (item.identity, item.resource)
+        free = next((found for found in rounds if name not in found), None)
+        if free is None:
+            free = {}
+            rounds.append(free)
+        free[name] = item
+    for found in rounds:
+        rows = [found[name] for name in sorted(found)]
+        connection.execute(
+            WORD_UPSERT,
+            (
+                device,
+                now,
+                [item.identity for item in rows],
+                [item.resource for item in rows],
+                [item.limit for item in rows],
+                [item.remaining for item in rows],
+                [_time(item.reset) for item in rows],
+                [_time(min(item.seen, now.timestamp())) for item in rows],
+            ),
+        )
+
+
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:
     """Store one report of `device` (module docstring): in the request only what the executors' view needs and what
-    ADR-1051 wrote before - each budget's word, the minutes and the windows' sessions, the latter two one statement
-    each for all budgets - and, when the fold needs any of its budgets (`_needed`), those budgets in one row of
+    ADR-1051 wrote before - each budget's word, the minutes and the windows' sessions, one statement each for all
+    budgets - and, when the fold needs any of its budgets (`_needed`), those budgets in one row of
     `hub.github_budget_report` (`REPORT_INSERT`), each with the device's merged word of its window (`_merged_word`),
     read before this report's words. The hours, the changes of the limit, the breakdown and the defects of
     its holds are written by the job `github_budgets.fold` (`fold`, ADR-1914 section 2b), out of the request (ADR-1191:
@@ -674,14 +705,12 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
     ]
     words: list[_Word] = []
     windows: dict[tuple[str, str, datetime], set[str]] = {}
+    _words_kept(connection, device, items, now)
     for item in items:
-        reset, seen = _time(item.reset), _time(min(item.seen, now.timestamp()))
-        word = (device, item.identity, item.resource, item.limit, item.remaining, reset, seen, now)
-        connection.execute(WORD_UPSERT, word)
         figures = _figures((item.counted, item.held, item.longest))
         words.append(_Word(item.identity, item.resource, item.limit, item.remaining, float(item.reset), figures))
         if item.sessions:
-            windows.setdefault((item.identity, item.resource, reset), set()).update(item.sessions)
+            windows.setdefault((item.identity, item.resource, _time(item.reset)), set()).update(item.sessions)
     if windows:
         keys = sorted(windows)
         literals = ["{" + ",".join(sorted(windows[key])) + "}" for key in keys]
@@ -812,13 +841,20 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
 
 
 def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[str, ...]]], now: datetime) -> None:
-    """The device's newest word on the events of each App (`hub.github_app_word`, the device's row replaced)."""
-    for slug, events in apps:
-        connection.execute(
-            "INSERT INTO hub.github_app_word (device_id, slug, events, received_at) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (slug, device_id) DO UPDATE SET events = EXCLUDED.events, received_at = EXCLUDED.received_at",
-            (device, slug, sorted(set(events)), now),
-        )
+    """The device's newest word on the events of each App (`hub.github_app_word`, the device's row replaced), one
+    statement for all of them, none without one; of an App named twice the last word. Each App's events go as an array
+    literal of quoted names (`[a-z_]` alone, by the contract): `unnest` takes no array of arrays of unlike length."""
+    newest = dict(apps)
+    if not newest:
+        return
+    slugs = sorted(newest)
+    literals = ["{" + ",".join(f'"{event}"' for event in sorted(set(newest[slug]))) + "}" for slug in slugs]
+    connection.execute(
+        "INSERT INTO hub.github_app_word (device_id, slug, events, received_at)"
+        " SELECT %s, s, e::text[], %s FROM unnest(%s::text[], %s::text[]) AS u(s, e)"
+        " ON CONFLICT (slug, device_id) DO UPDATE SET events = EXCLUDED.events, received_at = EXCLUDED.received_at",
+        (device, now, slugs, literals),
+    )
 
 
 ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE kind = 'owner' AND (retired_at IS NULL OR retired_at > %s)"
@@ -828,28 +864,33 @@ to, no owner whose webhook is live."""
 
 def record_owners(connection: Any, device: UUID, owners: Sequence[tuple[str, int]], now: datetime) -> None:
     """The device's newest word on the open pull requests of each owner that has an active hook
-    (`hub.github_owner_word`); an owner without one is not kept - the hub keeps no other owner's name."""
-    hooked = {str(row[0]) for row in connection.execute(ACTIVE_HOOKS, (now,)).fetchall()}
-    for owner, count in owners:
-        if owner not in hooked:
-            continue
-        connection.execute(
-            "INSERT INTO hub.github_owner_word (device_id, owner, open_changes, received_at) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (owner, device_id) DO UPDATE SET open_changes = EXCLUDED.open_changes,"
-            " received_at = EXCLUDED.received_at",
-            (device, owner, count, now),
-        )
+    (`hub.github_owner_word`), one statement for all of them, none without one; an owner without a hook is not kept -
+    the hub keeps no other owner's name. Of an owner named twice the last word."""
+    newest = dict(owners)
+    if not newest:
+        return
+    names = sorted(newest)
+    connection.execute(
+        "INSERT INTO hub.github_owner_word (device_id, owner, open_changes, received_at)"
+        " SELECT %s, o, c, %s FROM unnest(%s::text[], %s::integer[]) AS u(o, c)"
+        f" WHERE o IN ({ACTIVE_HOOKS})"
+        " ON CONFLICT (owner, device_id) DO UPDATE SET open_changes = EXCLUDED.open_changes,"
+        " received_at = EXCLUDED.received_at",
+        (device, now, names, [newest[name] for name in names], now),
+    )
 
 
 def apps(connection: Any, now: datetime, slugs: Iterable[str] | None = None) -> list[tuple[str, list[str]]]:
     """`(slug, missing events)` of every App an executor named within `view.APP_FRESH_S` (its newest word;
-    `view.missing_events`), ordered by slug; only `slugs` when named."""
+    `view.missing_events`), ordered by slug; only `slugs` when named, and nothing is read for none of them."""
+    wanted = None if slugs is None else set(slugs)
+    if wanted is not None and not wanted:
+        return []
     rows = connection.execute(
         "SELECT DISTINCT ON (slug) slug, events FROM hub.github_app_word WHERE received_at >= %s"
         " ORDER BY slug, received_at DESC",
         (now - timedelta(seconds=view.APP_FRESH_S),),
     ).fetchall()
-    wanted = None if slugs is None else set(slugs)
     return [(str(slug), view.missing_events(events)) for slug, events in rows if wanted is None or str(slug) in wanted]
 
 
@@ -858,7 +899,10 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
     (an `app` hook names no owner, `ACTIVE_HOOKS`) and open
     pull requests an executor named within `view.FRESH_S` (the most any executor named), ordered by owner; the seconds
     count from the newest of each active hook's last delivery (its creation while it has none), read through the index
-    of the deliveries per hook, one row each. Only `names` when named."""
+    of the deliveries per hook, one row each. Only `names` when named, and nothing is read for none of them."""
+    wanted = None if names is None else set(names)
+    if wanted is not None and not wanted:
+        return []
     rows = connection.execute(
         "SELECT w.owner, max(w.open_changes),"
         " (SELECT max(coalesce(last.received_at, h.created_at)) FROM hub.github_hook h"
@@ -868,7 +912,6 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
         " FROM hub.github_owner_word w WHERE w.received_at >= %s GROUP BY w.owner ORDER BY w.owner",
         (now, now - timedelta(seconds=view.FRESH_S)),
     ).fetchall()
-    wanted = None if names is None else set(names)
     found: list[tuple[str, int, int]] = []
     for owner, count, last in rows:
         if last is None or int(count) <= 0 or (wanted is not None and str(owner) not in wanted):

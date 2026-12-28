@@ -54,6 +54,7 @@ transcribes it offline; the transcript becomes the prompt. These routes take the
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -64,6 +65,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Empty, Uuid7
 from agent_hub.credentials.routes import MAX_SAFE_INTEGER, BotId
+from agent_hub.db.pool import single, transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal
@@ -115,22 +117,31 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
     session, record = UUID(body.session_id), (UUID(body.record_id), body.record_version)
     found = store.Report(body.state, body.refused, body.blocked, record, body.bot_id)
 
-    def work(connection: Any) -> bool:
-        serving = None if owner_id is None else hosted.channel(connection, owner_id)
-        if owner_id is None or serving != (session, device):
+    def serving(connection: Any) -> tuple[UUID, bool]:
+        """The owner this device and session serve, and whether the session may take a claim."""
+        serves = None if owner_id is None else hosted.channel_state(connection, owner_id)
+        if owner_id is None or serves is None or serves[:2] != (session, device):
             raise HubError(NOT_SERVING)
         # an ended newest main session still serves the chat ("not running"), but its device takes no claim
-        ended = connection.execute("SELECT state FROM hub.session WHERE id = %s", (session,)).fetchone()
-        may_claim = ended is None or ended[0] not in FINAL
-        outcome = store.report(connection, owner_id, device, found, now, may_claim=may_claim)
+        return owner_id, serves[2] not in FINAL
+
+    def repeated() -> store.Outcome | None:
+        """The outcome of a report that changes nothing, as most do: two reads, each on its own, with no lock and so no
+        flush of the write-ahead log at a commit (ADR-1191 section 4)."""
+        with single(context.pool) as connection:
+            owned, may_claim = serving(connection)
+            return store.standing(connection, owned, device, found, may_claim=may_claim)
+
+    def work(connection: Any) -> bool:
+        owned, may_claim = serving(connection)
+        outcome = store.report(connection, owned, device, found, now, may_claim=may_claim)
         if outcome is None:
             raise HubError("not_found")
-        if not outcome.changed:  # also a repeated mismatch: nothing written, only the pipeline's `request.write`
+        if not outcome.changed:  # the same report was stored between the read above and the lock
             unchanged()
             return not outcome.mismatch
         # every change is audited, with what it replaced (E-66);
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
-        detail = store.audit_detail(connection, owner_id, outcome)
         append_audit(
             connection,
             AuditRow(
@@ -141,13 +152,21 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
                 result="rejected" if outcome.mismatch else "ok",
                 device_id=device,
                 target_kind="user",
-                target_id=str(owner_id),
-                detail=detail,
+                target_id=str(owned),
+                detail=store.report_detail(outcome),
             ),
         )
         return not outcome.mismatch
 
-    if not await in_transaction(context, work):
+    def run() -> bool:
+        same = repeated()
+        if same is None:
+            with transaction(context.pool) as connection:
+                return work(connection)
+        unchanged()  # also a repeated mismatch: nothing written, only the pipeline's `request.write`
+        return not same.mismatch
+
+    if not await asyncio.to_thread(run):
         raise HubError("request_invalid", detail=BOT_POINTER)
     return {"forwarded_group": dict(FORWARDED_GROUP)}
 

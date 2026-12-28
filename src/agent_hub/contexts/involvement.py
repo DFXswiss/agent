@@ -197,16 +197,9 @@ def register(
     of any organization; a new row writes the task link of a listed core repository as before, else the row of
     `hub.pull_record_pull` of a repository the session's organization does not list
     (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing."""
-    session = store.own_session(connection, view, device, session_id, main=False)
-    known = connection.execute(
-        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
-    ).fetchone()
-    if known is None:
-        raise _invalid("/epoch")
-    operation = connection.execute(
-        "SELECT session_id, type, state, COALESCE(finished_at, created_at) FROM hub.operation WHERE id = %s",
-        (operation_id,),
-    ).fetchone()
+    session, operation = store.own_session_in_epoch(
+        connection, view, device, session_id, epoch, operation_id=operation_id
+    )
     if operation is None or operation[2] in UNFINISHED:
         raise HubError("not_found")
     if operation[0] != session.session_id or operation[2] != "succeeded":

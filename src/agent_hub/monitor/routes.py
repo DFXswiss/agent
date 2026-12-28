@@ -32,7 +32,7 @@ from pydantic import Field, StrictBool, StrictInt
 from agent_hub.auth.fields import B64u32, Empty, Strict, b64u_text, decode
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.access import device_view
+from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -360,7 +360,7 @@ async def list_monitors(
 
 def _device_task(connection: Any, context: HubContext, device: UUID, task_id: UUID) -> TaskRow:
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
-    if found is None or not device_view(connection, device, context.config.platform_root_key).reads_wg(found[0]):
+    if found is None or not device_view_read(connection, device, context.config.platform_root_key).reads_wg(found[0]):
         raise HubError("not_found")
     return cast(TaskRow, lock_task(connection, task_id))
 

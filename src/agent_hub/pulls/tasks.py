@@ -93,6 +93,15 @@ answer: the synchronizer asks again every `github_access.INSTALLED_SECONDS`, so 
 not run for an hour."""
 
 
+DEVICE_LIST = (
+    "SELECT ARRAY(SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL"
+    " AND full_name IS NOT NULL AND coordinated ORDER BY full_name),"
+    " (SELECT repos FROM hub.installation_reach WHERE org_id = %s AND read_at >= %s)"
+)
+"""The two lists of `device_list` in one statement and one row (ADR-1191): the coordinated core repositories, and what
+the installation reaches while that answer is fresh (null otherwise)."""
+
+
 def device_list(
     connection: Connection, view: DeviceView, core_org: str | None, now: datetime, *, all_repositories: bool = False
 ) -> dict[str, Any]:
@@ -115,17 +124,11 @@ def device_list(
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
         return {"org_id": None, "repositories": [], **extra}
-    rows = connection.execute(
-        "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
-        " AND coordinated ORDER BY full_name",
-        (core_org,),
-    ).fetchall()
-    core = [str(row[0]) for row in rows]
-    kept = connection.execute(
-        "SELECT repos FROM hub.installation_reach WHERE org_id = %s AND read_at >= %s",
-        (core_org, now - timedelta(seconds=INSTALLED_FRESH_S)),
-    ).fetchone()
-    installed: list[str] = [] if kept is None else [str(name) for name in kept[0]]
+    since = now - timedelta(seconds=INSTALLED_FRESH_S)
+    # one row always: two scalar subqueries
+    listed, kept = cast(tuple[Any, Any], connection.execute(DEVICE_LIST, (core_org, core_org, since)).fetchone())
+    core = [str(name) for name in listed]
+    installed: list[str] = [] if kept is None else [str(name) for name in kept]
     reached = {name for name in installed if NAMED_RE.fullmatch(name)} - set(core)
     more = sorted(reached)[: max(0, DEVICE_LIST_MAX - len(core))]
     if more:

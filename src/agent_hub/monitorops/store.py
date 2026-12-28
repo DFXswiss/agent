@@ -17,8 +17,8 @@
   state, for the device that runs the next check, delivers a wake or executes `monitor.result`. The hub never opens
   them.
 
-Every write needs the mode on and the task open (`409 conflict` reason `monitor_off`). Every function runs in the
-caller's transaction; the routes lock the task first.
+Every write needs the mode on and the task open (`409 conflict` reason `monitor_off`). Every write runs in the
+caller's transaction, whose route locks the task first; a sealed read is one statement on its own.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.recorder import unchanged
+from agent_hub.db.arrays import uuid_array
+from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
 from agent_hub.monitor import store as monitors
@@ -171,23 +173,35 @@ def interval(
     return interval_s
 
 
-def check(connection: Connection, task_id: UUID, version: int) -> dict[str, Any]:
-    """A stored check version (`404 not_found` for none)."""
-    found = connection.execute(
-        "SELECT sealed, sha256, size FROM hub.monitor_check WHERE task_id = %s AND version = %s", (task_id, version)
-    ).fetchone()
+CHECK = (
+    "SELECT c.sealed, c.sha256, c.size FROM hub.task t JOIN hub.monitor_check c ON c.task_id = t.id AND c.version = %s"
+    " WHERE t.id = %s AND t.wg_id = ANY(%s::uuid[])"
+)
+RUN = (
+    "SELECT r.state, r.error_code, r.check_version, r.result_sealed, r.state_sealed FROM hub.task t"
+    " JOIN hub.monitor_run r ON r.task_id = t.id AND r.id = %s WHERE t.id = %s AND t.wg_id = ANY(%s::uuid[])"
+)
+"""The two sealed reads, each with its right in one statement: the task in one of the device's workgroups. Their
+answers come in PostgreSQL's binary format: a sealed part holds up to 384 KiB, and its text form is twice as long
+(ADR-1191)."""
+
+
+def check(connection: Connection, view: DeviceView, task_id: UUID, version: int) -> dict[str, Any]:
+    """A stored check version of a task in the device's workgroups (`404 not_found` for none)."""
+    found = connection.execute(CHECK, (version, task_id, _wgs(view)), binary=True).fetchone()
     if found is None:
         raise HubError("not_found")
     return {"version": version, "sealed": bytes(found[0]), "sha256": found[1], "size": found[2]}
 
 
-def run(connection: Connection, task_id: UUID, run_id: UUID) -> dict[str, Any]:
-    """A run of the task with its sealed parts (`404 not_found` for a run of another task or none)."""
-    found = connection.execute(
-        "SELECT state, error_code, check_version, result_sealed, state_sealed FROM hub.monitor_run"
-        " WHERE id = %s AND task_id = %s",
-        (run_id, task_id),
-    ).fetchone()
+def _wgs(view: DeviceView) -> str:
+    return uuid_array(wg for _org, wg in view.assigned())
+
+
+def run(connection: Connection, view: DeviceView, task_id: UUID, run_id: UUID) -> dict[str, Any]:
+    """A run of a task in the device's workgroups with its sealed parts (`404 not_found` for a run of another task or
+    none)."""
+    found = connection.execute(RUN, (run_id, task_id, _wgs(view)), binary=True).fetchone()
     if found is None:
         raise HubError("not_found")
     state, error_code, version, result, kept = found
