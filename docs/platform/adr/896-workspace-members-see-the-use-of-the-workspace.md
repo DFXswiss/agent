@@ -160,8 +160,9 @@ Asked which way to go, the owner decided on
 - `GET /v1/me/subscriptions/usage` lists more subscriptions for a member (the workspace's, when used), each with its
   people and their sessions: the answer grows with the organization's use.
   Its bound of subscriptions grows from 1000
-  to 6200 (`usage.MAX_ANSWER`: 200 own records, the workspace up to the 5000 of the list, `shared.SHARED_ANSWER`, and
-  1000 others); like the list (ADR-788 section 2 l), an answer above it is logged (`subscriptions_usage_over_answer`)
+  to 6200 (since 2026-12-27 6400; `usage.MAX_ANSWER`: 200 own records of each agent program, the workspace up to the
+  5000 of the list, `shared.SHARED_ANSWER`, and 1000 others); like the list
+  (ADR-788 section 2 l), an answer above it is logged (`subscriptions_usage_over_answer`)
   and never cut - what a member may see is shown, and a workspace that large must page the answer first.
   The bound of
   10 000 people per subscription and of 500 sessions per person (`by_session`) is unchanged.
