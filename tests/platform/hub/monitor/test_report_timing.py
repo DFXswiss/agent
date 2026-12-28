@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -95,13 +96,19 @@ def test_the_largest_report_stays_within_100_ms_whatever_the_history(
 
 
 def test_the_read_of_the_untold_hits_takes_its_index(ops: Ops, migrated_db: HubDatabase) -> None:
-    task = _monitored(ops)
+    """The index holds untold hits of 21 tasks: the newest `rules.MAX_HITS` of the task read, 100 of each other."""
+    task, now = _monitored(ops), _now(ops)
+    read = f"SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s AND ({store.UNTOLD})"
     with migrated_db.admin() as admin:
-        admin.execute(_HISTORY, {"task": task, "now": _now(ops), "hits": 2_000})
-        admin.execute("ANALYZE hub.monitor_hit")
-        untold = admin.execute(
-            f"EXPLAIN SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s AND ({store.UNTOLD})", (task,)
-        ).fetchall()
-    plan = "\n".join(str(row[0]) for row in untold)
-    assert " using monitor_hit_untold on " in plan, plan
-    assert "Index Cond: (task_id = " in plan, plan  # the task's hits alone, not a walk through the whole index
+        admin.execute(_HISTORY, {"task": task, "now": now, "hits": 2_000})
+        for _ in range(20):
+            admin.execute(_HISTORY, {"task": uuid4(), "now": now, "hits": 100})
+        admin.execute(
+            "UPDATE hub.monitor_hit SET told_at = opened_at WHERE task_id <> %s OR opened_at >= %s",
+            (task, now - timedelta(seconds=rules.MAX_HITS)),
+        )
+        admin.execute("VACUUM ANALYZE hub.monitor_hit")
+        assert admin.execute(read, (task,)).fetchall() == [(rules.MAX_HITS,)]
+        plan = "\n".join(str(row[0]) for row in admin.execute(f"EXPLAIN {read}", (task,)).fetchall())
+    # the task's own hits by the key of that index, not a walk through those of every task
+    assert re.search(r"monitor_hit_untold\b.*\n +Index Cond: \(task_id = ", plan), plan
