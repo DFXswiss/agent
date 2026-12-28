@@ -1042,8 +1042,8 @@ def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
 
     async def main() -> tuple[str, list[bool]]:
         loop = asyncio.get_running_loop()
-        real, ahead = loop.time, 0.0
-        loop.time = lambda: real() + ahead  # type: ignore[method-assign]
+        real, ahead = loop.time, [0.0]
+        loop.time = lambda: real() + ahead[0]  # type: ignore[method-assign]
         driver = Driver(
             box,
             PLAN,
@@ -1064,7 +1064,8 @@ def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
         driver._mail = mail  # type: ignore[method-assign,assignment]
         code = await driver.run()
         held = [driver.lock.locked()]
-        for ahead in (hold / 2, hold):
+        for passed in (hold / 2, hold):
+            ahead[0] = passed
             for _pass in range(3):  # a timer that is due runs within the loop's next passes
                 await asyncio.sleep(0)
             held.append(driver.lock.locked())
