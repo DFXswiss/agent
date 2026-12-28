@@ -117,7 +117,7 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   to know which devices to tell (amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §1: also which other
   users see the subscription, with its measured use and never its owner, because their sessions may use it; amended by
   [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an organization names its owner
-  to the members of that organization).
+  by ID to the members of that organization).
   A device that re-seals or logs in a record keeps its `use` (an eligible device can
   read the token anyway; trusting its `use` adds nothing).
   The desired state of a device lists `shared_subscriptions: [{subscription_id,
