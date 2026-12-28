@@ -253,34 +253,38 @@ def _after_a_write(keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: py
     assert _build(keys) == 2
     create()
     writes, committed = _write_kinds(keys, owner, log)
-    worker.bind(keys.hub)
     lines: list[str] = []
     figures: dict[str, float] = {}
-    for name, (work, ids) in writes.items():
-        # the first write: a decision inside the window, the worker holding the announced work
-        held = Held()
-        monkeypatch.setattr(candidate_rows, "worker", held)
-        spent = committed(name, work)
-        candidate_rows.moved(**ids)  # type: ignore[arg-type]
-        inside = _decision(keys, caplog, create)
-        for queued in held.work:
-            queued(keys.hub)
-        # the second write: the window from its commit until the real worker has built both modes
-        monkeypatch.setattr(candidate_rows, "worker", worker)
-        spent_again = committed(name, work)
-        began = time.perf_counter()
-        candidate_rows.moved(**ids)  # type: ignore[arg-type]
+    worker.bind(keys.hub)
+    try:
+        for name, (work, ids) in writes.items():
+            # the first write: a decision inside the window, the worker holding the announced work
+            held = Held()
+            monkeypatch.setattr(candidate_rows, "worker", held)
+            spent = committed(name, work)
+            candidate_rows.moved(**ids)  # type: ignore[arg-type]
+            inside = _decision(keys, caplog, create)
+            for queued in held.work:
+                queued(keys.hub)
+            # the second write: the window from its commit until the real worker has built both modes
+            monkeypatch.setattr(candidate_rows, "worker", worker)
+            spent_again = committed(name, work)
+            began = time.perf_counter()
+            candidate_rows.moved(**ids)  # type: ignore[arg-type]
+            worker.wait()
+            window = (time.perf_counter() - began) * 1000
+            judged.verdicts = judged.releases = 0
+            after = _decision(keys, caplog, create)
+            assert (judged.verdicts, judged.releases) == (0, 0), name
+            lines.append(
+                f"E-87 write {name}: {spent:.1f} / {spent_again:.1f} ms; a decision inside the window {inside:.1f} ms;"
+                f" the window (commit to the real worker done, both modes) {window:.1f} ms; the first decision after it"
+                f" {after:.1f} ms"
+            )
+            figures[name] = after
+    finally:  # the worker outlives the test: the next one starts without this scene's hub
         worker.wait()
-        window = (time.perf_counter() - began) * 1000
-        judged.verdicts = judged.releases = 0
-        after = _decision(keys, caplog, create)
-        assert (judged.verdicts, judged.releases) == (0, 0), name
-        lines.append(
-            f"E-87 write {name}: {spent:.1f} / {spent_again:.1f} ms; a decision inside the window {inside:.1f} ms;"
-            f" the window (commit to the real worker done, both modes) {window:.1f} ms; the first decision after it"
-            f" {after:.1f} ms"
-        )
-        figures[name] = after
+        worker.bind(None)
     assert _stored(keys) == CANDIDATES
     print("\n" + "\n".join(lines))
     return figures
@@ -301,5 +305,7 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
 def test_after_a_write_the_worker_builds_the_lists_and_the_next_decision_judges_no_verdict(
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_after_a_write` in every test run, for each of the four kinds of write."""
+    """`_after_a_write` in every test run. Three of the four kinds of write can fail it: a platform log entry moves only
+    the lists of the mode with the verified platform state, and the scene's device is one of the organization, whose
+    decision reads the list without it."""
     _after_a_write(keys, caplog, monkeypatch)
