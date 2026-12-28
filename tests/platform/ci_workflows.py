@@ -195,9 +195,9 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 # The default CI budget: this module holds none of it. tests/platform/test_ci_budget.py holds the inventory of the
 # automatic jobs of each event (INVENTORY), which test_the_inventory_names_exactly_the_automatic_jobs_of_each_event
 # compares with the workflow files, and the budget (BUDGET_SECONDS), which test_every_event_stays_within_the_budget
-# proves for each event and test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts at its limit. The private API
-# repository also proves its budget with measured pairs, the times of its two light platform checks on one head. Such
-# pairs do not apply here: .agent/ci.json has one light check, the controller does not serve this repository
+# proves for each event and test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts at its limit. The private
+# API repository also proves its budget with measured pairs, the times of its two light platform checks on one head.
+# Such pairs do not apply here: .agent/ci.json has one light check, the controller does not serve this repository
 # (PLATFORM_CI), so no event starts a platform check, and none has a sample (PLATFORM_SAMPLES).
 # test_no_unaccounted_automatic_or_heavy_work there holds PLATFORM_CI to False: once the controller serves the
 # repository, that test fails, and the light check needs a measured time in the budget of each event that starts it.
@@ -313,7 +313,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "agent-core-prd.yaml": {**OFF, "digest": "8f195b3f01cc9445"},
     "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "216c84cc35bc6c93"},
     # the label is the gate's own start, on a Review 1 comment; the reviews of this repository are records, so in the
-    # ordinary case the hub starts the light checks on the record of Review 1 (HUB_DISPATCHES) and this gate does not run
+    # ordinary case the hub starts the light checks on the record of Review 1 (HUB_DISPATCHES), not this gate
     "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "73e046d6a4976351"},
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     # the links of the canceller's chain (ADR-957, addendum "One canceller row"): called only, no runner

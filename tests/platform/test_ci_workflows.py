@@ -50,7 +50,7 @@ def test_the_table_matches_every_workflow_file_of_the_repository() -> None:
 
 
 RELEASE_CALL = re.compile(r'(?:\[ "\$base" = ([\w-]+) \] && )?! gh workflow run ([\w.-]+) --ref "\$head" ')
-"""A dispatch of the release automation on the head branch of a pair, for the pair into one base only where it says so."""
+"""A dispatch of the release automation on the head branch of a pair; its condition may limit it to one base."""
 
 
 def release_dispatches(doc: Any) -> set[tuple[str, str]]:
@@ -94,7 +94,7 @@ def test_a_dispatch_on_another_branch_is_seen_at_its_call() -> None:
     assert release_dispatches(changed("staging:main'", "hotfix:main'")) != recorded
     assert release_dispatches(changed('[ "$base" = main ] && ! gh', '[ "$base" = staging ] && ! gh')) != recorded
     with pytest.raises(AssertionError):
-        release_dispatches(changed('platform-release-gate.yml --ref "$head"', 'platform-release-gate.yml --ref "$base"'))
+        release_dispatches(changed('release-gate.yml --ref "$head"', 'release-gate.yml --ref "$base"'))
 
 
 def test_the_hub_dispatches_the_light_workflows_with_the_required_input_head() -> None:
