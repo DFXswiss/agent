@@ -186,11 +186,12 @@ def _devices(keys: Keys) -> None:
 
 
 def _heartbeats(keys: Keys) -> None:
-    """A heartbeat of both scene devices with room, then one second on the hub's clock, which stands still otherwise: a
-    device that refused a session counts as free again after its next heartbeat (`agent_hub.scheduler.load`), so the
-    refused device of the request that follows is the only one it does not count, and the attempt goes to the other
-    one (`agent_hub.sessions.retry`)."""
+    """A heartbeat of both scene devices with room, one second after the last refusal and one second before the next on
+    the hub's clock, which stands still otherwise: a device that refused a session counts as free again after its next
+    heartbeat (`agent_hub.scheduler.load`), so the refused device of the request that follows is the only one it does
+    not count, and the attempt goes to the other one (`agent_hub.sessions.retry`)."""
     desk = keys.bill.meter.desk
+    keys.hub.clock.advance(1)
     for device in (keys.device, keys.issuer):
         desk.online(device, ROOM)
         desk.set_capacity(device, ROOM)
