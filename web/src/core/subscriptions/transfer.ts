@@ -41,6 +41,7 @@ import {
   openSubscription,
   type Program,
 } from '../credentials/subscriptions';
+import { orgsOf, servesOwn } from '../credentials/use';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -201,16 +202,27 @@ function unknownField(error: HubError): boolean {
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
- *  the second provider without one. Back at the user a use that names this organization alone ends, for both:
- *  it is the organization's own, and a person's record serves others only by the person's choice. */
+ *  the second provider without one. The use for the user's own sessions ends there: no session of the organization is
+ *  one. When the use named nothing else, it names the organization, so the record serves somebody and the hub's mirror
+ *  no longer names the user. Back at the user a use that names this organization alone ends, for both:
+ *  it is the organization's own, and a person's record serves others only by the person's choice. Beside the own
+ *  sessions, which a client from before left in the use on the way to the organization, it ends as well, and they
+ *  stay. */
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   if (move.direction === 'to_org') {
+    if (isUse(body.use) && servesOwn(body.use, move.userId)) {
+      const orgs = orgsOf(body.use, move.userId);
+      const others = body.use.pool || orgs.length > 0;
+      return { ...body, use: { pool: body.use.pool, orgs: others ? orgs : [move.org] } };
+    }
     if (move.provider !== 'claude' || body.use !== undefined) return body;
     return { ...body, use: { pool: false, orgs: [move.org] } };
   }
   const { use, ...rest } = body;
-  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
-  return own ? rest : body;
+  if (!isUse(use) || use.pool) return body;
+  const orgs = orgsOf(use, move.userId);
+  if (orgs.length !== 1 || orgs[0] !== move.org) return body;
+  return servesOwn(use, move.userId) ? { ...rest, use: { pool: false, orgs: [move.userId] } } : rest;
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
