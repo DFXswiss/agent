@@ -762,6 +762,62 @@ describe('a client behind another page', () => {
     expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
     expect(state(reader).messages.at(-1)).toMatchObject({ seq: 101, text: 'm100' });
   });
+
+  it('brings the unread count of a frame whose pull waited until the screen was left', async () => {
+    const { hub, a, raw } = await withHolder();
+    const first = await hub.sealed(a, raw, body('Anna', 'one'));
+    const B = connect(hub, await hub.user(), true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    expect(state(B).unread).toBe(1);
+    // while a visit's page is on its way, a message arrives, its frame queues a pull, and the screen is left
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      hub.answer.clear();
+      hub.insert(a.id, first.message);
+      frame(B, 'message');
+      leave();
+      return result;
+    });
+    hub.calls.length = 0;
+    await B.engine.readLatest();
+    await until(() => state(B).unread === 2);
+    await settle();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?limit=50', 'GET /v1/community']);
+  });
+
+  it('reads the rows of a changed role again at the next visit when the screen was left during the reading', async () => {
+    const { hub, a, raw } = await withHolder();
+    await hub.sealed(a, raw, body('Anna', 'one'));
+    const b = await hub.user();
+    const B = connect(hub, b, true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    hub.moderators.add(b.id);
+    hub.answer.set('GET /v1/community', (result) => {
+      leave();
+      hub.answer.clear();
+      return result;
+    });
+    await B.engine.refresh();
+    expect(state(B)).toMatchObject({ moderator: true });
+    expect(state(B).messages[0]!.actions).toEqual([]);
+    const again = B.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      again();
+      hub.answer.clear();
+      return result;
+    });
+    const reload = 'GET /v1/community/messages?after=0&limit=100';
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload]);
+    B.engine.watch();
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    expect(state(B).messages[0]!.actions).toEqual(['remove', 'mute']);
+  });
 });
 
 describe('live frames', () => {

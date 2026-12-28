@@ -381,14 +381,15 @@ export class Community {
     const overview = parseOverview(await this.#call('GET', '/v1/community'));
     if (!this.#current) return;
     // the actions of the loaded rows follow the reader's moderator role: a changed role reads them again, and the rows
-    // stay stale until a reading succeeded (a failed one is repeated by the next refresh; the key flow runs anyway)
+    // stay stale until a reading succeeded with the screen still open (one that failed, or that the screen was left
+    // during, is repeated by the next refresh with an open screen; the key flow runs anyway)
     if (this.#state.loaded && overview.patch.moderator !== this.#state.moderator) this.#stale = true;
     this.#patch({ ...overview.patch, phase: 'ready', code: null, me: this.#me });
     this.#figures(overview.figures);
     if (this.#stale && this.#watchers > 0) {
       await this.#reload().then(
         () => {
-          this.#stale = false;
+          this.#stale = this.#watchers === 0;
         },
         () => undefined,
       );
@@ -540,8 +541,11 @@ export class Community {
   #frame(change: string): void {
     if (!this.#alive || this.#started === null) return;
     // a new or a removed message changes the reader's figures: the pull brings the hub's new ones, the state does while
-    // no screen shows messages
-    const follow = () => (this.#watchers > 0 ? this.pullNew() : this.refresh());
+    // no screen shows messages, also when the screen was left before the pull had its turn (it reads nothing then)
+    const follow = async () => {
+      if (this.#watchers > 0) await this.pullNew();
+      if (this.#watchers === 0) await this.refresh();
+    };
     if (change === 'message' || change === 'delete') void follow().catch(() => undefined);
     else if (change === 'key' || change === 'mute') void this.refresh().catch(() => undefined);
     else if (change === 'request' && this.#key !== null) {
