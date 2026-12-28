@@ -171,12 +171,13 @@ def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]
     return found
 
 
-def covers(old: Any, before: str, new: Any, why: str) -> bool:
+def covers(old: Any, before: str, new: Any, why: str, now: datetime) -> bool:
     """Whether a commit with the row `old`, ignored for the reason `before`, already has the time of the row `new`,
-    which is ignored for `why`. A time for an overrun holds that run alone, and only while the row still says so: with
-    another reason in its place it would hold every later failure as well."""
-    moment, over = results.entries.moment, results.entries.overrun  # one time may be written in two forms
-    until, held = moment(new.ignored_until), moment(old.ignored_until)
+    which is ignored for `why`. Only a time that is in force there `now` counts: one no check reads, in another form or
+    too far ahead, ignored nothing, so the row is ignored anew. A time for an overrun holds that run alone, and only
+    while the row still says so: with another reason in its place it would hold every later failure as well."""
+    moment, over = results.entries.moment, results.entries.overrun  # a run may be written in two forms
+    until, held = (results.times.ignored(row.ignored_until, now)[0] for row in (new, old))
     if until is None or held is None or until > held:
         return False
     return bool(not over(before) or (moment(new.last_run) == moment(old.last_run) and over(why)))
@@ -196,7 +197,9 @@ def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: 
         rows = results.with_entries(table_at(root, commit), texts)
         before = {name: rows.get(name, results.EMPTY) for name in longer}
         said = reasons(texts, before)
-        longer = {name: row for name, row in longer.items() if not covers(before[name], said[name], row, why[name])}
+        longer = {
+            name: row for name, row in longer.items() if not covers(before[name], said[name], row, why[name], now)
+        }
     found = {name: results.refused(row.ignored_until, why[name], row.result, now) for name, row in longer.items()}
     return {name: why for name, why in found.items() if why}
 
