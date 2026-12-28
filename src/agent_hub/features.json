@@ -443,7 +443,7 @@
     },
     "work_vm_anywhere": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": false
