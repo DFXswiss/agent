@@ -1753,7 +1753,10 @@ The backup exports none of them: a restored hub projects its audit again.
 ### 2.7 Credentials and device requests
 
 - Table: `credential`
-  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscriptions of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47)
+  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscriptions of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47),
+    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool
+  - Address: a `claude_subscription` or `openai_subscription` record always holds the address of its account, sealed for its owner (ADR-1892 §6e, 04-crypto.md §4.4d, hub migration `20261227164000_subscription_owner_address`); CHECK `credential_address` refuses one without it and an address on another kind.
+    Only records from before that migration carry the mark `address_legacy` instead, until the address is stored; the trigger `credential_address` refuses the mark on every other record, except to the table's owner, who restores a backup
   - Notes: `is_primary` marks at most one record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `openai_subscription`, `mailbox` and `personal_rules`;
     no subscription is a primary one (owner decision of 2026-12-27, ADR-1882): for the kinds `claude_subscription` and `openai_subscription` nothing reads the mark, and until the next release the trigger `subscription_own_use_mark` keeps it on the record `hub.subscription_unnamed` names, for the previous hub code alone;
     several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration `0033_subscriptions`, ADR-090;
@@ -2891,8 +2894,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest limit a measuring device observed on a record, for every record alike.
     `quota_limit`, `quota_snapshot` and `quota_unreadable` kept it by owner; they are written no more and their rows stay (E-66).
 - Table: `subscription_need`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
+    `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`,
+    `record_version` (the version the report names; always set with `login_incomplete`, and without a meaning beside any other cause: the previous hub code changes the cause of a row and leaves it);
+    partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`
   - Notes: what a subscription of either agent program needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
+  - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
+  - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
 - Table: `subscription_account`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `account_ref` text NULL, `seen_at`, `source` (`upload`, `measured`)
   - `account_ref` is compared only among records of one kind: for `claude_subscription` the hex SHA-256 of `claude-account:` and the provider's account UUID, for `openai_subscription` that of `openai-account:`, the account ID, `:` and the lower-case address (ADR-1882 as amended on 2026-12-27).
@@ -2919,10 +2927,15 @@ The backup exports none of them: a restored hub projects its audit again.
     `user_id` is the admin, also when the admin's own agent uploaded the record.
     The end of the rotation copies them into `credential`; a row is never changed, `credential_id` has no foreign key
   - Notes: the job `subscriptions.prune_rotations` removes the rows of a reached epoch and those older than an hour; the person's next rotation removes the former upload
+- Table: `subscription_failure`
+  - Columns: `credential_id` PK → `credential` (deleted with it), `owner_id`, `cause` CHECK in (`rate_limited`,`unreachable`,`provider_error`,`invalid_answer`,`no_windows`,`unopened`,`no_login`,`no_device`), `failed_at`, `device_id` NULL (null: the hub's own `no_device`)
+  - Notes: why the newest measurement of a subscription gave no reading (ADR-1892 §6d, hub migration `20261227143500_subscription_failure`); replaced by a newer failure, ended by the next reading, earlier rows in `row_history`.
+    A subscription is listed only with a row here or a reading (`agent_hub.subscriptions.outcomes.HAS_OUTCOME`); the job `subscriptions.outcomes` writes `no_device` for a record without either two minutes after its last change
 - Table: `subscription_address` [AO]
   - Columns: `id` PK (identity), `record_id` (the `credential` it belongs to, no foreign key), `org_id`, `epoch` NULL (at least 1), `sealed` NULL (exactly 496 characters), `reason` CHECK in (`written`,`login`), `author_id` NULL, `written_at`; `sealed`, `epoch` and `author_id` are set exactly when `reason = 'written'`; index (`record_id`, `org_id`, `id` DESC)
-  - Notes: the e-mail address of a subscription sealed for the members of one organization (ADR-1892 §6c, 04-crypto.md §4.4d, hub migration `20261223200000_subscription_address`); the current address of a record in an organization is its row with the highest `id`; a person's login with a new account appends a row without `sealed` (`reason` `login`); never changed or deleted
-  - Notes: migration `20261224090137_subscription_address_head` adds `record_version` NULL (at least 1: the record version the writer opened) and the reason `absent` (the opened version names no address: a row without `sealed`), and the trigger `subscription_address_head` (after insert, enabled always) that keeps `subscription_address_head`
+  - Notes: the e-mail address of a subscription sealed for the members of one organization (ADR-1892 §6c, 04-crypto.md §4.4d, hub migration `20261223200000_subscription_address`); the current address of a record in an organization is its row with the highest `id`;
+    a login with a new account appends a row without `sealed` (`reason` `login`) for each organization it brings no address for, where the subscription is then in no list; never changed or deleted
+  - Notes: migration `20261224090137_subscription_address_head` adds `record_version` NULL (at least 1: the record version the writer opened) and the reason `absent` (written until ADR-1892 §6e only: a row without `sealed`), and the trigger `subscription_address_head` (after insert, enabled always) that keeps `subscription_address_head`
 - Table: `subscription_address_head`
   - Columns: `record_id`, `org_id`, `history_id` (the `subscription_address` row it holds), `epoch` NULL, `sealed` NULL (exactly 496 characters), `reason` CHECK in (`written`,`login`,`absent`), `record_version` NULL, `written_at`; PK (`record_id`, `org_id`); `sealed` and `epoch` are set exactly when `reason = 'written'`
   - Notes: the current row of `subscription_address` per record and organization (ADR-1892 §6c, hub migration `20261224090137_subscription_address_head`), written only by the insert trigger of that table, which replaces a row only with a newer one (`history_id`)
@@ -2938,7 +2951,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub writes the prepared rows of the chart "net free" of `GET /v1/me/subscriptions/summary` from it, in the same transaction (`subscription_course`, `subscription_newest`; ADR-091 §3e, ADR-2721, ADR-3046)
-  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, for a named record `history.record_program_reading`, 05-runner.md §10.6)
+  - Notes: also the samples of every `openai_subscription` record, a person's and an organization's (ADR-1882 as amended on 2026-12-21 and 2026-12-27; the latter's owner the organization), under that record, written after each `quota.family` (`history.record_program_reading`, 05-runner.md §10.6)
     with the states of a subscription and the limits of the record's ID
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
@@ -3281,7 +3294,8 @@ by its `org_id`, else (an account notification) by its recipient; `github_app` b
 `20261221110000_subscription_transfer`).
 Tables with more than one trigger: `credential` with three
 (`credential_history_rules` for `personal_rules` and the four `orchestrator_*` kinds, kept whole and sealed; `credential_history` for every other kind,
-without `ct`; migration `20261226100834_orchestrator_mission_history`; since migration `20261227125214_credential_update_history` for deletes alone, while the updates write the same rows once per statement, trigger `credential_history_updates` of `hub.keep_credential_updates()`) and `device` with two (`device_history`; `device_history_platform` for a platform device,
+without `ct` and without the sealed `address` of a subscription; migration `20261226100834_orchestrator_mission_history`; since migration `20261227125214_credential_update_history` for deletes alone,
+while the updates write the same rows once per statement, trigger `credential_history_updates` of `hub.keep_credential_updates()`) and `device` with two (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
 A changed `state_reason` of a session adds a history row only when the same update would not already write one for another watched column; otherwise that one row holds the old reason as well.

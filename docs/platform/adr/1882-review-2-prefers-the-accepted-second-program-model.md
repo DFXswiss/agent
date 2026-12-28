@@ -517,6 +517,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The devices of an organization are asked only once it holds a further record.
    In an admin's private organization the reviewer and the model picker (`choice._further_record`) ask them as well.
    A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
+   *Replaced on 2026-12-27: it reads the records that serve the organization in one statement (`shared.org_records`).*
    The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
 2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
    A lone primary record is judged as before (`_record_step`).
@@ -613,6 +614,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    Usable ones are ranked by the rule of the first program; one without a reading comes last.
    A used-up record or one that needs a login is passed over, and the next one is taken.
    Marks the hub keeps under the organization's family key (`limits.own_key`) count for the existing record only.
+   *Replaced on 2026-12-27: the hub keeps every mark and reading under the record's ID, for each record alike.*
    A session of an admin's private organization ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)) reads the records the same way, under its volume limit.
 3. **The fallback of Review 2.**
    The preferred model stays while one record of the organization or the owner's own access is usable.
@@ -875,7 +877,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
    So does the section "Model access of the organization" per subscription of the operator.
-   So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`), also one listed only because its address could not be stored: the web takes the provider from the `kind` that `addresses` names for the record, and guesses none for a kind it does not know.
+   So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`).
    So do the subscriptions that need their owner in the list "Needs a decision" of the home page, and the rows of the progress of "Add several subscriptions".
 5. **No default provider** (added on 2026-12-27).
    Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
@@ -896,6 +898,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 
 - The central executor read the quota of one second-program record per owner, the one of `/v1/device/credentials`; the hub refused `quota.family` with a record ID.
   A further record of an organization was therefore never measured: its reading and its state stayed empty, and the list called it not measured.
+  Since [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6d no list knows that state any more.
 - When the measured record was removed while a further one existed, nothing measured the one that was left.
 - The first reading after a login waited for the next round of the task `quota`, for both programs.
 
@@ -989,6 +992,10 @@ What the mark meant became one of three things: an explicit use, a rule for form
   The check therefore stands in both clients (`agent_platform.subscriptions.loses_unnamed`, `loginLoses` in `web/src/core/credentials/records.ts`), and a client from before this change does not make it: with an older device its login still loses the fields until client or device is updated.
 - A person's `program.login` may name the person's own record since this change; the hub stores one only for a device that announces `model.own_records` (`409 peer_outdated`), and the runner refuses the ID of another owner's record.
   Of the second program that holds for the record a form without an ID means; the login of another or a new one needs `model.program_personal` (#3378).
+- A login goes only to a device that announced `subscriptions.addresses` ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e), whichever program and record it is for.
+  So what this list says of a device without `model.own_records` or `model.program_records` holds for a device that stores the address and lacks that feature; any other older device gets no login.
+- A runner announces `model.own_records`, `model.program_personal` and `subscriptions.addresses` side by side, each for what it alone says.
+  The largest announcement is then 65 tokens, so the hub reads up to 68 (`MAX_FEATURES`; 64 before) and a header value of at most 2,243 bytes.
 - An older runner also refuses an own order for a body with a name, note or use, whatever `own_sessions` says.
 - A page or tool from before this change refuses a body with `own_sessions` as unknown and shows the record as not verifiable until it is reloaded or updated; it neither changes nor loses the record.
 - An older client sends `use` without `own`, which changes nothing about the own use.
@@ -1026,11 +1033,11 @@ A person's own login of the second provider was in the figures alone, with the s
 8. **A login keeps its owner's words on every path.**
    The device that stores a login over a stored record, an organization's or a person's, keeps its `name`, `note`, `use` and `own_sessions`, and for the same account its `email`, also when the request names none of them (`program_records.store_login`, `kept.kept_fields`).
    A stored record that does not open is not replaced ("Built: no record is a primary one" point 9).
-   A token pasted in the web keeps the first four (`core/credentials/records.ts`); its address goes, because a pasted token names no account.
+   A token pasted in the web keeps the first four (`core/credentials/records.ts`); its own address replaces the stored one, and one that names none is not stored (ADR-1892 section 6e).
    The rule stands where the record is written, not in the request, so an older client that sends no words loses none.
 9. **A write says when the login is the stored one.**
-   A person's record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and clears the stored addresses.
-   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, as it states the mirror of a sealed use.
+   A person's record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and needs the address of its account (ADR-1892 section 6e).
+   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, which keeps the stored addresses and needs none, as it states the mirror of a sealed use.
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
    A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
@@ -1046,8 +1053,9 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 3. Every settled reading of the usage endpoint counts at once.
    After a `401` the login is renewed once before the refusal counts, as a login of the first program is.
    Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, counts then.
-   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon; the monitoring counts the time.
-   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names no need, and takes no record out of service.
+   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports no need, so the record stays in service, and it is tried again soon; the monitoring counts the time.
+   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, the device names no need, and no record is taken out of service.
+   The hub names the refused reading as its own need `unreadable` ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6f), which excludes no record from the choice of an access.
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule: by its ID towards a hub with `subscriptions.api` 11 or above, as every record, and through the form without an ID towards an older hub that names `subscriptions.primary_renewal`.
@@ -1091,6 +1099,7 @@ The order supersedes every older sentence that states a difference; this section
    A person holds up to 200 records of each program (`records.MAX_SUBSCRIPTIONS`), and an organization too.
    The limit counts every record of a kind alike; an organization that holds more keeps them and creates no more.
    A new record written by its ID serves the person's own sessions only when the person chooses it.
+   Each is stored only with the address of its account and listed only with the outcome of its measurement, by its own ID (ADR-1892 sections 6d and 6e).
    A removed one is not created again by a login (`records.removed`, by the history row of its deletion, whoever owned the record then).
    This holds for both programs: until this change a login of the first program that was open at the removal stored the record again.
    The elected device renews, seals again and reports the need of every record of a person as of an organization (`agent_runner.quota.program_renewal`), towards a hub of `subscriptions.api` 12.
@@ -1120,6 +1129,7 @@ The order supersedes every older sentence that states a difference; this section
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
    The own use does not move: a record of the second program that comes to a person gets it only while that person has no own one with it.
+   The clients seal `own_sessions: false` on the way back and name it as `use.own`, so the body and the hub agree.
 
 ### What stays different, and why
 

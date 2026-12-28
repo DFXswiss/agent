@@ -5,13 +5,12 @@
 // `records.ts`.
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
-import { EMAIL_RE } from '../requests/bodies';
+import { EMAIL_RE, MAILBOX_FIELDS } from '../requests/bodies';
 import { isContractUse } from './use';
 
 export const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 export const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SCOPE_RE = /^[a-z_:]{1,64}$/;
 const MAX_SCOPES = 32;
@@ -52,8 +51,8 @@ const isContractLabel =
 /** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
 const isContractMailbox = (value: unknown): boolean =>
   isRecord(value) &&
-  Object.keys(value).length === MAILBOX_KEYS.length &&
-  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
+  Object.keys(value).length === MAILBOX_FIELDS.length &&
+  MAILBOX_FIELDS.every((key) => Object.hasOwn(value, key)) &&
   matches(HOST_RE)(value.imap_host) &&
   Number.isSafeInteger(value.imap_port) &&
   (value.imap_port as number) >= 1 &&

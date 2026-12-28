@@ -6,16 +6,15 @@ import { useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse } from '../../core/credentials/subscriptions';
 import { isPlatformOperator } from '../../core/platform/admin';
-import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { ADMIN_PRIVATE_ACCESSES, featureOn } from '../../core/work/features';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useDirectory } from '../screens/tasks/hooks';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { OrgChecks } from './OrgChecks';
+import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -97,7 +96,7 @@ export function UseEditor({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const profile = useStore((state) => state.me.profile, app.store);
   const platform = useStore((state) => (state.orgs.platform === null ? null : state.orgs.platform.state), app.store);
   const userId = useStore((state) => state.me.userId, app.store);
@@ -127,7 +126,7 @@ export function UseEditor({
       setState({ kind: 'saved' });
       onSaved();
     } catch (error) {
-      setState({ kind: 'error', code: requestErrorCode(error) });
+      setState({ kind: 'error', code: failureCode(error) });
     }
   };
   return (

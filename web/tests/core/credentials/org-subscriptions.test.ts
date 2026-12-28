@@ -94,7 +94,7 @@ describe("an organization's subscriptions in an admin's browser", () => {
     const rows = found.rows.map((row) => [row.key, row.provider, row.byId, row.name, row.email, row.token, row.code]);
     expect(rows.sort(([a], [b]) => String(a).localeCompare(String(b)))).toEqual([
       [A, 'claude', true, 'Tessa', MAILBOX.email, true, null],
-      // the primary one without words of its own is logged in plainly, every other one by its ID
+      // the one the forms without an ID mean, without words of its own, logs in plainly, every other one by its ID
       [plain, 'openai', false, null, 'first@example.com', true, null],
       [named, 'openai', true, 'Second', 'second@example.com', false, null],
       [shut, 'openai', true, null, null, false, 'decrypt_failed'],
@@ -306,12 +306,12 @@ describe("an organization's subscriptions in an admin's browser", () => {
       plain: { slot: prepared.id, org_id: t.org },
       body: { kind: 'login', id: prepared.id, owner: t.org },
     });
-    // a record of the organization is never written from here, and a follow-up never names another organization
+    // an account is never registered for the organization, and a follow-up never names another organization
     await expect(
       startSubscriptionLogin(
         t.context,
         t.device.id,
-        { subscriptionId: A, mode: 'manual', create: { name: 'x' } },
+        { subscriptionId: A, mode: 'manual', account: { name: 'x' } },
         true,
         t.org,
       ),

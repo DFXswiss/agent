@@ -58,6 +58,8 @@ describe('validRequestBody', () => {
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
     expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, true)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude@example.com' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'automatic' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'other' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { code: 'abc-123' }, true)).toBe(true);

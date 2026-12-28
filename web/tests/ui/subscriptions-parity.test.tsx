@@ -278,6 +278,7 @@ describe('the pages show the figures of the hub as they are', () => {
         {
           id: other,
           via: { pool: true, orgs: [] },
+          address: { sealed: { org_id: t.org, epoch: 1, sealed: 'not-opening-here' } },
           reading: null,
           state: null,
           fable_state: null,

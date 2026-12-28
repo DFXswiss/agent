@@ -318,8 +318,10 @@ describe('the room both lists share on the landing page', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
@@ -484,7 +486,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(list, answer);
     fireEvent.click(screen.getByTestId('orgprogram.check'));
     const refused = await screen.findByTestId('orgprogram.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
     expect(refused).toHaveTextContent('https://chatgpt.com/');
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
@@ -677,6 +679,7 @@ describe("the actions of the organization's subscriptions", () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -837,6 +840,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');

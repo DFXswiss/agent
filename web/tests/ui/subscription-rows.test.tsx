@@ -31,7 +31,7 @@ const row = {
   changedAt: null,
   need: null,
   mailbox: false,
-  shared: { address: { status: 'found', email: 'shared@example.com' } },
+  shared: { address: 'shared@example.com' },
 } as unknown as SubscriptionRow;
 
 it('copies the ID of a shared one from its menu, also in a browser that refuses the clipboard', async () => {
