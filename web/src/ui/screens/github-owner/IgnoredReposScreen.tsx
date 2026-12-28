@@ -1,7 +1,7 @@
 // How many response times and tests each maintained repository of a GitHub owner ignores, the list page
 // `/github/:owner/ignored/repositories` (ADR-3234, 06-web.md section 5.6c): every row of the table of the overview page,
-// in the order of the hub or by name, with a search over the names. The hub answers all of them with the overview page
-// itself, so the page reads that answer and nothing else.
+// in the order of the hub or by name, with a search over the names. The hub answers all of them with the read of the
+// overview page, which asks for the first ten only, so the page reads that answer and nothing else.
 import '../../../core/i18n/lazy/github-owner';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';

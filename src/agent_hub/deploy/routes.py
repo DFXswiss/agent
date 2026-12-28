@@ -169,9 +169,11 @@ async def list_targets(
     before: str | None = None,
     limit: str | None = None,
     total: str | None = None,
+    people: str | None = None,
 ) -> dict[str, Any]:
     wg_id, user = _path(wg), user_id(principal)
     count = _count(limit, targets.PAGE_DEFAULT, 1, targets.PAGE_MAX)
+    asked = None if people is None else _count(people, targets.MAX_ASK, 1, targets.MAX_ASK)
     cursor = None if before is None else parse_id(before)
     if before is not None and cursor is None:
         raise HubError("request_invalid")
@@ -180,7 +182,7 @@ async def list_targets(
 
     def work(connection: Any) -> dict[str, Any]:
         found, more = targets.listing(connection, user=user, wg=wg_id, before=cursor, limit=count)
-        answer: dict[str, Any] = {"targets": [targets.view(target) for target in found], "more": more}
+        answer: dict[str, Any] = {"targets": [targets.view(target, people=asked) for target in found], "more": more}
         if total is not None and cursor is None:  # the first page names it, the count only when more follow
             answer["total"] = targets.total(connection, wg_id) if more else len(found)
         return answer

@@ -180,6 +180,28 @@ def test_the_page_and_its_total_see_the_same_targets(bench: Bench, monkeypatch: 
     assert counted == [3, 4]
 
 
+def test_a_page_holds_the_first_people_and_says_how_many_a_target_asks(bench: Bench) -> None:
+    """contracts/changes/LISTS-REST.md. Red without the change: the parameter was refused."""
+    scene = bench.desk.scene
+    people = [scene.reader.id, scene.writer.id]
+    made, _ = bench.created(scene.writer, ask=people)
+    path = f"/v1/workgroups/{bench.wg}/deploy-targets"
+
+    def read(**params: str) -> dict[str, Any]:
+        answer = scene.reader.browser.get(path, params=params)
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json()["targets"][0])
+
+    whole = read()
+    assert (whole["id"], whole["ask"]) == (made, people)
+    assert "ask_total" not in whole
+    assert read(people="1") == {**whole, "ask": people[:1], "ask_total": 2}
+    assert read(people="20") == {**whole, "ask_total": 2}
+    for value in ("0", "21", "all"):
+        refused = scene.reader.browser.get(path, params={"people": value}, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
 def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     """contracts/changes/LISTS-RELEASE.md. Red without the change: the parameter was refused."""
     scene = bench.desk.scene
