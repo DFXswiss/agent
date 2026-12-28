@@ -607,10 +607,10 @@ def test_a_mark_set_again_during_a_pass_stays_open(
     _mark(watch, step)
     late = fleet_steps.late
 
-    def marked_again(*args: Any) -> int:
+    def marked_again(*args: Any, **named: Any) -> int:
         # a rollup pass commits a new mark of the step after this pass read the marks (`owner`: its own connection)
         owner.execute(FLEET_MARK, {"steps": [step]})
-        return late(*args)
+        return late(*args, **named)
 
     monkeypatch.setattr(fleet_steps, "late", marked_again)
     run(watch, now)
@@ -629,7 +629,7 @@ def test_a_failed_pass_leaves_the_marks_as_they_were(watch: Watch, monkeypatch: 
     _, session = watch.session(watch.own, watch.mine.default_wg)
     insert_sample(watch.hub, "session", session, bucket, watch.own.id, cpu_ratio=1.0)
 
-    def fails(*_: Any) -> int:
+    def fails(*_: Any, **__: Any) -> int:
         raise RuntimeError("the pass fails")
 
     monkeypatch.setattr(rollup, "prune_samples", fails)

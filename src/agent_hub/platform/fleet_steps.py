@@ -151,7 +151,9 @@ _LOAD_UPSERT = (
     " ON CONFLICT (step, ts) DO UPDATE SET devices = EXCLUDED.devices, measured = EXCLUDED.measured,"
     " cores = EXCLUDED.cores, use_core_milli = EXCLUDED.use_core_milli"
 )
-_PLATFORM_INSERT = "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+_PLATFORM_INSERT = (
+    "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+)
 PLATFORM_FILL = (
     f"{_LOAD},"
     " w AS (SELECT l.step, date_bin(make_interval(secs => l.step), r.ts, '1970-01-01T00:00:00Z') AS ts,"
@@ -308,6 +310,7 @@ def late(
     connection: Connection[Any],
     now: datetime,
     marks: list[tuple[datetime, int]],
+    *,
     low: datetime | None,
     high: datetime,
     hidden: list[str],
@@ -355,7 +358,7 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
         hidden = hidden_hosts(connection)
         since, end = window(now, through)
         fine, coarse, platform = compute(connection, now, since, end, hidden) if since < end else (0, 0, 0)
-        late_rows = late(connection, now, marks, before, floor_to(since, LONGEST), hidden)
+        late_rows = late(connection, now, marks, low=before, high=floor_to(since, LONGEST), hidden=hidden)
         redone, again = redo(connection, now, again, before, hidden)
         if before is None:
             before = since  # the first pass: the back-fill goes backwards from where it started
