@@ -226,20 +226,22 @@ export interface AskedAct {
   readonly over: readonly string[];
   /** The pull request's node ID a merge or Ready signs, null where the agent named none. */
   readonly node: string | null;
+  /** The person's GitHub account that writes it. */
+  readonly account: number;
 }
 
 /** The act of a confirmation (`api/objects.json#/$defs/person_act_asked`), null for anything out of form: nothing is
  *  sealed that the person did not see whole. */
 export function askedOf(value: unknown): AskedAct | null {
-  const names = ['act', 'repo', 'failed_only', 'passed_over', 'node_id', ...Object.keys(FORMS)];
+  const names = ['act', 'repo', 'failed_only', 'passed_over', 'node_id', 'account_id', ...Object.keys(FORMS)];
   if (!isRecord(value) || !keysAre(value, names)) return null;
-  const { act, repo, failed_only: only, passed_over: over, node_id: node } = value;
-  if (!isAct(value) || !matches(repo, REPO) || !areTexts(over)) return null;
+  const { act, repo, failed_only: only, passed_over: over, node_id: node, account_id: account } = value;
+  if (!isAct(value) || !matches(repo, REPO) || !areTexts(over) || !isInt(account, 1, RUN_MAX)) return null;
   if (only !== false && !(only === true && act === 'rerun')) return null;
   if (!isNodeOrNull(node) || (node !== null && !READIES.includes(act))) return null;
   const fields = FIELDS.get(act)!.map((name) => [name, value[name]] as const);
   const order = { act, repo, ...Object.fromEntries(fields), ...(only && { failed_only: only }) };
-  return { order: order as unknown as Order, over, node };
+  return { order: order as unknown as Order, over, node, account };
 }
 
 /** The right GitHub gives the person's account in the repository. */

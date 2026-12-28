@@ -1,9 +1,9 @@
 // An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3819): what it does, in
-// which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, and every
-// condition it passes over. The confirmation signs exactly what stands here.
+// which repository, on which pull request with its head, its base and its ID at GitHub, how it merges, every
+// condition it passes over and the GitHub account that writes it. The confirmation signs exactly what stands here.
 import type { AskedAct } from '../../core/personacts/acts';
 import { useI18n } from '../i18n';
-import { actName, Conditions } from './words';
+import { ActingAccount, actName, Conditions } from './words';
 
 export function AskedActView({ asked }: { readonly asked: AskedAct }) {
   const { t } = useI18n();
@@ -34,6 +34,7 @@ export function AskedActView({ asked }: { readonly asked: AskedAct }) {
           </div>
         ))}
       </dl>
+      <ActingAccount id={asked.account} />
       {over.length > 0 && <Conditions codes={over} testId="confirmations.act.conditions" />}
       <p className="m-0 text-sm text-gray-700">{t(over.length > 0 ? 'acts.logged' : 'acts.named')}</p>
     </div>

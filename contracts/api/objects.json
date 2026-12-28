@@ -14573,8 +14573,13 @@
     },
     "person_act_asked": {
       "type": "object",
-      "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs",
+      "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs; account_id is the GitHub account that writes the act",
       "properties": {
+        "account_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "act": {
           "type": "string",
           "enum": [
@@ -14709,6 +14714,7 @@
         "workflow",
         "branch",
         "node_id",
+        "account_id",
         "failed_only",
         "passed_over"
       ],

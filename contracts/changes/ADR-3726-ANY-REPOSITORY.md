@@ -18,9 +18,10 @@ Decision: [ADR-3819](../../docs/platform/adr/3819-a-person-acts-on-github-in-eve
   `state`, `draft`, `base`, `head`, `head_sha` and `node_id` are null while such a pull request is not read.
 - New codes there: the refusal `release_base`, the conditions `github_unread` and `run_unread`, and the reason `account_unconfirmed` of the right.
 - `POST /v1/orgs/{org}/person-acts` takes `failed_only` with `rerun`, `node_id` with `merge` and `ready`, and `request` null from an agent of the person, which needs the person's step confirmation of exactly that request.
+  The agent names `account_id` (`400 request_invalid` without it).
   New refusals `nothing_failed`, `node_mismatch` and `method_not_allowed`, the last with `detail.allowed_methods`; `403 forbidden` with the reason `human_only` for an agent without a confirmation.
 - `POST /v1/device/requests/{id}/person-act` names `failed_only` in `act` only when it is true, and may answer `ended` with the reason `read_awaited`: the hub reads the pull request anew, and the executor asks again.
-- Each `step_confirmation` answers `act` (`objects.json` `person_act_asked`), null for every other step.
+- Each `step_confirmation` answers `act` (`objects.json` `person_act_asked`) with the `account_id` that writes, null for every other step.
 - `POST /v1/me/step-confirmations/{confirmation_id}/confirm` takes `request`, required for a confirmation with an `act` and refused for every other one (`400 request_invalid`).
 - `PUT /v1/me/github-account` is open to the person's own agents; a session is refused (`mode_needs_instruction`).
 

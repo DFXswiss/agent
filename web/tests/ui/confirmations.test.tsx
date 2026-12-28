@@ -308,6 +308,7 @@ describe('the confirmations section', () => {
       const shown = await screen.findByTestId('confirmations.act');
       for (const words of ['Merge', 'dfxswiss/example', '41', 'develop', HEAD, NODE, 'Squash and merge'])
         expect(shown).toHaveTextContent(words);
+      expect(within(shown).getByTestId('acts.account')).toHaveTextContent('The GitHub account 42 writes this.');
       expect(within(shown).getAllByTestId('confirmations.act.conditions.item')).toHaveLength(1);
       await act(async () => {
         fireEvent.click(screen.getByTestId('confirmations.confirm'));

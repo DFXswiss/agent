@@ -722,6 +722,7 @@ def test_an_agent_asks_and_the_persons_browser_signs(checkpoints: Checkpoints, s
         "branch": None,
         "failed_only": False,
         "node_id": NODE,
+        "account_id": ACCOUNT,
         "passed_over": [],
     }
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
@@ -744,11 +745,28 @@ def required_of(acts: Outside, agent: Any, **body: Any) -> str:
         "head_sha": HEAD,
         "method": "squash",
         "node_id": NODE,
+        "account_id": ACCOUNT,
         "passed_over": [],
         "request": None,
         **body,
     }
     return required(agent.post(acts.path, json=sent))
+
+
+def test_a_confirmation_names_the_account_and_counts_for_no_other(checkpoints: Checkpoints) -> None:
+    """The person sees which of their accounts writes; one they connected since then writes nothing."""
+    acts = Outside(checkpoints)
+    owner = Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    acts.seen()
+    status, refused = acts.merge(actor=agent, request=None, node_id=NODE, account_id=None)
+    assert (status, refused["detail"]) == (400, {"pointers": ["/account_id"]})
+    ident = required_of(acts, agent)
+    named(checkpoints, acts.writer.id, 303, confirmed=True)
+    assert confirmed(owner, ident, acts.sealed()).status_code == 200
+    asked = acts.merge(actor=agent, request=None, node_id=NODE)
+    assert reason(asked) == (409, "conflict", "account_changed")
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
 def test_a_confirmation_of_an_act_needs_the_persons_request_and_no_other_takes_one(checkpoints: Checkpoints) -> None:
@@ -780,6 +798,7 @@ def test_a_confirmation_admits_no_other_act(checkpoints: Checkpoints) -> None:
         {"passed_over": ["frozen"]},
         {"node_id": "PR_another"},
         {"node_id": None},
+        {"account_id": 303},
     ]
     assert ident not in {required_of(acts, agent, **change) for change in changes}
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]

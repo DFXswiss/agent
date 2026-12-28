@@ -188,6 +188,8 @@ class Acts:
         if act == "merge":
             sent["method"] = "squash"
         sent["request"] = sealed or self.sealed()
+        if body.get("request", sent["request"]) is None:  # an agent names the account the confirmation shows
+            sent["account_id"] = ACCOUNT
         client = getattr(actor or self.writer, "browser", actor)
         return error(client.post(self.path, json={**sent, **body}))
 

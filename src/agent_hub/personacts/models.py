@@ -58,7 +58,8 @@ class PersonActBody(BaseModel):
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in
     the person's browser; null from an agent of the person, whose request takes the envelope of the confirmation."""
     account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
-    """The GitHub account the page named to the person; another one by now refuses (`store.ACCOUNT_CHANGED`)."""
+    """The GitHub account the page or the confirmation named to the person; another one by now refuses
+    (`store.ACCOUNT_CHANGED`). An agent always names it (`asked`)."""
 
     @model_validator(mode="after")
     def _fields_of_the_act(self) -> PersonActBody:
@@ -70,17 +71,20 @@ class PersonActBody(BaseModel):
 
 def asked(body: bytes) -> dict[str, Any]:
     """The act an agent asks its person for (`stepconfirm.gate`): every field of the act and the conditions it passes
-    over, as the person sees them and as their browser seals them; `400 request_invalid` for a body out of form and for
-    one that brings a sealed request of its own."""
+    over, as the person sees them and as their browser seals them, and the account that writes it, which the person sees
+    too; `400 request_invalid` for a body out of form, for one that brings a sealed request of its own and for one that
+    names no account."""
     try:
         found = PersonActBody.model_validate_json(body)
     except ValidationError:
         raise HubError("request_invalid") from None
     if found.request is not None:
         raise HubError("request_invalid", detail={"pointers": ["/request"]})
+    if found.account_id is None:
+        raise HubError("request_invalid", detail={"pointers": ["/account_id"]})
     if sum(map(len, found.passed_over)) > ASKED_CHARS:
         raise HubError("request_invalid", detail={"pointers": ["/passed_over"]})
-    shown = found.model_dump(exclude={"request", "account_id"})
+    shown = found.model_dump(exclude={"request"})
     return {**shown, "repo": found.repo.lower(), "failed_only": found.failed_only is True}
 
 

@@ -94,7 +94,8 @@ The answer is the same whether the repository or the run exists.
 
 1. The person's own local agent and the hosted orchestrator ask for an act with the same route and `request` null.
    The route is an entry of `agents.scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1750 gap G1), so both need the person's step confirmation of exactly that request.
-2. The confirmation stores and shows the whole act: repository, pull request, base, head, node ID, method and every condition passed over.
+2. The confirmation stores and shows the whole act: the GitHub account that writes, repository, pull request, base, head, node ID, method and every condition passed over.
+   The agent names the account with its request, and another account by the time of the order writes nothing (`account_changed`).
 3. The person confirms it in the browser with a fresh passkey assertion, and the browser seals and signs `github.person_act` for exactly the act it shows.
    The hub keeps that request with the confirmation, takes it when the agent repeats its request, and never answers it to the agent.
 4. So the central executor's check does not change: it takes only a request the person's own identity signed.

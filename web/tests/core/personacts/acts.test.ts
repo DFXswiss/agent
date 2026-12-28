@@ -226,6 +226,7 @@ describe('an act an agent asks for', () => {
       order: { act: 'merge', repo: merge.repo, number: 41, base: 'develop', head_sha: HEAD, method: 'squash' },
       over,
       node: NODE,
+      account: 42,
     });
     // an agent that names no node ID says so
     expect(askedOf(askedAct({ node_id: null }))?.node).toBeNull();
@@ -248,6 +249,7 @@ describe('an act an agent asks for', () => {
     ['another act', askedAct({ act: 'rollout' })],
     ['a field of another act', askedAct({ run_id: 7 })],
     ['no head', askedAct({ head_sha: null })],
+    ['no account', askedAct({ account_id: null })],
     ['a repository out of form', askedAct({ repo: 'example' })],
     ['conditions out of form', askedAct({ passed_over: [1] })],
     ['failed jobs of a merge', askedAct({ failed_only: true })],

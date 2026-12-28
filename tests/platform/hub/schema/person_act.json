@@ -23,8 +23,8 @@
     ["written_at", "timestamp with time zone"],
     ["outcome", "text"],
     ["outcome_at", "timestamp with time zone"],
-    ["failed_only", "boolean"],
-    ["state", "text"]
+    ["state", "text"],
+    ["failed_only", "boolean"]
   ],
   "closed": [
     ["act", ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"]],

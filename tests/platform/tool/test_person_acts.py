@@ -130,6 +130,7 @@ def test_a_merge_in_a_repository_the_hub_does_not_keep_is_the_persons_own(tool: 
             "head_sha": HEAD,
             "method": "squash",
             "node_id": "PR_node1",
+            "account_id": 42,
             "passed_over": ["github_blocked"],
             "request": None,
         }
@@ -273,6 +274,7 @@ def test_an_account_github_does_not_confirm_orders_nothing(
     ("status", "answer", "code"),
     [
         (409, {"error": "conflict", "detail": {"reason": "stale_head"}}, "stale_head"),
+        (409, {"error": "conflict", "detail": {"reason": "account_changed"}}, "account_changed"),
         (409, {"error": "conflict", "detail": {"reason": "conditions_changed"}}, "conditions_changed"),
         (403, {"error": "forbidden", "detail": {"reason": "human_only"}}, "human_only"),
         (403, {"error": "forbidden", "detail": {"reason": "confirmation_declined"}}, "confirmation_declined"),
@@ -401,8 +403,8 @@ def test_a_rerun_with_the_persons_account_where_the_hub_knows_no_run(
         True,
         ["run_unread"],
     )
-    body = {"act": "rerun", "repo": OTHERS, "run_id": 99, **only, "passed_over": ["run_unread"], "request": None}
-    assert runs.asked() == [body]
+    body = {"act": "rerun", "repo": OTHERS, "run_id": 99, "account_id": 42, **only}
+    assert runs.asked() == [{**body, "passed_over": ["run_unread"], "request": None}]
 
 
 def test_in_a_kept_repository_the_hub_names_what_the_person_passes_over(tool: Tool, runs: Runs) -> None:

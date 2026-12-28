@@ -4573,6 +4573,7 @@
    "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer",
    "/$defs/github_right/properties/account_id/anyOf/0/maximum": "integer",
    "/$defs/person_act/properties/passed_over/maxItems": "answer",
+   "/$defs/person_act_asked/properties/account_id/maximum": "integer",
    "/$defs/person_act_asked/properties/number/anyOf/0/maximum": "integer",
    "/$defs/person_act_asked/properties/passed_over/maxItems": "answer",
    "/$defs/person_act_asked/properties/run_id/anyOf/0/maximum": "integer"

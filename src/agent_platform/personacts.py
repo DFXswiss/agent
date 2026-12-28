@@ -13,7 +13,7 @@ The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
   hub does not keep it reads and shows nothing until GitHub itself named the account: the tool then asks the central
   executor to check the connection (`credential.check` of the kind `github`), which hands the hub GitHub's answer
   (`prove`).
-- **The order** (`give`): the act with the base, the head and every open condition the page names
+- **The order** (`give`): the act with the account, the base, the head and every open condition the page names
   (`POST /v1/orgs/{org}/person-acts` with `request` null), for a merge also its method: the one named, else the one the
   hub proposes. It is a step of the person: the hub shows them exactly this act, their browser signs it with the
   confirmation, and only then the same request goes through. A local agent and the hosted orchestrator ask alike; an
@@ -89,6 +89,7 @@ TEXTS = {
     "facts_missing": "The hub has not read everything of the pull request yet; run the command again in a minute.",
     "stale_head": "The head of the pull request moved; run the command again for the new head.",
     "base_mismatch": "The base of the pull request changed.",
+    "account_changed": "Another GitHub account of yours is connected by now; run the command again to confirm it.",
     "conditions_changed": "More is open than you were shown; run the command again to confirm the new list.",
     "human_only": (
         "The hub takes this act only with your confirmation by passkey in the browser; without a passkey, give it on"
@@ -164,20 +165,21 @@ def _until(
     return page
 
 
-def name_account(account: Account) -> bool:
-    """Tell the hub the number of the person's GitHub account from their sealed record; False without such a record."""
+def name_account(account: Account) -> int | None:
+    """Tell the hub the number of the person's GitHub account from their sealed record; that number, None without such a
+    record."""
     record = creds.fetch_record(account, "github")
     if record is None:
-        return False
+        return None
     try:
         _version, _header, body = creds.opened_body(account, "github", record)
     except creds.Unverifiable:
-        return False
+        return None
     number = body.get("user_id")
-    if type(number) is not int:
-        return False
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
     account.call("PUT", ACCOUNT, {"account_id": number})
-    return True
+    return number
 
 
 def prove(account: Account) -> bool:
@@ -198,7 +200,7 @@ def _proven(account: Account, asked: list[tuple[str, dict[str, Any]]]) -> tuple[
     """Whether the hub reads for this person, and the pages after the proof where it needed one."""
     if not any(item["right"].get("reason") in UNPROVEN for _org, item in asked):
         return True, asked
-    if not name_account(account) or not prove(account):
+    if name_account(account) is None or not prove(account):
         return False, asked
     return True, [(org, _read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
 
@@ -227,7 +229,7 @@ def _with_right(account: Account, org: str, found: dict[str, Any]) -> dict[str, 
     """The page of a kept pull request once the hub knows the person's account and its right, as far as that comes in
     time."""
     if found["right"].get("reason") == "account_unknown":
-        if not name_account(account):
+        if name_account(account) is None:
             return found
         found = _read(account, org, str(found["repo"]), int(found["number"])) or found
     return _until(account, org, found, lambda now: now["right"].get("reason") != "right_unread", RIGHT_WAIT_S)
@@ -263,6 +265,7 @@ def _order(account: Account, org: str, found: dict[str, Any], act: str, given: l
         "head_sha": found["head_sha"],
         **({} if method is None else {"method": method}),
         **({} if found.get("node_id") is None else {"node_id": found["node_id"]}),
+        "account_id": found["right"].get("account_id"),
         "passed_over": given,
         "request": None,
     }
@@ -389,10 +392,11 @@ def rerun(account: Account, org: str, repo: str, run: int, *, every: bool, kept:
         blockers = [{"code": code, "text": text_of(code)} for code in codes] or None
         return _shown({"pull": f"{repo} run {run}", **shown, "outcome": outcome, "blockers": blockers, **fields})
 
-    if not name_account(account):
+    number = name_account(account)
+    if number is None:
         return answer("blocked", "account_unknown")
     try:
-        made, given = _ordered_run(account, org, body, [] if kept else [RUN_UNREAD])
+        made, given = _ordered_run(account, org, {**body, "account_id": number}, [] if kept else [RUN_UNREAD])
     except PlatformError as error:
         return answer("blocked", _refusal(error))
     path = ACT.format(org=segment(org), act=segment(str(made["id"])))
