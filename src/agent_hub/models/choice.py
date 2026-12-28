@@ -93,7 +93,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
 from agent_hub.usage import binding
@@ -350,8 +350,8 @@ def shared_with(
     `shared.admin_orgs`) -, as pool entries (`_entries`)."""
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if admin else None
-    ids = [release.id for release in released_in(connection, [str(org), *admin], platform, private=private)]
-    return _entries(connection, ids, now)
+    releases = released_in(connection, [str(org), *admin], platform, kinds=walk_kinds(), private=private)
+    return _entries(connection, [release.id for release in releases], now)
 
 
 def _entries(

@@ -212,13 +212,14 @@ def record_program_reading(connection: Connection, owner: UUID, family: str, rec
 
 
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
-    """The sample of the owner's own subscription login of a further program's `family` after a `quota` item with
+    """The sample of the owner's primary subscription login of a further program's `family` after a `quota` item with
     `family` (module docstring): its newest reading as `store.family_records` gives it, with the states by the rule of
     a further subscription (`further_usage`) and the limit the hub keeps under the family's own key at the reading's
     time (`limits.own_key(owner, family)`, `own:<family>:<owner>`) - the state the summary's row of it shows
     (`agent_hub.subscriptions.summary.program_rows`). Kept with that record's ID, never with a record of the first
     program; nothing without the record or a reading."""
-    found = next((item for item in family_records(connection, owner) if item.family == family), None)
+    own = [item for item in family_records(connection, owner) if item.identity.primary]
+    found = next((item for item in own if item.family == family), None)
     if found is None or found.reading is None:
         return
     reading = found.reading

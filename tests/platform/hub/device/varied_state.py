@@ -283,7 +283,8 @@ class Varied:
             if not primary:
                 connection.execute(
                     "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-                    " VALUES (%s, %s, %s, %s, now())",
+                    " VALUES (%s, %s, %s, %s, now())"
+                    " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
                     (record, holder, number % 3 == 2, Jsonb([draft.id])),
                 )
         # a held, a free and a passed booking in turn, each of the workgroup's own

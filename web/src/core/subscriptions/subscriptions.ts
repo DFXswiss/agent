@@ -57,6 +57,7 @@ import {
   type RowAddress,
   writeAddresses,
 } from './addresses';
+import { SUBSCRIPTIONS } from './kinds';
 import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
@@ -795,15 +796,14 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, and every login of the
- *  second provider, whose device login stands there. */
-export const onAccessPage = (row: Pick<SubscriptionRow, 'primary' | 'provider'>): boolean =>
-  row.primary || row.provider === 'openai';
+/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, of either provider. A
+ *  further one never does: the login there fills the primary record. */
+export const onAccessPage = (row: Pick<SubscriptionRow, 'primary'>): boolean => row.primary;
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
  *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
  *  (ADR-642). */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
@@ -815,10 +815,11 @@ export const RENEW_PARAM = 'renew';
 export const RENEW_OPENAI = 'openai';
 
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
- *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+ *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
+ *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const own = row.source === 'record' && row.primary;
-  if (!own) return loginPath(row);
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
+  if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;
 }

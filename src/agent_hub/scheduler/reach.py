@@ -20,8 +20,9 @@ The placement now asks the same facts the access decision reads, per candidate d
   (`_records`): for the first program the further subscriptions the one rule releases for the organization
   (`agent_hub.subscriptions.shared.released_in`: named by the organization, or on a platform device through the
   operator's pool while the verified platform log grants it), for the second program the
-  organization's own records of the pinned kind - the primary one on every device, each further one only on a device
-  whose runner opens further records (`model.program_records`, ADR-1882), as the access decision there.
+  organization's own records of the pinned kind while their use names it (`agent_hub.subscriptions.shared.org_held`)
+  - the primary one on every device, each further one only on a device whose runner opens further records
+  (`model.program_records`, ADR-1882), as the access decision there.
   The order in which the decision takes them plays no part. For `auto` the owner's own API key counts as well (the
   primary `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
   takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
@@ -299,7 +300,7 @@ def _records(
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     if walk.program is None:
-        releases = shared.released_in(connection, [org, *admin], platform, private=org)
+        releases = shared.released_in(connection, [org, *admin], platform, kinds=shared.walk_kinds(), private=org)
         return [
             _Record(str(item.id), str(item.owner), frozenset(item.named), pooled=frozenset(item.pooled))
             for item in releases
@@ -310,8 +311,7 @@ def _records(
         target = f"{holder}:{kind}" if primary else None
         return _Record(str(record), holder, frozenset((holder,)), further=not primary, fetched=target)
 
-    rows = connection.execute(shared.ORG_PROGRAM, ([org], [kind])).fetchall()
-    found = [held(record, str(holder), bool(primary)) for record, holder, _kind, primary in rows]
+    found = [held(record, org, primary) for record, primary in shared.org_held(connection, org, kind)]
     if admin:
         primaries = shared.admin_records(connection, org, admin, kind)
         found += [held(record, holder, True) for holder, record in sorted(primaries.items())]

@@ -293,9 +293,9 @@ def test_the_releases_without_a_savepoint_are_the_same(varied: Varied) -> None:
     orgs = [draft.id for draft in varied.orgs]
     with varied.connection() as connection:
         platform = logs.platform_state(connection, varied.world.hub.config.platform_root_key)
-        released = shared.released_in(connection, orgs, platform)
+        released = shared.released_in(connection, orgs, platform, kinds=shared.KINDS)
         assert released
-        assert shared.released_in(connection, orgs, platform, jit_off=True) == released
+        assert shared.released_in(connection, orgs, platform, kinds=shared.KINDS, jit_off=True) == released
 
 
 def test_a_read_is_kept_only_inside_the_snapshot_of_its_connection() -> None:
