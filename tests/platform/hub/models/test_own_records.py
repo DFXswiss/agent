@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import timedelta
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
@@ -42,7 +43,7 @@ def unbound() -> Iterator[None]:
 
 
 def _login(keys: Keys, kind: str, *, marked: bool = True, takes: bool = True) -> str:
-    """A session of the writer on the program of `kind`, whose device announced `model.own_records` when it `takes`
+    """A session of the writer on the program of `kind`, whose device announced `subscriptions.own` when it `takes`
     them; `marked`: the writer holds a marked record as well."""
     opens = [MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, *([OWN_RECORDS] if takes else [])]
     session, own = _own_login(keys, kind, *opens)
@@ -72,7 +73,8 @@ def test_a_further_record_serves_the_own_sessions(keys: Keys, subscription_kind:
     assert _own_offered(keys, subscription_kind) == {False}
     own = _own(keys, subscription_kind, 60)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, own)
-    assert _own_offered(keys, subscription_kind) == {True}
+    # one of the second program's models runs on an API key alone and is offered on no subscription
+    assert True in _own_offered(keys, subscription_kind)
     # the session of another member runs on the organization's
     keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", keys.bill.scene.reader.id, session)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
@@ -109,7 +111,7 @@ def test_the_marked_record_and_the_others_serve_together(keys: Keys, subscriptio
     marked = _marked_key(keys, subscription_kind)
     _limit(keys, marked, "exhausted", session, until=LATER)
     assert again() == Order("subscription", SHARED, own)
-    keys.execute("DELETE FROM hub.access_limit WHERE access_key = %s", marked)
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", marked)
     assert again() == Order("subscription", SHARED, own)  # it stays
     better = _own(keys, subscription_kind, 10)
     _limit(keys, own, "exhausted", session, until=LATER)
@@ -159,7 +161,8 @@ def test_a_record_of_the_own_sessions_is_an_occasion_of_its_owners_sessions(keys
     session = _login(keys, subscription_kind, marked=False)
     _settings(keys, "subscription")
     found = _decide(keys, session, T0, applied=True)
-    assert found is not None and found.kind is None
+    assert found is not None
+    assert found.kind is None
     own, reader = _own(keys, subscription_kind, 0), keys.bill.scene.reader.id
     other = _further(keys, reader, 0, orgs=[reader], kind=subscription_kind)
     with keys.hub.pool.connection() as connection:
@@ -184,7 +187,7 @@ def older_executor(keys: Keys, device: Any) -> None:
 
 def test_every_relay_executor_must_know_the_use(keys: Keys) -> None:
     """A platform device whose sessions the central relay serves takes such a record only while no active executor of
-    the relay lacks `model.own_records`."""
+    the relay lacks `subscriptions.own`."""
     device, executor = keys.bill.platform(keys.device), keys.issuer
     keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [OWN_RECORDS, shared.RELAY_RUNNER], device.id)
 
@@ -213,6 +216,6 @@ def test_which_own_subscription_comes_first() -> None:
     assert access.best_own(late, soon) is soon
     assert access.best_own(late, Step(USED_UP, SHARED, "b", until=T0, probe=True)) is late  # no known release
     order = [Step(state) for state in (FREE, USED_UP, UNUSABLE, REFUSED, MISSING)]
-    for better, worse in zip(order, order[1:], strict=False):
+    for better, worse in pairwise(order):
         assert access.best_own(better, worse) is better
         assert access.best_own(worse, better) is better

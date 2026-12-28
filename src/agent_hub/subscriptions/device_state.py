@@ -23,7 +23,7 @@ device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
 organization `orgs` names and the sealed `use` of the record allows (a device that announced `model.program_personal`
 gets the releases of both programs, each row with its `kind`; every other device those of the first one, as before), and
-- a device that announced `model.own_records` also gets the records persons whose `CK` it holds use for their own
+- a device that announced `subscriptions.own` also gets the records persons whose `CK` it holds use for their own
 sessions (`shared.own_used`): `orgs` then names the owner, beside the organizations the record is released for -, and
 - a runner that obeys the access orders - only the one the session's order names (ADR-818 section 5).
 `family_elected: true` tells the runner that this hub takes the reading of the second program's quota from the device it

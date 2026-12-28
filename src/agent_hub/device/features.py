@@ -338,7 +338,7 @@ opens a released one for a session only when the sealed use allows it, and reads
 program, so the hub lists releases of the second one only to a device that announced this
 (`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
 only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
-OWN_RECORDS = "model.own_records"
+OWN_RECORDS = "subscriptions.own"
 """The runner opens a further subscription of the session's owner whose sealed use names the owner itself for every
 session of that person (ADR-1882, "Built: the own sessions as a use"), as it opens one that names the session's
 organization. An older runner knows no such use and refuses the order as released for no organization, so the hub lists
@@ -538,9 +538,10 @@ tokens and 72 leaves room for four. The token sorts early and stays; a hub of 64
 for it, `vm.cpus`, `telegram`, `subscriptions`, `run.placed` and `prompt.withdraw`, only of a fully configured central
 executor.
 
-Since `model.own_records` (ADR-1882 as amended on 2026-12-28) `agent_runner.sync.ws.FEATURES` holds 52, so the largest
-valid announcement is 69 tokens and 72 leaves room for three. The token sorts early and stays; a hub of a smaller bound
-cuts one more token for it, only of a fully configured central executor."""
+Since `subscriptions.own` (ADR-1882 as amended on 2026-12-28) `agent_runner.sync.ws.FEATURES` holds 52, so the largest
+valid announcement is 69 tokens and 72 leaves room for three. The token sorts behind `program.sessions` and beside the
+other tokens of subscriptions, so a hub of 56, 52 or 48 keeps every token it kept before; one of 60 cuts `task.model`
+and one of 64 `vm.choice` for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

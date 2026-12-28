@@ -211,6 +211,7 @@ def test_any_number_of_a_persons_records_serves_the_own_sessions(desk: Desk, kin
     assert desk.put(writer, first, 0).status_code == 200
     alone = _put(desk, writer, kind, pool=False, orgs=[writer.id], own=True)
     both = _put(desk, writer, kind, pool=False, orgs=[org, writer.id], own=True)
+    seen(desk.hub)  # the list names a record only with an outcome
     assert _row(writer, first_id)["primary"] is True  # it goes on serving the own sessions by its mark
     _put(desk, writer, kind, version=2, record_id=first_id, pool=False, orgs=[writer.id], own=True)
     assert _row(writer, first_id)["primary"] is False
