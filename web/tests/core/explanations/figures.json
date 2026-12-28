@@ -167,6 +167,7 @@
     "platform-fleet.devices-truncated.one": "state",
     "platform-fleet.failed": "error",
     "platform-fleet.filter.none": "empty",
+    "platform-fleet.free.none": "empty",
     "platform-fleet.group.ci.none": "empty",
     "platform-fleet.orgs-truncated": "state",
     "platform-fleet.retire.error.device_online": "error",

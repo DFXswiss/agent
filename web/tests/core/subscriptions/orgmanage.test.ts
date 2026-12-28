@@ -515,6 +515,51 @@ describe.each(BOTH)('a login that ended ($provider)', ({ provider, login, place,
     expect(await check(w, P1)).toEqual(STAYS);
   });
 
+  it.each([
+    ['a new record', 0],
+    ['a record that existed', 1],
+  ])('is compared again when another write reached %s after the comparison', async (_what, writes) => {
+    const w = await manageWorld();
+    await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    for (let write = 0; write <= writes; write += 1) await w.put(P2, login({ email: 'one@example.com' }), place);
+    const other = { email: 'two@example.com', name: 'Newer' };
+    w.hub.meanwhile = () => w.put(P2, login(other), place);
+    // the login written since is of another account: it stays as it is
+    expect(await check(w, P2)).toEqual(STAYS);
+    expect(await w.opened(P2)).toEqual(login(other));
+    // a new name since: the same login, which is taken back in its newest version, with that name
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    w.hub.meanwhile = () => w.put(P2, login({ email: 'one@example.com', name: 'Named' }), place);
+    expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
+    expect(await w.opened(P2)).toEqual({ name: 'Named', ...out, email: 'one@example.com' });
+    // gone since: nothing is left to compare
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    w.hub.meanwhile = async () => void w.hub.rows.delete(P2);
+    expect(await check(w, P2)).toEqual(STAYS);
+    // one that changes every time is left alone, and the check says so
+    await w.put(P3, login({ email: 'one@example.com' }), place);
+    const again = async () => {
+      w.hub.meanwhile = again;
+      await w.put(P3, login({ email: 'one@example.com' }), place);
+    };
+    w.hub.meanwhile = again;
+    await expect(check(w, P3)).rejects.toMatchObject({ code: 'version_conflict' });
+    expect(await w.opened(P3)).toEqual(login({ email: 'one@example.com' }));
+  });
+
+  it('is logged out instead of removed at a hub that cannot remove one state alone; its refusals are passed on', async () => {
+    const w = await manageWorld({ older: true });
+    await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
+    expect(await w.opened(P2)).toEqual({ ...out, email: 'one@example.com' });
+    const now = await manageWorld();
+    await now.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await now.put(P2, login({ email: 'one@example.com' }), place);
+    now.hub.failDelete = new HubError('forbidden', 403);
+    await expect(check(now, P2)).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
   it('stays when no other one is of its account, and names the ones that do not open', async () => {
     const w = await manageWorld();
     await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });

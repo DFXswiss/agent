@@ -10,6 +10,7 @@
 // filtered by the action and the task (`GET /v1/orgs/{org}/audit`); a row whose detail does not have the contract's
 // form is left out.
 import { type AuditRow, auditTarget, isUuid, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
+import { HubError } from '../net/signedFetch';
 import type { RequestsContext } from '../requests/client';
 import type { TasksState } from '../store/slices/tasks';
 import { sessionTree } from './tree';
@@ -71,9 +72,20 @@ export function movedHere(
   return released === previous && mainDevice === move.toDevice;
 }
 
-/** The task's newest move, null when it has none. */
+/** The task's newest move, null when it has none. A page may hold no move and still name the next one
+ *  (`GET /v1/orgs/{org}/audit`): it reads on until a move is found or the hub names no further page; a cursor that
+ *  repeats is `unavailable` (a hub cannot keep the browser looping). */
 export async function loadTaskMove(context: RequestsContext, org: string, task: string): Promise<TaskMove | null> {
-  const target = auditTarget(org, { ...NO_FILTERS, action: MOVE_ACTION, task }, null);
-  const page = parseAuditPage(await context.client.request('GET', target));
-  return page.rows.map(taskMove).find((found) => found !== null) ?? null;
+  const seen = new Set<string>();
+  let before: string | null = null;
+  for (;;) {
+    const target = auditTarget(org, { ...NO_FILTERS, action: MOVE_ACTION, task }, before);
+    const page = parseAuditPage(await context.client.request('GET', target));
+    const move = page.rows.map(taskMove).find((found) => found !== null);
+    if (move !== undefined) return move;
+    if (page.next === null) return null;
+    if (seen.has(page.next)) throw new HubError('unavailable', 200);
+    seen.add(page.next);
+    before = page.next;
+  }
 }

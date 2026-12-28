@@ -118,3 +118,20 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
   On the phone they stood one below the other before already, and the phone height is unchanged.
   C2 cannot be kept by other means: the charts stand open at load by the owner's order of 2026-12-26, the page already shows only five devices, and no spacing of the page saves 117 px.
   So `C2_ACCEPTED` of `web/e2e/volume/calm.ts` names `route:/platform/fleet` with ADR-3757 point 9; every other criterion still applies.
+
+## Amendment of 2026-12-28: the pages show what is free
+
+The pages of the fleet state what is still free, not how much is in use (contracts/changes/FLEET-FREE-CAPACITY.md).
+
+- The overview opens with the free capacity of the whole platform as one large figure with a short bar, in the look of "Model availability", and beside it how many devices are usable.
+- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`), so it equals the end of the chart; one function takes every such figure from 100 (`fleet_series.free_pct`).
+- The background build of the stored answer reads it, so no request gains a statement.
+- A step that ended more than 15 minutes before the build is no current measurement: the hub sends null and the page says so in words, never 0 % free.
+- A device is usable while it takes new work: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+- The one figure per device is its free share (`load_use.free_pct`), ordered with the least free first, which is the order of the highest load before; a device without a figure comes last.
+- The meter warns from 20 % free down and is red at 0 %: the thresholds stay, read from the free side, and "Restricted" keeps its meaning.
+- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so no page holds percentages of both directions.
+- "Work carried" stays, since core hours are no share.
+- The fields of the use stay in every answer for older clients, the new ones are optional, and `fleet_store.FORM` stays 2.
+- No feature switch: the change is on wherever it is deployed.
+- The head figure adds 40 px to the overview on the desktop and 74 px on the phone (measured in a rig of the screens at 1 470 × 923 and 390 × 844); the desktop falls under the accepted exception of ADR-3757 point 9, the phone stays within C2.

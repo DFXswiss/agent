@@ -37,12 +37,14 @@ before anything starts. `program_login`:
    the one-time code and consents, until the program ends. Where it cannot - the automation is switched off, a page is
    not as expected, the account does not allow the one-time code (`device_code_off`: a setting of the account, which
    only its holder or the workspace's admin turns on) - the person gets the address and the code after all: `{step:
-   "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. A login the
-   automation finished is stored only for the address it signed in with (`crypto.subaddress.token_address`), and
-   without an address in the request only over a login of the same account (`program_account.other_account`), else
-   `token_invalid`; its end is `{step: "done", email}`. Without `subscription_id` it signs in with the address and the
-   own mailbox of the owner's primary record as well; where that record had a login of an address nobody knows and
-   holds no mailbox, it ends `credential_missing` instead of using the general mailbox.
+   "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. When the program
+   ended before that answer, the login was confirmed all the same and is the automation's. A login the automation
+   finished is stored only for the address it signed in with (`crypto.subaddress.token_address`); its end is `{step:
+   "done", email}`. Every automatic login, also one that ends after that answer, is stored only for the address the
+   request names, and without one only over a login of the same account (`program_account.other_account`), else
+   `token_invalid`: another account needs a manual login or that address. Without `subscription_id` it signs in with
+   the address and the own mailbox of the owner's primary record as well; where that record had a login of an address
+   nobody knows and holds no mailbox, it ends `credential_missing` instead of using the general mailbox.
 3. **Finish.** The program must end with status 0 before the request expires (less `code_margin`); it then holds its
    tokens in `$CODEX_HOME/auth.json` (`codex-rs/login/src/server.rs` lines 835-890: `tokens.{access_token,
    refresh_token, account_id}`). The record body is `{token, refresh_token, account_id, expires_at, kind:
@@ -236,7 +238,8 @@ class ProgramLogin:
 
     async def finish(self, seconds: float, now: float, email: str | None = None) -> dict[str, Any]:
         """Wait for the confirmation (the program's end); the record body (module docstring, step 3). With `email` - the
-        address the automation signed in with - a login of no or another address is `token_invalid`."""
+        address the automation signed in with or the request names - a login of no or another address is
+        `token_invalid`."""
         process = self.process
         assert process is not None
         if not await process.wait_eof(max(seconds, 0.0)):
@@ -342,14 +345,13 @@ async def _confirm(
         )
     except AutomationFailed as failed:
         _line(flow, f"automation_failed reason={failed.reason}")
-        return failed.answer
+        # a program that ended by itself was confirmed: its login is the automation's, for the address it signed in with
+        return None if login.ended() else failed.answer
     return None
 
 
 async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], opts: LoginOptions) -> str | None:
     """The login of a checked root body; the address the automation signed in with, None when a person confirmed."""
-    from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
-
     automatic = flow.body.get("mode") == "automatic"
     plan = await _plan(flow, target) if automatic else None
     shown = await login.start(opts.url_wait)
@@ -366,10 +368,14 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
             if target.get("extended") is True and reason is not None:
                 answer["reason"] = reason
         await flow.respond(answer)
-    body = await login.finish(flow.remaining() - opts.code_margin, time.time(), email)
+    # after the answer above nobody can tell the person's confirmation from one of the automation that ended late, so an
+    # automatic login is checked either way: against the address the request names, else the record's account
+    named = target.get("email")
+    address = email if email is not None or named is None else str(named)
+    body = await login.finish(flow.remaining() - opts.code_margin, time.time(), address)
     body.update({name: target[name] for name in KEPT if name in target})
     record_id = None if target.get("subscription_id") is None else str(target["subscription_id"])
-    await _store(flow, body, record_id, same_account=requests.own_choice(email, target))
+    await _store(flow, body, record_id, same_account=automatic and named is None)
     return email
 
 

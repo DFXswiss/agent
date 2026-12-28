@@ -936,7 +936,7 @@ def test_a_task_the_member_cannot_read_answers_like_an_unknown_one(
 def test_the_window_of_a_member_holds_the_rows_the_member_reads(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """A member who reads the task gets the total and the cursor of the admin, and rows of another workgroup above and
     between them take no place in the window."""
-    task, full = new_id(), TARGET_SCAN + 50
+    task, full = watch.session(watch.own, watch.mine.default_wg)[0], TARGET_SCAN + 50
     values = {"org": watch.mine.id, "task": task}
     owner.execute(TASK_ROWS, {**values, "wg": watch.mine.default_wg, "first": 1, "last": full})
     newest = 1000000 + full
