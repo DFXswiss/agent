@@ -23,6 +23,8 @@ export type LinkSort = (typeof LINK_SORTS)[number];
 export const LINK_PAGE = 50;
 
 export interface LinkQuery {
+  /** The links of this task alone, every one of them, newest first; the hub filters and orders these no further. */
+  readonly task?: string;
   /** The merged pull requests with reviews or fixes pending (`state=obligation`) in place of the open ones. */
   readonly obligations?: boolean;
   /** A user ID, null for everyone. */
@@ -43,6 +45,8 @@ export const linkSort = (value: string): LinkSort => LINK_SORTS.find((sort) => s
 
 /** The query of the request (module comment). */
 export function linkSearch(query: LinkQuery): string {
+  if (query.task !== undefined)
+    return new URLSearchParams({ task: query.task, limit: String(query.limit), total: 'true' }).toString();
   const obligations = query.obligations === true;
   const params = new URLSearchParams({ state: obligations ? 'obligation' : 'open' });
   const set = (name: string, value: string | null | undefined) => {
@@ -60,6 +64,9 @@ export function linkSearch(query: LinkQuery): string {
   params.set('total', 'true');
   return params.toString();
 }
+
+/** The newest ten links of `task` with the number of them all: what the task's tab "Pull requests" shows. */
+export const taskPreview = (task: string): string => linkSearch({ task, limit: 10 });
 
 /** The key of the list of `wg` that asks with `search` (`linkSearch`). */
 export const queryKey = (wg: string, search: string): string => `${wg} query ${search}`;

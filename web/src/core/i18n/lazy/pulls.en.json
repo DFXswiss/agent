@@ -70,6 +70,7 @@
   "reload": "Try again",
   "empty": "No open pull request is linked to a task of this workgroup.",
   "empty.task": "No pull request is linked to this task yet.",
+  "task.all.title": "Pull requests of {task}",
   "unavailable": "Pull request (details unavailable)",
   "unavailable.legacy": "This link was registered by an older version; repository and number are not available.",
   "unavailable.body": "The details of this link cannot be verified.",

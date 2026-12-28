@@ -1,5 +1,0 @@
-[
-  { "file": "src/ui/lists/WindowedList.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
-  { "file": "src/ui/lists/WindowedList.tsx", "kind": "control", "what": "lists.newer", "count": 1 },
-  { "file": "src/ui/lists/WindowedList.tsx", "kind": "control", "what": "lists.older", "count": 1 }
-]

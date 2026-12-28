@@ -303,6 +303,9 @@ def test_the_list_pages_of_a_task_a_whiteboard_entry_and_the_muted_users_are_ans
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/whiteboard/{entry}/history", "/o/{org}/w/{wg}/whiteboard/{entry}/history"} <= set(SPA_ROUTES)
     assert "/community/mutes" in SPA_ROUTES
+    # the list pages of the linked pull requests and of the own CI of a task, and of the GitHub accounts
+    assert {f"/o/{{org}}/t/{{task}}/{name}" for name in ("pulls/linked", "ci", "ci/checks")} <= set(SPA_ROUTES)
+    assert {"/o/{org}/github/all", "/settings/connections/github"} <= set(SPA_ROUTES)
     support = "/support/{org}/{wg}/{task}"
     assert {f"{support}/sessions/{{session}}/files", f"{support}/operations/{{operation}}/result"} <= set(SPA_ROUTES)
 
@@ -360,7 +363,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
     # GitHub identities with their free share (06-web.md section 4.0)
-    assert len(SPA_ROUTES) == 212
+    assert len(SPA_ROUTES) == 217
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",

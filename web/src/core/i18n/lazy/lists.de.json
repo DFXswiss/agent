@@ -1,8 +1,5 @@
 {
-  "older": "{count} weitere Einträge – anzeigen",
-  "newer": "{count} neuere Einträge – anzeigen",
   "newest": "Zum Neuesten springen",
-  "load-more": "Mehr laden",
   "loading": "Lädt…",
   "failed": "Die nächsten Einträge konnten nicht geladen werden.",
   "retry": "Erneut versuchen",

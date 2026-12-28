@@ -296,9 +296,8 @@ For a change of the web client each of these is a defect:
 Not a defect: a route that is on the allow-list with its work package and that the change does not touch
 ([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
 it worse against any criterion.
-The web client is brought to the limit of 10 entries and to loading while scrolling area by area.
-Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
-The guard's list of open places only shrinks; an entry added to it is a defect.
+The limit of 10 entries and the loading while scrolling hold for every list of the web client.
+The guard (`web/tests/scripts/ten-entries.test.ts`, `web/e2e/volume/calm.ts`) has no exceptions; one added to it is a defect.
 Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
 
 ## Every chart spans its card (web client)

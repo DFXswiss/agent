@@ -70,6 +70,7 @@
   "reload": "Erneut versuchen",
   "empty": "Mit den Tasks dieser Workgroup ist kein offener Pull Request verknüpft.",
   "empty.task": "Mit diesem Task ist noch kein Pull Request verknüpft.",
+  "task.all.title": "Pull Requests von {task}",
   "unavailable": "Pull Request (Details nicht verfügbar)",
   "unavailable.legacy": "Diese Verknüpfung stammt von einer älteren Version; Repository und Nummer sind nicht verfügbar.",
   "unavailable.body": "Die Details dieser Verknüpfung lassen sich nicht prüfen.",

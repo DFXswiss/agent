@@ -225,6 +225,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/pulls`
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/pulls/linked`
+  - Screen: the full list of the pull requests linked to the task (§5.6, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/ci`
+  - Screen: the full list of the runs of the platform's own checks for the task (§5.6a, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/ci/checks`
+  - Screen: the full list of the checks of one of these runs (`?run=`, §5.6a, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/links`
   - Screen: the full list of the links of the task (§5.2b, ADR-796)
   - Right: task:read
@@ -461,6 +470,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/github`
   - Screen: company GitHub accounts of the organization (§8.1, KOR-47)
   - Right: org:admin
+- Route: `/o/:org/github/all`
+  - Screen: the full list of these accounts (§8.1, ADR-796)
+  - Right: org:admin
 - Route: `/support/:org/:wg/:task/sessions/:session/files`
   - Screen: the full list of a run of file changes of a released task (§12.8a, ADR-096, ADR-796)
   - Right: an active release of the workgroup to support
@@ -543,6 +555,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
+  - Right: user
+- Route: `/settings/connections/github`
+  - Screen: every GitHub account of the user (§8.1)
   - Right: user
 - Route: `/settings/connections/mailboxes`
   - Screen: every mailbox of the user, newest change first (§8.1)
@@ -7653,10 +7668,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 - Where another section of this document still gives such a list more entries or a control for more, this rule holds.
-- The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
-- Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
-- This document describes every list as the rule asks for it: a list page, its link and its loading while scrolling come with the pull request of their area, and until then the built page may still differ.
-- A list page this document names without an address gets its address in the pull request of its area.
+- The rule holds for every list of the web client; the guard has no exceptions, and a new list follows the rule from its first commit.
 
 - #: C1
   - Criterion: Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS px.
@@ -7791,8 +7803,7 @@ list then reads the further pages by itself, one request at a time, and says how
 A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
-Until its area is brought to the rule, a list with other content below it names the form `byHand`: it moves and loads only on its buttons, so what stands below stays in place and in reach.
-Each such place stands as `form` in the lists of open places (`web/tests/scripts/ten-entries/`), which only shrink; the form goes with the last one, and no new list uses it.
+The guard of this rule (`web/tests/scripts/ten-entries.test.ts` over the sources, the volume suite over the shown pages) has no exceptions.
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least
