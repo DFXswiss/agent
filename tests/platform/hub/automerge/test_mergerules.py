@@ -164,7 +164,7 @@ def test_an_admin_says_where_an_ignored_test_run_names_its_repair(checkpoints: C
 
     def asked(repo: str = AGENT, base: str = "develop") -> bool:
         with desk.hub.pool.connection() as connection:
-            return mergerules.repair_ignores(connection, org, repo, base)
+            return base in mergerules.repairing(connection, org, repo)
 
     def values() -> tuple[bool, bool]:
         detail = audited(checkpoints)[-1][1]

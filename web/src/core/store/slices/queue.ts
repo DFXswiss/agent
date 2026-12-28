@@ -44,8 +44,12 @@ export interface Withdrawal {
 }
 
 export interface TaskQueue {
-  /** In event order. */
+  /** The first waiting prompts in event order (`QUEUE_FIRST` of `core/chat/queue.ts`). */
   readonly prompts: readonly QueuedPrompt[];
+  /** The `scope_seq` behind which further prompts wait; null when `prompts` is the whole queue. */
+  readonly next: number | null;
+  /** The hub's number of waiting prompts of the whole queue; null when it names none. */
+  readonly total: number | null;
   /** Newest first. */
   readonly withdrawals: readonly Withdrawal[];
 }

@@ -43,9 +43,9 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def test_each_of_several_refused_subscriptions_is_logged_once_with_the_values_of_its_ranking(keys: Keys) -> None:
     """The runner of the session's device refused every subscription of the organization, one order after the other, and
-    none is free. `_ranked_steps` logs each with its figure, the time of its reading and its placements, and the entry
-    `_program_order` makes for an organization's only record is added to none of them. The raw list of the log is read,
-    because a second entry of a record would disappear in one keyed by the record."""
+    none is free. The one walk (`access.candidates`) logs each once with its figure, the time of its reading and its
+    placements. The raw list of the log is read, because a second entry of a record would disappear in one keyed by
+    the record."""
     session, first, second = _sessions(keys)
     third = _further(keys)
     _reading(keys, first, 60)
@@ -146,8 +146,9 @@ def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(  #
 def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
     keys: Keys, program: str, count: int
 ) -> None:
-    """The hold of a session on a subscription its provider refuses (`access._holds_organization`) ends once the runner
-    of its device refused that subscription as well: it could not go on there."""
+    """A running session leaves a subscription of the organization that its provider refuses and that the runner of its
+    device refused as well: only the owner's own record holds a session (`access._holds`). With nothing else free it
+    gets no access and looks again after `limits.PROBE`."""
     _settings(keys, "subscription")
     records = [_held(keys, program, 5) for _ in range(count)]
     session = _session(keys)
@@ -168,9 +169,9 @@ def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
 
 @pytest.mark.parametrize("used_up", [True, False])
 def test_leaving_a_refused_record_the_decision_did_not_read_names_its_state(keys: Keys, used_up: bool) -> None:
-    """`Reader.org_program_of`: a session of an admin's private organization leaves the record of one organization for
-    the free one of an earlier one, so the decision reads the former record only on demand. Used up and refused by the
-    runner of the device it is `exhausted` with its release, refused by the runner alone `unusable` without one."""
+    """A session of an admin's private organization leaves the record of one organization for the free one of another
+    one. Used up and refused by the runner of the device it is `exhausted` with its release, refused by the runner
+    alone `unusable` without one."""
     _private, record, session = _program_scene(keys)
     _early, earlier = _second_admin_org(keys, first=True)
     _limit(keys, earlier, limits.EXHAUSTED, session, until=LATER)

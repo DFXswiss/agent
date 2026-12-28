@@ -10,7 +10,7 @@ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-d
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '../../src/core/account/session';
 import { Prefs } from '../../src/core/account/prefs';
-import { community } from '../../src/core/community/engine';
+import { community, type MutesPage } from '../../src/core/community/engine';
 import { senderMark } from '../../src/core/community/mark';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -30,6 +30,7 @@ import { badgeText, type NavEntry } from '../../src/ui/nav';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { CommunityScreen, LONG_WAIT_MS } from '../../src/ui/screens/community/CommunityScreen';
 import { lastName } from '../../src/ui/screens/community/MutedUsers';
+import { MutesScreen } from '../../src/ui/screens/community/MutesScreen';
 import { communityHidden, communityUnread, nav } from '../../src/ui/screens/community/nav';
 import { routes } from '../../src/ui/screens/community/routes';
 import { AccountSection, section } from '../../src/ui/settings/sections/account';
@@ -38,6 +39,7 @@ import { Nav } from '../../src/ui/shell/Nav';
 import { MemoryStorage } from './harness';
 import reader from '../../../contracts/fixtures/api/community-messages-list.response/valid/reader.json';
 import { type AppParts, appStandIn } from './app-stand-in';
+import { readOn, toEnd } from './reach';
 
 /** The shared fixture: what the hub answers its moderator reader (produced by the hub test, printed by the tool). */
 const READER = reader as {
@@ -54,6 +56,12 @@ NOON.setHours(12, 0, 0, 0);
 const DAY = 86_400_000;
 
 afterEach(() => vi.useRealTimers());
+
+const mutesPage = (rows: MutesPage['rows'], total: number | null = rows.length, nextBefore: string | null = null) => ({
+  rows,
+  total,
+  nextBefore,
+});
 
 function message(seq: number, patch: Partial<CommunityMessage> = {}): CommunityMessage {
   return {
@@ -90,11 +98,12 @@ function world(options: { phase?: 'unlocked' | 'locked'; landing?: string | null
     start: vi.spyOn(engine, 'start').mockResolvedValue(),
     refresh: vi.spyOn(engine, 'refresh').mockResolvedValue(),
     readLatest: vi.spyOn(engine, 'readLatest').mockResolvedValue(),
+    pullNew: vi.spyOn(engine, 'pullNew').mockResolvedValue(),
     markRead: vi.spyOn(engine, 'markRead').mockResolvedValue(),
     post: vi.spyOn(engine, 'post').mockResolvedValue(),
     remove: vi.spyOn(engine, 'remove').mockResolvedValue(),
     loadOlder: vi.spyOn(engine, 'loadOlder').mockResolvedValue(),
-    mutes: vi.spyOn(engine, 'mutes').mockResolvedValue([]),
+    mutes: vi.spyOn(engine, 'mutes').mockResolvedValue(mutesPage([])),
     setMuted: vi.spyOn(engine, 'setMuted').mockResolvedValue(),
   };
   return { store, app, engine, prefs, storage, spies };
@@ -106,14 +115,15 @@ function ready(store: Store, patch: Partial<CommunityState> = {}) {
   patchCommunity(store, { phase: 'ready', key: 'ready', me: ME, loaded: true, posted: true, ...patch });
 }
 
-function mount(w: World, locale: 'en' | 'de' = 'en') {
+function mount(w: World, locale: 'en' | 'de' = 'en', at = '/community') {
   const router = createMemoryRouter(
     [
       { path: routes[0]!.path!, element: <CommunityScreen /> },
+      { path: routes[1]!.path!, element: <MutesScreen /> },
       { path: '/login', element: <p data-testid="login">login</p> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
-    { initialEntries: ['/community'] },
+    { initialEntries: [at] },
   );
   render(
     <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
@@ -374,24 +384,25 @@ describe('community messages', () => {
     expect(times).toEqual(['12:00', 'Gestern 12:00']);
   });
 
-  it('loads older messages and reports a failure', async () => {
+  it('loads older messages as the reader scrolls to them, and says a failure', async () => {
     const w = world();
     ready(w.store, { older: true, messages: [message(5)] });
     mount(w);
-    let finish: () => void = () => undefined;
-    w.spies.loadOlder.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-    fireEvent.click(screen.getByTestId('community.older'));
-    expect(screen.getByTestId('community.older')).toHaveTextContent('Loading older messages');
-    expect(screen.getByTestId('community.older')).toBeDisabled();
-    await act(async () => finish());
-    expect(screen.getByTestId('community.older')).toHaveTextContent('Load older messages');
-    expect(screen.getByTestId('community.older.error')).not.toBeVisible();
+    w.spies.loadOlder.mockImplementationOnce(() => {
+      patchCommunity(w.store, { messages: [message(4), message(5)] });
+      return Promise.resolve();
+    });
+    readOn('community.list');
+    await waitFor(() => expect(screen.getAllByTestId('community.message')).toHaveLength(2));
     w.spies.loadOlder.mockRejectedValueOnce(new HubError('unavailable', 503));
-    fireEvent.click(screen.getByTestId('community.older'));
-    await waitFor(() => expect(screen.getByTestId('community.older.error')).toHaveTextContent('Service unavailable'));
-    expect(screen.getByTestId('community.older.error')).toBeVisible();
+    readOn('community.list');
+    expect(await screen.findByTestId('community.list.retry')).toBeVisible();
+    // no read by itself after a failure; "Try again" reads on
+    const calls = w.spies.loadOlder.mock.calls.length;
+    readOn('community.list');
+    await waitFor(() => expect(w.spies.loadOlder).toHaveBeenCalledTimes(calls + 1));
     act(() => patchCommunity(w.store, { older: false }));
-    expect(screen.queryByTestId('community.older')).toBeNull();
+    expect(screen.queryByTestId('community.list.retry')).toBeNull();
   });
 
   it('moves the read position to the newest message while the page is visible', async () => {
@@ -668,10 +679,12 @@ describe('muted users', () => {
     const w = world();
     const mutedAt = NOON.getTime() - DAY;
     ready(w.store, { moderator: true, messages: [message(1, { name: 'Old Bob' }), message(2, { name: 'Bob' })] });
-    w.spies.mutes.mockResolvedValueOnce([
-      { user: BOB, mutedAt },
-      { user: MOD, mutedAt: 0 },
-    ]);
+    w.spies.mutes.mockResolvedValueOnce(
+      mutesPage([
+        { user: BOB, mutedAt },
+        { user: MOD, mutedAt: 0 },
+      ]),
+    );
     mount(w);
     fireEvent.click(screen.getByTestId('community.mutes.open'));
     expect(screen.getByTestId('community.mutes.loading')).toBeInTheDocument();
@@ -687,7 +700,9 @@ describe('muted users', () => {
     w.spies.setMuted.mockRejectedValueOnce(new HubError('unavailable', 503));
     fireEvent.click(within(items[0]!).getByTestId('community.mutes.unmute'));
     expect(await screen.findByTestId('community.mutes.error')).toHaveTextContent('Service unavailable');
-    w.spies.mutes.mockResolvedValueOnce([]);
+    // ten of two are all of them: no link
+    expect(screen.queryByTestId('community.mutes.show-all')).toBeNull();
+    w.spies.mutes.mockResolvedValueOnce(mutesPage([]));
     fireEvent.click(within(screen.getAllByTestId('community.mutes.item')[0]!).getByTestId('community.mutes.unmute'));
     expect(await screen.findByTestId('community.mutes.empty')).toHaveTextContent('Nobody is muted.');
     expect(w.spies.setMuted).toHaveBeenLastCalledWith(BOB, false);
@@ -708,6 +723,98 @@ describe('muted users', () => {
     fireEvent.click(screen.getByTestId('community.mutes.open'));
     expect(await screen.findByTestId('community.mutes.error')).toHaveTextContent('No access');
     expect(screen.queryByTestId('community.mutes.loading')).toBeNull();
+  });
+
+  const many = (count: number, from = 0) =>
+    Array.from({ length: count }, (_, index) => ({ user: `u${from + index}`, mutedAt: NOON.getTime() }));
+
+  it('shows ten and leads to the list page with the number of the hub', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    w.spies.mutes.mockResolvedValueOnce(mutesPage(many(10), 42, 'next'));
+    mount(w);
+    fireEvent.click(screen.getByTestId('community.mutes.open'));
+    expect(await screen.findAllByTestId('community.mutes.item')).toHaveLength(10);
+    expect(w.spies.mutes).toHaveBeenLastCalledWith(10);
+    const link = screen.getByTestId('community.mutes.show-all');
+    expect(link).toHaveTextContent('Show all 42');
+    expect(link).toHaveAttribute('href', '/community/mutes');
+  });
+
+  it('lists every mute on its page, reads on while scrolling and unmutes there', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    w.spies.mutes.mockImplementation((_limit, before) =>
+      Promise.resolve(before == null ? mutesPage(many(100), 101, 'b1') : mutesPage(many(1, 100), 101)),
+    );
+    mount(w, 'en', '/community/mutes');
+    await screen.findAllByTestId('community.mutes.item');
+    expect(w.spies.mutes).toHaveBeenLastCalledWith(100, null);
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('community.mutes.page.rows'));
+    await waitFor(() => readOn('community.mutes.page.rows'));
+    await waitFor(() => expect(w.spies.mutes).toHaveBeenLastCalledWith(100, 'b1'));
+    w.spies.setMuted.mockRejectedValueOnce(new HubError('unavailable', 503));
+    fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);
+    expect(await screen.findByTestId('community.mutes.error')).toHaveTextContent('Service unavailable');
+    expect(screen.getByTestId('community.mutes.page.back')).toHaveAttribute('href', '/community');
+  });
+
+  it('shows the names on the list page opened directly, and its search finds them', async () => {
+    const w = world();
+    const watch = vi.spyOn(w.engine, 'watch');
+    // a new client: the visit starts it, and the start reads the messages because the page follows them
+    w.spies.start.mockImplementation(async () => {
+      expect(watch).toHaveBeenCalledTimes(1);
+      ready(w.store, { moderator: true, messages: [message(1, { name: 'Old Bob' }), message(2, { name: 'Bob' })] });
+    });
+    w.spies.mutes.mockResolvedValue(
+      mutesPage([
+        { user: MOD, mutedAt: 0 },
+        { user: BOB, mutedAt: 0 },
+      ]),
+    );
+    mount(w, 'en', '/community/mutes');
+    await waitFor(() => expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bob'));
+    expect(w.spies.start).toHaveBeenCalledTimes(1);
+    expect(w.app.activate).toHaveBeenCalledWith('o1');
+    // a user without a readable name keeps the mark alone
+    expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(2);
+    expect(screen.getAllByTestId('community.mutes.mark')).toHaveLength(2);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'bob' } });
+    await waitFor(() => expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(1));
+    expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bob');
+    // a name that arrives while the page is open is shown as well
+    act(() => patchCommunity(w.store, { messages: [message(2, { name: 'Bob' }), message(3, { name: 'Bobby' })] }));
+    await waitFor(() => expect(screen.getByTestId('community.mutes.name')).toHaveTextContent('Bobby'));
+    expect(w.spies.markRead).not.toHaveBeenCalled();
+  });
+
+  it('says on the list page that the names could not be read, and reads them again', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    w.spies.mutes.mockResolvedValue(mutesPage([{ user: BOB, mutedAt: 0 }]));
+    w.spies.pullNew.mockRejectedValueOnce(new HubError('unavailable', 503));
+    mount(w, 'en', '/community/mutes');
+    const failure = await screen.findByTestId('community.mutes.page.names-failed');
+    expect(failure).toHaveTextContent('The names could not be loaded: Service unavailable');
+    expect(screen.getAllByTestId('community.mutes.item')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('community.mutes.page.names-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('community.mutes.page.names-failed')).toBeNull());
+    expect(w.spies.pullNew).toHaveBeenCalledTimes(2);
+    // a failed start of the client is said the same way
+    act(() => patchCommunity(w.store, { phase: 'error', code: 'unavailable' }));
+    expect(screen.getByTestId('community.mutes.page.names-failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('says why the list page has no list', async () => {
+    const w = world();
+    ready(w.store);
+    w.spies.mutes.mockRejectedValueOnce(new HubError('forbidden', 403));
+    mount(w, 'en', '/community/mutes');
+    expect(await screen.findByTestId('community.mutes.page.failed')).toHaveTextContent('No access');
+    fireEvent.click(screen.getByTestId('community.mutes.page.failed.retry'));
+    expect(await screen.findByTestId('community.mutes.page.empty')).toHaveTextContent('Nobody is muted.');
   });
 
   it('finds the last known name', () => {

@@ -12,7 +12,7 @@ session whose task is pinned to a further program's family (`openai`, `google`, 
 the refusal of its own API key is kept under `apikey:<family>:<owner>` (`own_key`, `own_api_key`): another record than
 the first program's, so no observation, refusal or success of such a session touches the first program's limits, nor the
 other way round. Its limits follow the rules of an own subscription below; the hub applies them in the session's own
-step (`agent_hub.models.access.program_step`).
+step (`agent_hub.models.access.own_step`).
 
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
@@ -166,7 +166,7 @@ and the limits kept under such a key before stay as they are, read by nothing.
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
 refused one. It is the state of nobody else: another device may open the same record - also the organization's
 record of a further program, which the runner of the session's device opens like the organization's first-program
-subscriptions (`access.org_program_step`, ADR-1882 amendment of 2026-12-23). An own API key and the
+subscriptions (`access._program_reads`, ADR-1882 amendment of 2026-12-23). An own API key and the
 platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
 and `platform:<device>`. `refused` answers until when an access is refused on a device. A refusal because the
 device's catalog does not serve the session's model (`MODEL_NOT_SERVED`) is a fact of that model, not of the access:

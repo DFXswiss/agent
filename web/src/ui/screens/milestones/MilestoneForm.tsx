@@ -300,7 +300,8 @@ export function EditMilestoneScreen() {
   const name = useMilestoneName();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const read = useMilestoneDetail(org, id);
+  // the form needs the milestone alone: the least of its parts the hub answers
+  const read = useMilestoneDetail(org, id, 1);
   const detail = read.value;
   const back = (
     <BackLink to={milestonePath(org, id)} label={name(detail?.profile ?? null)} testId="milestone.edit.back" />
