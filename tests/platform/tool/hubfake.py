@@ -178,6 +178,8 @@ class HubFake:
     features: Json | None = {"work_management": True}  # noqa: RUF012 - a test sets its own on the instance
     """`features` of `GET /v1/config` (ADR-906 section 11: the switches of the hub's environment; a local hub has work
     management on); None: a hub from before the switches, whose answer names none."""
+    address_rule = True
+    """Whether the hub knows the rule of the address (ADR-1892 section 6e); an older one does not."""
 
     def __init__(self) -> None:
         self.hub_key = Ed25519PrivateKey.generate()
@@ -198,8 +200,6 @@ class HubFake:
         """The `account_ref` the last write of a record named (HOT-39)."""
         self.addresses: dict[tuple[str, str], Json] = {}
         """The sealed addresses the last write of a subscription's record brought (`address`, `addresses`)."""
-        self.address_rule = True
-        """Whether the hub knows the rule of the address (ADR-1892 section 6e); an older one does not."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
