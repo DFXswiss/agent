@@ -90,7 +90,7 @@ class StartsLink(FakeLink):
         if op == "starts":
             listed = self.hub.listed()
             if self.mixed is not None:
-                return {"starts": [{"checks": list(self.mixed), **item} for item in listed], "automatic": None}
+                return {"starts": [{**item, "checks": list(self.mixed)} for item in listed], "automatic": None}
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
             return {"starts": [item for item in listed if "checks" in item], "automatic": automatic}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
@@ -410,17 +410,36 @@ def test_a_renamed_check_refuses_nothing_until_it_is_known_whose_start_it_is(
     assert control.start_intents == {}
 
 
-def test_a_refusal_an_older_controller_judged_by_a_renamed_check_is_judged_again(tmp_path: Path) -> None:
+@pytest.mark.parametrize("wait", ["listed", "first read failed", "list tells nothing apart"])
+def test_a_refusal_an_older_controller_judged_by_a_renamed_check_is_judged_again(tmp_path: Path, wait: str) -> None:
     """The older controller judged the hub's own start by the names it saved, and its refusal never reached the hub,
-    which still lists the start as its own. Red on the old state: the saved refusal was asked again and no light check
-    started."""
+    which still lists the start. The saved refusal is not sent while nothing says whose start it is: neither while the
+    read after the restart fails nor while an older hub's list tells nothing apart. Red on the old state: it was sent
+    at once in every case, and no light check started."""
     control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
     github.open = [Pull(7, SHA, "develop", draft=True)]
-    _saved_with_names(tmp_path, names=["old-lint", "unit"], end="unknown_check")
+    names = ("old-lint", "unit")
+    _saved_with_names(tmp_path, names=list(names), end="unknown_check")
     link.hub.starts[START] = own_start()
+    link.fail["starts"] = [LinkDown("x")] if wait == "first read failed" else []
+    link.mixed = names if wait == "list tells nothing apart" else None
+    if wait != "listed":
+        _ticks(control, clock, 1)
+        assert (link.ops("start_end"), set(control.start_intents)) == ([], {START})
+    link.mixed = None
     _ticks(control, clock, 3)
     assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "unit")]
+
+
+def test_a_refusal_the_hub_recorded_is_not_asked_again(tmp_path: Path) -> None:
+    """The hub recorded the refusal and its answer was lost: it no longer lists the start, which is dropped."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    _saved_with_names(tmp_path, names=["old-lint", "unit"], end="unknown_check")
+    link.hub.starts[START] = own_start()
+    link.hub.ended[START] = ("refused", "unknown_check", "device-a")
+    _ticks(control, clock, 2)
+    assert (control.start_intents, link.ops("start_end"), _started(link)) == ({}, [], [])
 
 
 def test_a_renamed_check_of_a_start_the_hub_lists_no_more_is_dropped(tmp_path: Path) -> None:
@@ -708,7 +727,19 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
         ({"id": START, "repo": "A/B", "number": 1, "sha": SHA, "names": []}, StartIntent("a/b", 1, SHA, ())),
         (
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "unknown_check"},
-            StartIntent("a/b", 1, SHA, ("x",), "unknown_check"),
+            StartIntent("a/b", 1, SHA, ("x",)),  # whose start it is, nothing says: judged again
+        ),
+        (
+            {
+                "id": START,
+                "repo": "a/b",
+                "number": 1,
+                "sha": SHA,
+                "names": ["x"],
+                "end": "unknown_check",
+                "member": True,
+            },
+            StartIntent("a/b", 1, SHA, ("x",), "unknown_check", member=True),
         ),
         (
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "taken", "member": True},

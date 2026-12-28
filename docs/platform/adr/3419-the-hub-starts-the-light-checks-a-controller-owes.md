@@ -60,7 +60,7 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start if the pull request is still open at that head.
    A check name the definition does not hold refuses a start only once the hub's list says that a member asked for it.
    Until then the start waits, at most until the hub no longer lists it, because the names an older hub gave its own order may have been renamed since.
-   A refusal such a name got earlier and the hub never recorded is judged again once the list says that the hub ordered the start.
+   A refusal an older controller saved for such a name is not sent again after the update: the start is judged anew while the hub lists it, else it is dropped.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 entries, and the hub's orders fill the places that are left, two entries each.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.

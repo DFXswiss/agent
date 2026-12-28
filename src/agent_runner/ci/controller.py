@@ -1115,7 +1115,9 @@ class StartIntent:
 
 
 def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
-    """An entry of the ledger's `starts`, None when it does not fit."""
+    """An entry of the ledger's `starts`, None when it does not fit. A refusal an older controller judged by names whose
+    origin nothing said (`StartIntent.unsure`) counts as not asked yet: the hub lists the start only while it recorded
+    no end of it, and then the start is judged again (`Controller._start_judged`), else it is dropped."""
     if not isinstance(value, dict):
         return None
     ident, end = value.get("id"), value.get("end")
@@ -1124,7 +1126,10 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
         return None
     if end is not None and end not in START_ENDS:
         return None
-    return ident, StartIntent(*found, end=end, member=value.get("member") is True)
+    intent = StartIntent(*found, end=end, member=value.get("member") is True)
+    if intent.unsure and intent.end == UNKNOWN_CHECK:
+        intent.end = None
+    return ident, intent
 
 
 def _direct_url() -> str | None:
@@ -2538,17 +2543,16 @@ class Controller:
     def _intend(self, start: Mapping[str, Any]) -> None:
         """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out. One the hub
         ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries: also an intent the ledger
-        of a controller from before the list `automatic` kept with names, as long as its end was not asked, and one
-        whose refusal by these names the hub never recorded: it is judged again. A start the hub ended is no longer
-        listed; the answer to its end says whose it is (`_start_end`), as for a named start of a list that does not tell
-        the two apart."""
+        of a controller from before the list `automatic` kept with names, as long as its end was not asked. One whose
+        end was asked is no longer listed; the answer to its end says whose it is (`_start_end`), as for a named start
+        of a list that does not tell the two apart."""
         ident, automatic, listed = start.get("id"), start.get("automatic") is True, start.get("automatic") is False
         if not isinstance(ident, str) or START_ID.fullmatch(ident) is None:
             return
         known = self.start_intents.get(ident)
         if known is not None:
-            if automatic and known.names != (ALL_LIGHT,) and known.end != "taken":
-                known.names, known.end = (ALL_LIGHT,), None
+            if automatic and known.end is None:
+                known.names = (ALL_LIGHT,)
             elif listed and known.unsure:
                 known.member = True
             return
