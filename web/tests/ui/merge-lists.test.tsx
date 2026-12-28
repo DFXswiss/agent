@@ -95,7 +95,8 @@ describe('the list page of the merge grants', () => {
         await new Promise<void>((resolve) => (late = resolve));
         return { grants: many(t, 3, 12), next_before: null };
       }
-      if (target.includes('state=revoked')) return { grants: [grant(t, 90, { revoked_by: t.me.id, revoked_at: TIME })] };
+      if (target.includes('state=revoked'))
+        return { grants: [grant(t, 90, { revoked_by: t.me.id, revoked_at: TIME })] };
       firsts += 1;
       // the reader is a merge manager when the list is read again, and one grant is gone
       return firsts === 1
