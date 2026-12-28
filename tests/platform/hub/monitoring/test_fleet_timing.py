@@ -1,5 +1,7 @@
-"""U-HUB-fleet (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/platform/fleet`, every single request and
-every statement behind it, at a fleet far larger than production's.
+"""U-HUB-fleet (rule E-87, ADR-1191 sections 2 and 6): `GET /v1/platform/fleet`, every single request and every
+statement behind it, at a fleet far larger than production's (marked `timing`, ADR-3753). What a read runs and shows is
+tested in every test run by `test_fleet_samples.py`, on a small scene and not in this file, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it.
 
 The estate (`_fleet`, on top of the estate of `test_runner_version_timing.py`: `DEVICES` online devices, 100,000
 tasks, 500,000 ended and 20,000 resting main sessions): `AGENT_VMS` workgroup VMs with two occupying sessions each,
@@ -361,13 +363,20 @@ class Mutation:
         return sum(len(self.entities[device]) for device in self.written)
 
     def shown(self, answer: dict[str, Any]) -> None:
-        """No stale answer: every device and VM of a device written shows the sample of its last item."""
-        shown = {("device", item["device_id"]): item["latest"]["ts"] for item in answer["devices"]}
-        for item in answer["vms"]:
-            kind = "vm" if item["vm_id"].startswith("vm-") else "workvm"
-            shown[kind, item["vm_id"]] = item["latest"]["ts"]
-        expected = {key: format_time(ts) for device, ts in self.written.items() for key in self.entities[device]}
-        assert {key: shown[key] for key in expected} == expected
+        """No stale answer: every device and VM of a device written shows the sample of its last item, and none of the
+        estate is without one."""
+        _shown(answer, {key: ts for device, ts in self.written.items() for key in self.entities[device]}, set())
+
+
+def _shown(answer: dict[str, Any], written: dict[tuple[str, str], datetime], unsampled: set[tuple[str, str]]) -> None:
+    """Every device and VM of `written` (its kind and ID) shows the sample of that time, and exactly those of
+    `unsampled` show none."""
+    latest = {("device", item["device_id"]): item["latest"] for item in answer["devices"]}
+    for item in answer["vms"]:
+        kind = "vm" if item["vm_id"].startswith("vm-") else "workvm"
+        latest[kind, item["vm_id"]] = item["latest"]
+    assert {key for key, sample in latest.items() if sample is None} == unsampled
+    assert {key: latest[key]["ts"] for key in written} == {key: format_time(ts) for key, ts in written.items()}
 
 
 class GilProbe:

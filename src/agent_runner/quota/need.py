@@ -24,10 +24,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     when no login can fill it any more and removes it, while the version the need names, the one this device opened, is
     still the stored one. The hub needs a report clearly later than the last write of the record, so this one is
     repeated every `REPEAT_S` (`told`), and every one rests on the record read from the hub again (`reread`): another
-    login may be stored under the same ID and version. It is reported before every other cause, always by the ID of the
-    record; it goes only to a hub that takes it, like `address_unknown`. A record that was written again since is never
-    one. A login that completed and has ended since is never one, whatever its age and whoever names its account: its
-    record keeps its name, use and history, and its owner's next login brings it back.
+    login may be stored under the same ID and version, and that one is measured in the same round, as a new version is.
+    It is reported before every other cause, always by the ID of the record; it goes only to a hub that takes it, like
+    `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
+    never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
+    owner's next login brings it back.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -52,7 +53,7 @@ only its failure is a cause.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -176,10 +177,46 @@ def told(before: Told | None, version: int, wanted: Need | None, now: float) -> 
     return before[0] == version and (wanted.cause != LOGIN_INCOMPLETE or now - before[2] < REPEAT_S)
 
 
-async def reread(context: Any, item: subscriptions.Subscription) -> Facts | None:
-    """The facts of the record `item` read from the hub now, None when it is not read or not that version
-    any more. `login_incomplete` needs them: a record deleted and stored again has the same ID and version, so what this
-    device cached may be the one before. The report's time is from before this read, so a later write is later."""
+REREADS = "subscription_rereads"
+"""Record ID -> (version, failed rereads in a row, when it may be read again), on the runner's context."""
+
+
+def _rereads(context: Any) -> dict[str, tuple[int, int, float]]:
+    found = getattr(context, REREADS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, REREADS, found)
+    return found
+
+
+async def reread(
+    context: Any, item: subscriptions.Subscription, now: float
+) -> tuple[subscriptions.Subscription, Facts] | None:
+    """The record `item` read from the hub now with its facts, None when it is not read or not that version any more.
+    `login_incomplete` needs them: a record deleted and stored again has the same ID and version, so what this device
+    cached may be the one before. The report's time is from before this read, so a later write is later.
+
+    A read that gave nothing is tried again after `renewal.EARLY_RETRY_S`, then every `REPEAT_S`: each one asks the hub,
+    and a record this device refuses leaves an audit row each time."""
+    kept = _rereads(context)
+    for record_id in [name for name, (_version, _tries, until) in kept.items() if now >= until + REPEAT_S]:
+        del kept[record_id]  # nobody asks for it any more
+    version, tries, until = kept.get(item.id, (item.version, 0, now))
+    if version != item.version:
+        tries, until = 0, now
+    if now < until:
+        return None
+    found = await _reread(context, item)
+    if found is None:
+        after = renewal.EARLY_RETRY_S[tries] if tries < len(renewal.EARLY_RETRY_S) else REPEAT_S
+        kept[item.id] = (item.version, tries + 1, now + after)
+    else:
+        kept.pop(item.id, None)
+    return found
+
+
+async def _reread(context: Any, item: subscriptions.Subscription) -> tuple[subscriptions.Subscription, Facts] | None:
+    """One try of `reread`."""
     try:
         if item.primary:
             sealed: Mapping[str, Any] | None = await cache.fetch(context, item.owner, item.kind)
@@ -190,9 +227,9 @@ async def reread(context: Any, item: subscriptions.Subscription) -> Facts | None
             return None
         body = await cache.open_record(context, item.owner, item.kind, sealed)
     except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError):
-        return None  # tried again at the next tick
+        return None
     try:
-        return facts(body, sealed)
+        return replace(item, record=sealed), facts(body, sealed)
     finally:
         body.clear()
 

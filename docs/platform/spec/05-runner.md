@@ -4265,6 +4265,8 @@ from the usage endpoint's answer (`quota/need.py`):
   The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
   Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
   The report carries the time before that read.
+  A login found that way is read in the same round like a new version, and no `no_login` is reported for it.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.

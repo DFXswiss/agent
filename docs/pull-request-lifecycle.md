@@ -87,7 +87,7 @@ Only the light checks start automatically.
 A heavy test run of a pull request starts only when every light check of its current head is green ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule.
 The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
-On `develop` the light run of every head goes on to its end, whatever is merged after it.
+A new head of `develop` cancels the light runs of its older heads in the same way.
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.

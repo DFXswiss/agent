@@ -23,7 +23,7 @@ export function FreeCapacity({ fleet }: { readonly fleet: Fleet }) {
   const free = fleet.free;
   return (
     // no more room below than the tiles need: the page keeps within the calm-page height (ADR-796 C2)
-    <div className={`${FREE_ROW} px-4 pb-2`} data-testid="platform-fleet.free">
+    <div className={`${FREE_ROW} px-4 pb-1.5 md:pb-2`} data-testid="platform-fleet.free">
       {free === null || free.pct === null ? (
         <span data-testid="platform-fleet.free.none">{t('platform-fleet.free.none')}</span>
       ) : (

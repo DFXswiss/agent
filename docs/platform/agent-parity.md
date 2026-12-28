@@ -2168,6 +2168,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
   - Actions: platform-github-quota
+- Route: `GET /v1/platform/github-quota/identities`
+  - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`
   - Actions: platform-invites
 - Route: `POST /v1/platform/invites`

@@ -1380,7 +1380,7 @@ class TestRuns:
                     "UPDATE runner.test_run SET placement_id = %s WHERE run_id = %s", (placement, run_id)
                 )
 
-        source.placed = attempt
+        source.placed, source.wait_said = attempt, self.workvms.deps.wait_said
 
         async def record(result: Mapping[str, Any]) -> None:
             """The target's result, recorded durably on this device before the target may drop its copy (`T`); to its

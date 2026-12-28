@@ -6251,6 +6251,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/github-quota/identities",
+      "name": "platform-github-quota-identities",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-quota-identities.request.json",
+      "response": "api/platform-github-quota-identities.response.json",
+      "read_resource": "platform.github_quota_identities",
+      "streaming": false,
+      "owner": "ADR-1914"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",
