@@ -557,19 +557,26 @@ def explained_first(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]
 
 
 def assert_plans(state: str, found: dict[str, dict[str, str]], all_cases: dict[str, Case]) -> None:
-    """Every plan of `plans` reads the audit twice, both times through the index of its filters (module docstring)."""
+    """Every plan of `plans` reads the audit twice, both times through the index of its filters (module docstring), and
+    enters it by the organization and the target, and by a leaf action: a scan of more of the index names it too."""
     leaves = 0
     for name, modes in found.items():
         raw = all_cases[name][0]
         leaf = "action" in raw and query._leaf(raw["action"])
         leaves += leaf
         index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
+        columns = ("org_id", "target_id", "action") if leaf else ("org_id", "target_id")
         for mode, plan in modes.items():
             scans = audit_scan_lines(plan)
             # the page's scan and the window's size behind it (#1755): both, and each through the window's index
             assert len(scans) == 2, (state, name, mode, plan)
             assert all(_uses(line, index) for line in scans), (state, name, mode, plan)
             assert "audit_pkey" not in plan, (state, name, mode, plan)
+            lines = plan.splitlines()
+            entries = [below for line, below in itertools.pairwise(lines) if _AUDIT_SCAN.search(line)]
+            for entry in entries:
+                assert entry.lstrip().startswith("Index Cond: "), (state, name, mode, plan)
+                assert all(f"({column} = " in entry for column in columns), (state, name, mode, plan)
     # the leaf's own index is asserted too: at least its first pages, behind the deep and behind the largest cursor
     assert leaves >= 4, leaves
 
@@ -649,10 +656,16 @@ def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_f
     windows, connect = statements(org, all_cases), _connects(checkpoints)
     for name, (plan, _took) in explained_first(connect, statements(org, cold_cases(org, wg, member, deep)[1])).items():
         assert_cold_scans(name, plan)
-    for state in ("no statistics", "analyzed"):
-        if state == "analyzed":
-            owner.execute("ANALYZE hub.audit")
-        assert_plans(state, plans(connect, windows), all_cases)
+    assert_plans("no statistics", plans(connect, windows), all_cases)
+    owner.execute("ANALYZE hub.audit")
+
+    def no_bitmap() -> psycopg.Connection[Any]:
+        """A target's few rows lie so close in so small a table that a bitmap scan of the same index looks cheaper."""
+        connection = connect()
+        connection.execute("SET enable_bitmapscan = off")
+        return connection
+
+    assert_plans("analyzed", plans(no_bitmap, windows), all_cases)
 
 
 @pytest.mark.timing
