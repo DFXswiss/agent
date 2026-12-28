@@ -203,7 +203,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
 - Command: `agent-runner operations drain [--wait S]` / `agent-runner operations resume`
   - Purpose: before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`;
     the types of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) are left out, since the next daemon takes them up again (§12 step 6);
-    from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
+    from then on no executor but that of a new `test.run` starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
     refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`)
 - Command: `agent-runner service install` / `service uninstall`
   - Purpose: §1.1

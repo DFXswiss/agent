@@ -51,7 +51,10 @@ manager, and the end of an ended manager again (`ended_one`, appointed and ended
 answered from an unlocked read and waits for no flush of the WAL). After the calls, `assert_manager_statements` reads
 the hub's own figures of every statement the two write routes ran in the bench, warm calls included
 (`agent_hub.http.timing.TIMINGS`): it prints each with its count and slowest run, requires a `COMMIT` of both routes
-among them, and asserts none over 100 ms (#1762)."""
+among them, and asserts none over 100 ms (#1762).
+
+Every test run (ADR-3753): `test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_filters` proves
+the plans and the rows and pages read, with the same assertions on `SMALL_AUDIT_ROWS` audit rows and without a time."""
 
 from __future__ import annotations
 
@@ -99,6 +102,14 @@ COLD_GAP_MIN = 100
 HEAP_SLACK = 32
 """The pages besides the target's rows one scan of `hub.audit` may touch in the cold phase: the index's root, inner
 and leaf pages (`assert_cold_first_calls`)."""
+SMALL_AUDIT_ROWS, SMALL_TARGET_ROWS, SMALL_FREEZE_EVERY = 200_000, 800, 16
+"""The volume of the test every run executes, in place of `CI_AUDIT_ROWS`, `TARGET_ROWS` and `FREEZE_EVERY`: with the
+statistics of these rows PostgreSQL plans the index scans of the large table. It expects well over `query.TARGET_SCAN`
+rows of the target, and of the freezes behind a cursor, or at most one row (the target's merge requests); where it
+expects a few rows up to a window's, a bitmap scan costs it about the same or less, by the order of the random IDs."""
+SMALL_COLD_ROWS, SMALL_GAP_MIN = 300, 40
+"""The rows of a cold target in that test (still more than `query.TARGET_SCAN`) and the fewest rows between two cold
+targets' rows (still more than a page holds)."""
 TARGET = "0193002d-0000-7000-8000-0000000000aa"
 FIRST, WARM = 5, 15
 """Executions of each statement on a new connection: the first ones (custom plans) and the warm ones after them."""
@@ -144,21 +155,30 @@ def audit_rows() -> int:
     return PRODUCTION_AUDIT_ROWS if production else CI_AUDIT_ROWS
 
 
-def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
-    """`audit_rows()` stand-in rows after the head (module docstring); the `seq` of a row of the organization's own
-    target in the middle of its rows, the cursor of a page deep in the dense target (`deep`)."""
+def _audit(
+    owner: psycopg.Connection[Any],
+    org: str,
+    wg: str,
+    count: int,
+    *,
+    target_rows: int = TARGET_ROWS,
+    freeze_every: int = FREEZE_EVERY,
+    cold_rows: int = COLD_ROWS,
+    gap_min: int = COLD_GAP_MIN,
+) -> int:
+    """`count` stand-in rows after the head (module docstring); the `seq` of a row of the organization's own target in
+    the middle of its rows, the cursor of a page deep in the dense target (`deep`)."""
     found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
     assert found is not None
-    count = audit_rows()
     mine = count - count // NEWEST_SHARE
     deep = mine // 2
     while deep % 4 != 1:  # an odd row of the measured organization: its own target (`_AUDIT`)
         deep += 1
     # the cold targets (`COLD_ROWS`): one row of each in every block of `cold_every` rows, `cold_gap` rows apart, so no
     # two of them share a page of the table; both even, so every such row is even and none the organization's target
-    cold_every = mine // COLD_ROWS // 4 * 4
+    cold_every = mine // cold_rows // 4 * 4
     cold_gap = cold_every // COLD_TARGETS // 2 * 2
-    assert cold_gap >= COLD_GAP_MIN, (cold_every, cold_gap)
+    assert cold_gap >= gap_min, (cold_every, cold_gap)
     values = {
         "head": int(found[0]),
         "hash": str(found[1]),
@@ -169,11 +189,11 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
         "third": str(uuid7()),
         "mine": mine,
         "target": TARGET,
-        "every": count // TARGET_ROWS,
+        "every": count // target_rows,
         "cold_every": cold_every,
         "cold_gap": cold_gap,
         "cold_targets": COLD_TARGETS,
-        "freeze": FREEZE_EVERY,
+        "freeze": freeze_every,
         "count": count,
     }
     # no statistics of the seed until the test measured that state (`test_...`): no ANALYZE, no autovacuum
@@ -217,7 +237,7 @@ def prepare(
     org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
     for statement in VOLUME.split(";"):
         owner.execute(statement, {"org": org, "admin": scene_.admin.id, "now": now} if "%(" in statement else None)
-    deep = _audit(owner, org, wg)
+    deep = _audit(owner, org, wg, audit_rows())
     before = query.encode_before(deep)
     admin, reader = scene_.admin.browser, scene_.reader.browser
     path = f"/v1/orgs/{org}/merge-managers"
@@ -386,6 +406,12 @@ Connect = Callable[[], "psycopg.Connection[Any]"]
 """A new connection of the hub's role and database, in autocommit."""
 
 
+def _connects(checkpoints: Checkpoints) -> Connect:
+    """New connections of the hub's own role and database (the pool's settings), outside the pool."""
+    pool = checkpoints.outbox.hub.pool
+    return lambda: psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
+
+
 def plans(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> dict[str, dict[str, str]]:
     """`EXPLAIN EXECUTE` of each prepared statement with its real parameters, as a forced custom and a forced generic
     plan."""
@@ -544,6 +570,50 @@ def explained_first(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]
     return found
 
 
+def assert_plans(state: str, found: dict[str, dict[str, str]], all_cases: dict[str, Case]) -> None:
+    """Every plan of `plans` reads the audit twice, both times through the index of its filters (module docstring), and
+    enters it by the organization and the target, and by a leaf action: a scan of more of the index names it too."""
+    leaves = 0
+    for name, modes in found.items():
+        raw = all_cases[name][0]
+        leaf = "action" in raw and query._leaf(raw["action"])
+        leaves += leaf
+        index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
+        columns = ("org_id", "target_id", "action") if leaf else ("org_id", "target_id")
+        for mode, plan in modes.items():
+            scans = audit_scan_lines(plan)
+            # the page's scan and the window's size behind it (#1755): both, and each through the window's index
+            assert len(scans) == 2, (state, name, mode, plan)
+            assert all(_uses(line, index) for line in scans), (state, name, mode, plan)
+            assert "audit_pkey" not in plan, (state, name, mode, plan)
+            lines = plan.splitlines()
+            entries = [below for line, below in itertools.pairwise(lines) if _AUDIT_SCAN.search(line)]
+            for entry in entries:
+                assert entry.lstrip().startswith("Index Cond: "), (state, name, mode, plan)
+                assert all(f"({column} = " in entry for column in columns), (state, name, mode, plan)
+    # the leaf's own index is asserted too: at least its first pages, behind the deep and behind the largest cursor
+    assert leaves >= 4, leaves
+
+
+def assert_cold_scans(name: str, plan: dict[str, Any]) -> None:
+    """The rows and the pages one explained cold statement read (`cold_cases`, `assert_cold_first_calls`)."""
+    scans = _audit_scans(plan["Plan"])
+    assert {scan[0] for scan in scans} == {"audit_org_target_newest"}, (name, plan)
+    assert "audit_pkey" not in json.dumps(plan), (name, plan)
+    assert len(scans) == 2, (name, plan)
+    page, stats = scans  # the page's scan, then the window's size behind it (`target_window_statement`)
+    if name == "scattered target":  # a full page: limit + 1 rows of the target, the window's size never read
+        assert page[1:3] == (201, 1), (name, scans)
+        assert stats[2] == 0, (name, scans)
+    else:  # nothing matches: the whole window, and its size read again from the rows just read
+        assert page[1:3] == (query.TARGET_SCAN, 1), (name, scans)
+        assert stats[1:3] == (query.TARGET_SCAN, 1), (name, scans)
+        assert stats[4] == 0, (name, scans)  # every page of the second scan is in shared buffers already
+    # every row of a cold target lies on a page of its own: a page per row read, never more than the window's
+    assert page[1] <= page[3] + page[4] <= page[1] + HEAP_SLACK, (name, scans)
+    assert page[3] + page[4] <= query.TARGET_SCAN + HEAP_SLACK, (name, scans)
+
+
 def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, deep: int) -> None:
     """The cold phase (module docstring, `cold_cases`): every first execution below 100 ms, and the explained ones read
     the window through `audit_org_target_newest` only as far as their page needs.
@@ -560,22 +630,8 @@ def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, de
         print(f"ms statement cold first {name} {took * 1000:.1f}")
     plans_ = explained_first(connect, statements(org, explained))
     for name, (plan, took) in plans_.items():
-        scans = _audit_scans(plan["Plan"])
-        print(f"ms statement cold explained {name} {took * 1000:.1f} scans {scans}")
-        assert {scan[0] for scan in scans} == {"audit_org_target_newest"}, (name, plan)
-        assert "audit_pkey" not in json.dumps(plan), (name, plan)
-        assert len(scans) == 2, (name, plan)
-        page, stats = scans  # the page's scan, then the window's size behind it (`target_window_statement`)
-        if name == "scattered target":  # a full page: limit + 1 rows of the target, the window's size never read
-            assert page[1:3] == (201, 1), (name, scans)
-            assert stats[2] == 0, (name, scans)
-        else:  # nothing matches: the whole window, and its size read again from the rows just read
-            assert page[1:3] == (query.TARGET_SCAN, 1), (name, scans)
-            assert stats[1:3] == (query.TARGET_SCAN, 1), (name, scans)
-            assert stats[4] == 0, (name, scans)  # every page of the second scan is in shared buffers already
-        # every row of a cold target lies on a page of its own: a page per row read, never more than the window's
-        assert page[1] <= page[3] + page[4] <= page[1] + HEAP_SLACK, (name, scans)
-        assert page[3] + page[4] <= query.TARGET_SCAN + HEAP_SLACK, (name, scans)
+        print(f"ms statement cold explained {name} {took * 1000:.1f} scans {_audit_scans(plan['Plan'])}")
+        assert_cold_scans(name, plan)
     slow = {name: took for name, took in cold.items() if took >= BOUND_SECONDS}
     slow.update({name: took for name, (_plan, took) in plans_.items() if took >= BOUND_SECONDS})
     assert not slow, slow
@@ -602,6 +658,32 @@ def _report(kind: str, measured: dict[str, tuple[float, float]]) -> None:
         print(f"ms statement {kind} {name} first {first * 1000:.1f} warm {warm * 1000:.1f}")
 
 
+def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_filters(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """An admin's first pages and pages behind a cursor of one target (`cases`): both scans of the audit go through the
+    index of the filters, without statistics of the table and with them, for a custom and a generic plan. A target scattered over the table costs the rows of one page of the list, or the window of
+    `query.TARGET_SCAN` rows where no row matches, and at most a page of the table per row."""
+    org, wg = str(checkpoints.scene.org), str(checkpoints.scene.wg)
+    deep = _audit(
+        owner,
+        org,
+        wg,
+        SMALL_AUDIT_ROWS,
+        target_rows=SMALL_TARGET_ROWS,
+        freeze_every=SMALL_FREEZE_EVERY,
+        cold_rows=SMALL_COLD_ROWS,
+        gap_min=SMALL_GAP_MIN,
+    )
+    all_cases = cases(org, wg, checkpoints.scene.admin.id, deep)
+    windows, connect = statements(org, all_cases), _connects(checkpoints)
+    for name, (plan, _took) in explained_first(connect, statements(org, cold_cases(org, wg, deep)[1])).items():
+        assert_cold_scans(name, plan)
+    assert_plans("no statistics", plans(connect, windows), all_cases)
+    owner.execute("ANALYZE hub.audit")
+    assert_plans("analyzed", plans(connect, windows), all_cases)
+
+
 @pytest.mark.timing
 def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -610,28 +692,7 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
     org, wg, admin = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.admin.id
     all_cases = cases(org, wg, admin, deep)
     windows = statements(org, all_cases)
-    pool = checkpoints.outbox.hub.pool
-
-    def connect() -> psycopg.Connection[Any]:
-        """A new connection of the hub's own role and database (the pool's settings), outside the pool."""
-        return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
-
-    def assert_plans(state: str) -> None:
-        leaves = 0
-        for name, modes in plans(connect, windows).items():
-            raw = all_cases[name][0]
-            leaf = "action" in raw and query._leaf(raw["action"])
-            leaves += leaf
-            index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
-            for mode, plan in modes.items():
-                scans = audit_scan_lines(plan)
-                # the page's scan and the window's size behind it (#1755): both, and each through the window's index
-                assert len(scans) == 2, (state, name, mode, plan)
-                assert all(_uses(line, index) for line in scans), (state, name, mode, plan)
-                assert "audit_pkey" not in plan, (state, name, mode, plan)
-        # the leaf's own index is asserted too: at least its first pages, behind the deep and behind the largest cursor
-        assert leaves >= 4, leaves
-
+    connect = _connects(checkpoints)
     print("audit rows", audit_rows())
     # no column statistics of the seeded audit, as after a restore or an upgrade (Review 2 of #1709)
     columns = owner.execute(
@@ -640,7 +701,7 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
     assert columns == (0,), columns
     # cold first calls (#1755): right after the bulk load, before any statement read these rows, on new connections
     assert_cold_first_calls(connect, org, wg, checkpoints.scene.reader.id, deep)
-    assert_plans("no statistics")
+    assert_plans("no statistics", plans(connect, windows), all_cases)
     unanalyzed = executions(connect, windows)
     _report("window, no statistics", unanalyzed)
     owner.execute("ALTER TABLE hub.audit RESET (autovacuum_enabled)")
@@ -650,7 +711,7 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
         owner.execute("ANALYZE hub.audit")
         _report("base", executions(connect, statements(org, all_cases, base=True)))
         owner.execute("DROP INDEX hub.audit_org_target")
-    assert_plans("analyzed")
+    assert_plans("analyzed", plans(connect, windows), all_cases)
     measured_statements = executions(connect, windows)
     _report("window", measured_statements)
     slow_unanalyzed = {name: pair for name, pair in unanalyzed.items() if max(pair) >= BOUND_SECONDS}

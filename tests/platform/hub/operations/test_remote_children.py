@@ -2449,7 +2449,7 @@ def _waiting_elsewhere(ops: Ops, device: Actor, count: int) -> None:
 
 
 def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_count_reads_only_its_task(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #2046 at f128e74b, pass 23, and Review 2 at 0420519e, finding 3 (the hub setting
     `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`, 3 here): another task of the parent's device reaches its bound with
@@ -2485,6 +2485,10 @@ def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_co
     indexes, examined = _examined(ops, placement.LIVE_OF_TASK_SQL, (below, 3))
     assert indexes == {"session_task_live"}, indexes
     assert examined <= 1, examined
+    # the statistics autovacuum keeps on a running hub: without any, the planner takes a walk of all open sessions
+    # (`session_wg_vm_active`) for as cheap as the probe of `session_remote_child` on a table this small
+    with migrated_db.admin() as admin:
+        admin.execute("ANALYZE hub.session")
     sent: list[tuple[str, int]] = []
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection:
