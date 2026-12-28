@@ -235,6 +235,7 @@
     "subscription-login.refusal.program_device_outdated": "error",
     "subscription-login.refusal.program_exists": "error",
     "subscription-login.refusal.program_further_off": "error",
+    "subscription-login.refusal.removal_hub_outdated": "error",
     "subscription-login.refusal.renewal_due": "error",
     "subscription-login.refusal.same_account": "error",
     "subscription-login.refusal.second_program_full": "error",

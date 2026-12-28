@@ -807,6 +807,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
         "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
     ),
+    ("hub_refused", "removal_hub_outdated"): (
+        "The hub must be updated first: before that it removes your login of this provider without checking which "
+        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
+        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+    ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
         "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "

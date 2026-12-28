@@ -7,13 +7,18 @@
 // here, the one place that knows it: `program_records` of an organization become rows and sealed records beside the
 // others, the user's own login of the second provider comes from `GET /v1/me/credentials/openai_subscription`, and the
 // source `program` of the figures is `record`. What such a hub does not say of a row is null.
+// The rows of both providers stand in the one order, the newest change first (`newestFirst`). What the own login of the
+// second provider needs such a hub names in its figures alone, so it is read there (`needIn`); its limits have no route
+// by its ID, which the row says (`by_kind`).
 //
 // A subscription is read and removed by its ID (`readById`, `removeById`). A hub before this form serves the user's own
-// login of the second provider by its kind alone, so with `second` its `not_found` is followed by that read.
-import { deleteCredential, fetchRecord } from '../credentials/records';
+// login of the second provider by its kind alone, so with `second` its `not_found` is followed by that read. Its removal
+// there takes no ID and no version and names nothing it removed: it could remove a login that replaced the chosen one, so
+// it is refused (`removal_hub_outdated`).
+import { fetchRecord } from '../credentials/records';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import type { RequestsContext } from '../requests/client';
+import { requestErrorCode, RequestError, type RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
 import { ordered } from './orders';
 
@@ -21,6 +26,9 @@ import { ordered } from './orders';
  *  SUB-SHARED-BRIEF): no page of the browser reads them (they are on "Who used how much"), and the hub answers faster
  *  without them. */
 export const OWN_LIST = '/v1/me/subscriptions?shared=brief';
+
+/** The figures, where an older hub names what the own login of the second provider needs. */
+const FIGURES = '/v1/me/subscriptions/summary';
 
 /** `path` asking for the one list. */
 export const asOne = (path: string): string => `${path}${path.includes('?') ? '&' : '?'}list=one`;
@@ -68,12 +76,36 @@ function secondRow(item: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** The rows of both providers in the order of the one list: the newest change first, then the ID descending. */
+function newestFirst(rows: readonly unknown[]): unknown[] {
+  const key = (row: unknown): string => (isRecord(row) ? `${String(row.updated_at ?? '')} ${String(row.id)}` : '');
+  const keyed = rows.map((row) => ({ row, at: key(row) }));
+  return keyed.sort((a, b) => Number(a.at < b.at) - Number(a.at > b.at)).map(({ row }) => row);
+}
+
+/** What the own login `id` of the second provider needs, as an older hub's figures name it: `need`, or `need_code` when
+ *  they cannot be read, so a refused login never passes for one that needs nothing. */
+async function needIn(context: RequestsContext, id: unknown): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await ordered(context, FIGURES, () => true);
+  } catch (error) {
+    return { need_code: requestErrorCode(error) };
+  }
+  const general = isRecord(body) ? body.general : null;
+  if (!isRecord(general) || !Array.isArray(general.subscriptions)) return { need_code: 'unavailable' };
+  const own = general.subscriptions.filter(isRecord).find((row) => row.source === 'program' && row.key === id);
+  return { need: isRecord(own?.program) ? (own.program.need ?? null) : null };
+}
+
 /** `GET /v1/me/subscriptions` with every own subscription in `subscriptions` (module comment). */
 export async function ownList(context: RequestsContext): Promise<unknown> {
   const { body, one } = await asked(context, OWN_LIST);
   if (one || !isRecord(body) || !Array.isArray(body.subscriptions)) return body;
   const record = await fetchRecord(context, PROGRAM_KIND);
-  return record === null ? body : { ...body, subscriptions: [...body.subscriptions, secondRow({ record })] };
+  if (record === null) return body;
+  const second = { ...secondRow({ record }), ...(await needIn(context, headerOf(record).id)), by_kind: true };
+  return { ...body, subscriptions: newestFirst([...body.subscriptions, second]) };
 }
 
 /** `GET /v1/orgs/{org}/subscriptions?records=sealed` with every subscription of the organization in `subscriptions` and
@@ -86,7 +118,7 @@ export async function orgList(context: RequestsContext, org: string): Promise<un
   const second = others.filter((item) => item.kind === PROGRAM_KIND);
   return {
     ...body,
-    subscriptions: [...body.subscriptions, ...second.map(secondRow)],
+    subscriptions: newestFirst([...body.subscriptions, ...second.map(secondRow)]),
     records: [
       ...(Array.isArray(body.records) ? body.records : []),
       ...second.map(({ record }) => ({ id: headerOf(record).id, record })),
@@ -174,12 +206,13 @@ export async function writeSecond(
   await context.client.request('PUT', target, { body });
 }
 
-/** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it. */
+/** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it: the own login of the
+ *  second provider an older hub still holds is refused, and nothing is removed (module comment). */
 export async function removeById(context: RequestsContext, id: string, second: boolean): Promise<void> {
   try {
     await context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}`);
   } catch (error) {
     if (!notFound(error)) throw error;
-    if (second && (await secondById(context, id)) !== null) await deleteCredential(context, PROGRAM_KIND);
+    if (second && (await secondById(context, id)) !== null) throw new RequestError('removal_hub_outdated');
   }
 }

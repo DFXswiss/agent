@@ -502,7 +502,7 @@ export function Account({
                 {t(onAccessPage(row) ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
-            {row.source === 'record' && (
+            {row.source === 'record' && row.byKind !== true && (
               <Link
                 // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
                 to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}

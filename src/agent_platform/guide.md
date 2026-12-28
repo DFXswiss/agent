@@ -2615,7 +2615,7 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions use --id <subscription_id> --own          # your own sessions may use it (--no-own: not)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
-agent-platform subscriptions remove --id <subscription_id>
+agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
 agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
@@ -2766,7 +2766,8 @@ Every subscription is equal: whether one serves your user's own sessions is a us
 `claude login` and `claude connect` name no subscription: they renew the one that serves the own sessions longest, or create one with that use.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
-`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
+`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
+`unchecked` (whether it needs a login could not be read, `code`: run the command again).
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.

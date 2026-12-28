@@ -6,14 +6,19 @@ names no pointer (03-api.md section 1); it is asked once more without it, and it
 one place that knows it: `program_records` of an organization become rows and sealed records beside the others, its KAS
 login goes into `kas`, the user's own login of the second provider comes from `GET /v1/me/credentials/{kind}`, and the
 source `program` of the figures is `record`. What such a hub does not say is null in the same field, never missing.
+The rows of both providers stand in the one order, the newest change first (`_newest_first`), and what that login needs,
+which such a hub names in its figures alone, is taken from there for the callers that show it (`mine` with `figures`).
 
 A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's own login of the second
 provider is the one exception, kept in this module: a hub before this form serves it under `/v1/me/credentials/{kind}`
-alone (`BY_KIND` marks such an answer), and every hub takes a write of the one a form without an ID means there.
+alone (`BY_KIND` marks such an answer), and every hub takes a write of the one a form without an ID means there. That
+route removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so
+such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -33,6 +38,10 @@ SECOND_PROVIDER = "openai"
 SECOND_PATH = f"/v1/me/credentials/{PROGRAM_KIND}"
 BY_KIND = "by_kind"
 """The mark of an answer of `fetch` that came from `SECOND_PATH`: this hub knows the record by its kind alone."""
+UNREAD = "need_code"
+"""In a row of `mine`: why an older hub's word on what the login needs could not be read. Only then is it there."""
+REMOVAL_OUTDATED = "removal_hub_outdated"
+"""The reason of a refused removal at a hub that would remove whatever login is there (module docstring)."""
 UNKNOWN_ID = "unknown"
 """The ID of a record an older hub lists whose header names none: the placeholder of its sentence."""
 NOTHING: dict[str, Any] = {
@@ -98,6 +107,11 @@ def _second(item: dict[str, Any], owner: str) -> dict[str, Any]:
     return {**row, **{name: value for name, value in item.items() if name not in ("record", "kind")}}
 
 
+def _newest_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows of both providers in the order of the one list: the newest change first, then the ID descending."""
+    return sorted(rows, key=lambda row: (str(row.get("updated_at") or ""), str(row.get("id"))), reverse=True)
+
+
 def _own_second(account: Account) -> dict[str, Any] | None:
     """`{record}` of the user's own login of the second provider by its kind, None without one."""
     try:
@@ -108,14 +122,34 @@ def _own_second(account: Account) -> dict[str, Any] | None:
         return None
 
 
-def mine(account: Account) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions` with every own subscription in `subscriptions`."""
+def _need_in(figures: Callable[[], dict[str, Any]], record_id: str) -> dict[str, Any]:
+    """What the own login of the second provider needs, as an older hub's figures name it: `need`, or `UNREAD` with the
+    code when they cannot be read, so a refused login never passes for one that needs nothing."""
+    try:
+        general = figures().get("general")
+        rows = rows_of(general if isinstance(general, dict) else {}, "subscriptions")
+    except PlatformError as error:
+        return {UNREAD: str(_hub_error(error) or error.fields.get("reason") or error.code)}
+    own = next((row for row in rows if row.get("source") == "program" and row.get("key") == record_id), {})
+    program = own.get("program")
+    return {"need": program.get("need") if isinstance(program, dict) else None}
+
+
+def mine(account: Account, figures: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions` with every own subscription in `subscriptions`. `figures` reads the summary in the
+    form of before, for a caller that shows what each needs: called only at an older hub with a login of the second
+    provider."""
     answer, one = _asked(account, "/v1/me/subscriptions", {})
     if one:
         return answer
     rows = [_first(row) for row in rows_of(answer, "subscriptions")]
-    second = _own_second(account)
-    return {**answer, "subscriptions": rows if second is None else [*rows, _second(second, account.user_id)]}
+    found = _own_second(account)
+    if found is not None:
+        second = _second(found, account.user_id)
+        if figures is not None:
+            second.update(_need_in(figures, second["id"]))
+        rows = _newest_first([*rows, second])
+    return {**answer, "subscriptions": rows}
 
 
 def of_org(account: Account, org: str, *, sealed: bool = False) -> dict[str, Any]:
@@ -129,7 +163,8 @@ def of_org(account: Account, org: str, *, sealed: bool = False) -> dict[str, Any
     others = rows_of(answer, "program_records") if "program_records" in answer else []
     second = [(item, _second(item, org)) for item in others if item.get("kind") == PROGRAM_KIND]
     listed: dict[str, Any] = {name: value for name, value in answer.items() if name != "program_records"}
-    listed["subscriptions"] = [*map(_first, rows_of(answer, "subscriptions")), *(row for _item, row in second)]
+    first = map(_first, rows_of(answer, "subscriptions"))
+    listed["subscriptions"] = _newest_first([*first, *(row for _item, row in second)])
     listed[KAS] = next((item for item in others if item.get("kind") == KAS), None)
     if sealed:
         named = [{"id": row["id"], "record": item.get("record")} for item, row in second]
@@ -201,16 +236,16 @@ def store(
 
 def discard(account: Account, record_id: str, *, by_kind: bool = False) -> object:
     """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure).
-    `by_kind`: the record `fetch` marked `BY_KIND`."""
+    `by_kind`: the record `fetch` marked `BY_KIND`; a hub that does not remove it by its ID either is refused with
+    `REMOVAL_OUTDATED`, and nothing is removed (module docstring)."""
     try:
-        if by_kind:
-            account.call("DELETE", SECOND_PATH)
-            return PROGRAM_KIND
         return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}").get("kind")
     except PlatformError as error:
         if _hub_error(error) != "not_found":
             raise
-        return None
+    if by_kind:
+        raise PlatformError("hub_refused", reason=REMOVAL_OUTDATED)
+    return None
 
 
 def kind_of(answer: dict[str, Any]) -> str:

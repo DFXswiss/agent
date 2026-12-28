@@ -138,6 +138,7 @@
   "refusal.transfer_pending": "Eine andere Verschiebung dieses Abos ist nicht abgeschlossen. Wer sie gestartet hat, schliesst sie ab, oder sie endet nach einer Stunde von selbst.",
   "refusal.in_use": "Eine Anmeldung dieses Abos läuft gerade. Versuche es erneut, sobald sie beendet ist.",
   "refusal.not_moved_by_you": "Nur wer dieses Abo zur Organisation verschoben hat, kann es zurückverschieben.",
+  "refusal.removal_hub_outdated": "Der Hub muss zuerst aktualisiert werden: Vorher könnte er eine andere Anmeldung als diese entfernen. Es wurde nichts entfernt. Bis dahin kannst du das Abo abmelden.",
   "refusal.org_key_missing": "Dieser Browser hat den aktuellen Schlüssel der Organisation noch nicht. Ein Admin, der ihn hat, öffnet die Seite oder rotiert den Schlüssel.",
   "refusal.org_readers_unknown": "Das Protokoll der Organisation ist nicht vollständig geladen. Versuche es gleich noch einmal."
 }
