@@ -76,6 +76,9 @@ BASE_REF = f"refs/remotes/{BASE_NAME}"
 """The remote-tracking reference in full: a local branch or a tag named `origin/develop` would win over the short
 name, and what it holds would count as inherited."""
 GROWN = "a new place is repaired and never listed, also one that moved here from another listed file"
+NO_PART = "without an entry"
+"""Where the summary counts the places of a file the allow-list does not name, so no part answers for it yet."""
+INHERITED = "still to be repaired above the allow-list, inherited from develop"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
 """How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
@@ -1493,20 +1496,30 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
         print(f"{reason}: compared with the allow-list alone")
     for problem in grown:
         print(f"{ALLOW_LIST}: {problem}: {GROWN}")
-    return 1 if added(above, before, places) or grown else 0
+    return 1 if added(above, before, places, entries) or grown else 0
 
 
 def added(
-    above: Iterable[tuple[str, str, int, int]], base: Mapping[str, Counter[str]] | None, places: Sequence[Found]
+    above: Iterable[tuple[str, str, int, int]],
+    base: Mapping[str, Counter[str]] | None,
+    places: Sequence[Found],
+    entries: Mapping[str, Mapping[str, Any]],
 ) -> bool:
     """Report what stands above the allow-list, and whether this branch added any of it: only that fails. `base` holds
-    the counts of the merge base, None when there is none; then the list alone decides."""
+    the counts of the merge base, None when there is none; then the list alone decides. The last line counts what the
+    branch inherits, by the part whose entry names the file, so nobody has to add up the hints."""
     failed = False
+    parts = {entry["source"]: name.partition("/")[0] for name, entry in entries.items()}
+    inherited: Counter[str] = Counter()
+    files: set[str] = set()
     for source, shape, count, allowed in above:
         before = None if base is None else base.get(source, Counter())[shape]
         figures = f"{source}: {count} places of the shape {shape}, {allowed} allowed"
         if before is not None:
             figures += f", {before} at the merge base with {BASE_NAME}"
+            if before > allowed:
+                inherited[parts.get(source, NO_PART)] += min(count, before) - allowed
+                files.add(source)
             if count <= before:
                 print(f"hint: {figures}: not added by this branch, still to be repaired")
                 continue
@@ -1515,6 +1528,9 @@ def added(
         for place in places:
             if (place.source, place.shape) == (source, shape):
                 print(f"  {place}")
+    if inherited:
+        shares = ", ".join(f"{part} {number}" for part, number in sorted(inherited.items()))
+        print(f"{INHERITED}: {inherited.total()} in {len(files)} files ({shares})")
     return failed
 
 

@@ -986,7 +986,14 @@ def figures(source: str, places: int, allowed: int, base: int) -> str:
     )
 
 
-INHERITED = ": not added by this branch, still to be repaired\n"
+def summary(places: int, files: int, parts: str) -> str:
+    return f"{TOOL.INHERITED}: {places} in {files} files ({parts})\n"
+
+
+def brought(source: str, places: int, allowed: int, base: int, part: str = TOOL.NO_PART) -> str:
+    """The hint for one file whose places develop brought, and the summary."""
+    hint = f"hint: {figures(source, places, allowed, base)}: not added by this branch, still to be repaired\n"
+    return hint + summary(places - allowed, 1, f"{part} {places - allowed}")
 
 
 def test_a_place_the_branch_adds_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1145,15 +1152,23 @@ def test_a_list_whose_base_cannot_be_read_decides_alone(
 def test_a_place_develop_brought_is_a_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Two pull requests that pass one by one never turn develop or the branch of somebody else red together."""
     develop(tmp_path, {RULE: CODE})
-    hint = f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}"
+    hint = brought(RULE, 2, 0, 2)
     assert check(tmp_path, capsys) == (0, hint)
     entry(tmp_path, kind=1)
     commit(tmp_path)
-    assert check(tmp_path, capsys) == (0, f"hint: {figures(RULE, 2, 1, 2)}{INHERITED}")
+    assert check(tmp_path, capsys) == (0, brought(RULE, 2, 1, 2, "part-a"))
     # one more of the branch beside those develop brought
     write(tmp_path, {RULE: CODE + "\n\n" + HALF.replace("use", "other")})
     code, output = check(tmp_path, capsys)
     assert (code, output.splitlines()[0]) == (1, f"{figures(RULE, 3, 1, 2)}:")
+    # the summary counts what develop brought by part, and not what the branch adds
+    write(tmp_path, {"src/agent_hub/new.py": HALF})
+    assert check(tmp_path, capsys)[1].endswith(summary(1, 1, "part-a 1"))
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "develop goes on")
+    git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    code, output = check(tmp_path, capsys)
+    assert (code, output.splitlines()[-1]) == (0, summary(3, 2, f"part-a 2, {TOOL.NO_PART} 1").strip())
 
 
 def test_a_renamed_file_keeps_the_places_of_the_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1161,7 +1176,7 @@ def test_a_renamed_file_keeps_the_places_of_the_base(tmp_path: Path, capsys: pyt
     moved = "src/agent_hub/moved.py"
     git(tmp_path, "mv", RULE, moved)
     git(tmp_path, "mv", "src/agent_hub/plain.py", "src/agent_hub/other.py")
-    assert check(tmp_path, capsys) == (0, f"hint: {figures(moved, 2, 0, 2)}{INHERITED}")
+    assert check(tmp_path, capsys) == (0, brought(moved, 2, 0, 2))
     write(tmp_path, {moved: CODE + "\n\n" + HALF.replace("use", "other")})
     code, output = check(tmp_path, capsys)
     assert (code, output.splitlines()[0]) == (1, f"{figures(moved, 3, 0, 2)}:")
@@ -1210,7 +1225,7 @@ def test_a_shallow_checkout_fetches_the_base_only_in_ci(
     code, output = check(clone, capsys)
     assert (code, output.startswith(UNREAD)) == (1, True)
     git(clone, "remote", "set-url", "origin", origin.as_uri())
-    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
+    assert check(clone, capsys) == (0, brought(RULE, 2, 0, 2))
     # a complete history that knows no develop is fetched as well
     git(clone, "update-ref", "-d", "refs/remotes/origin/develop")
     assert TOOL.merge_base(clone)
@@ -1235,7 +1250,7 @@ def test_a_fetch_that_takes_too_long_leaves_the_list_alone_to_decide(
         assert time.monotonic() - started < 10
     # the ended fetch left no lock behind, so the next one works
     git(clone, "config", "--unset", "remote.origin.uploadpack")
-    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
+    assert check(clone, capsys) == (0, brought(RULE, 2, 0, 2))
 
 
 def test_a_comparison_of_renamed_files_that_takes_too_long_is_ended(
@@ -1262,7 +1277,7 @@ def test_a_comparison_of_renamed_files_that_takes_too_long_is_ended(
         assert (code, output.startswith(reason)) == (1, True)
         assert time.monotonic() - started < 10
     git(clone, "config", "--unset", "remote.origin.uploadpack")
-    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
+    assert check(clone, capsys) == (0, brought(RULE, 2, 0, 2))
 
 
 # --- a third provider -------------------------------------------------------------------------------------------------

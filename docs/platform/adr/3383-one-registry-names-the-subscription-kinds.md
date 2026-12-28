@@ -52,6 +52,7 @@ Status: Accepted (2026-12-27).
    `tests/platform/subscription_kinds/<owner>/` has one small file per source file with the reason and the number of places of each shape of a finding.
    The check fails only on what the branch itself added: more places of a shape in a file than its entry allows (none without an entry) and also more than the merge base with `origin/develop` has there.
    What stands above the list but not above the merge base is a hint with the file and the figures.
+   The last line of the output counts these inherited places by the part whose entry names the file, and those of files without an entry apart, so they stay visible until they are repaired.
    The reason: develop moves every few minutes, and with the list alone two pull requests that pass one by one would turn develop, and with it every other branch, red as soon as one adds a place another one's list does not know.
    On develop itself the merge base is the head, so nothing of this fails there; the pull request that added a place failed before its merge.
    The base is read by the scan of the branch with the registry of the base, so a finer scan adds no finding of the branch, and a newly registered kind makes the lists that leave it out findings of the branch that registers it.
