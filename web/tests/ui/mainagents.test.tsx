@@ -691,7 +691,10 @@ describe('windows', () => {
   });
 
   it('read the first page again with "Try again" where it failed over the rows of an earlier visit', async () => {
-    const t = await world((w) => [person(w.me.id)], (w) => [agentItem(w, T1, 1, null)]);
+    const t = await world(
+      (w) => [person(w.me.id)],
+      (w) => [agentItem(w, T1, 1, null)],
+    );
     for (const { path, route, shown, error, reload } of [
       {
         path: '/people',
