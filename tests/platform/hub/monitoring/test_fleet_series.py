@@ -434,6 +434,75 @@ def test_the_redo_recomputes_the_stored_steps_backwards_and_stops(watch: Watch) 
     assert run(watch, now).redone == 0
 
 
+def test_the_redo_keeps_the_stored_work_across_the_rollups_retention(watch: Watch) -> None:
+    """Review 2 of #3523, point 1: the cursor is filled back past the rollups' retention. Of three stored longest steps
+    the rollups are gone completely (before the edge), in part (the edge falls in it) or all there (after it); the redo
+    rounds the load figure of each and leaves its stored work and its cores exactly as they are. A recomputation with
+    the work (back-fill, late work) keeps the work of the two steps the rollups no longer cover and takes it only from
+    the step they cover."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    edge = now - ROLLUP_RETENTION  # three hours and 150 s into the step `part`
+    gone, part = floor_to(edge, LONGEST) - timedelta(seconds=LONGEST), floor_to(edge, LONGEST)
+    kept = part + timedelta(seconds=LONGEST)
+    assert fleet_steps.work_kept(now) <= kept
+    own = watch.own.id
+    _cores(watch, own, 4)
+    for start in (gone, part, kept):
+        at = start + timedelta(seconds=LONGEST - 240)  # in the last 300-s step, after the edge in `part`
+        measure(watch, own, at, 40, 61, free=399, binding="memory", disk=700)
+        for length in fleet_steps.STEPS:  # as the release before stored them: unrounded, with the work of then
+            ts = floor_to(at, length)
+            watch.desk.execute(
+                "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum,"
+                " memory_use_sum, disk_use_milli_sum, use_milli_sum, cores) VALUES (%s, %s, %s, 1, 1, 40, 61, 300,"
+                " 601, 4)",
+                own,
+                length,
+                ts,
+            )
+            watch.desk.execute(
+                "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+                " VALUES (%s, %s, 1, 1, 4, 2404, 900)",
+                length,
+                ts,
+            )
+    # what is left of the rollups: none of `gone`, only the part of `part` after the edge, all of `kept`
+    for start in (part, kept):
+        work(watch, own, start + timedelta(seconds=LONGEST - 300), 1.0)
+    _cores(watch, own, 8)  # the device reports other cores today: the stored steps keep theirs
+    through = floor_to(now, 300)
+    watch.desk.execute(
+        "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = true,"
+        " redo_before = %s WHERE id = 1",
+        through,
+        gone,
+        kept + timedelta(seconds=LONGEST),
+    )
+    passes = 0
+    while rows(watch, "SELECT redo_before FROM hub.fleet_step_cursor")[0][0] is not None:
+        run(watch, now)
+        passes += 1
+        assert passes <= 3
+    stored = (
+        "SELECT use_core_milli::float8, cores, core_seconds::float8 FROM hub.fleet_platform_step WHERE step = %s"
+        " AND ts = %s"
+    )
+    for start in (gone, part, kept):
+        at = start + timedelta(seconds=LONGEST - 240)
+        for length in fleet_steps.STEPS:
+            # the load figure rounded up per measurement (61 %) at the cores of then; the work as stored
+            assert rows(watch, stored, length, floor_to(at, length)) == [(2440.0, 4, 900.0)], (start, length)
+    # a recomputation with the work, as the back-fill and the late work make it, over the three steps
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        fleet_steps.compute(connection, now, gone, kept + timedelta(seconds=LONGEST), [])
+    work_of = "SELECT core_seconds::float8 FROM hub.fleet_platform_step WHERE step = %s AND ts = %s"
+    assert rows(watch, work_of, LONGEST, gone) == [(900.0,)]
+    assert rows(watch, work_of, LONGEST, part) == [(900.0,)]
+    assert rows(watch, work_of, LONGEST, kept) == [(300.0,)]  # 20 samples of 15 s at 1.0 core: all its rollups
+    # the 300-s step of `part` after the edge is covered by its rollup in full
+    assert rows(watch, work_of, 300, part + timedelta(seconds=LONGEST - 300)) == [(300.0,)]
+
+
 def test_late_work_across_a_six_hour_boundary_reaches_its_steps(watch: Watch) -> None:
     """Review 2 of #3035, point 4: work that a rollup took in after its steps were computed and `RECENT` passed them -
     here a session's samples on both sides of a six-hour boundary, delivered at once - reaches the platform steps of

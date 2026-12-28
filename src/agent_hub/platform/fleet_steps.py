@@ -43,8 +43,13 @@ when the back-fill or the recent steps reach it. The first pass that reads the c
 
 **Redo.** `redo_before` recomputes the stored steps once more, one longest step per pass backwards down to
 `backfill_before`, then it is NULL (`redo`): migration `20261227221157_fleet_step_late_and_redo` set it so the steps
-stored before take the load figure rounded per measurement. Every step stays computed meanwhile: the reader's bounds are
-`backfill_before` and `computed_through` alone.
+stored before take the load figure rounded per measurement. It recomputes the load alone: the device steps from the
+measurements (kept without a bound, each stored step with the cores it was computed with) and the platform's load from
+them (`PLATFORM_LOAD`); the stored work of a step stays exactly as it is, since the rollups it came from may be pruned
+since. Every step stays computed meanwhile: the reader's bounds are `backfill_before` and `computed_through` alone.
+
+**Retention.** No recomputation replaces the work of a step from rollups that may no longer cover it: `PLATFORM_FILL`
+keeps the stored work of every step that starts before `work_kept` (the rollups' retention plus `WORK_MARGIN`).
 """
 
 from __future__ import annotations
@@ -136,28 +141,54 @@ COARSE_FILL = (
     " AND s.ts >= %(since)s AND s.ts < %(before)s GROUP BY s.device_id, l.step, 3" + _DEVICE_UPSERT
 )
 """Recompute the longer device steps of `[since, before)` (multiples of `LONGEST`) from their 300-s steps."""
+REDO_DEVICE_FILL = DEVICE_FILL.replace(
+    "cores = EXCLUDED.cores", "cores = coalesce(hub.fleet_device_step.cores, EXCLUDED.cores)"
+)
+"""`DEVICE_FILL` for the redo: the measurements are summed again, but a stored step keeps the cores it was computed
+with (the device reports its cores of today, not those of the step)."""
 _MEASURED = "s.figures > 0 AND s.cores IS NOT NULL"
 _WORK = dict(COARSE_TERMS)["cpu_core_seconds"]
-PLATFORM_FILL = (
+_LOAD = (
     "WITH d AS (SELECT s.step, s.ts, count(*) AS devices,"
     f" count(*) FILTER (WHERE {_MEASURED}) AS measured,"
     f" coalesce(sum(s.cores) FILTER (WHERE {_MEASURED}), 0) AS cores,"
     f" coalesce(sum(s.use_milli_sum::numeric / s.figures * s.cores) FILTER (WHERE {_MEASURED}), 0) AS use_core_milli"
     " FROM hub.fleet_device_step s WHERE s.step = ANY(%(steps)s::int[]) AND s.ts >= %(since)s AND s.ts < %(before)s"
-    " AND NOT (s.device_id = ANY(%(hidden)s::uuid[])) GROUP BY s.step, s.ts),"
+    " AND NOT (s.device_id = ANY(%(hidden)s::uuid[])) GROUP BY s.step, s.ts)"
+)
+_LOAD_UPSERT = (
+    " ON CONFLICT (step, ts) DO UPDATE SET devices = EXCLUDED.devices, measured = EXCLUDED.measured,"
+    " cores = EXCLUDED.cores, use_core_milli = EXCLUDED.use_core_milli"
+)
+_PLATFORM_INSERT = "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+PLATFORM_FILL = (
+    f"{_LOAD},"
     " w AS (SELECT l.step, date_bin(make_interval(secs => l.step), r.ts, '1970-01-01T00:00:00Z') AS ts,"
     f" sum({_WORK}) AS core_seconds FROM hub.metric_rollup r CROSS JOIN unnest(%(steps)s::int[]) l(step)"
     " WHERE r.ts >= %(since)s AND r.ts < %(before)s AND r.entity_kind = ANY(%(kinds)s::text[])"
     " AND NOT (r.device_id = ANY(%(hidden)s::uuid[])) GROUP BY 1, 2)"
-    " INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
-    " SELECT coalesce(d.step, w.step), coalesce(d.ts, w.ts), coalesce(d.devices, 0), coalesce(d.measured, 0),"
-    " coalesce(d.cores, 0), coalesce(d.use_core_milli, 0), w.core_seconds FROM d FULL JOIN w ON w.step = d.step"
-    " AND w.ts = d.ts ON CONFLICT (step, ts) DO UPDATE SET devices = EXCLUDED.devices, measured = EXCLUDED.measured,"
-    " cores = EXCLUDED.cores, use_core_milli = EXCLUDED.use_core_milli, core_seconds = EXCLUDED.core_seconds"
+    f" {_PLATFORM_INSERT} SELECT coalesce(d.step, w.step), coalesce(d.ts, w.ts), coalesce(d.devices, 0),"
+    " coalesce(d.measured, 0), coalesce(d.cores, 0), coalesce(d.use_core_milli, 0),"
+    " CASE WHEN coalesce(d.ts, w.ts) >= %(kept)s THEN w.core_seconds END FROM d FULL JOIN w ON w.step = d.step"
+    " AND w.ts = d.ts WHERE d.ts IS NOT NULL OR w.ts >= %(kept)s"
+    f"{_LOAD_UPSERT}, core_seconds = CASE WHEN EXCLUDED.ts >= %(kept)s THEN EXCLUDED.core_seconds"
+    " ELSE hub.fleet_platform_step.core_seconds END"
 )
 """Recompute every platform step of `[since, before)` (multiples of `LONGEST`) from the device steps and the 5-minute
 rollups of the sessions and work VMs (`TOTAL_KINDS`), the central executors' hosts left out. A step with neither a
-measurement nor measured work gets no row: the reader shows it as computed and empty."""
+measurement nor measured work gets no row: the reader shows it as computed and empty. The work of a step that starts
+before `kept` (`work_kept`) is left as it is stored, and a new row of such a step gets none: its rollups may be pruned
+completely or in part, and a sum of what is left would replace the work the step carried (as `rollup.COARSE_FILL`
+keeps a two-hour bucket past the retention)."""
+PLATFORM_LOAD = (
+    f"{_LOAD} {_PLATFORM_INSERT} SELECT d.step, d.ts, d.devices, d.measured, d.cores, d.use_core_milli, NULL FROM d"
+    f"{_LOAD_UPSERT}"
+)
+"""Recompute the load of every platform step of `[since, before)` from the device steps alone, for the redo: the stored
+work of a step (`core_seconds`) stays exactly as it is, and a new row gets none."""
+WORK_MARGIN = timedelta(seconds=LATE_COMMIT_SECONDS)
+"""How far after the rollups' retention edge a step must start for its work to be recomputed: the rollup pass that
+prunes may start while the pass of the steps runs, with a later clock."""
 OLDEST_SQL = (
     "SELECT min(l.measured_at) FROM hub.device d CROSS JOIN LATERAL (SELECT l.measured_at FROM hub.device_load l"
     " WHERE l.device_id = d.id ORDER BY l.measured_at LIMIT 1) l WHERE NOT (d.id = ANY(%s::uuid[]))"
@@ -224,18 +255,38 @@ def _chunks(since: datetime, before: datetime) -> list[tuple[datetime, datetime]
     return spans
 
 
-def compute(connection: Connection[Any], since: datetime, before: datetime, hidden: list[str]) -> tuple[int, int, int]:
+def work_kept(now: datetime) -> datetime:
+    """The oldest start of a step whose work a pass at `now` recomputes (`PLATFORM_FILL`): its 5-minute rollups are all
+    within their retention, also for a rollup pass that prunes `WORK_MARGIN` later."""
+    return now - ROLLUP_RETENTION + WORK_MARGIN
+
+
+def compute(
+    connection: Connection[Any],
+    now: datetime,
+    since: datetime,
+    before: datetime,
+    hidden: list[str],
+    *,
+    work: bool = True,
+) -> tuple[int, int, int]:
     """Recompute the 300-s device steps of `[since, before)` (300-s bounds), then every longer device step and every
-    platform step of the longest steps that hold them; the rows of each."""
+    platform step of the longest steps that hold them; the rows of each. Without `work` (the redo) the platform steps
+    take only the load (`PLATFORM_LOAD`) and a stored step keeps its cores (`REDO_DEVICE_FILL`)."""
+    fill = DEVICE_FILL if work else REDO_DEVICE_FILL
     fine = sum(
-        connection.execute(DEVICE_FILL, {"hidden": hidden, "since": start, "before": end}).rowcount
+        connection.execute(fill, {"hidden": hidden, "since": start, "before": end}).rowcount
         for start, end in _chunks(since, before)
     )
     wide = {"since": floor_to(since, LONGEST), "before": ceil_to(before, LONGEST)}
     coarse = connection.execute(COARSE_FILL, {**wide, "steps": list(COARSE)}).rowcount
-    platform = connection.execute(
-        PLATFORM_FILL, {**wide, "steps": list(STEPS), "hidden": hidden, "kinds": list(TOTAL_KINDS)}
-    ).rowcount
+    params = {**wide, "steps": list(STEPS), "hidden": hidden}
+    if work:
+        platform = connection.execute(
+            PLATFORM_FILL, {**params, "kinds": list(TOTAL_KINDS), "kept": work_kept(now)}
+        ).rowcount
+    else:
+        platform = connection.execute(PLATFORM_LOAD, params).rowcount
     return fine, coarse, platform
 
 
@@ -256,7 +307,7 @@ def backfill(
     if before <= bound:
         return 0, before, True
     since = max(before - timedelta(seconds=LONGEST), bound)
-    written = sum(compute(connection, since, before, hidden))
+    written = sum(compute(connection, now, since, before, hidden))
     return written, since, since <= bound
 
 
@@ -283,7 +334,12 @@ def late_steps(connection: Connection[Any], low: datetime, high: datetime) -> tu
 
 
 def late(
-    connection: Connection[Any], received: datetime | None, low: datetime | None, high: datetime, hidden: list[str]
+    connection: Connection[Any],
+    now: datetime,
+    received: datetime | None,
+    low: datetime | None,
+    high: datetime,
+    hidden: list[str],
 ) -> tuple[int, datetime | None]:
     """The late work (module docstring): the platform steps of every longest step from `low` (`backfill_before`) up to
     `high` (exclusive, where the recent steps begin) whose sessions' and work VMs' samples the rollup pass took in
@@ -301,20 +357,21 @@ def late(
     for ts in sorted(steps):
         if low is not None and low <= ts and ts + timedelta(seconds=LONGEST) <= high:
             params = {"since": ts, "before": ts + timedelta(seconds=LONGEST), "steps": list(STEPS)}
-            written += connection.execute(LATE, {**params, "hidden": hidden, "kinds": list(TOTAL_KINDS)}).rowcount
+            late_params = {**params, "hidden": hidden, "kinds": list(TOTAL_KINDS), "kept": work_kept(now)}
+            written += connection.execute(LATE, late_params).rowcount
     return written, reached
 
 
 def redo(
-    connection: Connection[Any], before: datetime | None, low: datetime | None, hidden: list[str]
+    connection: Connection[Any], now: datetime, before: datetime | None, low: datetime | None, hidden: list[str]
 ) -> tuple[int, datetime | None]:
     """One step of the redo (module docstring): the longest step that ends at `before` (`redo_before`; the part of it
-    from `low`, `backfill_before`, on), recomputed; the rows written and the new `redo_before`, None once it reached
-    `low`."""
+    from `low`, `backfill_before`, on), its load recomputed and its work left as stored (`compute` without `work`);
+    the rows written and the new `redo_before`, None once it reached `low`."""
     if before is None or low is None or before <= low:
         return 0, None
     since = max(floor_to(before - timedelta(microseconds=1), LONGEST), low)
-    written = sum(compute(connection, since, before, hidden))
+    written = sum(compute(connection, now, since, before, hidden, work=False))
     return written, since if since > low else None
 
 
@@ -328,9 +385,9 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
         )
         hidden = hidden_hosts(connection)
         since, end = window(now, through)
-        fine, coarse, platform = compute(connection, since, end, hidden) if since < end else (0, 0, 0)
-        late_rows, received = late(connection, received, before, floor_to(since, LONGEST), hidden)
-        redone, again = redo(connection, again, before, hidden)
+        fine, coarse, platform = compute(connection, now, since, end, hidden) if since < end else (0, 0, 0)
+        late_rows, received = late(connection, now, received, before, floor_to(since, LONGEST), hidden)
+        redone, again = redo(connection, now, again, before, hidden)
         if before is None:
             before = since  # the first pass: the back-fill goes backwards from where it started
         backfilled = 0

@@ -1320,6 +1320,8 @@ Work a 5-minute rollup takes in later reaches its steps too.
 Each pass reads the samples of sessions and work VMs the rollup pass took in since the pass's own cursor (`hub.fleet_step_cursor.received_through`), by `received_at`'s index in at most six slices of 10,000 samples as the rollup pass reads them (`rollup.SLICE_END`).
 It recomputes the platform steps of every 21600-s step they fall in that it computed before, at most eight per pass.
 A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
+That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and the cores it was computed with.
+No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
 The central executors' hosts count for neither, also one removed since.
 `GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` (`03-api.md` §4.11) take the ranges of §6.3 and read at most 360 stored rows by their primary key.
 Measured on an estate of 50 devices (`tests/platform/hub/monitoring/test_fleet_series_timing.py`): 1,619,200 device steps and 32,384 platform steps over 92 days, 156,000 load measurements and 576,000 rollups of 8 days.
