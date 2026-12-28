@@ -1198,6 +1198,47 @@ def test_a_final_judgement_whose_ticket_is_held_after_its_rollback_is_tried_agai
     assert found.post().json()["state"] == starts.IMPOSSIBLE
 
 
+@pytest.mark.parametrize(("before", "state"), [(starts.TURN, "waiting"), (starts.DISK, starts.IMPOSSIBLE)])
+def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_began(
+    scene: Moves, before: str, state: str
+) -> None:
+    """Review 2 of #3904: the ticket waited longer than the backstop for its turn, then the worker found that its disk
+    fits no device, took that answer back and the hub restarted. The disk is only short by then: the start waits the
+    whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning of that wait.
+    Red before for `turn`: the poll after the restart answered `impossible`."""
+    backstop = int(starts.BACKSTOP.total_seconds())
+    found = start(scene, "work")
+    assert found.post().json() == {"state": "grant"}
+    began = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = %s, rollout_at = %s", before, began
+    )
+    scene.desk.hub.clock.advance(backstop)
+    scene.desk.online(scene.short, NEVER)
+    with held(scene):
+        assert found.post().json() == LEFT | USUAL
+    later.wait()
+    judged = scene.now()
+    assert found.row("closed_at, reason, retry_at, rollout_at") == (
+        None,
+        starts.DISK,
+        judged,
+        began if before == starts.DISK else judged,
+    )
+    later._found.clear()  # the hub restarted
+    scene.desk.online(scene.short, MINI_FULL)
+    answer = found.post().json()
+    assert answer["state"] == state
+    if state == starts.IMPOSSIBLE:
+        assert answer["reason"] == starts.WAIT
+        return
+    assert waits(answer) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(backstop)
+    scene.desk.online(scene.short, MINI_FULL)
+    answer = found.post().json()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+
+
 def test_a_final_answer_older_than_a_judgement_stands_is_made_anew(scene: Moves) -> None:
     """A device got room since: after `starts.RETRY` the kept answer is no word on the ticket any more."""
     found = never_fits(scene, "placed")
