@@ -22,7 +22,8 @@ Each of these refusals after the rights check is audited `pr.ci_start` with resu
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together), and ends each once (`end`,
+the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together; when more of the hub's own wait
+than fit, they take turns, `TURN_S`), and ends each once (`end`,
 scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
 `agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
 follows the head with does not hold). The end is one conditional update of an open row of a
@@ -89,8 +90,10 @@ DEVICE_READ = 100
 """The most open starts one read of the device looks at to fill its page (`open_starts`): the hub's own ones that wait
 beyond the page take turns in it."""
 TURN_S = 300
-"""How long the page shows the same ones of the hub's own waiting starts: a few polls of the controller, and within
-`OPEN_FOR_S` often enough that starts no controller takes never hide another one until it expires."""
+"""How long the page shows the same ones of the hub's own waiting starts while their number stays the same: a few polls
+of the controller. So ten starts no controller takes hide an eleventh for one turn at most. It is no guarantee for every
+number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
+orders it again."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """The reasons the hub judges from its own records (`409 conflict`)."""
 CONTROLLER_REASONS = ("unknown_check",)
