@@ -54,6 +54,7 @@ from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import outside, rights
 from agent_hub.personacts.outcomes import DONE, UNANSWERED
 from agent_hub.pulls import review_source
+from agent_hub.records import outside_merge
 from agent_hub.release import gate, trust
 from agent_hub.release import text as release_text
 from agent_hub.release.exception import audited
@@ -317,7 +318,7 @@ def of_pull(found: Pull | None, act: str) -> Judged:
     wanted = "closed" if act == REOPEN else "open"
     if found.state != wanted:
         return Judged("not_closed" if act == REOPEN else "not_open", needs=NEEDS[act])
-    if not found.kept and found.base.lower() in outside.RELEASE_BASES:
+    if not found.kept and outside_merge.released(found.base):
         return Judged(outside.RELEASE_BASE, needs=NEEDS[act])
     if act == MERGE:
         return _merge(found)
@@ -638,7 +639,7 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
     rights.confirm(connection, scope.person, account, now)
     if asked.act in PULL_ACTS:
         target_of = (scope.person, scope.org, asked.repo, cast(int, asked.number))
-        if outside.awaits(connection, *target_of, now):
+        if outside.awaits(connection, *target_of, now=now):
             return _ended(READ_AWAITED)
     right = right_of(connection, scope, asked.repo, asked.number)
     judged, found = judge(connection, scope, asked, right)
@@ -673,5 +674,5 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
     if act["number"] is not None:
         named = {"at": now, "org": act["org_id"], "repo": act["repo"], "number": act["number"]}
         connection.execute(_MOVED, named)
-        outside.moved(connection, act["person_id"], act["org_id"], act["repo"], act["number"], now)
+        outside.moved(connection, act["person_id"], act["org_id"], act["repo"], act["number"], now=now)
     audit(connection, row, "ended", now)

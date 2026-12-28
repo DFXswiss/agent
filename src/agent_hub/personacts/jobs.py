@@ -79,7 +79,7 @@ def reached(scope: github_access.Scope, org: UUID, repo: str) -> bool | None:
 def read_named(context: Any) -> int:
     """One pass of `personacts.pulls`; the number of pull requests read."""
     outside.refresh(context.pool, context.clock(), store.offered_outside)
-    if not outside.due(context.pool, context.clock()):
+    if next(outside.due(context.pool, context.clock()), None) is None:
         return 0
     app, scope = outside_app_of(context)
     if app is None or scope is None:

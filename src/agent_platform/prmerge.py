@@ -512,13 +512,14 @@ def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:
 def _own(
     account: Account, ref: str, act: str, *, orgs: list[str], method: str | None, wait: int
 ) -> dict[str, Any] | None:
-    """The act of the person (`personacts`), None where no organization of the user names the pull request."""
+    """The act of the person (`personacts`), None where no organization of the user names the pull request. A release
+    of a repository the hub keeps is neither merged nor marked ready with it: its approval does both."""
     repo, number = pulls.parse_ref(ref)
     found = personacts.page(account, orgs, repo, number)
     if found is None:
         return None
     org, page = found
-    if act == "merge" and page["outside"] is None and mergerequests.is_release(page["base"]):
+    if page["outside"] is None and mergerequests.is_release(page["base"]):
         result = _blocked(f"{repo}#{number}", [_blocker("release_pull")])
         return {**result, "lines": lines_of(result)}
     return personacts.give(account, org, page, act, method=method, wait=wait)

@@ -374,6 +374,13 @@ const isPage = (value: unknown, repo: string, number: number): value is PersonAc
   Array.isArray(value.newest) &&
   value.newest.every(isPersonAct);
 
+/** The page in the hub's answer. An older hub, still there during a rollout, does not know `outside`: it reads no pull
+ *  request of a repository it does not keep, so that is null. */
+const pageOf = (answer: unknown, repo: string, number: number): PersonActs => {
+  const page: unknown = isRecord(answer) ? { outside: null, ...answer } : answer;
+  return isPage(page, repo, number) ? page : invalid();
+};
+
 type Client = Pick<RequestsContext, 'client'>;
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/person-acts`;
 
@@ -385,7 +392,7 @@ export async function loadActs(
   const query = new URLSearchParams({ repo, number: String(number) });
   try {
     const answer = await context.client.request('GET', `${path(org)}?${query.toString()}`);
-    return isPage(answer, repo, number) ? answer : invalid();
+    return pageOf(answer, repo, number);
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
@@ -402,7 +409,7 @@ export async function askPull(
   try {
     const target = `/v1/orgs/${encodeURIComponent(org)}/person-pulls`;
     const answer = await context.client.request('POST', target, { body: { repo, number } });
-    return isPage(answer, repo, number) ? answer : invalid();
+    return pageOf(answer, repo, number);
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;

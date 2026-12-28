@@ -864,7 +864,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     What refuses it is `409 conflict` with `refusal` of `own`, and a right that is unknown or not enough `403 forbidden` with `account_unknown`, `right_unread` or `right_missing`.
     `request` null is the rollout of a release that was merged on GitHub: the text's head must be the one GitHub merged (`not_merged`, `stale_head`, `facts_missing`, `stale_tree`), nothing is written there, and the merge request is stored as `merged`.
     Its act is `done` with the order.
-    A person without a release grant needs for it an account the central executor confirmed (`403 forbidden` reason `account_unconfirmed`).
+    A person without a release grant needs for it an account GitHub named for that person's own token (`403 forbidden` reason `account_unconfirmed`).
     The passkey, the proposal, the mailbox entry and the allowlisted key stay necessary in both cases; audit `pr.person_act` beside `pr.release_approval`.
     A request whose merge request is such an act answers `own_act` true: no GitHub approval is waited for.
     A merge request of the caller's own act ends `merged` once the hub's own facts show the merge, else `refused` with the outcome of the act, `act_unanswered` or `act_unconfirmed`; after each of these refusals the same text may be approved again.

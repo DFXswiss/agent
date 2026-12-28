@@ -423,7 +423,7 @@ function OrgActs({
       </section>
     );
   const { repo, number, base, head_sha: head, node_id: node, acts, newest } = answer;
-  const { methods, method } = answer.outside ?? {};
+  const { methods, method } = answer.outside ?? { methods: null, method: null };
   const usable = acts.filter((item) => item.refusal === null);
   const held = acts.filter(
     ({ refusal }) => refusal !== null && !SILENT.includes(refusal) && !OF_THE_RIGHT.includes(refusal),

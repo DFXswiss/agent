@@ -116,7 +116,12 @@ export function useReleaseRight(
   number: number,
   on: boolean,
   own: boolean,
-): ReleaseRead & { readonly held: boolean | null; readonly granted: boolean } {
+): ReleaseRead & {
+  readonly held: boolean | null;
+  readonly granted: boolean;
+  /** GitHub did not confirm the connected account as the person's, so the rollout stays closed to them. */
+  readonly unproven: boolean;
+} {
   const { app } = useAppEnv();
   const grant = useReleaseGrant(wg, on);
   // a failed read of the grant is said as such
@@ -161,9 +166,9 @@ export function useReleaseRight(
   }, [again]);
   // the rollout of a release merged on GitHub takes an account GitHub confirmed (ADR-3819)
   const place = useMemo(() => ({ wg }), [wg]);
-  useProof(asks && found?.unproven === true, place, reload);
-  if (!asks) return { ...grant, granted: grant.held === true, reload };
-  return { held: found?.held ?? null, code: found?.code ?? null, granted: false, reload };
+  const unproven = useProof(asks && found?.unproven === true, place, reload);
+  if (!asks) return { ...grant, granted: grant.held === true, unproven, reload };
+  return { held: found?.held ?? null, code: found?.code ?? null, granted: false, unproven, reload };
 }
 
 /** What the page knows of the request it offers. */

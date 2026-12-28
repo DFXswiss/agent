@@ -1,9 +1,11 @@
 // The words of an act of a person on GitHub (ADR-3726): what the hub names as open before it, why it is refused, and
 // why nothing came of it, with the code on request (calm pages C8). A condition is a code, or for a release a check that
 // did not pass as `<state>: <name>` (`agent_hub.release.exception.label`).
+import { Link } from 'react-router-dom';
 import { reasonKey, reasonValues } from '../../core/merges/model';
 import { CHECK_STATES } from '../../core/release/overview';
 import { useI18n } from '../i18n';
+import { SETTINGS_PAGES } from '../settings/pages';
 import '../../core/i18n/lazy/acts';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -93,6 +95,24 @@ export const refusalText = (t: T, code: string): string =>
 /** The name of an act in the catalog (`acts.do.<name>`): a re-run of the failed jobs alone has its own. */
 export const actName = (order: { readonly act: string; readonly failed_only?: true }): string =>
   order.failed_only === true ? 'rerun_failed' : order.act;
+
+/** The release pages' word where GitHub did not confirm the connected account as the person's (`useProof`), with the
+ *  way to connect it anew. */
+export function Unproven() {
+  const { t } = useI18n();
+  return (
+    <div role="status" className="flex min-w-0 flex-col gap-1 text-sm text-gray-700" data-testid="acts.unproven">
+      <span>{t('acts.right.unproven')}</span>
+      <Link
+        className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+        to={SETTINGS_PAGES.connections}
+        data-testid="acts.connect"
+      >
+        {t('acts.connect')}
+      </Link>
+    </div>
+  );
+}
 
 /** Everything the person passes over, whole: nothing is confirmed unseen. */
 export function Conditions({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {

@@ -42,6 +42,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { pullListPath } from '../merges/place';
+import { Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
@@ -166,8 +167,15 @@ export function ReleasePlaceRow({ item }: RowProps<ReleasePlace>) {
 
 function ReleaseSection({ org, wg, repo, number, own = false }: ReleasePlace) {
   const { t } = useI18n();
-  const { held, granted } = useReleaseRight(wg, number, true, own);
+  const { held, granted, unproven } = useReleaseRight(wg, number, true, own);
   const { release } = useReleasePull(org, repo, number, held === true);
+  if (unproven)
+    return (
+      <section className={CARD_SECTION} aria-label={t('release.approve.title')} data-testid="release.unproven">
+        <h2 className={CARD_TITLE}>{t('release.approve.title')}</h2>
+        <Unproven />
+      </section>
+    );
   if (release === undefined || release === null) return null;
   return (
     <section

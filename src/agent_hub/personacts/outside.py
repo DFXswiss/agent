@@ -25,14 +25,15 @@ GitHub connection reaches, a person names the pull request, and the hub reads it
 An act pins the base and the head of this read, and GitHub judges the write. The platform has no condition of its own
 there but the organization's merge freeze; what GitHub's rules hold is named as a warning the person confirms, and so
 is a word GitHub did not say (`UNREAD_RULES`): it names none for a draft. Nothing is written on a pull request into
-`main`, `master` or `staging` there (`RELEASE_BASES`): the hub cannot tell what a release of such a repository needs.
+`main`, `master` or `staging` there (`outside_merge.released`): the hub cannot tell what a release of such a
+repository needs.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -53,9 +54,8 @@ from agent_hub.pulls.github_app import GitHubAppError
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.personacts")
 READ, UNKNOWN, UNREAD = "read", "unknown", "unread"
-RELEASE_BASES = frozenset({"main", "master", "staging"})
 RELEASE_BASE = "release_base"
-"""The refusal of every act on a pull request into one of them."""
+"""The refusal of every act on a pull request into a release base (`records.outside_merge.released`)."""
 UNREAD_RULES = "github_unread"
 """The condition of a merge whose rules at GitHub the hub could not read: the person decides knowing that."""
 RULES_READ = frozenset({"clean", "unstable", "has_hooks", "blocked", "behind", "dirty"})
@@ -71,6 +71,9 @@ OPEN_ROWS = 100
 REFRESH_ROWS = 100
 """The rows one pass of `refresh` judges again."""
 PER_PASS = 10
+"""The reads of one pass."""
+LOOK = 100
+"""The waiting rows one statement of `due` selects."""
 RETRY = frozenset({"throttled", "rate_limited"})
 """A refusal of GitHub that ends the pass: the rows stay due."""
 GONE = frozenset({"not_found", "forbidden"})
@@ -112,12 +115,14 @@ _OF = (
     f" AND repo = %(repo)s AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
 )
 _DUE = (
-    "SELECT p.person_id, p.org_id, p.repo, p.number, a.account_id FROM hub.person_pull p"
+    "SELECT p.asked_at, p.person_id, p.org_id, p.repo, p.number, a.account_id FROM hub.person_pull p"
     " JOIN hub.github_account a ON a.user_id = p.person_id AND a.proven_account = a.account_id"
-    " WHERE p.waiting AND p.asked_at > %(waits)s ORDER BY p.asked_at LIMIT %(limit)s"
+    " WHERE p.waiting AND (p.asked_at, p.person_id, p.org_id, p.repo, p.number)"
+    " > (%(asked_at)s, %(person)s, %(org)s, %(repo)s, %(number)s)"
+    " ORDER BY p.asked_at, p.person_id, p.org_id, p.repo, p.number LIMIT %(limit)s"
 )
-"""The rows that wait for a read (index `person_pull_due`), each with its person's account; none for a person whose
-account is not proven."""
+"""One page of the rows that wait for a read, after the named one (index `person_pull_due`), each with its person's
+account; none for a person whose account is not proven."""
 _KEEP = (
     "UPDATE hub.person_pull SET read_at = %(read_at)s, waiting = asked_at > %(read_at)s, stale = false,"
     " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
@@ -227,7 +232,7 @@ def shown_right(named: Named, account: rights.Right) -> rights.Right:
     return right(named if counts else None, account, named.read_at or named.asked_at)
 
 
-def name(connection: Connection, person: UUID, org: UUID, repo: str, number: int, now: datetime) -> None:
+def name(connection: Connection, person: UUID, org: UUID, repo: str, number: int, *, now: datetime) -> None:
     """The person asks for a read of the pull request; nothing for a repository the hub keeps, whose reader reads it."""
     params = {"person": person, "org": org, "repo": repo, "number": number, "now": now, "again": now - AGAIN}
     if connection.execute(_KEPT_REPO, params).fetchone() is not None:
@@ -238,7 +243,7 @@ def name(connection: Connection, person: UUID, org: UUID, repo: str, number: int
     connection.execute(_NAME, params)
 
 
-def moved(connection: Connection, person: UUID, org: UUID, repo: str, number: int, now: datetime) -> None:
+def moved(connection: Connection, person: UUID, org: UUID, repo: str, number: int, *, now: datetime) -> None:
     """An act of the person ended, or is about to be written: a pull request they named is read anew."""
     connection.execute(_MOVED, {"person": person, "org": org, "repo": repo, "number": number, "now": now})
 
@@ -249,14 +254,14 @@ def again(connection: Connection, person: UUID, now: datetime) -> None:
     connection.execute(_AGAIN, params)
 
 
-def awaits(connection: Connection, person: UUID, org: UUID, repo: str, number: int, now: datetime) -> bool:
+def awaits(connection: Connection, person: UUID, org: UUID, repo: str, number: int, *, now: datetime) -> bool:
     """Whether an act on the pull request has to wait for a newer read (`FRESH`), which is then asked for: GitHub's
     merge names no base, so the hub judges the base of a read made right before the write."""
     named = of(connection, person, org, repo, number)
     if named is None or named.proven is None or (named.read_at is not None and named.read_at >= now - FRESH):
         return False
     if not named.waiting:
-        moved(connection, person, org, repo, number, now)
+        moved(connection, person, org, repo, number, now=now)
     return True
 
 
@@ -336,10 +341,22 @@ async def read(github: Any, repo: str, number: int, account: int) -> dict[str, A
     return {**facts, **allowed, "outcome": READ, "account": account, "role": role}
 
 
-def due(pool: Any, now: datetime) -> list[tuple[Any, ...]]:
-    """The pull requests that wait for a read, `PER_PASS` at most: one statement on an index of the waiting rows."""
-    with transaction(pool) as connection:
-        return list(connection.execute(_DUE, {"waits": now - WAITS, "limit": PER_PASS}).fetchall())
+def after(key: Sequence[Any]) -> dict[str, Any]:
+    """The parameters of `_DUE` for the page after the row `key`."""
+    return {**dict(zip(("asked_at", "person", "org", "repo", "number"), key, strict=True)), "limit": LOOK}
+
+
+def due(pool: Any, now: datetime) -> Iterator[tuple[Any, ...]]:
+    """The pull requests that wait for a read, the one asked for longest ago first, in pages of `LOOK`: each is one
+    range of an index, in a transaction of its own that has ended before a row is used."""
+    last: Sequence[Any] = (now - WAITS, UUID(int=0), UUID(int=0), "", 0)
+    while True:
+        with transaction(pool) as connection:
+            rows = connection.execute(_DUE, after(last)).fetchall()
+        yield from rows
+        if len(rows) < LOOK:
+            return
+        last = rows[-1][:5]
 
 
 Judge = Callable[[Named, datetime], list[dict[str, Any]]]
@@ -396,6 +413,18 @@ def refresh(pool: Any, now: datetime, judge: Judge) -> int:
     return len(rows)
 
 
+def _answer(run: Callable[[Any], dict[str, Any]], github: Any, repo: str, number: int, account: int) -> dict[str, Any]:
+    """What `read` brings. A read GitHub did not answer is made once more at once: an act may wait for it, and it
+    waits no longer than `FRESH`."""
+    try:
+        return run(read(github, repo, number, account))
+    except GitHubAppError as error:
+        if error.code in RETRY:
+            raise
+        LOG.warning("personacts.pulls reads again code=%s", error.code)
+    return run(read(github, repo, number, account))
+
+
 def run_pass(
     pool: Any,
     clock: Callable[[], datetime],
@@ -406,11 +435,13 @@ def run_pass(
     run: Callable[[Any], dict[str, Any]],
     judge: Judge,
 ) -> int:
-    """Read every pull request that waits (module docstring); the number of rows kept. `permitted` says whether the
-    connection of the organization reaches the repository, None while GitHub has not said so. The pass ends while the
-    App's budget is low."""
+    """Read the pull requests that wait (module docstring), `PER_PASS` at most; the number of rows kept. `permitted`
+    says whether the connection of the organization reaches the repository, None while GitHub has not said so: such a
+    row stays due and is passed by, so it holds nobody else's read. The pass ends while the App's budget is low."""
     done = 0
-    for person, org, repo, number, account in due(pool, clock()):
+    for _, person, org, repo, number, account in due(pool, clock()):
+        if done == PER_PASS:
+            break
         reached = permitted(org, str(repo))
         if reached is None:
             continue
@@ -420,7 +451,7 @@ def run_pass(
             if guard.state(asked.timestamp()) != "ok":
                 break
             try:
-                found = run(read(github, str(repo), int(number), account))
+                found = _answer(run, github, str(repo), int(number), account)
             except GitHubAppError as error:
                 LOG.warning("personacts.pulls read failed code=%s", error.code)
                 if error.code in RETRY:

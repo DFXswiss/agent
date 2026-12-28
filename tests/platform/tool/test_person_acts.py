@@ -223,9 +223,9 @@ def executor(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def test_github_names_the_account_before_the_hub_reads(
-    tool: Tool, hub: HubFake, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
+    tool: Tool, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    whole = unproven(page, "account_unknown")
+    hub, whole = page.hub, unproven(page, "account_unknown")
     assert codes(tool.run("pr", "merge", PULL)[1]) == ["account_unknown"]  # no connected account
     assert executor == []
     body = {"token": "gho_invented", "login": "octo-user", "user_id": 42, "scopes": [], "created_at": SHOWN}
@@ -251,8 +251,9 @@ def test_github_names_the_account_before_the_hub_reads(
 
 
 def test_an_account_github_does_not_confirm_orders_nothing(
-    tool: Tool, hub: HubFake, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
+    tool: Tool, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    hub = page.hub
     unproven(page, "account_unconfirmed")
     body = {"token": "gho_invented", "login": "octo-user", "user_id": 42, "scopes": [], "created_at": SHOWN}
     seal(hub, account, "github", body)
@@ -327,7 +328,9 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     assert (found["outcome"], found["passed_over"]) == ("merged", ["checks_running", "review2_missing"])
     assert scene.posted() == []
     page.answer.update(state="open", base="staging", newest=[])
-    assert codes(tool.run("pr", "merge", f"{REPO}#42", "--own-account")[1]) == ["release_pull"]
+    page.answer["acts"].append(offer("ready"))
+    for command in ("merge", "ready"):
+        assert codes(tool.run("pr", command, f"{REPO}#42", "--own-account")[1]) == ["release_pull"]
     assert len(page.asked()) == 1
 
 
@@ -338,6 +341,7 @@ def test_the_options_are_of_one_pull_request(tool: Tool, page: Page) -> None:
 
 
 def test_a_page_out_of_form_is_refused(tool: Tool, page: Page) -> None:
+    wrong: dict[str, Any]
     for wrong in ({"repo": "dfxswiss/another"}, {"right": None}, {"acts": {}}, {"newest": None}, {"outside": 1}):
         whole = page.answer
         page.answer = {**whole, **wrong}

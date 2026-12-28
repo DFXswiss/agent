@@ -115,7 +115,7 @@ class Outside(Acts):
             self.hub.clock,
             Guard(guard),
             github or GitHub(),
-            permitted=lambda _org, _repo: permitted,
+            permitted=lambda _org, repo: permitted(repo) if callable(permitted) else permitted,
             run=run,
             judge=store.offered_outside,
         )
@@ -230,6 +230,56 @@ def test_a_low_budget_and_a_throttle_leave_the_row_due(checkpoints: Checkpoints)
     assert acts.read(guard="slow") == 0
     assert acts.read(GitHub(GitHubAppError("throttled"))) == 0
     assert acts.read() == 1
+
+
+def test_a_repository_github_has_not_named_yet_holds_nobody_elses_read(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Twice as many as a pass reads wait longer than the one GitHub decided, over several pages of `due`."""
+    monkeypatch.setattr(outside, "LOOK", 7)
+    acts = Outside(checkpoints)
+    undecided = "dfxswiss/undecided"
+    acts.desk.execute(
+        "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at) SELECT %s, %s, %s, n, %s"
+        " FROM generate_series(1, %s) n",
+        acts.writer.id,
+        acts.org,
+        undecided,
+        acts.hub.clock(),
+        2 * outside.PER_PASS,
+    )
+    acts.hub.clock.advance(1)
+    acts.name()
+    github = GitHub()
+    assert acts.read(github, permitted=lambda repo: None if repo == undecided else True) == 1
+    assert github.asked[0] == READS[0]
+    assert acts.page(repo=OTHER, number=PULL)[1]["state"] == "open"
+    # they stay due, and once GitHub decided a pass reads no more than its number
+    assert [acts.read() for _ in range(3)] == [outside.PER_PASS, outside.PER_PASS, 0]
+
+
+@pytest.mark.parametrize(("code", "reads"), [("server", 2), ("throttled", 1)])
+def test_a_read_github_does_not_answer_is_made_once_more(checkpoints: Checkpoints, code: str, reads: int) -> None:
+    acts = Outside(checkpoints)
+    acts.name()
+    github = GitHub(GitHubAppError(code))
+    acts.read(github)
+    assert github.asked == [READS[0]] * reads
+    assert acts.name()[1]["outside"]["outcome"] == ("unread" if reads == 2 else None)
+
+
+def test_the_second_answer_counts(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.name()
+    github = GitHub(GitHubAppError("server"))
+
+    def answers() -> None:
+        if len(github.asked) == 2:
+            github.found = pull()
+
+    github.meanwhile = answers
+    assert acts.read(github) == 1
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["outcome"] == "read"
 
 
 def test_nobody_reads_for_ever(checkpoints: Checkpoints) -> None:
@@ -855,10 +905,15 @@ def test_the_job_reads_what_waits_with_the_client_of_every_repository(
 
 def test_the_connection_of_one_organization_reads_for_no_other() -> None:
     org, other = UUID(int=1), UUID(int=2)
-    assert jobs.reached(Reach(str(org)), org, OTHERS) is True
-    assert jobs.reached(Reach(str(org)), other, OTHERS) is False
-    assert jobs.reached(Reach(str(org), reaches=False), org, OTHERS) is False
-    assert jobs.reached(Reach(str(org), reaches=False, decides=False), org, OTHERS) is None
+
+    def reached(asking: UUID, **answer: bool) -> bool | None:
+        scope: Any = Reach(str(org), **answer)
+        return jobs.reached(scope, asking, OTHERS)
+
+    assert reached(org) is True
+    assert reached(other) is False
+    assert reached(org, reaches=False) is False
+    assert reached(org, reaches=False, decides=False) is None
 
 
 def test_a_read_that_began_before_the_newest_ask_leaves_it_waiting(checkpoints: Checkpoints) -> None:

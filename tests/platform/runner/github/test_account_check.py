@@ -77,7 +77,7 @@ def run(
                 asked.append((kind, sent))
                 return ask(kind, request_id, sent)
 
-            env.hub.asked = asks  # type: ignore[method-assign, assignment]
+            patch.setattr(env.hub, "asked", asks)
             request_id = env.hub.add_request(seal_request(KIND, {"kind": "github"}, **request))
             await service.process(request_id)
             await settle(lambda: [flow.task for flow in service.flows.values()], "the request flows")

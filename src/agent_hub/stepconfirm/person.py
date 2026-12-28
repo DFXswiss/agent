@@ -139,7 +139,7 @@ def _fits(context: HubContext, user: UUID, ident: UUID, envelope: dict[str, Any]
 def _read_anew(connection: Connection, user: UUID, row: tuple[Any, ...], now: datetime) -> None:
     act, org = row[8], parse_id(str(row[4]).split("/")[3])
     if act.get("number") is not None and org is not None:
-        outside.moved(connection, user, org, act["repo"], act["number"], now)
+        outside.moved(connection, user, org, act["repo"], act["number"], now=now)
 
 
 def confirm(

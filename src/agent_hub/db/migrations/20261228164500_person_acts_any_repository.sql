@@ -58,8 +58,8 @@ CREATE TABLE hub.person_pull (
     AND head IS NOT NULL AND head_sha IS NOT NULL AND node_id IS NOT NULL AND conflict IS NOT NULL
     AND frozen IS NOT NULL AND acts IS NOT NULL AND account_id IS NOT NULL))
 );
--- the pull requests that wait for a read, the one asked for longest ago first
-CREATE INDEX person_pull_due ON hub.person_pull (asked_at) WHERE waiting;
+-- the pull requests that wait for a read, the one asked for longest ago first, page by page
+CREATE INDEX person_pull_due ON hub.person_pull (asked_at, person_id, org_id, repo, number) WHERE waiting;
 -- the pull requests whose stored acts still count, the oldest read first
 CREATE INDEX person_pull_counts ON hub.person_pull (read_at) WHERE outcome = 'read' AND NOT stale;
 

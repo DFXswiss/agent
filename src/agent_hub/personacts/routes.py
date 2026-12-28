@@ -136,7 +136,7 @@ def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBo
         org_rights.require(connection, user, org_rights.ORG_MEMBER, org_id=org)
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
-        outside.name(connection, user, org, body.repo.lower(), body.number, scope.now)
+        outside.name(connection, user, org, body.repo.lower(), body.number, now=scope.now)
         return store.of_page(connection, scope, body.repo.lower(), body.number)
 
 

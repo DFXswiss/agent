@@ -269,6 +269,13 @@ describe('a pull request outside the kept repositories', () => {
     expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: { outcome: 'read' } });
   });
 
+  it('is none for a hub that does not name the read yet', async () => {
+    const t = await taskWorld();
+    const { outside: _none, ...older } = actsPage();
+    t.client.on(`GET ${actsRoute(t)}`, () => older);
+    expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: null });
+  });
+
   it('is null for an organization that is not theirs, and every other refusal is said', async () => {
     const t = await taskWorld();
     const refuse = (code: string, status: number) =>
@@ -321,7 +328,6 @@ describe('the page of a pull request', () => {
     ['a workgroup out of form', { release_wg: 'x' }],
     ['no newest acts', { newest: {} }],
     ['a newest act out of form', { newest: [{}] }],
-    ['no word on the read', { outside: undefined }],
     ['a read out of form', { outside: outside({ outcome: 'gone' }) }],
     ['an unknown merge method', { outside: outside({ methods: ['octopus'] }) }],
     ['a list of no merge method', { outside: outside({ methods: [] }) }],

@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -329,7 +330,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
     statements: dict[str, tuple[str, Any]] = {
         "rights: the repositories and their accounts": (rights._REPOS, {"org": org}),
         "rights: one kept right": (rights._KEEP, (repo, ACCOUNT, org, "admin", now)),
-        "pulls: what waits": (outside._DUE, {"waits": now - outside.WAITS, "limit": outside.PER_PASS}),
+        "pulls: what waits": (outside._DUE, outside.after((now - outside.WAITS, UUID(int=0), UUID(int=0), "", 0))),
         "pulls: one kept read": (outside._KEEP, kept),
         "pulls: an account named again": (
             outside._AGAIN,

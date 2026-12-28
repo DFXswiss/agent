@@ -254,7 +254,7 @@ def _refusal(error: PlatformError) -> str:
     return str(reason)
 
 
-def _order(account: Account, org: str, found: dict[str, Any], act: str, given: list[str], method: str | None) -> Any:
+def _order(account: Account, org: str, found: dict[str, Any], act: str, given: list[str], *, method: str | None) -> Any:
     body = {
         "act": act,
         "repo": found["repo"],
@@ -287,6 +287,14 @@ def _made(found: dict[str, Any], ident: str) -> dict[str, Any]:
     return next(listed, {"state": "waiting"})
 
 
+def _undone(made: dict[str, Any]) -> tuple[str, ...]:
+    """The outcome of an act GitHub did not take, or not yet, and its code: `pending`, `failed` or `unclear`."""
+    if made["state"] == "waiting":
+        return ("pending",)
+    code = str(made.get("outcome"))
+    return ("unclear" if code in UNCLEAR else "failed", code)
+
+
 def _shows(found: dict[str, Any], act: str, head: str) -> bool:
     """The hub's own read shows what the act did, at exactly the head it named."""
     return found.get("head_sha") == head and (found["state"] == "merged" if act == "merge" else found["draft"] is False)
@@ -313,19 +321,16 @@ def give(
     given = [str(code) for code in offered.get("conditions") or []]
     head = str(found["head_sha"])
     try:
-        made = _order(account, org, found, act, given, method)
+        made = _order(account, org, found, act, given, method=method)
     except PlatformError as error:
         refused = _result(ref, "blocked", _refusal(error))
         return _shown(_methods(refused, error.detail.get("allowed_methods")))
     ident = str(made["id"])
     now = _until(account, org, found, lambda item: _made(item, ident)["state"] != "waiting", wait)
     ended = _made(now, ident)
-    fields = {"act_id": ident, "head_sha": head, "passed_over": given}
-    if ended["state"] == "waiting":
-        return _shown(_result(ref, "pending", **fields))
+    fields: dict[str, Any] = {"act_id": ident, "head_sha": head, "passed_over": given}
     if ended["state"] != "done":
-        code = str(ended.get("outcome"))
-        return _shown(_result(ref, "unclear" if code in UNCLEAR else "failed", code, **fields))
+        return _shown(_result(ref, *_undone(ended), **fields))
     seen = _until(account, org, now, lambda item: _shows(item, act, head), min(wait, SEEN_WAIT_S))
     done = "merged" if act == "merge" else "ready"
     return _shown(_result(ref, done, **fields, verified=_shows(seen, act, head)))
@@ -396,10 +401,7 @@ def rerun(account: Account, org: str, repo: str, run: int, *, every: bool, kept:
         SLEEP(POLL_S)
         found = account.call("GET", path).get("act")
         made = found if isinstance(found, dict) and isinstance(found.get("state"), str) else made
-    fields = {"act_id": str(made["id"]), "passed_over": given}
-    if made["state"] == "waiting":
-        return answer("pending", **fields)
+    fields: dict[str, Any] = {"act_id": str(made["id"]), "passed_over": given}
     if made["state"] == "done":
         return answer("rerun", **fields)
-    code = str(made.get("outcome"))
-    return answer("unclear" if code in UNCLEAR else "failed", code, **fields)
+    return answer(*_undone(made), **fields)
