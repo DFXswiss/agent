@@ -119,7 +119,7 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      It also confirms the rows of the reads that leave and share no order and commit without waiting (a fetch, a repetition told to repeat again while the answer waits for the disk, a request that takes a failure; `orders.unordered`), so the read log forgets a lost one of them too.
      A failed transaction of the thread is tried again after 0.5 s for every row recorded less than 300 s ago (`orders.PENDING_SECONDS`), so at most 600 times.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
-     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 25.4 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
+     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and the requests of an ordered span of `GET /v1/me/subscriptions/usage` up to 845.4 ms; after Review 1 run 3 no request of the four routes took over 65.9 ms, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 
 ## Rejected
 
