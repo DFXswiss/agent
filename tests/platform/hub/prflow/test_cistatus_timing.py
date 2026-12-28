@@ -16,11 +16,13 @@ Measured, each call and never an average: a page of the heads (`_HEADS`) from th
 page (`_LEADS`), the heads left behind (`_LEFT`), the last heads of the pull requests that ended whose entry waits or
 whose write failed (`_ENDED`) and those whose entry ended without a run (`_FOLLOWED`), the runs of a page of heads
 (`_RUNS`), what the titles of a page of runs name (`_TITLES`) and the starts of other heads that may have made each of
-them (`_STRAYS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+them (`_STRAYS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`). The test marked `timing`
+measures; the test of every run holds the same answers and plans at the volumes `PLANNED` without a clock."""
 
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -54,6 +56,9 @@ CHANGES = 100
 """The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopening, as in
 `test_shadow_timing.py`."""
 REOPENED = CHANGES // 20
+PLANNED = {"PULLS": 600, "CLOSED": 3_000, "KEPT": 4_500, "CHANGES": 40, "REOPENED": 2}
+"""The volumes of the test of every run, each of the constant of its name: more than two pages of open pull requests, of
+closed ones more than the day the job looks back, and enough rows that the planner reads by the same indexes."""
 SPREAD = timedelta(seconds=18)
 """Three starts every 18 s are 600 an hour, and with the repeated ones about 1,400 for the newest 200."""
 BODY = 20_000
@@ -238,6 +243,20 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     return repo
 
 
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
+
+
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     slowest = 0.0
@@ -296,10 +315,10 @@ def _runs_in_doubt(
         )
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_job_stays_within_100_ms(
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every statement of the job on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now, timed = clock(), set()
@@ -359,3 +378,17 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     _each_call("a posted entry", posted)
     _each_call("a failed entry", failed)
     assert timed == set(cistatus.STATEMENTS)
+
+
+@pytest.mark.usefixtures("planned")
+def test_every_statement_of_the_job_answers_rightly_and_reads_its_page_by_its_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
