@@ -29,10 +29,10 @@ const hubDevice = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   online: true,
   last_seen_at: '2026-11-21T12:00:00.000Z',
   agent_version: '0.1.0',
-  capacity: null,
+  capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, pool_ready: 0 },
   capacity_low: false,
   capacity_reasons: [],
-  memory_use: null,
+  memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
   assigned_wgs: [],
   ...extra,
@@ -98,7 +98,7 @@ describe('every device', () => {
 
   it('shows an admin the retired devices still to remove, filtered by the hub', async () => {
     const { w, dev1 } = await world();
-    const retired = { at: '2026-12-01T10:00:00.000Z', reason: 'broken' };
+    const retired = { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'broken' };
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
       devices: [hubDevice(dev1, { retired })],
       next_before: null,

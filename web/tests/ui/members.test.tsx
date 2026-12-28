@@ -586,6 +586,7 @@ describe("the hub's counts per member", () => {
         <MemoryRouter>
           <MemberList
             rows={[zed, amy, nobody]}
+            allTo="/o/o1/members/all"
             admin={false}
             directory={EMPTY_DIRECTORY}
             onOpen={vi.fn()}

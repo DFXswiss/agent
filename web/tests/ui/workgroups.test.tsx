@@ -1,6 +1,6 @@
 // U-WEB-ui-workgroups and U-WEB-ui-orgs (screens): the workgroup screen (create with members and devices, rename,
 // archive, rights), the org switcher (names, switching, "Create organization" with its refusal), in jsdom against the org world of tests/core/org/world.ts.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { lazy, type ComponentType } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChunkUnavailable } from '../../src/core/assets/integrity';
@@ -629,10 +629,10 @@ describe('workgroup screen', () => {
       if (failing) throw new HubError('unavailable', 503);
       return { devices: [], placement: null };
     });
-    const view = mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
     expect(screen.getByTestId('workgroups.vms.loading')).toBeVisible();
     expect(await screen.findByTestId('workgroups.vms.error')).toHaveAttribute('data-code', 'unavailable');
-    view.unmount();
+    cleanup();
     failing = false;
     mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
     expect(await screen.findByTestId('workgroups.vms.empty')).toBeVisible();
