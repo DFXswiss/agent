@@ -13,7 +13,7 @@ switch `work_vm_anywhere` is on: off, a frame of it closes the socket as an inva
 without a statement or a hint - also for a running placement, whose calls the switch thus ends. Every HTTP call made
 while the ends wait answers within 100 ms.
 
-The last four tests make these calls end to end: the production runner code of both devices, each a process of its own,
+The last five tests make these calls end to end: the production runner code of both devices, each a process of its own,
 on the same hub (`workplace_scene.py`, ADR-2020 D-2020-13).
 """
 
@@ -56,6 +56,7 @@ from tests.platform.hub.stream.workplace_scene import (
     living,
     placed,
 )
+from tests.platform.hub.stream.workplace_side import VALUE
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
 
@@ -373,8 +374,9 @@ def test_waiting_ends_hold_up_no_call_of_the_hub(hub: HubHarness, live: LiveHub,
 def test_a_session_works_in_a_vm_of_another_device_as_in_its_own(
     placed: Scene, recorded: list[tuple[str, str, str, float]]
 ) -> None:
-    """Start, command with the mirror, long job and its output, sync both ways, SSH agent, browser and release: the
-    session of `A` gets the answers of a VM of its own device, and everything ran on `B`, once."""
+    """Start, command with the mirror, long job and its output, sync both ways, browser and release: the session of `A`
+    gets the answers of a VM of its own device, and everything ran on `B`, once. A command with a vault item or an SSH
+    key is refused before `A` opens one, because `B` is a platform device."""
     placed.start()
     a, b, [session] = placed.a, placed.b, placed.sessions
     vm = a.do("request", session=session)
@@ -401,12 +403,10 @@ def test_a_session_works_in_a_vm_of_another_device_as_in_its_own(
     [(directory, brought)] = a.look()["imports"]
     assert (directory, b"result.txt" in brought, b"42\n" in brought) == ("out", True, True)
 
-    signed = a.exec(session, "ssh host true", ssh_keys=[ITEM])
-    assert (signed["state"], signed["exit_code"]) == ("exited", 0)
-    placed.until("the key's end is recorded", lambda: a.look()["audited"])
-    assert f"vault:{ITEM}".encode() in b.look()["relayed"]  # the socket in `B`'s VM listed the key `A` opened
-    [row] = a.look()["audited"]
-    assert (row["action"], row["target_id"], row["detail"]["connections"]) == ("vault.ssh", ITEM, 1)
+    for credential in ({"ssh_keys": [ITEM]}, {"vault": [{"item": ITEM, "name": "TOKEN"}]}):
+        with pytest.raises(Refused, match="forbidden"):  # `B` is a platform device (rule E-62)
+            a.exec(session, "ssh host true", **credential)
+    assert (a.look()["opened"], b.look()["values"], b.look()["relayed"]) == ([], [], b"")
 
     browsed = a.do("browse", session=session, operation=OPERATION)
     assert (browsed["opened"], browsed["url"], browsed["closed"]) == ("open", "https://example.test/", True)
@@ -414,9 +414,36 @@ def test_a_session_works_in_a_vm_of_another_device_as_in_its_own(
     assert b.look()["browsed"] >= 1
     assert sorted(state for _target, state, _reason in placed.placements(session)) == ["cancelled", "running"]
 
-    assert b.look()["started"] == ["make", "./serve", "ssh host true"]
+    assert b.look()["started"] == ["make", "./serve"]
     assert a.do("release", session=session) == {"released": True, "workvm_id": vm}
     assert (placed.b_actor.id, "cancelled", "released") in placed.placements(session)
+    placed.nothing_left()
+    in_the_time(recorded)
+
+
+def test_a_vm_on_an_own_device_of_the_organization_gets_the_items_and_keys_of_its_session(
+    placed: Scene, recorded: list[tuple[str, str, str, float]]
+) -> None:
+    """`A` and `B` are own devices of the session's organization: the hub places the VM on `B`, `A` opens the item and
+    the key, the job on `B` gets the value, and its agent socket lists the key, which stays on `A`."""
+    placed.start(own=True)
+    a, b, [session] = placed.a, placed.b, placed.sessions
+    a.do("request", session=session)
+    assert placed.placements(session) == [(placed.b_actor.id, "running", None)]
+
+    made = a.exec(session, "make", vault=[{"item": ITEM, "name": "TOKEN"}])
+    assert (made["state"], made["output"]) == ("exited", "built\n")
+    assert b.look()["values"] == [VALUE]
+
+    signed = a.exec(session, "ssh host true", ssh_keys=[ITEM])
+    assert (signed["state"], signed["exit_code"]) == ("exited", 0)
+    placed.until("the key's end is recorded", lambda: a.look()["audited"])
+    assert f"vault:{ITEM}".encode() in b.look()["relayed"]  # the socket in `B`'s VM listed the key `A` opened
+    [row] = a.look()["audited"]
+    assert (row["action"], row["target_id"], row["detail"]["connections"]) == ("vault.ssh", ITEM, 1)
+    assert (a.look()["opened"], b.look()["opened"]) == ([ITEM, ITEM], [])
+
+    assert a.do("release", session=session)["released"]
     placed.nothing_left()
     in_the_time(recorded)
 

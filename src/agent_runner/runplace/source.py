@@ -131,6 +131,9 @@ class Keys:
 
     kem: bytes
     sig: bytes
+    own: bool = False
+    """Whether that membership log proves an own device of the organization; False counts as a platform device, which
+    never gets a credential (rule E-62, `agent_runner.workvm.manager.WorkVms.credentials_allowed`)."""
 
 
 @dataclass

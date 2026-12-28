@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner opens a vault item or forwards an SSH key also for a work VM on a device that is no proven own device of the organization"}
