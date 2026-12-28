@@ -44,8 +44,10 @@ import {
 } from '../../../core/repos/openAll';
 import { loadOverviewSetting, type OverviewSetting } from '../../../core/repos/openCounts';
 import type { TasksContext } from '../../../core/tasks/pull';
+import { CopyButton } from '../../calm/CopyButton';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { Info, InfoRow } from '../../calm/Info';
+import { COPIED_MS, NameWithId } from '../../calm/NameWithId';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
@@ -403,7 +405,9 @@ function NextActor({ item, person }: { readonly item: OpenAllPull; readonly pers
 }
 
 /** What happens next on the pull request, as the hub stored it (ADR-3368): the kind of its state, the step, who has it,
- *  since when and until when. A time the hub does not know is not shown; without an answer yet the row says so. */
+ *  since when and until when. A time the hub does not know is not shown; without an answer yet the row says so. The ID
+ *  of the session or operation and the hub's word for a step this page does not know are there on demand only, behind
+ *  a copy control (ADR-796, C8 and C9). */
 function Work({ work }: { readonly work: OpenWork | null }) {
   const { t } = useI18n();
   if (work === null) {
@@ -425,12 +429,27 @@ function Work({ work }: { readonly work: OpenWork | null }) {
       />
       {work.step !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.step" data-step={work.step}>
-          {t(`pulls.every.work.step.${work.step}`, { word: work.unknown ?? '' })}
+          {t(`pulls.every.work.step.${work.step}`)}
+          {work.unknown !== null && (
+            <CopyButton
+              text={work.unknown}
+              icon
+              label={t('pulls.every.work.code.copy')}
+              title={t('pulls.every.work.code.copy')}
+              status={{ copied: t('pulls.every.work.code.copied'), failed: t('pulls.every.work.code.failed') }}
+              resetMs={COPIED_MS}
+              testId="pulls.every.work.code"
+            />
+          )}
         </span>
       )}
       {by !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
-          {t(`pulls.every.work.by.${by.kind}`)}
+          {by.id === null ? (
+            t(`pulls.every.work.by.${by.kind}`)
+          ) : (
+            <NameWithId name={t(`pulls.every.work.by.${by.kind}`)} id={by.id} testId="pulls.every.work.by.name" />
+          )}
         </span>
       )}
       {work.since !== null && (

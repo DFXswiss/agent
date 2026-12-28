@@ -2807,6 +2807,8 @@
    "MAX_CHAIN": "external",
    "MAX_COST": "external",
    "MAX_EDITS": "rate",
+   "MAX_LINES": "size",
+   "MAX_TOTAL_WORK": "rate",
    "MAX_WORK": "rate"
   },
   "src/agent_hub/pulls/review_carry.py": {
@@ -3599,6 +3601,9 @@
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
   },
+  "src/agent_hub/prflow/parity_store.py": {
+   "type(error).__name__[:64]": "size"
+  },
   "src/agent_hub/tasks/kept.py": {
    "type(error).__name__[:64]": "size"
   }
@@ -3733,6 +3738,9 @@
    "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
    "/properties/unchecked/properties/subscriptions/maxItems": "open"
+  },
+  "contracts/audit/pr.parity.json": {
+   "/properties/led_seconds/maximum": "time"
   },
   "contracts/audit/subscription.transfer_item.json": {
    "/properties/version/maximum": "integer"

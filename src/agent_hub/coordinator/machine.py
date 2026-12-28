@@ -47,7 +47,7 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`).
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
-`review_1` of a head names the dispatch of its light checks, so they run in parallel with Review 1; a red check of the
+`review_1` of a head names the dispatch of its light checks, after a Review 1 without a defect; a red check of the
 head before Review 2 ends the wait for the reviews (`_red`) - while Review 1 has no record yet, its fix job names run 1,
 and the session ends its review subagent, which the hub cannot stop. Only the head's first `review_1` job names the
 light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again
@@ -1672,6 +1672,14 @@ def conflict_ordered(stored: dict[str, Any]) -> bool:
     """Whether the conflict of the head of the kept state `stored` (`State.json`) was ordered already: auto-fix then
     leaves it alone, whatever the pull request's label or the machine's question say since (`store.leading`)."""
     return stored.get("conflict_given") is True or (stored.get("order") or {}).get("kind") == CONFLICT
+
+
+def conflict_ordered_led(stored: dict[str, Any]) -> bool:
+    """`conflict_ordered`, but only an order the machine gave while the hub led (`State.conflict_given`, `Order.leads`):
+    it keeps auto-fix off for its head also once the setting of the workgroup is off (`store.leading`). A conflict job
+    of a machine that never led - given after auto-fix's `AUTO_FIX_WAIT` - leaves auto-fix as before."""
+    order = stored.get("order") or {}
+    return stored.get("conflict_given") is True or (order.get("kind") == CONFLICT and order.get("leads") is True)
 
 
 _BY_STEP = {

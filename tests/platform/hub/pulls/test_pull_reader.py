@@ -1061,6 +1061,32 @@ def test_a_row_ready_to_merge_under_the_waiver_of_before_heals_at_the_next_recon
     assert scene.operations()[count:].count("pull") == healed
 
 
+def test_a_head_with_the_hub_s_own_statuses_alone_has_no_ci_and_settles(scene: Scene) -> None:
+    """Review 2 of #3240: `agent/hub` is always `success`, so a head without any check read `success` and, with its
+    reviews, `merge_ready`. GitHub's rollup counts the hub's statuses, yet no reconciliation reads the head again for
+    them; a row an older hub counted from them is read once."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts = [status("agent/hub", node_id="S1"), status("agent/light-checks", node_id="S2")]
+    scene.run()
+    without: Any = ("none", {}, "waiting", False)
+    assert scene.pull(11, "ci, ci_counts, class, merge_ready") == without
+    count = len(scene.github.queries)
+    scene.run(60)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 0
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "UPDATE hub.core_pull SET ci = 'success', ci_counts = '{\"success\": 1}', merge_ready = true,"
+            " class = 'merge_ready' WHERE repo_id = %s AND number = 11",
+            (scene.repo().id,),
+        )
+    scene.run(60)
+    assert scene.pull(11, "ci, ci_counts, class, merge_ready") == without
+    assert scene.operations()[count:].count("pull") == 1
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1
+
+
 def test_without_the_app_every_repository_is_not_configured(
     writer: psycopg.Connection[Any], pool: Any, frames: MemoryPublisher
 ) -> None:
