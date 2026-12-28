@@ -502,7 +502,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b2](../KONZEPT.md#k-6-b2)
   - Requirement: Covered: Claude subscriptions and available quotas, as far as technically readable.
   - Decision / interpretation: Usage endpoint polled per subscription credential (≥ 900 s); `quota_snapshot`.
-     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the operator's subscriptions are released,
+     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the organization may use the operator's pool,
     on the pages "My subscriptions" and "Model access" (ADR-642) and as `agent-platform quotas --org` ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); the one count of the subscriptions is the provider line of "My subscriptions" ([ADR-091](../adr/091-subscriptions-at-a-glance.md) §3b).
   - Comp: RUN, HUB, WEB
   - Spec: 02 §2.8, 03 §4.3, 05 §10.6–§10.8
@@ -1769,7 +1769,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
-    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs the first and the second program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.

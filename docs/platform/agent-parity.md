@@ -472,7 +472,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `org skills clear`
   - State: done
 - Action: model-quotas
-  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether the operator's subscriptions are released for it, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
+  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether it may use the operator's pool, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
   - Command: `quotas --org`
   - State: done
 - Action: github-status
@@ -924,7 +924,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task show`
   - State: done
 - Action: task-removed-events
-  - Screen: screens/task (chat and the tab "Claude Code": the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ of an event the class `event-contents-2026-12` removed, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)
+  - Screen: screens/task (chat and the tab named after the task's agent program, `?tab=terminal`: the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ of an event the class `event-contents-2026-12` removed, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)
   - Command: `task show`, `task follow` (each prints the placeholders where their events stood, of kind event.removed with the line "Entry removed (cleanup 2026-12)")
   - State: done
 - Action: task-prompt
@@ -1004,7 +1004,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `session stop|interrupt --session`
   - State: done
 - Action: task-window
-  - Screen: screens/home, screens/task (a task's Claude Code in a terminal of the person's computer - tmux over SSH to the session's pane, the task running on the platform - and its text log; the button "tmux starten" of every session on the tab "Sessions", a subagent's too, through the handler `window install` registers; E-51, E-56, ADR-484, ADR-544)
+  - Screen: screens/home, screens/task (the first or the second agent program of a task in a terminal of the person's computer - tmux over SSH to the session's pane, the task running on the platform - and its text log; the button "tmux starten" of every session on the tab "Sessions", a subagent's too, through the handler `window install` registers; E-51, E-56, ADR-484, ADR-544)
   - Command: `window new --wg`, `window open --session`, `window url`, `window log`, `window install --org --wg`
   - State: done
 - Action: session-follow

@@ -1618,10 +1618,10 @@ describe('the page', () => {
     // the address (Limit 2 of ADR-1892 section 6c; Review 1 of pull request 2260, D3)
     // Only the operator who owns the subscription can store it (Review 2 of #2312, finding 4), so the step names it
     const missing =
-      `Address not stored (pool subscription ${id(70)}) – only the platform operator who owns this subscription ` +
-      `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
-      `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-      `to “All subscriptions” stores it.`;
+      `Address not stored (subscription ${id(70)}) – it belongs to nobody in this organization, and only its owner ` +
+      `can store it; for a subscription of the DFX pool, an admin of this organization asks the platform's ` +
+      `support, naming the subscription's ID, to add the platform operator who owns it as a member, whose next ` +
+      `visit to “All subscriptions” stores it.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
