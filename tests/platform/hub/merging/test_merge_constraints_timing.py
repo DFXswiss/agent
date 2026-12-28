@@ -19,8 +19,8 @@ statements of the check are executed `JOB_CALLS` times each, and auto-merge's re
 over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged.
 
 The timed test runs only in a measuring run of the response times (ADR-3753). That the newest settings event is read by
-the index made for it is judged in every test run by `test_the_newest_settings_event_is_read_by_its_own_index`, on a few
-hundred events and without a clock."""
+the index made for it is judged in every test run by `test_the_newest_settings_event_is_read_by_its_own_index`, on 4,000
+events and without a clock."""
 
 from __future__ import annotations
 
@@ -82,16 +82,18 @@ device's report ever names."""
 EVENTS = f"""
 INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch, ts, lh,
   header_text, ct, sig, size, received_at)
-SELECT w, n, {V7}, 'wg', %(org)s, w, %(user)s, 'user', CASE WHEN n = 1 THEN 'settings.workgroup' ELSE 'prompt' END, '',
-  1, now(), 0, '', '', %(sig)s, 0, now() FROM unnest(%(wgs)s::uuid[]) w CROSS JOIN generate_series(1, 50) n
+SELECT w, 10 * i + n, {V7}, 'wg', %(org)s, w, %(user)s, 'user',
+  CASE WHEN n <= 1 THEN 'settings.workgroup' ELSE 'prompt' END, '', 1, now(), 0, '', '', %(sig)s, 0, now()
+  FROM unnest(%(wgs)s::uuid[]) WITH ORDINALITY wgs(w, i) CROSS JOIN generate_series(0, 9) n
 """
-"""A settings event of each workgroup and 49 prompts after it."""
+"""Two settings events of each workgroup and eight prompts after them, no number of an event in two workgroups."""
 CONSTRAINTS = """
 INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,
   checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at)
 SELECT e.wg_id, e.org_id, e.scope_seq, e.id, 0, 'review', true, 1, e.wg_id = %(separate)s, ARRAY['main'], 'user',
-  %(user)s, now() FROM hub.event e WHERE e.kind = 'settings.workgroup' AND e.wg_id = ANY(%(wgs)s::uuid[])
+  %(user)s, now() FROM hub.event e WHERE e.kind = 'settings.workgroup' AND e.scope_seq %% 10 = 1
 """
+"""The constraints of each workgroup, kept for its newest settings event."""
 
 
 def test_the_newest_settings_event_is_read_by_its_own_index(
@@ -99,21 +101,26 @@ def test_the_newest_settings_event_is_read_by_its_own_index(
 ) -> None:
     """`constraints.NEWEST` and `constraints.JUDGED` find the newest settings event of a workgroup by
     `event_wg_settings`, the index of exactly these events, never past the events written after it, and
-    `constraints.judged` leaves out the workgroup that asks for separate duties. Sequential scans are switched off, so a
-    small table is read whole only where no index serves the statement."""
-    wgs = [UUID(str(uuid7())) for _ in range(10)]
+    `constraints.judged` leaves out the workgroup that asks for separate duties. The plan must enter the index by the
+    workgroup's scope: a read that walks the settings events of every workgroup names the index too."""
+    wgs = [UUID(str(uuid7())) for _ in range(400)]
+    report = wgs[:10]
     values = {"org": uuid7(), "user": uuid7(), "sig": bytes(64), "wgs": wgs, "separate": wgs[1]}
     for statement in (EVENTS, CONSTRAINTS):
         owner.execute(statement, values)
     owner.execute("ANALYZE hub.event, hub.wg_merge_constraints")
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
-        writer.execute("SET enable_seqscan = off")
-        [newest] = writer.execute(constraints.NEWEST, (wgs[0],)).fetchall()
-        assert newest[0] == 1  # the settings event, though 49 events came after it
-        assert constraints.judged(writer, wgs) == {*wgs} - {wgs[1]}
-        for statement, params in ((constraints.NEWEST, (wgs[0],)), (constraints.JUDGED, (wgs,))):
+        for position, wg in enumerate(report, start=1):
+            [newest] = writer.execute(constraints.NEWEST, (wg,)).fetchall()
+            assert newest[0] == 10 * position + 1  # its own second settings event, though eight events came after it
+        assert constraints.judged(writer, report) == {*report} - {wgs[1]}
+        for statement, params, entry in (
+            (constraints.NEWEST, (wgs[0],), f"Index Cond: (scope_id = '{wgs[0]}'::uuid)"),
+            (constraints.JUDGED, (report,), "Index Cond: (scope_id = c.wg_id)"),
+        ):
             plan = " ".join(str(row[0]) for row in writer.execute(f"EXPLAIN {statement}", params))
             assert "event_wg_settings" in plan, plan
+            assert entry in plan, plan
             assert "Seq Scan" not in plan, plan
 
 
