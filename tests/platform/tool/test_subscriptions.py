@@ -22,6 +22,8 @@ from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import seal_address
+from agent_runner.quota import program_account
+from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, wait_for
 from .fakes import onelist
@@ -257,7 +259,7 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
         "use": use,
         "login": "setup_token",
         "expires_at": None,
-        "plan": None,
+        "plan": {"type": "unknown", "tier": None},
         "mailbox": None,
         # the one name of a subscription, its address (owner order of 2026-12-23)
         "title": "team@example.com",
@@ -1106,6 +1108,38 @@ def login_of(kind: str, **extra: Any) -> Json:
     if kind == PROGRAM_KIND:
         del found["kind"]
     return found
+
+
+def naming_plan(kind: str) -> Json:
+    """The fields with which a login of the provider names its plan: Claude's record holds it, a ChatGPT login's access
+    token does (a JWT whose signature nothing here verifies)."""
+    if kind == KIND:
+        return {"subscription_type": "max", "rate_limit_tier": "default_claude_max_20x"}
+    claims = {program_account.AUTH_CLAIM: {"chatgpt_plan_type": "pro"}}
+    return {"token": f"header.{b64u_encode(json.dumps(claims).encode())}.signature"}
+
+
+@each_kind()
+def test_the_list_names_the_plan_of_a_login_and_says_when_it_is_not_known(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    login = body_of(subscription_kind) | {"email": "team@example.com"}
+    silent = {key: value for key, value in login.items() if key not in ("subscription_type", "rate_limit_tier")}
+    named, unknown = (
+        add(hub, account.id, sealed(hub, account, content, kind=subscription_kind))
+        for content in (silent | naming_plan(subscription_kind), silent)
+    )
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    plans = {item["id"]: item["plan"] for item in listed["subscriptions"]}
+    assert (
+        plans[named]
+        == {
+            KIND: {"type": "max", "tier": "default_claude_max_20x"},
+            PROGRAM_KIND: {"type": "pro", "tier": None},
+        }[subscription_kind]
+    )
+    assert plans[unknown] == {"type": "unknown", "tier": None}
 
 
 @pytest.mark.parametrize("kind", KINDS)

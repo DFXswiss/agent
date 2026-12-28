@@ -21,7 +21,7 @@ measure only). The token is created on the device and never printed here.
   since the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without
   a need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
+  `expires_at` of the access token, `plan` (`type`: `unknown` when the login names none; `tier`), for the primary its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
@@ -204,6 +204,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
+from agent_runner.quota.program_account import plan_of
 
 KIND = subaddresses.CLAUDE_KIND
 PROGRAM_KIND = subaddresses.PROGRAM_KIND
@@ -600,11 +601,17 @@ def _reading(meta: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
-    """The plan the full login reported (`subscription_type`, `rate_limit_tier`), None when unknown."""
-    if "subscription_type" not in body and "rate_limit_tier" not in body:
-        return None
-    return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
+UNKNOWN_PLAN = "unknown"
+"""The `type` of a plan the login does not name, of either provider."""
+
+
+def _plan(body: dict[str, Any]) -> dict[str, Any]:
+    """The plan of an opened login of either provider: the type its record holds (`subscription_type`) or its access
+    token names (`plan_of`), else `UNKNOWN_PLAN`, and the tier where the record holds one (`rate_limit_tier`)."""
+    return {
+        "type": body.get("subscription_type") or plan_of(body) or UNKNOWN_PLAN,
+        "tier": body.get("rate_limit_tier"),
+    }
 
 
 UNCHECKED = "unchecked"

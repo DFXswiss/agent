@@ -115,8 +115,9 @@ REASONS |= WAITING
 # (`contracts/enums/session-failure-reasons.json`); any other reason is `task_failed`.
 FAILED: dict[str, str] = {
     "model_access_unavailable": (
-        "Connect the model access: `agent-platform claude connect` (the Claude Code login of this computer), or an"
-        " API key (`agent-platform credentials set-api-key`). The task then continues by itself."
+        "Connect the model access: a Claude subscription (`agent-platform claude connect`, the Claude Code login of"
+        " this computer), a ChatGPT subscription (`agent-platform program login`) or an API key (`agent-platform"
+        " credentials set-api-key`, with `--family openai` for OpenAI). The task then continues by itself."
     ),
 }
 REASONS |= FAILED
@@ -133,7 +134,7 @@ CONNECT: dict[tuple[str, str], str] = {
         " continues by itself."
     ),
     ("openai", "subscription"): (
-        "Connect the pinned model access: `agent-platform program login` (the second agent program's subscription)."
+        "Connect the pinned model access: `agent-platform program login` (the login of a ChatGPT subscription)."
         " The task then continues by itself."
     ),
     ("openai", "api_key"): (

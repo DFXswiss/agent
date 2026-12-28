@@ -64,6 +64,28 @@ def test_a_login_without_an_account_or_an_address_names_none(body: dict[str, Any
     assert program_account.ref_of(body) is None
 
 
+@pytest.mark.parametrize("plan", ["plus", "team", "self_serve_business_usage_based"])
+def test_the_plan_a_login_names(plan: str) -> None:
+    named = {**AUTH[program_account.AUTH_CLAIM], "chatgpt_plan_type": plan}
+    body = {"account_id": ACCOUNT, "token": token({**PROFILE, program_account.AUTH_CLAIM: named})}
+    assert program_account.plan_of(body) == plan
+    assert program_account.ref_of(body) == REF  # the plan is no part of the account
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "opaque",
+        None,
+        token(AUTH),
+        token({program_account.AUTH_CLAIM: "x"}),
+        *(token({program_account.AUTH_CLAIM: {"chatgpt_plan_type": bad}}) for bad in (None, 5, "", "a plan", "p" * 65)),
+    ],
+)
+def test_a_login_that_names_no_plan_in_form_has_none(found: object) -> None:
+    assert program_account.plan_of({"account_id": ACCOUNT, "token": found}) is None
+
+
 def test_two_members_of_one_account_and_two_accounts_of_one_person_are_different() -> None:
     bodies = [
         {"account_id": ACCOUNT, "email": ADDRESS},

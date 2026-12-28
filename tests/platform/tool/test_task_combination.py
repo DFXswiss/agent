@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from agent_platform import tasks, window
-from agent_platform.diagnose import REASONS, task_next
+from agent_platform.diagnose import CONNECT, FAILED, REASONS, task_next
+from tests.platform.kind_cases import each_kind
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
 TASK = json.loads((FIXTURES / "task-get.response" / "valid" / "facts.json").read_text(encoding="utf-8"))
@@ -23,6 +24,18 @@ def test_the_combination_only_for_a_pinned_task() -> None:
     assert tasks.combination_of(TASK["task"]) == {}
     assert tasks.combination_of({**TASK["task"], "combination": PINNED}) == {"combination": PINNED}
     assert tasks.combination_of({**TASK["task"], "combination": None}) == {}
+
+
+@each_kind()
+def test_the_steps_name_the_subscription_by_its_provider(subscription_kind: str) -> None:
+    """The general step offers the subscription of every provider, and no step speaks of a first or second program."""
+    named, family, command = {
+        "claude_subscription": ("a Claude subscription", "claude", "`agent-platform claude connect`"),
+        "openai_subscription": ("a ChatGPT subscription", "openai", "`agent-platform program login`"),
+    }[subscription_kind]
+    assert f"{named} ({command}" in FAILED["model_access_unavailable"]
+    for step in (*FAILED.values(), CONNECT[family, "subscription"]):
+        assert "agent program" not in step
 
 
 def test_the_missing_part_only_while_the_hub_names_it() -> None:
