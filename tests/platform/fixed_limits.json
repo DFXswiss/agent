@@ -2823,6 +2823,7 @@
    "POSTED_MAX": "answer"
   },
   "src/agent_hub/operations/readying.py": {
+   "LOGGED_MAX": "size",
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/operations/review_records.py": {
@@ -2836,6 +2837,9 @@
   "src/agent_hub/automerge/mirrored.py": {
    "DRAFTS_MAX": "size",
    "PAGES_MAX": "size"
+  },
+  "src/agent_hub/automerge/readied.py": {
+   "DRAFTED_MAX": "size"
   },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
