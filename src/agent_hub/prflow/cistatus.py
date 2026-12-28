@@ -56,7 +56,10 @@ GitHub for good or for its rate limit: `Start.ran_nothing`) leaves none out; any
 GitHub.
 The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
 to the end (`_LEFT`) for `FOLLOW`. One without a run on a head pushed over stays as it is: GitHub shows only the newest
-head's entries on the page.
+head's entries on the page. What is left out while the head is open is left out then as well (`_past`), and a failed
+write of a pull request that ended is tried again as before (`_ENDED`). The entries that ended without a run are read
+apart from those that still wait (`_FOLLOWED`), and a scan too long for one pass goes on in the next (`_past_heads`), so
+no number of them keeps another one from its turn.
 
 **Writing.** Every `INTERVAL_SECONDS` one pass reads the hub's tables in pages of `PAGE` and posts, outside every
 transaction and every request of the Agent API, only the entries that differ from the last one posted
@@ -79,7 +82,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -107,9 +110,9 @@ LOG = logging.getLogger("agent_hub.prflow")
 CONTEXT = LIGHT_STATUS
 INTERVAL_SECONDS = 15.0
 PAGE = 100
-"""The open pull requests one statement reads at most."""
+"""The heads one statement reads at most."""
 PAGES = 50
-"""The pages one pass reads at most."""
+"""The pages one pass reads at most, of the open pull requests and of each scan of `BEHIND`."""
 POSTS = 15
 """The entries one pass posts at most: 60 a minute, below GitHub's secondary limit of 80 content-creating requests."""
 ROLE, OPERATION = "coordinator", "status.hub"
@@ -186,6 +189,30 @@ _MIRRORED = (
 )
 """The repository in the mirror of GitHub, as its own owner's hook delivered it (`ghmirror.compare`)."""
 _STARTS = "i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
+_OTHER_RAN = (
+    " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = m.id"
+    "   AND w.head_sha = o.head_sha AND w.owner = m.owner AND w.workflow_file IS NOT NULL"
+    "   AND w.created_at >= o.ran_at - %(skew)s::interval)"
+)
+"""The workflows that ran on the head of `o` (`_other_start`) since its start."""
+
+
+def _other_start(bound: str = "") -> str:
+    """The join `o`: the newest sent start of another head of the pull request `p` (`core_pull_intent_pull`), its head
+    and its outcomes; `bound` is one more condition of its claim `x`."""
+    return (
+        " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha,"
+        "   ARRAY(SELECT z.outcome FROM hub.core_pull_intent_run z WHERE z.org_id = i.org_id AND z.key = i.key)"
+        "   AS outcomes FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
+        "   ON x.org_id = i.org_id AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number"
+        "   AND i.head_sha <> p.head_sha AND x.outcome = 'claimed' AND " + _STARTS + bound + ""
+        "   AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run y WHERE y.org_id = i.org_id AND y.key = i.key"
+        "     AND (y.outcome = 'stale' OR starts_with(y.outcome, 'refused:unsent_')"
+        "       OR starts_with(y.outcome, 'refused:limited_')))"
+        "   ORDER BY x.ran_at DESC, x.id DESC LIMIT 1) o ON true"
+    )
+
+
 _HEADS = (
     "WITH page AS MATERIALIZED (SELECT p.* FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
@@ -197,10 +224,7 @@ _HEADS = (
     " CASE WHEN g.id IS NULL THEN (f.facts ->> 'fork')::boolean"
     "   ELSE g.head_repository_id IS DISTINCT FROM g.repository_id END,"
     " m.id, m.owner, s.recorded_at, s.ran_at, s.outcomes, o.ran_at,"
-    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at,"
-    " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = m.id"
-    "   AND w.head_sha = o.head_sha AND w.owner = m.owner AND w.workflow_file IS NOT NULL"
-    "   AND w.created_at >= o.ran_at - %(skew)s::interval), o.outcomes,"
+    " l.state, l.description, l.target_url, l.run_id, COALESCE(l.tries, 0), l.next_at," + _OTHER_RAN + ", o.outcomes,"
     " s.cycle = (SELECT count(*)::text FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id"
     "   AND c.number = p.number AND c.kind = 'reopened'),"
     " CASE WHEN s.limited THEN (SELECT count(*) FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id"
@@ -224,16 +248,7 @@ _HEADS = (
     "     AND starts_with(x.outcome, 'refused:limited_')) AS limited,"
     "   COALESCE(i.detail ->> 'cycle', '0') AS cycle, COALESCE(i.detail ->> 'reason', '') AS reason"
     "   FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
-    "   AND " + _STARTS + " ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) s ON true"
-    " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha,"
-    "   ARRAY(SELECT z.outcome FROM hub.core_pull_intent_run z WHERE z.org_id = i.org_id AND z.key = i.key) AS outcomes"
-    "   FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
-    "   ON x.org_id = i.org_id AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number"
-    "   AND i.head_sha <> p.head_sha AND x.outcome = 'claimed' AND " + _STARTS + ""
-    "   AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run y WHERE y.org_id = i.org_id AND y.key = i.key"
-    "     AND (y.outcome = 'stale' OR starts_with(y.outcome, 'refused:unsent_')"
-    "       OR starts_with(y.outcome, 'refused:limited_')))"
-    "   ORDER BY x.ran_at DESC, x.id DESC LIMIT 1) o ON true"
+    "   AND " + _STARTS + " ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) s ON true" + _other_start() + ""
     " ORDER BY p.repo_id, p.number"
 )
 """One page of the open pull requests after a position (the partial index `core_pull_open_number`), each with its kept
@@ -264,31 +279,71 @@ _LEADS = (
 coordinator picks it (`coordinator.store._TASK_LINK`, `SOLE`), with that task's own state, its mode and the state it
 keeps of the pull request (`coordinator.store.key_of`). A task that handed the pull request back runs it itself and
 counts as one without the mode (`UNHANDED`), behind any task that drives it."""
-_LEFT = (
-    "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
-    " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at"
-    " FROM hub.core_head_light l JOIN hub.core_repo r ON r.id = l.repo_id" + _MIRRORED + ""
+_ENTRY = (
+    "SELECT l.org_id, l.repo_id, l.number AS named, l.head_sha, l.workflows, l.state, l.description, l.target_url,"
+    " l.run_id, l.tries, l.next_at"
+)
+
+
+def _past(page: str, order: str, bound: str = "") -> str:
+    """The statement of heads that are no longer the head of an open pull request: `page` picks them (`_ENTRY`, the time
+    `at` of the position and the pull request's `number`), and each comes with what tells its own runs from those of
+    another head's start, as in `_HEADS` (`_own_runs`): when the newest start of the head ran, and the newest sent start
+    of another head. The page is picked first (`MATERIALIZED`), so only its rows look for their starts."""
+    return (
+        "WITH page AS MATERIALIZED (" + page + " LIMIT %(limit)s)"
+        " SELECT p.org_id, p.repo_id, p.named, r.full_name, p.head_sha, p.workflows, m.id, m.owner,"
+        " p.state, p.description, p.target_url, p.run_id, p.tries, p.next_at, p.at, p.number,"
+        " s.ran_at, o.ran_at, o.outcomes," + _OTHER_RAN + ""
+        " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id" + _MIRRORED + ""
+        " LEFT JOIN LATERAL (SELECT (SELECT min(x.ran_at) FROM hub.core_pull_intent_run x"
+        "   WHERE x.org_id = i.org_id AND x.key = i.key) AS ran_at FROM hub.core_pull_intent i"
+        "   WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
+        "   AND " + _STARTS + " ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) s ON true" + _other_start(bound) + ""
+        " ORDER BY p.at, p.repo_id, " + order
+    )
+
+
+_LEFT = _past(
+    _ENTRY + ", l.posted_at AS at, l.number FROM hub.core_head_light l JOIN hub.core_repo r ON r.id = l.repo_id"
     " WHERE l.state = 'pending' AND l.run_id IS NOT NULL AND l.posted_at > %(since)s AND r.full_name IS NOT NULL"
+    " AND (l.posted_at, l.repo_id, l.head_sha) > (%(at)s, %(repo)s, %(head)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = l.repo_id AND p.head_sha = l.head_sha"
-    "   AND p.state = 'open') ORDER BY l.posted_at LIMIT %(limit)s"
+    "   AND p.state = 'open') ORDER BY l.posted_at, l.repo_id, l.head_sha",
+    order="p.head_sha",
+    bound=" AND x.ran_at <= p.at",
 )
-"""The heads left behind whose entry still says "runs" (the partial index `core_head_light_running`)."""
-_ENDED = (
-    "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
-    " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at, p.closed_at, p.number"
-    " FROM hub.core_pull p JOIN hub.core_head_light l ON l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
-    " JOIN hub.core_repo r ON r.id = l.repo_id" + _MIRRORED + ""
-    " WHERE p.state <> 'open' AND (p.closed_at, p.repo_id, p.number) > (%(since)s, %(repo)s, %(number)s)"
-    " AND p.closed_at <= %(until)s AND r.full_name IS NOT NULL"
-    " AND ((l.state IN ('pending', 'error') AND l.run_id IS NULL)"
-    "   OR (l.state = 'error' AND starts_with(l.description, %(missing)s)))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull o WHERE o.repo_id = l.repo_id AND o.head_sha = l.head_sha"
-    "   AND o.state = 'open') ORDER BY p.closed_at, p.repo_id, p.number LIMIT %(limit)s"
+"""One page of the heads left behind whose entry still says "runs", after a position (the partial index
+`core_head_light_running`). A start of another head that ran after the entry was posted is one of a head pushed later,
+whose run never lands here."""
+
+
+def _closed(entry: str) -> str:
+    """The statement of one page of the last heads of the pull requests closed or merged in a time, after a position
+    (the partial index `core_pull_ended`), whose entry `l` meets `entry`, in the columns of `_LEFT`; each entry by the
+    primary key of `hub.core_head_light`."""
+    return _past(
+        _ENTRY + ", p.closed_at AS at, p.number"
+        " FROM hub.core_pull p JOIN hub.core_head_light l ON l.repo_id = p.repo_id AND l.head_sha = p.head_sha"
+        " JOIN hub.core_repo r ON r.id = l.repo_id"
+        " WHERE p.state <> 'open' AND (p.closed_at, p.repo_id, p.number) > (%(at)s, %(repo)s, %(number)s)"
+        " AND p.closed_at <= %(until)s AND r.full_name IS NOT NULL AND (" + entry + ")"
+        " AND NOT EXISTS (SELECT 1 FROM hub.core_pull o WHERE o.repo_id = l.repo_id AND o.head_sha = l.head_sha"
+        "   AND o.state = 'open') ORDER BY p.closed_at, p.repo_id, p.number",
+        order="p.number",
+    )
+
+
+_ENDED = _closed("(l.state = 'pending' AND l.run_id IS NULL) OR (l.state IS NOT NULL AND l.tries > 0)")
+"""The heads whose entry waits for a run or whose last write failed: what the pass still has to post."""
+_FOLLOWED = _closed(
+    "l.state = 'error' AND l.tries = 0 AND (l.run_id IS NULL OR starts_with(l.description, %(missing)s))"
 )
-"""One page of the last heads of the pull requests closed or merged in a time, after a position (the partial index
-`core_pull_ended`), whose entry waits for a run or ended without one, also of only some workflows (`MISSING`), in the
-columns of `_LEFT` and the position; each entry by the primary key of `hub.core_head_light`. The ended ones are read as
-long as `FOLLOW`, since a run may arrive in the mirror late."""
+"""The heads whose entry ended without a run, also of only some workflows (`MISSING`), and is posted: followed for
+`FOLLOW`, since a run may arrive in the mirror late. A statement of its own, so none of them ever takes the place of one
+of `_ENDED` in a pass."""
+BEHIND = (_LEFT, _ENDED, _FOLLOWED)
+"""The scans of the heads that are no longer the head of an open pull request, in their order (`_past_heads`)."""
 _RUNS = (
     "SELECT DISTINCT ON (w.repository_id, w.head_sha, w.id) w.repository_id, w.head_sha, w.id, w.workflow_file,"
     " w.status, w.conclusion, w.created_at, w.event, w.attempt"
@@ -312,8 +367,11 @@ _FAILED = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha) DO UPDATE SET tries = EXCLUDED.tries,"
     " next_at = EXCLUDED.next_at, failure = EXCLUDED.failure"
 )
-STATEMENTS = (_HEADS, _LEADS, _LEFT, _ENDED, _RUNS, _POSTED, _FAILED)
+STATEMENTS = (_HEADS, _LEADS, *BEHIND, _RUNS, _POSTED, _FAILED)
 """`tests/platform/hub/prflow/test_cistatus_timing.py` times each."""
+_AFTER: dict[str, tuple[datetime, UUID, int, str]] = {}
+"""Where each scan of `BEHIND` goes on that the pass before did not finish: the time, repository, number and head of its
+last row. A position of this process only, never a fact: after a restart every scan begins anew."""
 
 
 @dataclass(frozen=True)
@@ -454,7 +512,8 @@ class Head:
     """The newest start of the head in the pull request's open cycle."""
     earlier_start: datetime | None = None
     """When the newest start of the head ran, if that was in an earlier open cycle: its run still says something about
-    the head (`_own_runs`), but the reopened pull request gets a start of its own."""
+    the head (`_own_runs`), but the reopened pull request gets a start of its own. Of a head left behind (`left`), which
+    gets no start any more, in whatever cycle."""
     other_start: datetime | None = None
     other_ran: frozenset[str] = frozenset()
     """The workflows that ran on the head of `other_start` since: that start did not land here."""
@@ -651,6 +710,8 @@ def desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry 
     if head.left and head.kept is not None and head.kept.run_id is None:
         # one that ended before keeps its words; posted again only after a failed write (`run_pass`)
         return head.kept if head.kept.state == ERROR else Entry(ERROR, UNRUN, head.kept.url)
+    if head.left and head.kept is not None and any(run.id == head.kept.run_id for run in runs):
+        return Entry(ERROR, UNRUN, page)  # the run it links is another head's (`_own_runs`), and no other one comes
     if head.left or (head.kept is not None and head.kept.run_id is not None and not runs):
         return None  # the mirror holds the run no more: the entry stays
     return waiting(head, now, page)
@@ -713,7 +774,6 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     review1 = review_columns.words(columns)[0]
     start = None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[30]))
     reopened = start is not None and row[29] is not True  # the start is of an earlier open cycle
-    other = None if row[20] is None else Start(row[20], row[20], tuple(row[28] or ()))
     return Head(
         org_id=row[0],
         repo_id=row[1],
@@ -731,13 +791,24 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=None if reopened else start,
         earlier_start=row[18] if reopened else None,
-        other_start=None if other is None or other.ran_nothing(len(workflows)) else other.ran_at,
-        other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
+        other_start=_may_have_run(row[20], row[28], len(workflows)),
+        other_ran=_files(row[27]),
     )
 
 
+def _may_have_run(ran_at: datetime | None, outcomes: Sequence[str] | None, workflows: int) -> datetime | None:
+    """When the start of another head ran, None without one or for one that surely started no run."""
+    if ran_at is None or Start(ran_at, ran_at, tuple(outcomes or ())).ran_nothing(workflows):
+        return None
+    return ran_at
+
+
+def _files(paths: Iterable[str] | None) -> frozenset[str]:
+    return frozenset(str(path).rsplit("/", 1)[-1] for path in paths or ())
+
+
 def _left(row: Sequence[Any]) -> Head | None:
-    """The head of a row of `_LEFT` or `_ENDED`."""
+    """The head of a row of `BEHIND`."""
     if row[6] is None:
         return None
     return Head(
@@ -751,6 +822,9 @@ def _left(row: Sequence[Any]) -> Head | None:
         kept=_kept(*row[8:12]),
         tries=int(row[12]),
         next_at=row[13],
+        earlier_start=row[16],
+        other_start=_may_have_run(row[17], row[18], len(row[5])),
+        other_ran=_files(row[19]),
         left=True,
     )
 
@@ -819,25 +893,34 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
         if len(rows) < PAGE:
             break
         after = (rows[-1][1], int(rows[-1][2]))
-    since = now - FOLLOW
-    behind = _behind(pool, _LEFT, {"since": since, "limit": PAGE})[1]
-    ended: dict[str, Any] = {"until": now - NO_RUN, "limit": PAGE, "missing": MISSING}
-    ended |= {"since": since, "repo": store.FIRST[0], "number": store.FIRST[1]}
-    for _ in range(PAGES):
-        page, heads_runs = _behind(pool, _ENDED, ended)
-        behind += heads_runs
-        if len(page) < PAGE:
-            break
-        ended |= {"since": page[-1][14], "repo": page[-1][1], "number": int(page[-1][15])}
-    for head, own in behind:
+    for head, own in _past_heads(pool, now):
         found.setdefault((head.repo_id, head.sha), (head, own))
     return list(found.values())
+
+
+def _past_heads(pool: Any, now: datetime) -> Iterator[tuple[Head, list[Run]]]:
+    """The heads of `BEHIND` with their runs. A scan with more rows than `PAGES` pages goes on in the next pass after
+    its last row (`_AFTER`) and begins anew once it reached its end, so every row is read again and again while it is
+    there, however many others stay."""
+    since = now - FOLLOW
+    for statement in BEHIND:
+        at, repo, number, sha = _AFTER.pop(statement, (since, *store.FIRST, ""))
+        for _ in range(PAGES):
+            params = {"since": since, "until": now - NO_RUN, "limit": PAGE, "missing": MISSING, "skew": SKEW}
+            params |= {"at": max(at, since), "repo": repo, "number": number, "head": sha}
+            page, behind = _behind(pool, statement, params)
+            yield from behind
+            if len(page) < PAGE:
+                break
+            at, repo, number, sha = page[-1][14], page[-1][1], int(page[-1][15]), str(page[-1][4])
+        else:
+            _AFTER[statement] = (at, repo, number, sha)
 
 
 def _behind(
     pool: Any, statement: str, params: Mapping[str, Any]
 ) -> tuple[Sequence[Sequence[Any]], list[tuple[Head, list[Run]]]]:
-    """The rows of `_LEFT` or of a page of `_ENDED`, and their heads with their runs, in a transaction of its own."""
+    """The rows of a page of `BEHIND`, and their heads with their runs, in a transaction of its own."""
     with transaction(pool) as connection:
         rows = connection.execute(statement, params).fetchall()
         heads = [head for row in rows if (head := _left(row)) is not None]
