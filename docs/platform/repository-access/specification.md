@@ -336,6 +336,26 @@ Its label, repository, environment and reader key are sealed with the key of one
 
 Index `(wg_id) WHERE removed_at IS NULL`; history `hub.keep_row('wg','wg_id','id','','','')`.
 
+**Who seals a copy.**
+Only the client of an organization admin writes a copy, because an admin reads every workgroup (ADR-058) and so holds the clear content and the key of each released workgroup.
+A released workgroup does not seal its own copy: the hub cannot open a copy, so it could not tell that a member had changed the repository or the environment in it.
+The hub checks what it can see: the right, the live target, the assignment, and that the epoch is the workgroup's current one.
+It opens no copy and compares no contents.
+
+- **A target changes.**
+  The sealed body of a target never changes, as today (`src/agent_hub/deploy/targets.py`).
+  A change is a new target: the admin's client creates it, writes a copy for every workgroup the old one is released to (R22), and only then retires the old one.
+  When the client stops in between, the old target still works everywhere, and the page of the repository shows both with their releases.
+- **A workgroup key rotates.**
+  Only that workgroup's copy is concerned.
+  It stays valid, and whoever holds the older epoch still opens it; a member who joined later may not hold that epoch.
+  So the client of an admin seals it again with the current epoch: in the same step when an admin's client rotates the key, otherwise the next time an admin's client opens the organization, as that client already catches up on missing key wraps.
+  R22 then ends the row with the older epoch and inserts the new one in one transaction; the older row stays readable (E-66).
+  Until then R21 and the page show the copy as "sealed with an older key", and rollouts go on.
+- **What this does not take back.**
+  Someone who left the workgroup may have kept what the old copy held, the reader's private key included.
+  Sealing again does not change that; only a new target with a new reader key does, and the page offers it to the admin after a removal.
+
 ### 2.14 Columns added to existing tables
 
 Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hub.org_repository(id)`, filled from the clear name or `github_id` and written by every new row:
@@ -484,7 +504,8 @@ That also serves a support person (ADR-096): while the release lasts, they see t
 | ask before the first GitHub request (section 4.2) | workgroup of the task | read or write by operation type |
 | registration of an operation, `src/agent_hub/operations/register.py` | workgroup of the task | the same, binding |
 | token minting on the hub | workgroup of the order | as the token's permissions |
-| reads of the hub's mirror for a device, `/v1/device/github-mirror/…`, `/v1/device/core-pulls/…` | workgroup of the operation | read |
+| reads of the hub's mirror for an operation: `/v1/device/github-mirror/…`, and `/v1/device/core-pulls/…` with `operation` (RA-05) | workgroup of the operation | read |
+| every other read of a device (section 6.2, RA-06) | the session's workgroup, without a session the workgroups of the device | read |
 | merge, auto-merge, release, check start, watch, link (section 5) | section 5 | write or read |
 | every read route and every way out (section 6) | the person, or the session's workgroup | read |
 
@@ -665,6 +686,19 @@ A webhook delivery is applied to the organization its installation is bound to.
 The provider goes on serving one organization (ADR-1759).
 A private organization has its own records (ADR-1907); nothing here reads across organizations.
 
+**The mapping of a GitHub owner** (`hub.gh_owner_map`, `src/agent_hub/ghmirror/owners.py`) is the one place where an organization meets another one today.
+`PUT /v1/orgs/{org}/github-owners/{owner}` answers `409 conflict` when another organization has an open request or mapping of the owner, and so tells an admin that the owner is known elsewhere.
+A refusal with another text would still tell it, because an owner nobody holds is accepted.
+So from RA-07 on:
+
+1. The request is accepted, stored and answered the same way whether or not another organization has the owner: `confirmed: false`, with the ID of the own request.
+2. The partial unique index `gh_owner_map_open` on `(owner)` is replaced by two: `(org_id, owner) WHERE ended_at IS NULL` for the requests, and `(owner) WHERE confirmed_at IS NOT NULL AND ended_at IS NULL` for the mapping, so an owner still has at most one confirmed organization.
+3. The confirmation reads the request by its ID.
+   Only the platform operator, who confirms, gets `409 conflict` while another organization has the confirmed mapping, and ends that one first when it is wrong.
+4. An organization sees only its own request, which stays "not confirmed" until the operator confirms it or somebody ends it; no text names a reason.
+5. The right to ask stays with an admin of the organization, and neither `PUT` nor `DELETE` looks at the reach: a new owner has no record yet.
+6. A mapping releases nothing; which repositories a workgroup reaches is decided by the assignments alone.
+
 ## 6. Filtering of every read route and every way out
 
 ### 6.1 The generic rule
@@ -695,14 +729,17 @@ Its filters are built like this:
 
 The groups in short:
 
-| Group | Today | After RA-07 |
+| Group | Today | After RA-07, or the package named |
 |---|---|---|
 | `/v1/orgs/{org}/pulls`, `/pulls/summary`, `/pulls/changes`, `/pulls/open-counts`, `/pulls/open-list`, `/pulls/open-all`, `/pulls/open-history`, `/pulls/auto-fix` | `org:member` | lists and counts over the reach |
 | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` with `/records`, `/todos`, `/notes`, `/auto-fix` | `org:member` | `404` without reach |
-| `/v1/orgs/{org}/github/{owner}`, `/entries`; `/github-owners/{owner}` | `org:member` | repositories, tests, endpoints and counts over the reach; an owner without a visible repository is `404`; `missing.repos` for admins only |
+| `/v1/orgs/{org}/github/{owner}`, `/entries` | `org:member` | repositories, tests, endpoints and counts over the reach; an owner without a visible repository is `404`, and an admin sees every record; `missing.repos` for admins only |
+| `PUT` and `DELETE /v1/orgs/{org}/github-owners/{owner}` | `org:admin`; the end also an operator | no filter and no `404` for an owner without a repository, so an admin can map a new owner; the answer never tells of another organization (section 5.7) |
 | `/v1/orgs/{org}/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings`, `/release-reviews`, `/deploy-attention`, `/merge-freeze`, `/merge-managers` | organization or workgroup right | entries over the reach; an admin's list with hidden entries is shortened for a member |
 | `/v1/workgroups/{wg}/…` with a repository in the path or the answer | workgroup right | the workgroup's assignments |
-| `/v1/device/core-repos`, `/device/core-pulls/…`, `/device/github-mirror/…`, `/device/github-events` | device right | the workgroups of the device; for an operation its workgroup |
+| reads for an operation: `/v1/device/github-mirror/…`, which always names one, and `/device/core-pulls/…` with `operation` | device right | RA-05: the workgroup of the operation |
+| the other reads of a device: `/v1/device/core-repos`, `/core-pulls/…` without `operation`, `/core-reviews/…`, `/core-local-ci/…`, `/pr-watch`, `/pr-links/…`, `/ci-starts`, `/fix-orders`, `/notices`, `/state`, `/tasks/…`, `/workgroups/{wg}/…` | device right | RA-06: the session's workgroup; without a session the workgroups of the device |
+| `/v1/device/github-events` | platform devices, sealed | the same devices, with the filter Device |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
 | task lists, boards, attention, milestones, main agents and their counts | as today | filter Task and Count; a milestone counts each pull request once |
 | audit: `/v1/orgs/{org}/audit`, `/v1/me/audit`, `/device/workgroups/{wg}/audit` | as today | a row that names a repository out of reach is left out; an old row without `repository_id` as in section 2.14 |
@@ -854,7 +891,7 @@ Every write is audited in its transaction.
 | R19 | `GET /v1/tasks/{task}/repository-holds` | `task:read` | | open holds with name, type, since, request | `404` | RA-05 |
 | R20 | `POST /v1/device/repository-access` | `device:wg` of the session's workgroup | `{operation_id or purpose, session_id, type, repositories:[{name, action, github_id?, private?, public_failed?}]}`, at most 10 | `{enforced, repositories:[{name, decision, github_id?, current_name?, rules?, held_until?, retry_after_seconds?, text?}]}` | `400`, `404` | RA-02, enforced RA-05 |
 | R21 | `GET /v1/orgs/{org}/deploy-targets` | `org:admin` | list | targets with repository and releases | `404` | RA-09 |
-| R22 | `PUT /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | `{epoch, sealed}` | the release | `404`, `409 not_assigned`, `409 epoch` | RA-09 |
+| R22 | `PUT /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | `{epoch, sealed}` | the release; replaces a copy with an older epoch (section 2.13), and the same epoch again changes nothing | `404`, `409 not_assigned`, `409 epoch` | RA-09 |
 | R23 | `DELETE /v1/deploy-targets/{id}/workgroups/{wg}` | admin in person | | `{removed_at}` | `404` | RA-09 |
 
 `409 already_released` in R14 tells a member only what R7 shows them anyway.
@@ -869,7 +906,8 @@ An admin can publish because an admin can read every workgroup; a publication of
 | `PUT /v1/workgroups/{wg}/merge-constraints` | stays until RA-10, decides nothing from RA-05 on | RA-05, RA-10 |
 | `PUT /v1/workgroups/{wg}/auto-merge` | answers `409 moved` from RA-05 on and names the rules of the repository | RA-05 |
 | `/v1/workgroups/{wg}/merge-grants`, `/merge-orders`, `/merge-requests`, `/pr-links/…` | the decision; grants and orders by repository | RA-06 |
-| every route of section 6.2 | the filter | RA-07 |
+| every route of section 6.2 | the filter | RA-07; reads of a device RA-05 and RA-06 as named there |
+| `PUT /v1/orgs/{org}/github-owners/{owner}`, `POST /v1/platform/github-owners/{owner}/confirm` | the request no longer answers `409` for another organization's owner; the conflict is the operator's at the confirmation (section 5.7) | RA-07 |
 | `/v1/workgroups/{wg}/deploy-targets`, `/v1/deploy-targets/{id}/…` | access by release instead of the owning workgroup | RA-09 |
 
 Every route and body gets its entry in `contracts/` (changed in the source the copy comes from, `contracts/README.md`), `docs/platform/spec/03-api.md`, `docs/platform/hub-call-inventory/routes/`, `docs/platform/agent-parity.md` and `docs/platform/measurements/response-times.csv`.
@@ -1077,7 +1115,7 @@ Deployed before RA-05.
 ### RA-05 The cutover and the hub's access decision
 
 - **Goal:** from here on the hub decides for every operation of a task, and empty means nothing.
-- **Modules:** `repoaccess/decision.py`, `repoaccess/holds.py`; `operations/register.py`; `src/agent_hub/notices/` (kind `repository`); `src/agent_hub/dfx_app/provider.py`; runner `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
+- **Modules:** `repoaccess/decision.py`, `repoaccess/holds.py`; `operations/register.py`; `src/agent_hub/notices/` (kind `repository`); `src/agent_hub/dfx_app/provider.py`; `ghmirror/` and `contexts/` (the reads for an operation, section 6.2); runner `operations/pipeline.py`, `operations/hold.py`, `github/precheck.py`, `github/app.py`, `github/repos.py`, `github/watch.py`, `github/automerge.py`, `github/stand_in.py`, `github/rebase.py`, `contexts/outcomes.py`.
 - **Tables:** 2.12; assignments and effective rules by the migration of section 10.3.
 - **Routes and rights:** R19; R20 with `enforced: true`; the registration binding.
 - **Command line and web:** the waiting card; `repos list` and `wg settings` read the new place.
@@ -1089,7 +1127,10 @@ Deployed before RA-05.
 ### RA-06 The hub's own readers and executors
 
 - **Goal:** no work of the hub for a workgroup or a person goes round the decision.
-- **Modules:** `merging/`, `automerge/`, `autofix/`, `coordinator/`, `cistart/`, `workflowruns/`, `release/`, `contexts/`, `openpulls/`, `github_access.py` (clients for a workgroup's order).
+- **Modules:**
+  - executors and readers: `merging/`, `automerge/`, `autofix/`, `coordinator/`, `cistart/`, `workflowruns/`, `release/`, `contexts/`, `openpulls/`, `github_access.py` (clients for a workgroup's order);
+  - the other reads of a device: `contexts/`, `cistart/`, `autofix/`, `notices/`, `device/`, `analysis/`;
+  - writes whose answer tells that something exists: `workflowruns/`, `merging/`, `cistart/`, `contexts/`, `tasks/` (a new task, outcomes of a device), `orchestration/`, `measuring/`, `requests/`.
 - **Tables:** the columns of section 2.14, `hub.repository_pull_merge`; no more writes to `hub.repo_watch`.
 - **Routes and rights:** the changed routes of section 8.2; grants and orders by repository.
 - **Command line and web:** grants and orders move to the page of the repository.
@@ -1102,13 +1143,21 @@ Deployed before RA-05.
 ### RA-07 The read routes and every other way out
 
 - **Goal:** nobody learns of a repository they do not reach.
-- **Modules:** `pulls/`, `prflow/`, `measuring/`, `reports/`, `audit/`, `notifications/`, `telegram/`, `outbox/`, `glance/`, `ghmirror/`, `stream/`, `backup/`, `repoaccess/filtered.py`.
-- **Tables:** `hub.core_pull_open_repository`, `hub.audit.repository_id`.
+- **Modules:**
+  - `repoaccess/filtered.py`, the register of the filters;
+  - pull requests and what hangs on them: `pulls/`, `prflow/`, `records/`, `autofix/`, `automerge/`, `merging/`, `release/`, `measuring/`, `workflowruns/`, `contexts/`, `orchestration/`;
+  - tasks and what counts them: `tasks/`, `attention/`, `boards/`, `milestones/`, `mainagents/`, `dates/`, `automation/`, `glance/`, `modes/`;
+  - the operator's routes and `github-events`: `platform/`, `webhooks/`, `deliveryledger/`, `github_budgets/`, `central/`, `images/`;
+  - the mapping of an owner (section 5.7): `ghmirror/`;
+  - other ways out: `audit/`, `reports/`, `notifications/`, `telegram/`, `outbox/`, `stream/`, `backup/`.
+
+  A module named in RA-06 and here has routes of both; Part 3 of `inventory.md` names the package of each route.
+- **Tables:** `hub.core_pull_open_repository`, `hub.audit.repository_id`; the two indexes of `hub.gh_owner_map` (section 5.7).
   Any further stored figure that stands for the whole organization gets a table per repository of the same form.
 - **Routes and rights:** section 6.2.
 - **Command line and web:** no change of form.
 - **Migration and backfill:** figures per repository are rebuilt from the rows they count, before the readers change.
-- **Acceptance:** for every route of the inventory: a member without reach, a member with reach, an admin and a session; the answer without reach equals the answer in a database without the repository, compared as bytes, counts, cursors and ETags included; the walk over the route table of section 6.2; the tests of the export of section 6.3.
+- **Acceptance:** for every route of the inventory: a member without reach, a member with reach, an admin and a session; the answer without reach equals the answer in a database without the repository, compared as bytes, counts, cursors and ETags included; the walk over the route table of section 6.2; the tests of the export of section 6.3; an admin maps an owner without a record, and the answer is the same, apart from the ID, when another organization has the owner.
 - **Depends on:** RA-05; for links and grants RA-06.
 - **For users on the day:** members see only their repositories, and smaller numbers.
 
@@ -1120,7 +1169,7 @@ Deployed before RA-05.
 - **Routes and rights:** R21 to R23; creating a target needs an admin in person.
 - **Migration and backfill:** every active target gets a release for its workgroup with its present sealed body; `repository_id` is named by an admin's client, which can open the body, on the page.
   A target without it works as before for its workgroup.
-- **Acceptance:** an assignment alone allows no rollout; a release needs an assignment of the target's repository; removing the assignment stops the next rollout; the passkeys of ADR-849 are unchanged.
+- **Acceptance:** an assignment alone allows no rollout; a release needs an assignment of the target's repository; removing the assignment stops the next rollout; the passkeys of ADR-849 are unchanged; after a rotation the copy still opens with the older epoch, rollouts go on, and an admin's client replaces it with the current epoch; a changed target that is interrupted before its last copy leaves the old one working; a member's client cannot write a copy.
 - **Depends on:** RA-05.
 - **For users on the day:** no rollout changes; a new target is made by an admin.
 
@@ -1174,3 +1223,6 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 13. A second workgroup gets a deploy target as a copy sealed with its own key, not with the key of the organization, which every member can open.
 14. An organization's export holds only the hashes of other organizations' audit rows, and is restored only with the hub-wide file.
 15. The decision about one repository reads the live assignment; the prepared reach serves lists and counts.
+16. A request to map a GitHub owner is always accepted as "not confirmed"; only the platform operator learns that another organization has the owner (section 5.7).
+17. Only an admin's client seals the copies of a deploy target, also after a change of the target or a rotation of a workgroup key; the hub opens none, and an older epoch stops no rollout (section 2.13).
+18. RA-05 closes the reads of the hub's mirror for an operation, RA-06 the other reads of a device (section 6.2).

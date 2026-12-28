@@ -26,7 +26,7 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T6 | A subagent, or a session of another workgroup, asks for it | a subagent has the workgroup of its task | RA-05: workgroup from the session, never from the request |
 | T7 | A session of an organization admin reads with the admin's reach | the session acts for its owner on organization routes | RA-05 for operations, RA-07 for reads: a session has the reach of its workgroup |
 | T8 | An admin's task fetches a repository into a workgroup whose members may not see it | possible | RA-05: the task is bound to the assignment |
-| T9 | The hub answers from its mirror instead of GitHub | a recent proof of the identity's right at GitHub is enough (`src/agent_hub/ghmirror/sessionread.py`) | RA-05 for operations, RA-06 for the other reads of a device |
+| T9 | The hub answers from its mirror instead of GitHub | a recent proof of the identity's right at GitHub is enough (`src/agent_hub/ghmirror/sessionread.py`) | RA-05 for every read that names an operation, RA-06 for the other reads of a device (section 6.2 of the specification) |
 | T10 | A cache on the device (archives, `runner.git_tree`, answers kept per installation and repository) serves another workgroup | the list is checked before the cache, the cache itself knows no workgroup | RA-05: the cache is read only after the decision; section 4.6 discards it after a removal |
 | T11 | A golden image | holds no repository (`src/agent_runner/vm/golden.py`) | nothing to close |
 | T12 | A checkpoint restored in another place | sealed with the workgroup key; repositories are fetched again | RA-05: the fetch passes the decision |
@@ -44,7 +44,7 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T21 | A merge grant given in one workgroup works for a person who does not reach the repository | RA-06: the grant has effect only within the person's reach |
 | T22 | A check is started on it, or a workflow dispatched | RA-05 for operations, RA-06 for the hub's starts |
 | T23 | A pull request link reports news of it | RA-06; the repository watches read GitHub no more and end |
-| T24 | A deploy target of another workgroup rolls it out or shows its environment | RA-09; an assignment alone allows no rollout, and a target is sealed for each released workgroup, never with the key of the organization, which every member holds |
+| T24 | A deploy target of another workgroup rolls it out or shows its environment | RA-09; an assignment alone allows no rollout, and a target is sealed for each released workgroup, never with the key of the organization, which every member holds; only an admin's client writes a copy, because the hub cannot tell a changed one; what a person who left has kept is taken back only by a new target with a new reader key (section 2.13 of the specification) |
 | T25 | A release page shows it | RA-06, RA-07 |
 | T26 | Raw webhook deliveries, stored in the clear (`hub.github_delivery_raw`) | no route gives them to members; `/device/github-events` goes to platform devices only, sealed; no export carries them; operators: section 6 |
 | T27 | A notice the hub writes into another task names it, also a note to the responsible task of another workgroup | RA-06: the notice is built after the decision for the receiving task's workgroup |
@@ -79,6 +79,7 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T49 | An error text, a log line or a metric names a hidden repository | the hub's log names the record's ID, and no metric holds a repository; whether a session can query the hub's own log today could not be verified |
 | T64 | A milestone counts pull requests of a hidden repository | counted within the reach |
 | T65 | An entry on the whiteboard of the organization names it | sealed free text people wrote: **cannot be closed** by a filter; sessions get the rule not to name such a repository there |
+| T66 | An admin asks for the mapping of a GitHub owner and learns from the refusal that another organization has it | the request is always accepted as "not confirmed", and only the platform operator sees the conflict (section 5.7 of the specification) |
 
 ## 5. Changes over time
 
@@ -140,5 +141,6 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-05: a device registers an operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.
 - RA-06: the assignment is removed between every two steps of a merge.
 - RA-07: two databases that differ only in one hidden private repository; every answer of every route, every notification and every frame for a member is the same in both.
+- RA-07: an admin asks for an owner nobody has and for one another organization has; the two answers differ only in the ID and the name asked for.
 - RA-08: requests for an existing, a missing and a deleted name by a member, a session and a member of another workgroup.
 - RA-09: a rollout by a workgroup with the assignment and without the release.
