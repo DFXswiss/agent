@@ -3944,7 +3944,7 @@ Otherwise the runner provisions the direct form:
   The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
-  token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
+  token or is the mark `relogin: "renewal_refused"` that directly replaced the renewed version, else a newer login or a logout won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
   A stored version of an owner the device no longer measures is still written, as the first program's (§10.6): the
   hub takes it from the device that wrote the stored version (03-api.md §4.16, `renewal.may_renew`).
@@ -4079,17 +4079,18 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) before anything else happens - the key is read before the request, and a stop of the daemon cancels neither the request nor the storing while the stop lasts (at most 7 s) and lets no request begin, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  (with the sealed record it replaces) before anything else happens - the key is read before the request (`cache.sealer`), since the row is the only copy of the new login -
   and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
-  current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
+  current record decides: still the replaced refresh token, or the mark `relogin` that directly replaced the renewed version → merged into it; else dropped, `renewal.follows`).
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
   Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the second program's renewer does the same, for primary and further records alike.
   It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
-  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner.
+  A request that ended without a new login, or was not made, gives the claim back (`claims.give_back`; a failure of that only logs `claim_not_returned`); a renewal that is stored and waits for its write keeps it.
+  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner; when that answer announces the claims, it claims.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
@@ -4098,9 +4099,10 @@ An entry under `models` opens no access: the second program's models are listed 
   Setup-token
   records are never renewed.
   A person's own login of the first program (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
-  Only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
+  The device the hub names renews it, as every other login of either program: only central executors once one is eligible for the owner, an ordinary runner until then (ADR-1882 as amended on 2026-12-28).
   A stored renewal is also written after the hub named another device for the owner, as the second program's; the provider is not asked again for it.
   Towards an older hub it is not renewed.
+  When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
   Neither request nor answer is logged.
@@ -4129,7 +4131,11 @@ An entry under `models` opens no access: the second program's models are listed 
   When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
   The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
-  The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+  The hub refuses a reading of either program from a device it did not elect with `403 forbidden` and keeps nothing of it; a report with `unopened` it takes from every eligible device, so all failures of a round count although the first one moves the duty (03-api.md §6.1).
+- A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
+  This holds for every round: the regular one, the one after a `429` and the one after a login.
+  The last two run in tasks of their own, which the supervisor does not know: the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
+  After these 7 s the request is cancelled, and an answer that comes later is lost.
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
@@ -4255,7 +4261,10 @@ from the usage endpoint's answer (`quota/need.py`):
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
   `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record holds no login and nothing a login left.
-  The device says only that, in the round it opened the record; **the hub decides** when no login can fill it any more, and removes it.
+  The device says only that, in the round it opened the record and then every 900 s (`quota/need.py` `REPEAT_S`); **the hub decides** when no login can fill it any more, and removes it.
+  The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
+  Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
+  The report carries the time before that read.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
@@ -4268,8 +4277,8 @@ from the usage endpoint's answer (`quota/need.py`):
   A record of the second program is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
-record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once.
+record without token that must log in again is reported `unavailable` with its need whenever the need changes
+(`login_incomplete` also every 900 s while it lasts), and a record whose own login just ended is measured again at once.
 Every reading the usage endpoint refuses with `401` carries the need, judged from the very body whose token was sent, so the need and its `since` last from the first refusal until a reading ends them.
 A further subscription whose record version changed (a
 login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
@@ -4280,10 +4289,10 @@ When that early reading of a new version fails for a passing reason (a transport
 error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
 again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
 last try the record waits for its round.
-A failed reading reports nothing, so it never reports the withdrawn need
+A failed reading reports only its cause (`failure`, §10.6) and never a need, so it never reports the withdrawn need
 again.
 The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
-For a record of the second program the renewing device reports them by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
+For a record of the second program the renewing device reports them by the record's ID, when it changes, for each new version and `login_incomplete` every 900 s (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device
@@ -4295,8 +4304,7 @@ The device that renews them reports by record ID towards a hub with `subscriptio
 Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
 Every record of the first program is handled the same way, a person's own one and the further ones.
-Only a central executor renews a person's own login of the first program; an ordinary runner reports it at its first `401`.
-Every other login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
+Every login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
 Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused.
 It is read on in every round of 900 s, and a further `401` renews it again only once the endpoint took its token, or 24 h after the refusal settled (`renewal.REFUSED_AGAIN_S`), so repeated refusals never use up one refresh token after the other.
 A login whose access token ends earlier is still renewed 1800 s before that end.

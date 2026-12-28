@@ -1289,6 +1289,7 @@ machine-id at first boot (cloud-init new instance-id).
     While such a start waits, the answer `starting` of `workvm_exec` and `workvm_browse` gives the hub's sentence of
     `held_back` in place of "Waiting for central VM assignment" (a hub before ML-16 names none); the hub's first answer
     that is no wait (a move, a grant, an end) drops that sentence, whose figures were those of the wait.
+    A wait the queue deadline ends (`timeout`) names that sentence in its error, also for a `test.run`.
     A failed start logs
     `start_failed` as before and is not counted.
 - Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs

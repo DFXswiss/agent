@@ -15,6 +15,8 @@ answer of the hub knows a third state.
   later round beside it (`beside`).
 - `ended(connection, ...)`: a reading ends the failures reported before it.
 - `failures(connection, records)`: the failures of the given records, by record; a row shows them by `beside`.
+- `forget(connection, ...)`: a new record of the kind whose readings are kept by its owner (`KEPT_BY_OWNER`) starts
+  without what the owner's record before it left: neither its reading nor its refusal is an outcome of the new one.
 - `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
   `WAIT` of its last change gets the failure `no_device`, so none stays out of the lists for longer than that.
 """
@@ -30,7 +32,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.reported import KEPT_BY_OWNER
+from agent_hub.subscriptions.reported import KEPT_BY_OWNER, by_owner
 
 Connection = psycopg.Connection[Any]
 Cause = Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
@@ -90,6 +92,10 @@ END = (
     " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = x.credential_id AND c.kind = %s)"
 )
 FAILURES = "SELECT credential_id, cause, failed_at FROM hub.subscription_failure WHERE credential_id = ANY(%s::uuid[])"
+FORGET = (
+    "WITH read AS (DELETE FROM hub.quota_snapshot WHERE owner_id = %(owner)s)"
+    " DELETE FROM hub.quota_unreadable WHERE owner_id = %(owner)s"
+)
 EXPIRE = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
     " SELECT c.id, c.owner_id, '" + NO_DEVICE + "', %(now)s FROM hub.credential c"
@@ -126,6 +132,13 @@ def ended(connection: Connection, *, record: UUID, owner: UUID, kind: str, at: d
     """End the failure of a record that was read at `at` (module docstring). `kind`: the kind the report reads; a
     renewal report of the second program names no family and is about no reading, so it ends nothing."""
     connection.execute(END, (record, owner, at, kind))
+
+
+def forget(connection: Connection, *, owner: UUID, kind: str) -> None:
+    """Remove what an earlier primary record of `kind` left with its owner (module docstring), in the transaction that
+    stores a new one."""
+    if by_owner(kind, True):
+        connection.execute(FORGET, {"owner": owner})
 
 
 def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:
