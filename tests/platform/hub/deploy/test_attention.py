@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
@@ -401,6 +402,45 @@ def test_the_mailbox_order_decides_not_the_receive_time(bench: Bench) -> None:
     with bench.hub.pool.connection() as connection, connection.transaction():
         attention.refresh(connection, UUID(target), now)
     assert _records(bench, target) == []
+
+
+def test_a_long_status_history_is_not_read_for_the_open_request(bench: Bench, owner: psycopg.Connection[Any]) -> None:
+    """The look for a target's open request (`attention.open_request`), which every status append, ask, retirement and
+    the job run, reads one range of the index `deploy_entry_proposal` and one of `deploy_entry_deployed`, not the
+    target's history: here 1,000 statuses after the newest proposal that name no request, and another target with 1,000
+    statuses and no proposal. The proposal stays the open request until a status names it."""
+    target, _device = bench.created()
+    silent, _other = bench.created()
+    now, request = bench.hub.clock(), "ab" * 32
+    _stored(bench, target, 1, kind="proposal", request=request, received=now)
+    owner.execute(
+        "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, not_after, deployed, entry,"
+        " received_at) SELECT t.id, 1 + s, gen_random_uuid(), t.org_id, t.wg_id, 'status', NULL, NULL, '', '{}', %s"
+        " FROM hub.deploy_target t, generate_series(1, 1000) s WHERE t.id = ANY(%s::uuid[])",
+        (now, [target, silent]),
+    )
+    owner.execute("ANALYZE hub.deploy_entry")
+    named = (f"(target_id = '{target}'", f"(deployed = '{request}'", "(seq > '1'")
+    looks: tuple[tuple[str, tuple[Any, ...], str, tuple[str, ...]], ...] = (
+        (attention._NEWEST_PROPOSAL, (target,), "deploy_entry_proposal", named[:1]),
+        (attention._NEWEST_PROPOSAL, (silent,), "deploy_entry_proposal", (f"(target_id = '{silent}'",)),
+        (attention._DEPLOYED, (target, 1, request), "deploy_entry_deployed", named),
+    )
+    with bench.hub.pool.connection() as connection:
+        for sql, params, index, key in looks:
+            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", params).fetchall())
+            assert index in plan, plan
+            # by its whole key: by less of it the look would read other targets' entries or the target's history
+            [condition] = [line for line in plan.splitlines() if "Index Cond: " in line]
+            assert all(part in condition for part in key), plan
+        assert connection.execute(attention._NEWEST_PROPOSAL, (silent,)).fetchone() is None
+        found = connection.execute(attention._NEWEST_PROPOSAL, (target,)).fetchone()
+        assert found is not None
+        assert found[:2] == (1, request)
+        assert connection.execute(attention._DEPLOYED, (target, 1, request)).fetchone() is None
+    _stored(bench, target, 1002, kind="status", request=request, received=now)
+    with bench.hub.pool.connection() as connection:
+        assert connection.execute(attention._DEPLOYED, (target, 1, request)).fetchone() is not None
 
 
 def test_an_unknown_target_derives_nothing(bench: Bench) -> None:
