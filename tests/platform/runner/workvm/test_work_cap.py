@@ -6,6 +6,7 @@ fake guest (`kit.py`)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -407,6 +408,26 @@ def test_the_default_limit_of_the_device_holds_no_ci_check(
         return vm.cpus, await sizes(vms)
 
     assert world.run(body) == (cpus, [(cpus, memory_mib)])
+
+
+@pytest.mark.parametrize(
+    ("scope", "largest"),
+    [("task", 8), ("session", 8), (BROWSER_SCOPE, 8), (LOGIN_SCOPE, 8), (RUN_SCOPE, 16), (CI_SCOPE, 16)],
+)
+def test_only_a_work_vm_is_held_to_the_limit_of_work_vms(scope: str, largest: int) -> None:
+    """The test VM and the CI VM have the bound of the hardware; without one of its own (None) the limit holds all."""
+    settings = manager_module.Settings(
+        slots=1,
+        max_cpus=8,
+        idle_seconds=60,
+        queue_seconds=60,
+        ssh_port_base=1,
+        test_mode=True,
+        vm_class=vm_size.M5,
+        run_max_cpus=16,
+    )
+    assert settings.largest(scope) == largest
+    assert replace(settings, run_max_cpus=None).largest(scope) == 8
 
 
 def test_a_ci_check_above_the_device_is_refused_with_its_largest_size(world: World) -> None:
