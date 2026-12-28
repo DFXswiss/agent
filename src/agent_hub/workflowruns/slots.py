@@ -38,7 +38,7 @@ import psycopg
 from agent_hub.ghmirror import checks, ci
 
 from . import catalog
-from .target import Refused, Repository
+from .target import Mirrored, Refused, Repository
 
 Connection = psycopg.Connection[Any]
 UNSEEN = timedelta(minutes=10)
@@ -119,7 +119,7 @@ def lock(connection: Connection, org: UUID, repo: str, branch: str) -> None:
 
 
 def known(
-    connection: Connection, found: Repository, now: datetime, *, enabled: bool, branch: str | None = None
+    connection: Connection, found: Mirrored, now: datetime, *, enabled: bool, branch: str | None = None
 ) -> bool:
     """Whether the kept runs of the repository are whole and current now, by the projector's position as
     `agent_hub.ghmirror.ci.head_checks` reads it: every delivery projected since the first, no rebuild, and no stored

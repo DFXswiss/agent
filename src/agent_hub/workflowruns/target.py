@@ -2,7 +2,8 @@
 that judges a target, for the request (`store.create`), again for its claim and once more right before the write
 (`jobs`).
 
-- The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`).
+- The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`). A re-run
+  in any other repository its installation reaches is `agent_hub.workflowruns.outside`.
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's
   head `staging` is the branch. They need an admin of the organization: a run there takes the one heavy slot everybody
   waits for, and no workgroup owns the branch.
@@ -32,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 from uuid import UUID
 
 import psycopg
@@ -144,6 +145,18 @@ class Refused(Exception):
         super().__init__(reason)
         self.reason = reason
         self.found = found
+
+
+class Mirrored(Protocol):
+    """A repository whose runs the mirror may keep: its name, GitHub's ID of it (None: unknown) and the GitHub owner its
+    mirror rows are bound to."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def github_id(self) -> int | None: ...
+    @property
+    def owner(self) -> str: ...
 
 
 @dataclass(frozen=True)

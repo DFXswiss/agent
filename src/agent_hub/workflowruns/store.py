@@ -16,6 +16,8 @@
   dispatch made, or one the hub started, runs again;
 - the slot of the branch is free (`slots.take`).
 
+In a repository the hub does not coordinate, an admin of the organization re-runs any run instead (`outside`).
+
 The same user with the same `idempotency_key` and the same fields gets the first request back; with other fields it is
 `409 conflict` `idempotency_mismatch`. A refusal after the rights is audited `denied` in a transaction of its own, a
 stored request `requested`; the acting agent is named by the request pipeline (`agent_hub.audit.chain.ACTING_AGENT`) and
@@ -27,9 +29,10 @@ and its newest kept runs. Neither writes anything.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import psycopg
@@ -42,7 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orgs import rights
 
-from . import catalog, slots, target
+from . import catalog, outside, slots, target
 from .models import RunRequest
 
 Connection = psycopg.Connection[Any]
@@ -53,7 +56,8 @@ SHOWN = 30
 """The newest kept runs `overview` answers; `cut` says when older ones were left out."""
 COLUMNS = (
     "id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id, run_attempt, failed_only, actor_id,"
-    " agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, made_run_id, lead_agent, lead_name"
+    " agent_id, idempotency_key, state, reason, created_at, claimed_at, ended_at, made_run_id, lead_agent, lead_name,"
+    " outside"
 )
 KEY_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1260))"
 REPEATED = (
@@ -61,8 +65,8 @@ REPEATED = (
 )
 INSERT = (
     "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha, heavy, run_id,"
-    " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, created_at, lead_agent, lead_name)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s)"
+    " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, created_at, lead_agent, lead_name,"
+    " outside) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s)"
     f" RETURNING {COLUMNS}"
 )
 ONE = f"SELECT {COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND org_id = %s"
@@ -120,24 +124,37 @@ class Run:
     """Whether the hub knows its inputs (`KEPT`)."""
 
 
+def _made(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    """The run a request that went to GitHub made, None while the hub sees none or no longer knows its repository."""
+    org, repo, claimed = row[1], row[2], row[18]
+    if row[15] not in ("sent", "unsettled"):
+        return None
+    if row[23]:
+        place = outside.reached(connection, org, repo)
+        if place is None:
+            return None
+        return outside.run_of(connection, place, run_id=row[9], attempt=row[10], claimed_at=claimed)
+    found = target.kept(connection, org, repo)
+    if found is None:
+        return None
+    return slots.run_of(
+        connection,
+        found,
+        action=row[3],
+        workflow=row[4],
+        branch=row[5],
+        run_id=row[9],
+        run_attempt=row[10],
+        claimed_at=claimed,
+        made=row[20],
+    )
+
+
 def view(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
     """The answer form of a request (`api/org-workflow-run-request.response.json`), with the run it made."""
-    (ident, org, repo, action, workflow, branch, number, head, _heavy, run_id, run_attempt, failed_only) = row[:12]
-    actor, _agent, _key, state, reason, created, claimed, ended, made = row[12:21]
-    run = None
-    found = target.kept(connection, org, repo) if state in ("sent", "unsettled") else None
-    if found is not None:
-        run = slots.run_of(
-            connection,
-            found,
-            action=action,
-            workflow=workflow,
-            branch=branch,
-            run_id=run_id,
-            run_attempt=run_attempt,
-            claimed_at=claimed,
-            made=made,
-        )
+    (ident, _org, repo, action, workflow, branch, number, head, _heavy, run_id, _attempt, failed_only) = row[:12]
+    actor, _agent, _key, state, reason, created, _claimed, ended = row[12:20]
+    run = _made(connection, row)
     return {
         "id": str(ident),
         "repo": repo,
@@ -154,6 +171,7 @@ def view(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
         "created_at": format_time(created),
         "ended_at": None if ended is None else format_time(ended),
         "run": None if run is None else dict(zip(("id", "attempt", "status", "conclusion"), run, strict=True)),
+        "outside": row[23],
     }
 
 
@@ -293,8 +311,11 @@ def create(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(connection, again)
-    found = target.repository(connection, org, body.repo.lower())
-    rerun = body.action == catalog.RERUN
+    name, rerun = body.repo.lower(), body.action == catalog.RERUN
+    found = target.kept(connection, org, name)
+    if found is None:
+        fields = _outside(connection, user, org, name, body)
+        return _stored(connection, user, org, body, name, fields, now=now, holder=holder)
     try:
         entry, aim, run = judge(
             connection,
@@ -311,26 +332,66 @@ def create(
         )
     except target.Refused as refusal:
         raise Refused(refusal, org=org, user=user, action=body.action) from None
+    attempt = None if run is None else run.attempt
+    fields = Fields(entry.file, aim.branch, aim.number, aim.head_sha, entry.heavy, attempt)
+    return _stored(connection, user, org, body, name, fields, now=now, holder=holder)
+
+
+class Fields(NamedTuple):
+    """What a permitted request is stored with beside what its body names."""
+
+    workflow: str | None
+    branch: str | None
+    number: int | None
+    head_sha: str | None
+    heavy: bool
+    attempt: int | None
+    outside: bool = False
+
+
+def _outside(connection: Connection, user: UUID, org: UUID, repo: str, body: RunRequest) -> Fields:
+    """What a re-run in a repository the hub does not coordinate is stored with (`agent_hub.workflowruns.outside`);
+    `Refused` for a start there."""
+    place = outside.repository(connection, user, org, repo)
+    if body.run_id is None:
+        raise Refused(target.Refused(outside.START), org=org, user=user, action=body.action)
+    attempt, workflow, branch, head = outside.kept_run(connection, place, body.run_id)
+    return Fields(workflow, branch, None, head, False, attempt, outside=True)
+
+
+def _stored(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    body: RunRequest,
+    repo: str,
+    fields: Fields,
+    *,
+    now: datetime,
+    holder: Holder | None,
+) -> dict[str, Any]:
+    """Store the permitted request `queued`, with its audit row; its answer form."""
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     values = (
         ident,
         org,
-        found.name,
+        repo,
         body.action,
-        entry.file,
-        aim.branch,
-        aim.number,
-        aim.head_sha,
-        entry.heavy,
-        None if run is None else run.id,
-        None if run is None else run.attempt,
-        not body.all if rerun else None,
+        fields.workflow,
+        fields.branch,
+        fields.number,
+        fields.head_sha,
+        fields.heavy,
+        body.run_id,
+        fields.attempt,
+        not body.all if body.action == catalog.RERUN else None,
         user,
         ACTING_AGENT.get(),
         body.idempotency_key,
         now,
         None if holder is None else holder.agent,
         None if holder is None else holder.name,
+        fields.outside,
     )
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
     audit(connection, org=org, user=user, event="requested", action=body.action, reason=None, request=ident, now=now)
@@ -346,7 +407,7 @@ def show(connection: Connection, user: UUID, org: UUID, request: UUID) -> dict[s
     return view(connection, row)
 
 
-def _branch(found: target.Repository, name: str | None, repository: int | None) -> str | None:
+def _branch(found: target.Mirrored, name: str | None, repository: int | None) -> str | None:
     """The branch the list names: the name for one of the repository itself, `<repository ID>:<branch>` for a fork's (no
     branch name holds a colon), None while the hub does not know it or its repository."""
     if name is None or repository is None:
@@ -354,10 +415,10 @@ def _branch(found: target.Repository, name: str | None, repository: int | None) 
     return name if repository == found.github_id else f"{repository}:{name}"
 
 
-def _listed(row: tuple[Any, ...], found: target.Repository) -> dict[str, Any]:
+def _listed(row: tuple[Any, ...], found: target.Mirrored, listed: Sequence[catalog.Workflow]) -> dict[str, Any]:
     ident, attempt, path, branch, head, status, conclusion, created, repository = row
     file = None if path is None else str(path).removeprefix(slots.PATH)
-    entry = catalog.find(found.name, file)
+    entry = next((entry for entry in listed if entry.file == file), None)
     return {
         "id": int(ident),
         "attempt": int(attempt),
@@ -376,18 +437,23 @@ def overview(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/workflow-runs?repo=[&branch=]`: the permitted workflows with the places they may be started
     and re-run at, and the newest `SHOWN` kept runs of the repository or of `branch`; `current` is false while the hub's
-    copy of the runs is not whole and current, so a missing run says nothing then."""
+    copy of the runs is not whole and current, so a missing run says nothing then. Of a repository the hub does not
+    coordinate (`outside` true) an admin of the organization reads the runs the mirror holds; none of its workflows is
+    listed, and `current` is false while the mirror does not know the repository."""
     member(connection, user, org)
-    found = target.repository(connection, org, repo.lower())
+    kept = target.kept(connection, org, repo.lower())
+    found: target.Mirrored = outside.repository(connection, user, org, repo.lower()) if kept is None else kept
+    listed = () if kept is None else catalog.of_repo(found.name)
     values = {"github": found.github_id, "owner": found.owner, "branch": branch, "limit": SHOWN + 1}
     rows = connection.execute(NEWEST if branch is None else NEWEST_OF_BRANCH, values).fetchall()
     return {
         "repo": found.name,
         "workflows": [
             {"workflow": entry.file, "kind": entry.kind, "start": list(entry.start), "rerun": list(entry.rerun)}
-            for entry in catalog.of_repo(found.name)
+            for entry in listed
         ],
-        "runs": [_listed(row, found) for row in rows[:SHOWN]],
+        "runs": [_listed(row, found, listed) for row in rows[:SHOWN]],
         "current": slots.known(connection, found, now, enabled=mirror, branch=branch),
         "cut": len(rows) > SHOWN,
+        "outside": kept is None,
     }

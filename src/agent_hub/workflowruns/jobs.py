@@ -8,11 +8,11 @@ oldest first, each at most once.
    the user's right and the slot may have changed meanwhile: `refused` with the reason (`rights_lost` for a lost right,
    `run_changed` for a run with a newer attempt, `no_open_pull` when the branch belongs to another pull request than the
    one the request names, `led_by_other` when another orchestrator leads that one by now, `expired` after
-   `store.OPEN_FOR`). While the hub cannot write in the repository (`sender.Sender.held`: no writer for the
-   organization, or GitHub's answer does not decide on the repository yet) the request waits, and the next pages of the
-   pass leave out the other requests of that repository which have not expired: however many wait, they never hold a
-   request of another repository (ADR-2842), and a pass reads at most one page of waiting requests per repository.
-   Otherwise the claim is committed before the call.
+   `store.OPEN_FOR`; a re-run outside the list as `outside.judged` judges it). While the hub cannot write in the
+   repository (`sender.Sender.held`: no writer for the organization, or GitHub's answer does not decide on the
+   repository yet) the request waits, and the next pages of the pass leave out the other requests of that repository
+   which have not expired: however many wait, they never hold a request of another repository (ADR-2842), and a pass
+   reads at most one page of waiting requests per repository. Otherwise the claim is committed before the call.
 3. Outside every transaction the write (`sender.Sender.send`). Once it holds its token, right before the call to
    GitHub, the whole judgement of step 2 runs once more on the claimed row (`_gone`), since the token may have taken its
    time: the right, the repository, the pull request with its review and lead, the exact attempt of a re-run and the
@@ -40,7 +40,7 @@ from agent_hub.orchestration import gate
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Target as Led
 
-from . import catalog, routes, store, target
+from . import catalog, outside, routes, store, target
 from .sender import REFUSED, UNSETTLED, WAITING, Order, Outcome, Sender
 
 LOG = logging.getLogger("agent_hub.workflowruns")
@@ -119,10 +119,12 @@ def _changed(connection: Any, row: Any, aim: target.Target, run: store.Run | Non
     return "led_by_other" if _led(connection, row, aim.number, now) else None
 
 
-def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | str:
+def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | outside.Rerun | str:
     """The order of a held request that still applies, else the reason it does not (step 2)."""
     if row[17] <= now - store.OPEN_FOR:
         return "expired"
+    if row[23]:
+        return outside.judged(connection, row, attempt=row[10])
     rerun = row[3] == catalog.RERUN
     try:
         entry, aim, run = store.judge(
@@ -147,13 +149,18 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
     return Order(row[1], entry, aim, row[9], bool(row[11])) if changed is None else changed
 
 
-def _gone(connection: Any, row: Any, order: Order, now: datetime, switches: store.Switches) -> str | None:
+def _gone(
+    connection: Any, row: Any, order: Order | outside.Rerun, now: datetime, switches: store.Switches
+) -> str | None:
     """Why the claimed `order` no longer applies, None while it does: step 2 once more, and the same repository at
     GitHub (its ID) and the same base and head of the pull request as claimed: the inputs of the write name both.
-    develop, staging and main have no base and carry no review of a head."""
+    develop, staging and main have no base and carry no review of a head, and a re-run outside the list names nothing
+    but its run."""
     again = _judged(connection, row, now, switches)
     if isinstance(again, str):
         return again
+    if isinstance(again, outside.Rerun) or isinstance(order, outside.Rerun):
+        return None
     if again.target.repository != order.target.repository:
         return "rights_lost"
     if again.target.base != order.target.base:
@@ -172,7 +179,8 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
         return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
-    connection.execute(CLAIM, (now, order.target.head_sha, ident))
+    head = row[7] if isinstance(order, outside.Rerun) else order.target.head_sha
+    connection.execute(CLAIM, (now, head, ident))
     return "claimed", row, order
 
 
