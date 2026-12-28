@@ -186,12 +186,14 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: recovery (§3.5)
   - Right: anon
 - Route: `/o/:org`
-  - Screen: home: "New task with agent" (the first-task composer, §4), the organization card with its five task states, "Model availability", "Waiting for you", "My tasks" and the link "Situations" (§4.0, ADR-796)
+  - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
+    the head with "New task with agent", the period filter, the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
+    the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations"
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
   - Screen: the situations of the open tasks: the overview of all tasks and every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
-  - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
+  - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose link "Situations" opens this sub-page (§4.0, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/people`
   - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
@@ -1136,7 +1138,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The organizations stand in the hub's order, the most held first.
   The line names at most ten organizations (C3 of §12.3c); with more, one link "Show all {n}" / "Alle {n} anzeigen" below it leads to the list page of these organizations, in the same form.
   Each organization stands once on the page (§12.3b).
-  Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
+  Each count is a link to `/o/{org}?show=paused`, which leads to the situation "Paused" on that organization's sub-page of the situations, the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
   While the switch is off the line is not shown.
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
@@ -1744,18 +1746,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Sessions" §5.3) shows handles, purposes, states, the GitHub identity of a child that acts with another one and
   "triggered by".
 - **By person.**
-  The one overview of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
-  new navigation entry; a tile returns to "By situation").
-  By person: the tiles stay; below them, instead of the list
-  of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
+  The one overview of §4.0, on the sub-page of the situations, has the switch "By situation | By person" (one control, no
+  new navigation entry); "By person" leads to the sub-page `/o/:org/people`.
+  The start page shows no person's row (ADR-3861).
+  The sub-page shows one row per person (`GET /v1/orgs/{org}/people/agents`,
   paged by 50): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name.
-  The start page shows the first ten rows (ADR-796 C3) and "Show all {n}" to the sub-page
-  `/o/:org/people`; the link names the number of people only once the hub delivered them all (the plain number of its
-  rows, rule E-58) and reads "Show all people" while it has a further page.
-  The sub-page lists every person in the
-  sub-page shell (`FullListPage`, C4): the way back to the start page by person, a search over the names (sealed, so
+  It lists every person in the
+  sub-page shell (`FullListPage`, C4): the way back "Situations" to `/o/:org/situation`, a search over the names (sealed, so
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
   the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
   reads the hub's next page while scrolling.
@@ -1767,7 +1766,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   After a reconnect the opened row reads its ten agents again and no more; the list page reads every page it holds again.
   Works on a phone (single column,
   controls ≥ 44 px).
-  While the feature `start_net_free` is on, the start page shows no view "By person": the link "By person" (`tasks.people`) on "Tasks" (§5.1a) leads to the sub-page `/o/:org/people`, whose way back leads to `/o/:org/tasks`, and `/o/:org?by=person` leads to the sub-page (ADR-1189 §5).
+  While the feature `start_net_free` is on, the link "By person" (`tasks.people`) on "Tasks" (§5.1a) leads to the sub-page `/o/:org/people`, whose way back leads to `/o/:org/tasks`, and `/o/:org?by=person` leads to the sub-page (ADR-1189 §5).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
   "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
   computed, `handle` and `main_handle`, rule E-58; the name when the task's name is in the store, else the handle);
@@ -2034,10 +2033,10 @@ An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
 
-**While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
+**While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page has no composer, the landing page also holds what only the situation view offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its tile "Waiting for you";
-- above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations have their one place on their sub-page, which the start page links with "Situations" (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with "Optimize processes" of scope `org` (§4.0b), what it is behind the i symbol beside its label (C15);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
@@ -2052,7 +2051,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - the sub-page `/o/:org/situation?show=<tile>` names below the name of the situation the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
 - that split line names no tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`);
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
-- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of that sub-page counts these subscriptions beside the tasks;
   while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
 - for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one;
   while that number is not known (its newest read failed, or an older hub) the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
@@ -2063,7 +2062,7 @@ The link of "Finished today" to the tasks of the default workgroup has no replac
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
 
 The sub-page of "By person" leads back to this page ("All tasks").
-The sub-page of a situation leads back to the start page ("Home"), whose numbers link it (§4.0).
+The sub-page of a situation leads back to the start page ("Home"), whose link "Situations" opens it (§4.0).
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes.
@@ -2192,10 +2191,9 @@ Details: `decisions/KOR-32.md`.
 On the landing page and in the filter bar of the full list, "Situation" offers four lists of the attention records
 ("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
 (`?situation=mine|blocked|working|done`; an unknown value is ignored).
-The start page has no counters for them: its
-one overview (§4.0) lists a tile's tasks itself
-("Finished today" there is the same list as here).
-While the feature `start_net_free` is on, the start page shows the tiles' numbers without their lists: the lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from those numbers (ADR-1189 §9).
+The start page has no counters for them and lists no task (§4.0, ADR-3861).
+The tiles of its organization card count the five task states and lead to the full list: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+The lists of the situations are the sub-pages `/o/:org/situation?show=<tile>`, which the start page opens with its one link "Situations".
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
@@ -2227,7 +2225,7 @@ The status is the person's bookkeeping, not the agent's state,
 and never reads like a working agent in English: `todo` "To do", `inProgress` "Begun" (not "In progress": a begun task
 may have no agent working on it), `completed` "Completed"; in German the words of the owner's lists (ADR-455 §5):
 "Offen", "In Arbeit", "Erledigt".
-The cards of the start page do not show it (§4.0).
+The entries of the situation view do not show it (§4.0).
 Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above.
@@ -2275,8 +2273,8 @@ Sort: latest activity (default), newest, most urgent (`order=urgency`), and by c
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
 keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
 memory never measured, never 0, which comes last).
-Home links the
-dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu.
+The sub-page of the situations links the
+dashboard ("All tasks", `home.dashboard`), so it is one click from there and from the menu.
 "Capture task" captures in the
 route's organization; once a topic is chosen it shows the topic's custom fields and the organization's labels, which
 follow the capture as the task's first `task.fields` (a unique text another task of the topic holds is refused first).
@@ -2296,7 +2294,7 @@ button reads "All" or "N chosen", and a task matches when it carries every chose
 `task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
 them.
 A view switch "List | Table | Board" (`tasks.mode`; the list is the default, and its rows show each task's hub
-status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By situation | By person") shows the
+status mark (ADR-108); the same segmented control, `ToggleGroup`, as "By situation | By person" of the situations) shows the
 table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
@@ -2405,10 +2403,10 @@ single-choice field of the topic filter that is not archived; a view's grouping 
 offers "Responsible person" (`tasks.group.by` value `person`), and "More filters" holds "Only open tasks"
 (`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
 figures take it alike).
-The start page links "Open tasks by responsible person" (`home.dashboard.people`,
+The sub-page of the situations links "Open tasks by responsible person" (`home.dashboard.people`,
 `/o/:org/tasks/all?group=person`), which opens the full list grouped so with only the open tasks - one click; "Only
 open tasks" stays set there until it is switched off (`open=0`).
-While the feature `start_net_free` is on, the start page has no such link: the full list is reached from "Tasks" through the figure of all tasks (`tasks.summary.link.total`), and "Group by" there offers "Responsible person" (§5.1a, ADR-1189 §5).
+The start page has no such link: the full list is also reached from "Tasks" through the figure of all tasks (`tasks.summary.link.total`), and "Group by" there offers "Responsible person" (§5.1a, ADR-1189 §5).
 The responsible person of a task is its person when
 it has one, else the person who opened it: the signed author of its first `task.meta`, an agent read as its user
 through the verified org log; a captured task nobody started has its opener too.
@@ -2447,8 +2445,8 @@ the board keeps its five task-state columns and does not group by person, like e
 per person.
 A saved view keeps
 neither (no `view_group_by` value names it).
-This is not the start page's
-"By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
+This is not the view
+"By person" of §4.0a: that one counts the open main agents per owner (only tasks with a started agent, by the owner),
 this one every open task by its responsible person.
 While the feature `start_net_free` is on, that "By person" is the sub-page `/o/:org/people`, linked from "By person" on the landing page of the tasks (§5.1a, ADR-1189 §5).
 
@@ -2694,7 +2692,7 @@ A failed read is
 While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the task page shows the task at a glance on every tab but "Claude Code" (`ui/screens/task/glance/`), each part in its place of the DFX Work design (§12.3a; the prototype's task page, the owner's order of 2026-12-18):
 
 - **What the task is:** the design's head (§5.2b): the title, below it the task's number, its workgroup and the glance's pull requests as links to the tab "Pull requests" ("no pull request" when it has none), on the right the state ring and the task menu; who started it and when are the card "Activity".
-- **Whether it needs a decision:** a waiting question or approval stands right below the head, before the tabs, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
+- **Whether it needs a decision:** a waiting question or approval stands right below the head, before the tabs, with the controls of the situation view (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
 - **What it does now:** the hub's state line of §4.0 in the card "Agent", the last step as a link to its operation in the card "Activity" of the tab "Details".
 - **Its figures:** the runtime and the cost so far (the total of its charges as a link to the tab Costs) in the card "Activity", the model in the card "Agent" (§5.2b), and the subagents at work beside the main session in the card "Agent".
 - **Its pull requests:** the tab "Pull requests" is the one table of the task's pull requests (§5.6, the prototype's single table, state as ring and word); while the task has some, "Where each change is" below the table leads to their cards on the full list `/o/:org/t/:task/pulls` (§12.3c C4).
@@ -3358,7 +3356,7 @@ The other task of a link row that the browser has not loaded is looked up once p
   Others see that the owner was asked.
   A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
   An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
-  The start page's button for `model_access_missing` (§4.0) names the same access as the card.
+  The situation view's button for `model_access_missing` (§4.0) names the same access as the card.
   The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
@@ -3688,7 +3686,7 @@ The Browser tab of the session detail (§5.5) shows:
 - the button **"Take over the screen"** (`src/ui/browser/TakeOver.tsx`, `src/core/browser/takeover.ts`, ADR-106 section 3a), also on the chat card of an open browser, for the task owner only and only while the browser is open:
   it sends `vnc.open` for exactly the shown browser (`browser_id`) with the person's own session, shows the one-time password with a copy button, asks for a pass (`POST /v1/vnc/{request}/passes`) and follows `dfx-agent://screen?…`, which the helper of `agent-platform window install` opens in Screen Sharing (`src/ui/window-link.ts`, shared with "tmux starten").
   When no program takes the link, it names that command; the end of the connection stays visible with its reason and "start again".
-  A question of a session with the reason `sign_in` on the start page links to this tab; a subscription login that waits for a person has the same button (§8.2);
+  A question of a session with the reason `sign_in` in the situation view links to this tab; a subscription login that waits for a person has the same button (§8.2);
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first

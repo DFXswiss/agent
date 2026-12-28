@@ -37,7 +37,7 @@
   "org.card": "Organisation {name}",
   "org.open": "{count} offen",
   "org.members": "Mitglieder",
-  "org.tiles": "Aufgaben eines Zustands zeigen",
+  "org.tiles": "Tasks eines Zustands zeigen",
   "work.tiles": "Deine Tasks",
   "card.waiting": "Wartet auf dich",
   "card.mine": "Meine Tasks",
