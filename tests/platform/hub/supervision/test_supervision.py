@@ -27,11 +27,15 @@ from agent_hub import features
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
+from agent_hub.monitorops.notices import LIST_MAX
+from agent_hub.notices import routes
 from agent_hub.notices import supervision as notice_supervision
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import facts, jobs, rules, store, texts
+from tests.platform.hub.monitor.test_monitor import _on
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -1064,3 +1068,32 @@ def test_a_failing_task_does_not_stop_the_pass(ops: Ops, monkeypatch: pytest.Mon
     assert _sweep(ops) == 1
     assert _rows(ops, first.task) == []
     assert [row[0] for row in _rows(ops, second.task)] == ["woken"]
+
+
+def test_one_answer_holds_at_most_the_list_s_maximum_and_the_rest_follow(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wakes take the room the monitor's prompt leaves of `LIST_MAX`, the bound of the contract
+    (`contracts/api/device-notices.response.json`); the rest is listed once these are delivered."""
+    assert LIST_MAX == 100
+    for index in range(3):
+        _incident(ops, shift=10 * (index + 1))
+    _advance(ops, GRACE)
+    assert _sweep(ops) == 3
+    monitored, _session_id = _on(ops)
+    _orchestrator(ops)
+    _insert(ops, monitored, "degraded", _now(ops))
+    monkeypatch.setattr(routes, "LIST_MAX", 3)
+
+    def answer() -> list[dict[str, Any]]:
+        response = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert response.status_code == 200, response.text
+        return list(response.json()["notices"])
+
+    listed = answer()
+    assert [item["kind"] for item in listed] == ["monitor", "supervision", "supervision"]
+    for item in listed[1:]:
+        assert _post(ops, item["id"], item["session_id"]).json() == {"state": "delivered"}
+    rest = answer()
+    assert [item["kind"] for item in rest] == ["monitor", "supervision"]
+    assert rest[1]["id"] not in {item["id"] for item in listed}

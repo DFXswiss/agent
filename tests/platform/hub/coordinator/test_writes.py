@@ -256,6 +256,19 @@ def test_the_executor_asks_the_scope_whether_it_decides() -> None:
     assert [executor.permission(TENANT, repo) for repo in repos] == [False, None]
     unscoped = writes.Coordination(lambda: None, lambda: None)
     assert (unscoped.decides("DFXswiss/app"), unscoped.permission(TENANT, "DFXswiss/app")) == (False, None)
+    assert unscoped.reachable(TENANT, "DFXswiss/agent") is None
+
+
+def test_the_executor_asks_what_the_installation_reaches_beside_the_list() -> None:
+    """ADR-3800: a repository the organization does not list is reachable and still not permitted."""
+    scope = github_access.Scope(TENANT, reach=lambda: (frozenset({"dfxswiss/agent"}), True))
+    executor = writes.Coordination(lambda: None, lambda: scope)
+    assert executor.reachable(TENANT, "DFXswiss/agent") is None  # no answer yet
+    scope.refresh_installed()
+    repos = ("DFXswiss/agent", "DFXswiss/app", "gift-org/shop")
+    assert [executor.reachable(TENANT, repo) for repo in repos] == [True, False, None]
+    assert executor.permission(TENANT, "DFXswiss/agent") is False
+    assert executor.reachable("another-organization", "DFXswiss/agent") is False
 
 
 def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:

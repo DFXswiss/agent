@@ -133,6 +133,20 @@ def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, acco
     assert (shown["held"], shown["scarcest"], "next_after" in shown) == (7, "key:b", False)
     assert shown["free"] == FREE  # the headline of the page, for a local agent as well
     assert [query.get("to") for query in seen] == [None, shown["to"], shown["to"]]
+    # an order the hub no longer keeps: the read begins again, once
+    refusals = [(409, {"error": "conflict"})]
+
+    def replaced(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        return refusals.pop() if request.query.get("after") == "installation:31" and refusals else answer(body, request)
+
+    hub.hooks[("GET", QUOTA)] = replaced
+    seen.clear()
+    assert tool.run("github", "quota", "--range", "1h") == (0, shown)
+    assert [query.get("after") for query in seen] == [None, "account:7", None, "account:7", "installation:31"]
+    refusals += [(409, {"error": "conflict"})] * 2
+    assert tool.run("github", "quota")[1]["hub_error"] == "conflict"
+    assert refusals == []
+    hub.hooks[("GET", QUOTA)] = answer
     # a page of another window, and one that names itself and so never ends
     for wrong in (page("key:b", None, times=[120, 180]), page("key:b", "account:7")):
         pages["account:7"] = wrong

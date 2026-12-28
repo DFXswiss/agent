@@ -448,7 +448,7 @@ Who may read the task reads the page; nobody else.
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first.
   A pull request of a release rule is attributed to the repository's fixed task:
-  its main session must run on this device or have registered a link, or its page stays empty.
+  its main session must run on this device, also when the hub moved its work away since (ADR-691, amendment of 2026-12-29), or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest.
   The restart also
@@ -728,6 +728,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   label or ready for review - with one exception (next point).
 - **The release pull request `staging` -> `main`** ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request of the release rule `staging>main` (own `staging`, no fork, into `main`) queues every heavy check of `main`'s `.agent/ci.json` by itself, as `/agent-ci run <head sha>` would.
   Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
+  One exception: a check that a restart of the runner cut (`runner_restarted`) runs once more on the same head by itself (`heavy` of `ci_retry`).
   The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` once when the heavy checks of the head are first queued: at its acceptance, or when a head accepted as a draft leaves draft or gets the label `ci`.
   A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
   Like the light checks they start only while the release pull request is no draft or carries the label `ci`: on a draft without it a queued one waits and a running one is stopped, and a command there starts only what it names.
@@ -765,19 +766,19 @@ number=<n> check=<name>`).
 A light check that ended `failure` or `success` is never run again by a command, also after
 a restart of the controller; a heavy one neither within one run of the controller, but after a restart a new command
 runs a heavy check again whatever its end (below).
-Nothing runs again by itself except a light check by the hub's retry schedule.
+Nothing runs again by itself except by the hub's retry schedule.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
 device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
-`upstream_error`); the controller carries it out for light checks only - a heavy check that ended `error` runs again
-only by a new command (ADR-902).
+`upstream_error`); the controller carries it out for light checks.
+A heavy check has its own part of it (`ci_retry.heavy`): one a restart of the runner cut (`runner_restarted`) runs again once, its status `pending` "retry 2/2 after runner_restarted"; after every other `error` it runs again only by a new command (ADR-902).
 Such a check's status reads `pending` "retry 2/3 after vm_lost"
 (log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
 "... after 3 attempts"; a restart of the controller keeps the count, the rest of the wait (at most 3600 s) and the
 status.
 Without the hub's field (an older hub or runner) nothing runs again by itself.
 
-**`ci.check_unjudged number=<n> check=<name>`**: a light check ended `error` while the runner had no device state yet
+**`ci.check_unjudged number=<n> check=<name>`**: a check ended `error` while the runner had no device state yet
 (right after its start, `retry` answered `not_ready`), so whether the hub runs it again is not known.
 The end is audited and counted at once; only the retry decision waits: the status reads `pending` "ended (vm_lost),
 waiting for the retry schedule" (the reason of the end in the brackets), and `agent/ci` stays `pending`.

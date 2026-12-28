@@ -90,15 +90,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Develop has a group per head, so no newer merge replaces or cancels its run and every head a release pull request
-  # develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop gets its light
-  # result"). A re-run or a start by hand for the same head waits for the run before it. Its name begins with no ref, so
-  # no other branch leads into it, except one whose name differs from develop only in case, at the same commit; it
-  # cancels no run in progress. Every other run shares the group of its ref: a newer commit cancels the older run at
-  # once.
-  group: >-
-    platform-pr-check-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+  # One group per branch, develop included: a newer commit cancels the queued or running run of the older one at once
+  # (ADR-957, addendum "A newer head of develop cancels the light runs of older heads"). The release pull request
+  # develop -> staging carries the newest head of develop, so it reads that head's run. A cancelled run is no success:
+  # the status `light checks of develop` of its head stays `pending` or ends `error`, unless its result was stored
+  # before.
+  group: platform-pr-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
@@ -357,8 +355,9 @@ jobs:
           exit 1
       # A head of develop is open once GitHub stored this post (ADR-957, addendum "Every head of develop gets its light
       # result"), until the job `check` posts the result: a re-run that is cut off in between never leaves the result of
-      # the run before it. Runs of one head wait for each other, so the last stored post decides. A post that fails
-      # three times only warns, and the status before it stays until the result.
+      # the run before it. The runs of develop share one group, where a run starts only once the run before it ended,
+      # cancelled or not, so the last stored post decides. A post that fails three times only warns, and the status
+      # before it stays until the result.
       - name: Open the light result of this head of develop
         if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
         env:

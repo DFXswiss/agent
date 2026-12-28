@@ -22,6 +22,7 @@ Amended on 2026-12-27 by the owner's order to treat both kinds of subscription t
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
 Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
+Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -977,6 +978,22 @@ Two people with one subscription each could therefore not lend it, while a secon
 
 The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+
+### Built: the clients name the own sessions in a use (2026-12-28)
+
+The own sessions become a use like an organization: the sealed `use.orgs` of a person's record then names the person itself, exactly as the use of an organization's record names that organization.
+The clients come first, so that nobody loses such a use once it can be given; the hub, the runner and the choice follow, each on its own.
+
+Defect of the clients from before: they take every ID in `use.orgs` for an organization.
+The web form "Use" showed the person as an organization without a name, the card and the lists counted it as one, and a new use with the agent tool dropped it without a word.
+
+1. The web and the agent tool name such a use the own sessions and never list or count the person among the organizations (`orgsOf` and `servesOwn` of `web/src/core/credentials/use.ts`, `shown_use` of `agent_platform.subscriptions`).
+2. A save of another choice keeps it.
+   In the web only the person's own choice ends it, the box "Your own sessions" or "Only measure"; in the tool only `use --measure`.
+3. Neither asks the person for an address key: a release to the person shows the record to nobody else.
+4. Nothing gives this use yet: the box is there only for a record that has it, and the tool has no option for it.
+   The tool refuses the person's own ID as an organization of `use`, `add` and `add-many` (`invalid_argument`, reason `use`) before it sends anything, because no hub and no runner serves the own sessions by it yet.
+   A use without the person is shown and saved as before, and no hub and no runner changes.
 
 ### Built: one list and one shape
 

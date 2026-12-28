@@ -23,6 +23,7 @@ from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
+from agent_hub.http import timing
 from agent_hub.models import limits
 from agent_hub.operations import placement
 from agent_hub.pulls import a38_reviews
@@ -430,6 +431,22 @@ def test_a_task_that_cannot_start_the_preferred_model_has_the_base_model_decided
     # the organization's record of the family's subscription: the same
     _org_record(keys)
     assert decided() == ({}, {}, {}, None, {})
+
+
+def test_the_device_state_names_the_base_model_inside_the_statement_of_the_fallbacks(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live read of the tasks that cannot start the preferred model costs the device state no statement of its own
+    (`review2_fallback.OF_TASKS_LIVE` in place of `NO_ACCESS_OF_TASKS`, ADR-1191)."""
+    _accepted(monkeypatch, accepted=True)
+    task, _session, _ops = _main(keys)
+    ran = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", ran)
+    assert keys.state(keys.device)["review2_task_models"] == {task: {ASTRA: FABLE}}
+    texts = [item.shape.text for item in ran.snapshot().statements]
+    live = review2_fallback.OF_TASKS_LIVE.format(flags=", CASE", joins="")  # with the column of the preferred model
+    assert texts.count(timing.shape_of(live).text) == 1
+    assert timing.shape_of(review2_fallback.NO_ACCESS_OF_TASKS).text not in texts
 
 
 def test_without_the_preferred_model_in_effect_no_task_is_named(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

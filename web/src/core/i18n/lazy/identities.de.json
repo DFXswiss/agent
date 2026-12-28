@@ -1,6 +1,7 @@
 {
   "loading": "GitHub-Konten werden geladen …",
   "load-failed": "Die GitHub-Konten konnten nicht geladen werden: {reason}",
+  "search": "Konten durchsuchen",
   "unverified": "Die Organisation wird geprüft …",
   "failed": "Die Änderung ist fehlgeschlagen: {reason}",
   "release-not-given-back": "Das Konto wurde nicht zum Hauptkonto, und die für den Wechsel entfernte Freigabe konnte nicht zurückgeschrieben werden: Die Verbindung handelt in keiner Arbeitsgruppe. Wähle diese Arbeitsgruppen bei der Freigabe deiner GitHub-Verbindung erneut aus und speichere:",
@@ -25,6 +26,7 @@
   "triggered-by": "ausgelöst von {name}",
   "member.unknown": "einem unbekannten Mitglied",
   "own.title": "Deine GitHub-Konten",
+  "own.none": "Du hast kein GitHub-Konto verbunden.",
   "primary": "Hauptkonto",
   "make-primary": "Zum Hauptkonto machen",
   "reconnect": "Neu verbinden",

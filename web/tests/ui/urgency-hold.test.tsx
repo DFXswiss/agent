@@ -402,6 +402,30 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
     expect(screen.getByTestId('subscriptions.paused.back')).toHaveAttribute('href', '/subscriptions');
   });
 
+  it('keeps the organizations and says so when they could not be read again', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    let failing = false;
+    t.client.on('GET /v1/me/subscriptions/summary', () => {
+      if (failing) throw new HubError('not_found', 404);
+      return {
+        at: '2026-12-01T09:30:00.000Z',
+        general: null,
+        fable: null,
+        part: 'urgency_holds',
+        entries: [{ org_id: ORG, held: 7 }],
+        next_before: null,
+        total: 1,
+      };
+    });
+    mount(t, [{ path: '/subscriptions/paused', element: <UrgencyHoldsScreen /> }], '/subscriptions/paused');
+    await screen.findByTestId('subscriptions.urgency.org');
+    failing = true;
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByTestId('subscriptions.paused.failed')).toHaveAttribute('data-code', 'not_found');
+    expect(screen.getByTestId('subscriptions.urgency.org')).toBeVisible();
+  });
+
   it('has no list page and reads nothing while the feature is off', async () => {
     const t = await taskWorld();
     switched(t, false);

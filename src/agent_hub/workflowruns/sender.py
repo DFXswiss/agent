@@ -12,6 +12,10 @@ does, nothing was sent, and the job queues the request again. A start asks GitHu
 (`return_run_details`, as the device does, ADR-1259 section 4), so the request is bound to that run (`Outcome.run_id`).
 The hard deny (`catalog.denied`) is asked here once more, and `still` (the job's whole judgement of the claimed request,
 `jobs._gone`) after the scoped client was made: nothing but GitHub's own call follows it.
+
+A re-run in a repository the hub does not coordinate (`outside.Rerun`, ADR-3800) goes the same way with the same
+operation. The hard deny does not hold it, and the scope's question is whether the installation reaches the repository
+(`Coordination.reachable`), not whether the organization lists it.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.prflow.dispatch import SCOPE_UNKNOWN, Dispatcher, _code
 
 from . import catalog
+from .outside import Rerun
 from .target import Target
 
 ROLE = "coordinator"
@@ -61,13 +66,19 @@ def made_of(data: Any) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) and 0 < found < 2**63 else None
 
 
-def request_of(order: Order) -> tuple[str, str, dict[str, Any] | None]:
+def _again(repo: str, run_id: int, failed_only: bool) -> tuple[str, str, None]:
+    """The operation and the path of a re-run; it has no body."""
+    return RUNS, f"/repos/{repo}/actions/runs/{run_id}/{'rerun-failed-jobs' if failed_only else 'rerun'}", None
+
+
+def request_of(order: Order | Rerun) -> tuple[str, str, dict[str, Any] | None]:
     """The provider's operation, the path and the body of the write. A start names the branch in full
     (`refs/heads/...`), so no tag of the same name is taken, and the inputs of the reviewed list."""
-    actions = f"/repos/{order.target.repository.name}/actions"
+    if isinstance(order, Rerun):
+        return _again(order.repo, order.run_id, order.failed_only)
     if order.run_id is not None:
-        jobs = "rerun-failed-jobs" if order.failed_only else "rerun"
-        return RUNS, f"{actions}/runs/{order.run_id}/{jobs}", None
+        return _again(order.target.repository.name, order.run_id, order.failed_only)
+    actions = f"/repos/{order.target.repository.name}/actions"
     aim = order.target
     values = {"branch": aim.branch, "head": aim.head_sha, "number": aim.number, "base": aim.base}
     inputs = {name: text.format(**values) for name, text in order.workflow.inputs.items()}
@@ -89,12 +100,17 @@ class Sender:
         dispatcher = Dispatcher(self._coordination, self._source)
         return dispatcher.held(org) or (None if dispatcher.decides(repo) else SCOPE_UNKNOWN)
 
-    def _client(self, order: Order, operation: str) -> Any:
+    def _client(self, order: Order | Rerun, operation: str) -> Any:
         """The scoped client of the write, or the outcome when nothing is sent."""
-        if catalog.denied(order.workflow.file):
+        tenant = str(order.org).lower()
+        if isinstance(order, Rerun):
+            repo = order.repo
+            permitted = self._coordination.reachable(tenant, repo)
+        elif catalog.denied(order.workflow.file):
             return Outcome(REFUSED, "not_permitted")
-        tenant, repo = str(order.org).lower(), order.target.repository.name
-        permitted = self._coordination.permission(tenant, repo)
+        else:
+            repo = order.target.repository.name
+            permitted = self._coordination.permission(tenant, repo)
         if permitted is None:
             return Outcome(WAITING, SCOPE_UNKNOWN)
         if not permitted:
@@ -108,7 +124,7 @@ class Sender:
         except DfxAppError as error:
             return Outcome(REFUSED, _code(error.code))
 
-    def send(self, order: Order, still: Callable[[], str | None] = lambda: None) -> Outcome:
+    def send(self, order: Order | Rerun, still: Callable[[], str | None] = lambda: None) -> Outcome:
         """The write of `order` (module docstring): the state the request ends in and its reason, or `WAITING`;
         `still` answers why the order no longer applies, None while it does."""
         operation, path, body = request_of(order)

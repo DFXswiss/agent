@@ -29,6 +29,10 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     "the volume data set holds no deploy target (a target needs a device's keys), so no deploy request waits",
   'list:settings.confirmations':
     'an open confirmation needs a request of an agent of the member and ends after minutes (ADR-1750), so none waits',
+  'list:settings.github':
+    'a GitHub account of the member is sealed by a device after a sign-in at GitHub (ADR-078), so the member has none',
+  'list:github.company':
+    'a company account is a GitHub App an admin registers with the agent tool (ADR-681), so the volume org has none',
   'list:subscriptions.paused':
     'the volume data set has no readings of a quota below a threshold, so no task is held by its urgency (ADR-1148)',
   'list:home.github-quota':
