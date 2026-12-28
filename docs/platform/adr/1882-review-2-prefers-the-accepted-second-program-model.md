@@ -308,6 +308,7 @@ This amendment follows that rule for the organization's record of the second pro
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
    Such a session is held by urgency like one of the first program, by the figure of the second program's subscriptions of the organization ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), amendment of 2026-12-27).
    Its row of the decision log names the source `shared` and the record's ID in `chosen`, so it is a moment the organization's subscriptions served (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends an outage, which counts the subscriptions of both programs ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
+   A record the runner of the session's device refused is a candidate of the decision log with the reason `runner_refused`, also when it is the organization's only one: a start that ends without an access for a reason of the device counts for that device, and the next attempt goes to another one, as for the first program (`agent_hub.scheduler.health.DEVICE_ACCESS`).
 4. **The runner and the central executor.**
    Only the relay form (05-runner.md section 10.2a) carries such an order out: the session's runner opens nothing and provisions the relay form with the label `subscription` (`model.ordered._relay`, `label_of`),
    and the central executor opens the record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver._organization`): only while it holds `OCK` and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
@@ -933,6 +934,10 @@ A person's own login of the second provider was in the figures alone, with the s
    Without the parameter every answer is as before, field by field.
    A hub from before refuses the parameter; the agent tool (`agent_platform.sublist`) and the web (`core/subscriptions/onelist.ts`) ask once more without it and map the answer of before, each in one module.
    What the person's own login of the second provider needs is read from the older hub's summary, the one place that names it; while that cannot be read there is no verdict, never "logged in".
+   The page shows the list before that summary is there and adds the need when it arrives, and in the tool only `subscriptions list` asks for it, because the older hub may take up to a minute to make it.
+   When it fails there, the list comes back without the summary's lines and names the reason.
+   Both clients sort by the time the hub stored a record; for the person's own login of the second provider the older hub names it in `GET /v1/me/credentials`.
+   Where it names none (that answer fails, or an organization's record comes from a hub that lists the primary one alone), the time the record was signed stands for it, the nearest one known.
    Its removal is refused there in both clients: the older route removes the primary login of the kind whichever one it is, without an ID, a version or an answer that names it, so it could remove a login that replaced the chosen one.
    The page shows no link to its limits there, because the older hub has no such route for it.
    Chosen over a new route, because the rights, the reads and the checks are the same, and over a changed answer, because an older client would lose its fields.

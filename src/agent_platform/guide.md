@@ -2791,6 +2791,7 @@ connect`) serves your user's own sessions.
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
 `unchecked` (whether it needs a login could not be read, `code`: run the command again).
+`summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.

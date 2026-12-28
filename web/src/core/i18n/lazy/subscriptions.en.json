@@ -153,7 +153,6 @@
   "since.min": "for {n} min",
   "since.h": "for {n} h",
   "since.d": "for {n} d",
-  "needs.item": "Subscription “{name}”",
   "no-data": "no data",
   "recorded": "measured {age}",
   "checked": "checked {age}",

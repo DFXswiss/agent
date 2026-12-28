@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -366,14 +367,41 @@ def test_what_an_edit_cures_still_fails_the_light_check(repository: Repository) 
     assert "1 tests in no run" in heavy["description"]
 
 
-def test_a_time_that_may_not_stand_in_an_untouched_row_holds_the_rows(repository: Repository) -> None:
+def test_a_time_that_may_not_stand_in_an_untouched_row_holds_the_rows(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
     repository.rows[ONE] = f"{FRESH},1.000,4,pass,2099-01-10T00:00:00Z"
     develop(repository)
     repository.write("src/change.py", "pass\n")
     heavy, rows = with_rows(repository, 0)
     assert heavy["state"] == "success"
     assert rows["state"] == "failure"
-    assert rows["description"] == "An `ignored_until` that may not stand there (job summary)"
+    title = "1 with an `ignored_until` that may not stand there"
+    assert rows["description"] == f"No run missing, {title}: {ONE}"
+    report = capsys.readouterr().out
+    assert f"## {title}\n\nNo run is asked for these" in report
+    assert "start each of these runs" not in report
+
+
+def test_the_report_names_every_run_in_full_and_apart_from_what_needs_an_edit(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A commit status is cut after `MESSAGE` characters, so the report of the script is what a session reads. A run
+    that lacks its row is asked for once, also when its time may not stand there either."""
+    repository.save()
+    develop(repository)
+    touch(repository)
+    repository.rows[ONE] = f"{RED},2099-01-10T00:00:00Z"
+    repository.rows[GROUP] = f"2026-12-24T11:30:00Z,{RUN},2099-01-10T00:00:00Z"
+    _heavy, rows = with_rows(repository, 0)
+    assert rows["state"] == "failure"
+    assert len(rows["description"]) <= lists.MESSAGE
+    assert rows["description"].startswith("1 heavy runs without a row that passed or is ignored; 1 entries to correct")
+    edits, runs = capsys.readouterr().out.split(f"# {lists.ROWS}\n")[1].split("without a row that passed")
+    assert f"- `{GROUP}`: " in edits
+    assert f"- `{ONE}`: " not in edits
+    assert f"- `{ONE}`\n" in runs
+    assert GROUP not in runs
 
 
 def test_rows_that_cannot_be_judged_fail_the_call(repository: Repository) -> None:
@@ -384,6 +412,34 @@ def test_rows_that_cannot_be_judged_fail_the_call(repository: Repository) -> Non
     rows = json.loads(out.read_text(encoding="utf-8"))[2]
     assert (rows["context"], rows["state"]) == (dispatch_status.ROWS_CONTEXT, "error")
     assert rows["description"].startswith("Not judged: ")
+
+
+@pytest.mark.parametrize("branches", [("base",), ("develop",), ("develop", "base")])
+def test_without_a_named_base_a_clone_of_a_bundle_compares_with_the_base_it_has(
+    repository: Repository, capsys: pytest.CaptureFixture[str], branches: tuple[str, ...]
+) -> None:
+    """The command of the coordinator's job names no base, and a clone of the platform's bundle has `origin/base`
+    alone; where `origin/develop` is there, it is the base."""
+    repository.save()
+    develop(repository)
+    for branch in branches:
+        repository.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    touch(repository)
+    repository.save()
+    if len(branches) == 2:  # what `origin/base` holds would leave nothing touched
+        repository.commit()
+        repository.git("update-ref", "refs/remotes/origin/base", "HEAD")
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 0
+    assert f"start each of these runs and commit its row.\n\n- `{ONE}`\n" in capsys.readouterr().out
+    assert lists.due.main(["check"], repository.root, NOW) == 1
+    assert ONE in capsys.readouterr().out
+
+
+def test_without_any_base_the_rows_are_not_judged(repository: Repository) -> None:
+    develop(repository)
+    assert lists.due.base_of(repository.root, None) == "origin/develop"
+    assert lists.due.base_of(repository.root, "x") == "x"
+    assert lists.main(["--hold", "own", "--rows"], repository.root, NOW) == 2
 
 
 def test_the_rows_are_judged_on_a_pull_request_alone(capsys: pytest.CaptureFixture[str]) -> None:
@@ -415,14 +471,17 @@ ENTRIES = [
     {"context": "heavy results check", "state": "failure", "description": "1 failed: a", "level": "error", "soon": ""},
     {"context": "response times check", "state": "success", "description": "All", "level": "notice", "soon": "1: b"},
 ]
+ROWS = {
+    "context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "warning", "soon": "",
+}  # fmt: skip
 
 
 def run_step(
-    tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0
+    tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0, more: Mapping[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     folder = tmp_path / "bin"
     folder.mkdir()
-    for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n")):
+    for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n"), *(more or {}).items()):
         (folder / name).write_text(text, encoding="utf-8")
         (folder / name).chmod(0o755)
     calls = tmp_path / "calls"
@@ -468,7 +527,8 @@ def test_the_step_takes_its_values_through_env_and_runs_after_a_failed_consisten
 )
 @pytest.mark.parametrize("code", [0, 1, 2])
 def test_the_step_posts_both_verdicts_and_ends_as_the_script(tmp_path: Path, ref: str, hold: str, code: int) -> None:
-    done, calls = run_step(tmp_path, ref, code)
+    entries = [*ENTRIES, ROWS] if "--rows" in hold else ENTRIES
+    done, calls = run_step(tmp_path, ref, code, entries=entries)
     assert done.returncode == code, done.stderr
     post = f"api -X POST repos/o/r/statuses/{'a' * 40}"
     link = "-f target_url=https://github.com/o/r/actions/runs/7"
@@ -476,6 +536,7 @@ def test_the_step_posts_both_verdicts_and_ends_as_the_script(tmp_path: Path, ref
         f"-I scripts/list_checks.py --hold {hold} --json {tmp_path}/lists.json",
         f"{post} -f state=failure -f context=heavy results check -f description=1 failed: a {link}",
         f"{post} -f state=success -f context=response times check -f description=All {link}",
+        *([f"{post} -f state=failure -f context=heavy test rows -f description=1 {link}"] if "--rows" in hold else []),
     ]
     assert "::error title=heavy results check::1 failed: a\n" in done.stdout
     assert "::notice title=response times check::All\n::warning title=response times check::1: b\n" in done.stdout
@@ -508,15 +569,34 @@ def test_a_status_that_is_not_posted_changes_no_verdict(tmp_path: Path, code: in
 @pytest.mark.parametrize(("code", "ends"), [(0, 1), (1, 1), (2, 2)])
 def test_the_part_fails_when_the_check_of_the_rows_is_not_posted(tmp_path: Path, code: int, ends: int) -> None:
     """Nothing else says that the rows are missing: green light checks always come with this status."""
-    rows = {"context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "warning"}
-    done, _calls = run_step(tmp_path, "refs/heads/feature", code, entries=[{**rows, "soon": ""}], gh=1)
+    done, _calls = run_step(tmp_path, "refs/heads/feature", code, entries=[ROWS], gh=1)
     assert done.returncode == ends
     assert "::error::the commit status heavy test rows (failure) was not posted" in done.stdout
 
 
 @needs_jq
 def test_a_red_check_of_the_rows_fails_no_light_check(tmp_path: Path) -> None:
-    rows = {"context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "warning"}
-    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES[1:], {**rows, "soon": ""}])
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES[1:], ROWS])
     assert done.returncode == 0
     assert "state=failure -f context=heavy test rows" in calls[-1]
+
+
+@needs_jq
+@pytest.mark.parametrize(("code", "ends"), [(0, 1), (1, 1), (2, 2)])
+def test_the_part_fails_when_the_script_wrote_no_verdict_on_the_rows(tmp_path: Path, code: int, ends: int) -> None:
+    """A report without that entry is no proof that no row is missing."""
+    done, calls = run_step(tmp_path, "refs/heads/feature", code)
+    assert done.returncode == ends
+    assert len(calls) == 1 + 2
+    assert "::error::the lists have no verdict heavy test rows" in done.stdout
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/develop"])
+def test_the_part_fails_when_its_entries_do_not_read(tmp_path: Path, ref: str) -> None:
+    """A `jq` that fails ends the step also after it wrote some lines."""
+    broken = "#!/bin/sh\nprintf 'heavy test rows\\tsuccess\\tnotice\\tAll\\t\\n'\nexit 5\n"
+    done, calls = run_step(tmp_path, ref, 0, entries=[*ENTRIES, ROWS], more={"jq": broken})
+    assert done.returncode == 1
+    assert len(calls) == 1
+    assert "::error title=lists of the release gate::the entries of the lists do not read" in done.stdout
+    assert "title=heavy test rows" not in done.stdout  # nothing the hub could take for a verdict

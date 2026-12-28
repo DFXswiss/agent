@@ -1199,7 +1199,7 @@ describe('the counted subscriptions and their tiers', () => {
   it.each([
     { locale: 'en', owned: true, counted: 'use', shown: 'Belongs to the organization' },
     { locale: 'en', owned: true, counted: 'both', shown: 'Belongs to the organization and served its sessions' },
-    // an older hub counts a record the organization owns by its sessions alone
+    // an older hub counts an owned record that no use releases by its sessions alone
     { locale: 'en', owned: true, counted: 'served', shown: 'Belongs to the organization and served its sessions' },
     { locale: 'en', owned: false, counted: 'use', shown: 'Assigned to the organization' },
     { locale: 'en', owned: false, counted: 'both', shown: 'Assigned and served its sessions' },

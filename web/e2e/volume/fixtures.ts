@@ -31,6 +31,8 @@ import { director, seed, type VolumeData } from './data.ts';
 export interface VolumeUser {
   readonly page: Page;
   readonly userId: string;
+  /** The user's own organization, made with its registration (`data.org` is the volume org it joined). */
+  readonly ownOrg: string;
   readonly data: VolumeData;
   readonly violations: CspViolation[];
   /** The recovery code of the user (specs that act through the API open its identity with it). */
@@ -277,6 +279,7 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
           return page;
         },
         userId: user.userId,
+        ownOrg: onboarded.org,
         data,
         violations,
         recoveryCode: onboarded.recoveryCode,

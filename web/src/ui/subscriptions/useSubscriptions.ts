@@ -14,11 +14,14 @@ import { selectSubscriptionSignal } from '../../core/store/slices/notifications'
 import {
   listedRows,
   listSubscriptions,
+  keptNeeds,
   opening,
   openSubscriptions,
   operatorOrgs,
+  ownNeeds,
   type SubscriptionList,
   type SubscriptionRow,
+  withNeeds,
 } from '../../core/subscriptions/subscriptions';
 import {
   courseIncomplete,
@@ -89,10 +92,16 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
     if (list === null || hold) return;
     let live = true;
     const run = at(valued);
+    // what an older hub names in its figures alone is asked for beside the records and added once both are there
+    const needs = ownNeeds(app.tasks, list, () => live);
     openSubscriptions(app.tasks, list).then(
       (found) => {
         if (!live) return;
-        run.answer(() => ({ list, rows: found }));
+        run.answer((shown) => ({ list, rows: keptNeeds(found, shown?.rows ?? []) }));
+        void needs.then((known) => {
+          if (!live || known.size === 0) return;
+          run.amend((shown) => (shown.list === list ? { list, rows: withNeeds(shown.rows, known) } : shown));
+        });
       },
       (failure: unknown) => live && run.refuse(requestErrorCode(failure)),
     );

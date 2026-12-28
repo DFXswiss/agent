@@ -48,7 +48,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   single one), the device logs the record in again by itself (`login.unattended`, in the background, one login per
   record at a time): at once for a record that is not measurable and has a need (a `403` alone starts none),
   `need.EXPIRING_S` before the end of a token without refresh token. A failed login is the blocker of the
-  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
+  record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker, also when the daemon
+  restarts meanwhile (`restore`, `quota.refusals`); until then the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
   waiting for the next poll. An own login that succeeded and whose token the endpoint refuses all the same counts as
   `login_failed`, so no refusal starts one login after the other (`relogged`). `need.Watch` keeps since when each
@@ -131,9 +132,12 @@ class FurtherPoller:
     logins: dict[str, tuple[int, asyncio.Task[str]]] = field(default_factory=dict)
     """Record ID -> (version, the platform's own login running for it)."""
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
-    """Record ID -> (version, blocker of the platform's last own login, when it may be tried again)."""
+    """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
+    restart in `runner.login_refusal` (`refusals.Known.failed`)."""
     relogged: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version its last own login started for, while the endpoint has not taken the new token yet."""
+    restored: dict[str, bool] = field(default_factory=dict)
+    """Record ID -> its kept failure was read since the start of the daemon."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it without a token)."""
     polled: dict[str, int] = field(default_factory=dict)
@@ -246,6 +250,7 @@ class FurtherPoller:
             self.logins,
             self.failed,
             self.relogged,
+            self.restored,
             self.sent,
             self.polled,
             self.limited,
@@ -283,7 +288,16 @@ class FurtherPoller:
         self.mailboxes[item.id] = (item.version, found, now)
         return found
 
-    def harvest(self, item: subscriptions.Subscription, now: float) -> None:
+    async def restore(self, item: subscriptions.Subscription) -> None:
+        """The failure of the platform's last own login as the store keeps it, read once per record after a start."""
+        if item.id in self.restored:
+            return
+        known = await refusals.known(self.context, item.id)
+        self.restored[item.id] = True
+        if known.failed is not None:
+            self.failed.setdefault(item.id, known.failed)
+
+    async def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
         blocker of the version it started for; either way the record is measured again at once, or once the wait after
         its last `429` ended."""
@@ -297,9 +311,12 @@ class FurtherPoller:
         if outcome == unattended.RENEWED:
             self.failed.pop(item.id, None)
             self.relogged[item.id] = version
+            await refusals.own_login_worked(self.context, item.id)
             state.refused_version = None  # the version it was refused for is replaced
         else:
-            self.failed[item.id] = (version, outcome, now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED]))
+            retry_at = now + RETRY_S.get(outcome, RETRY_S[unattended.LOGIN_FAILED])
+            self.failed[item.id] = (version, outcome, retry_at)
+            await refusals.own_login_failed(self.context, item.id, version, outcome, retry_at)
             self.line(f"own_login_failed id={item.id} blocker={outcome}")
         # measured again at once, but never within the wait after a `429`
         state.next_at = max(now, self.limited.get(item.id, float("-inf")))
@@ -328,7 +345,8 @@ class FurtherPoller:
     async def attend(self, item: subscriptions.Subscription, now: float) -> None:
         """Start the platform's own login when it is due and possible, and report a record without token that must
         log in again (module docstring)."""
-        self.harvest(item, now)
+        await self.restore(item)
+        await self.harvest(item, now)
         state = self.records.setdefault(item.id, OwnerState())
         refused = state.refused_version == item.version  # a `401`; a `403` starts no own login
         found = await self.facts_of(item)
@@ -439,13 +457,15 @@ class FurtherPoller:
         """The endpoint took the record's token: the own login it may come from has not failed."""
         self.relogged.pop(item.id, None)
 
-    def refuse(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
+    async def refuse(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
         the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
         self.over(item)  # settled: the token is refused
         state.settled_at = now
         if self.relogged.pop(item.id, None) is not None:
-            self.failed[item.id] = (item.version, unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED])
+            blocker, retry_at = unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED]
+            self.failed[item.id] = (item.version, blocker, retry_at)
+            await refusals.own_login_failed(self.context, item.id, item.version, blocker, retry_at)
             self.line(f"own_login_refused id={item.id}")
 
     async def learn(self, item: subscriptions.Subscription, token: str) -> None:
@@ -527,7 +547,7 @@ class FurtherPoller:
         refused = status == 401 or known.refused == item.version  # a `403` keeps the need of a `401` for this version
         state.refused_version = item.version if refused else None
         await refusals.settled(self.context, item.id, item.version, now, refused=refused)
-        self.refuse(item, state, now)
+        await self.refuse(item, state, now)
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
         await self.enqueue(await self.with_need(item, reading, now, refused=refused, read=False))

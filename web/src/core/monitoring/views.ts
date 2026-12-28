@@ -6,7 +6,14 @@
 // `other`.
 
 export const VIEW_PATTERNS = {
-  home: ['/o/:org', '/o/:org/situation', '/o/:org/people', '/o/:org/deploys'],
+  home: [
+    '/o/:org',
+    '/o/:org/situation',
+    '/o/:org/situation/organizations',
+    '/o/:org/people',
+    '/o/:org/people/:person',
+    '/o/:org/deploys',
+  ],
   tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
   'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
   'task.details': ['/o/:org/t/:task#details'],
@@ -35,6 +42,7 @@ export const VIEW_PATTERNS = {
   workgroups: ['/o/:org/workgroups'],
   pulls: [
     '/o/:org/pulls',
+    '/o/:org/pulls/open',
     '/o/:org/pulls/repos',
     '/o/:org/pulls/repos/:owner/:name',
     '/o/:org/w/:wg/pulls',
@@ -47,7 +55,13 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls/release-keys',
   ],
   starts: ['/o/:org/starts'],
-  'wg-settings': ['/o/:org/w/:wg/settings'],
+  'wg-settings': [
+    '/o/:org/w/:wg/settings',
+    '/o/:org/w/:wg/settings/merge-grants',
+    '/o/:org/w/:wg/settings/merge-managers',
+    '/o/:org/w/:wg/settings/deploy-targets',
+    '/o/:org/w/:wg/settings/deploy-targets/:target/people',
+  ],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
   'monitoring.runners': ['/o/:org/monitoring/runner-usage'],
@@ -123,6 +137,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/open-pulls',
     '/o/:org/open-pulls/all',
     '/o/:org/repos/:owner/:name',
+    '/o/:org/repos/:owner/:name/pulls',
     '/o/:org/repos/:former',
     '/o/:org/messages',
     '/o/:org/messages/all',
@@ -181,6 +196,13 @@ export const VIEW_PATTERNS = {
     '/github/:owner/:repo/pull/:number/ci-starts/:wg',
     // every note of tasks about that pull request in one organization (ADR-2925)
     '/github/:owner/:repo/pull/:number/notes/:org',
+    // every transition of its newest merge by the hub in one workgroup (ADR-1660)
+    '/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
+    // everything a release brings and every step of its rollout, in one workgroup (ADR-1821)
+    '/github/:owner/:repo/pull/:number/release/:org/:wg',
+    '/github/:owner/:repo/pull/:number/release-steps/:org/:wg',
+    // the page a release is approved on: every line of its text, and as steps the open checks and the approvals
+    '/github/:owner/:repo/pull/:number/release-sign/:org/:wg',
     // the overview page of a GitHub owner and the lists behind its figures (ADR-2895)
     '/github/:owner',
     '/github/:owner/tests',

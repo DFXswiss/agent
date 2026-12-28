@@ -1,26 +1,39 @@
 // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the landing page
 // `/o/:org/repos` in the DFX Work design (the prototype's `reposPage`) - the notes of a red develop or staging (it
-// blocks every merge there) and of a reader that does not read, the search card (it applies while typing), two ring
-// tiles (the blocked repositories and the superseded pull requests, which no column shows; each filters the table), the
-// card table with one row per core repository (CI of develop / staging / main as rings, open, ready to merge, red CI,
-// conflicts, drafts, open issues, the age of the read or the reader's state) and the total row with the hub's totals
-// (the one place of the column totals: no figure repeats them), at most ten rows with "Show all" to
-// `/o/:org/repos/all` - and that sub-page with every repository. It reads `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every
-// frame `pulls` of the org (`useSummary`). The page shows the hub's figures as they are and computes none (owner rule
-// 2026-12-10); the open pull requests the user ignores are left out by the hub, the page names how many.
+// blocks every merge there) and of a reader that does not read, the search card, two ring tiles (the blocked
+// repositories and the superseded pull requests, which no column shows; each filters the table), the card table with
+// one row per core repository (CI of develop / staging / main as rings, open, ready to merge, red CI, conflicts,
+// drafts, open issues, the age of the read or the reader's state) and the total row with the hub's totals (the one
+// place of the column totals: no figure repeats them), at most ten rows - no more are read - with "Show all {n}" to
+// `/o/:org/repos/all`, and that list page with every repository. The tile (`?show=`) stands in the address and goes
+// with that link; the hub filters and orders. The search opens the list page with its text (`#q=`) on Enter: the hub
+// takes no text, and a search among the first ten would look like one of all. The page reads
+// `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every frame `pulls` of the org (`useSummary`).
+// It shows the hub's figures as they are and computes none (owner rule 2026-12-10); the open pull requests the user
+// ignores are left out by the hub, the page names how many.
 import '../../../core/i18n/lazy/measuring';
 import '../../../core/i18n/lazy/repos';
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { type FormEvent, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { addressWith, SEARCH_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import type { RepoRow, RepoSummary } from '../../../core/repos/overview';
+import {
+  type RepoRow,
+  type RepoShow,
+  type RepoSort,
+  type RepoSortName,
+  type RepoSummary,
+  SHOWS,
+} from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
+import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
-import { ResponsiveTable } from '../../calm/ResponsiveTable';
-import { useTableSort } from '../../calm/useTableSort';
+import { ResponsiveTable, type TableSort } from '../../calm/ResponsiveTable';
+import { useQueryParam } from '../../calm/useQuery';
+import { nextSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { BUTTON } from '../members/ActionDialog';
@@ -33,6 +46,7 @@ import {
   ReadState,
   repoLabel,
   repoPath,
+  SHOW_KEY,
   Status,
   useColumns,
   useTotalFooter,
@@ -47,9 +61,25 @@ const TILE_BUTTON =
   'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
 
-/** The tile that filters the table: the repositories blocked by a red develop or staging, or those with superseded
- *  pull requests. */
-type RepoTile = 'blocked' | 'superseded';
+/** The orders of the hub by the columns of the table that order it. */
+const SORT_OF: Readonly<Record<string, RepoSortName>> = {
+  repo: 'name',
+  open: 'open',
+  ready: 'merge_ready',
+  red: 'red',
+  conflict: 'conflict',
+  draft: 'draft',
+  issues: 'open_issues',
+};
+
+/** The hub's order for the chosen one of the table, undefined for the order the repositories were listed in. */
+function sortOf(sort: TableSort | undefined): RepoSort | undefined {
+  const name = sort === undefined ? undefined : SORT_OF[sort.column];
+  return name === undefined ? undefined : `${name}_${sort!.direction}`;
+}
+
+/** What the address names to show alone, undefined for every repository. */
+const showOf = (value: string): RepoShow | undefined => SHOWS.find((found) => found === value);
 
 /** The note of the open pull requests the user ignores (left out of every figure, ADR-1035 amendment 1). */
 function IgnoredNote({ count }: { readonly count: number }) {
@@ -63,26 +93,31 @@ function IgnoredNote({ count }: { readonly count: number }) {
 }
 
 /** The search card, the ring tiles and the card table of the repositories (the prototype's `reposPage`). */
-function Repositories({ org, summary }: { readonly org: string; readonly summary: RepoSummary }) {
+function Repositories({
+  org,
+  summary,
+  sort,
+  onSort,
+}: {
+  readonly org: string;
+  readonly summary: RepoSummary;
+  readonly sort: TableSort | undefined;
+  readonly onSort: (next: TableSort) => void;
+}) {
   const { t, locale } = useI18n();
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [tile, setTile] = useState<RepoTile | null>(null);
+  const [showing, setTile] = useQueryParam(SHOW_KEY);
+  const tile = showOf(showing) ?? null;
   const columns = useColumns(org);
   const footer = useTotalFooter(summary);
-  const needle = query.trim().toLowerCase();
-  const rows = useMemo(
-    () =>
-      summary.repos.filter(
-        (row) =>
-          (tile !== 'blocked' || row.blocked) &&
-          (tile !== 'superseded' || row.counts.superseded > 0) &&
-          (needle === '' || repoLabel(row).toLowerCase().includes(needle)),
-      ),
-    [summary, tile, needle],
-  );
-  const sorted = useTableSort(columns, rows, { locale });
-  const all = `${repoPath(org)}/all`;
-  const press = (id: RepoTile, value: number) => (
+  const all = addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: tile });
+  const total = summary.total ?? 0;
+  const search = (event: FormEvent) => {
+    event.preventDefault();
+    navigate(addressWith(all, { [SEARCH_KEY]: query.trim() }));
+  };
+  const press = (id: RepoShow, value: number) => (
     <button
       type="button"
       className={TILE_BUTTON}
@@ -113,7 +148,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
   return (
     <>
       <Card testId="repos.filters">
-        <form role="search" className="flex min-w-0 flex-wrap items-end gap-4 p-4" onSubmit={(e) => e.preventDefault()}>
+        <form role="search" className="flex min-w-0 flex-wrap items-end gap-4 p-4" onSubmit={search}>
           <label className={`${FIELD_LABEL} basis-80 grow`}>
             {t('repos.all.search')}
             <input
@@ -141,33 +176,28 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
           <Overview figures={figures} testId="repos.overview" />
         </div>
       </Card>
-      {/* no number beside the title: the rows are narrowed by the chosen tile and the search in the browser, the hub's
-          figures are the tiles' (rule E-58) */}
+      {/* no number beside the title: the rows are narrowed by the chosen tile, the hub's figures are the tiles'
+          (rule E-58) */}
       <Card title={t('repos.title')} testId="repos.list">
         <div className="border-t border-gray-200">
           <ResponsiveTable<RepoRow>
             label={t('repos.title')}
             columns={columns}
-            rows={sorted.rows}
+            rows={summary.repos}
             getKey={(row) => row.id}
             limit={OVERVIEW_LIMIT}
-            sort={sorted.sort}
-            onSort={sorted.onSort}
+            sort={sort}
+            onSort={(id) => onSort(nextSort(columns, sort, id))}
             footer={footer}
             rowAttributes={(row) => ({ 'data-repo': row.id, 'data-blocked': String(row.blocked) })}
             empty={t('repos.open.none')}
             testId="repos.table"
           />
         </div>
-        {summary.repos.length > OVERVIEW_LIMIT && (
+        {total > OVERVIEW_LIMIT && (
           <div className="border-t border-gray-200 px-4 py-2">
-            <Link
-              className={MORE_LINK}
-              to={all}
-              data-testid="repos.overview.show-all"
-              data-total={summary.repos.length}
-            >
-              {t('calm.overview.show-all', { count: formatNumber(summary.repos.length, locale) })}
+            <Link className={MORE_LINK} to={all} data-testid="repos.overview.show-all" data-total={total}>
+              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           </div>
         )}
@@ -178,7 +208,9 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
 
 function Landing({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const status = useSummary(org);
+  const [showing] = useQueryParam(SHOW_KEY);
+  const [sort, setSort] = useState<TableSort>();
+  const status = useSummary(org, { show: showOf(showing), sort: sortOf(sort), limit: OVERVIEW_LIMIT });
   const summary = status.kind === 'ready' ? status.summary : null;
   return (
     <Page
@@ -208,15 +240,15 @@ function Landing({ org }: { readonly org: string }) {
       <Status status={status} />
       {summary !== null && (
         <>
-          <ReaderNote repos={summary.repos} />
-          <BlockedNote repos={summary.repos} />
+          <ReaderNote reader={summary.reader} />
+          <BlockedNote org={org} names={summary.blockedNames} total={summary.blocked} />
           <IgnoredNote count={summary.ignored} />
-          {summary.repos.length === 0 ? (
+          {summary.total === 0 && status.kind === 'ready' && !status.narrowed ? (
             <p className="text-sm text-gray-600" data-testid="repos.empty">
               {t('repos.empty')}
             </p>
           ) : (
-            <Repositories org={org} summary={summary} />
+            <Repositories org={org} summary={summary} sort={sort} onSort={setSort} />
           )}
         </>
       )}
@@ -253,7 +285,19 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
 
 function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const status = useSummary(org);
+  const [showing] = useQueryParam(SHOW_KEY);
+  // every repository the filter holds: the hub's list of core repositories, which its one statement reads whole
+  const status = useSummary(org, { show: showOf(showing) });
+  const filters = useMemo(
+    (): readonly FilterDef[] => [
+      {
+        key: SHOW_KEY,
+        label: t('repos.filter.show'),
+        options: SHOWS.map((value) => ({ value, label: t(`repos.figure.${value}`) })),
+      },
+    ],
+    [t],
+  );
   const items = status.kind === 'ready' ? status.summary.repos.map((row) => ({ ...row, org })) : [];
   return (
     <FullListPage<RepoRow & { readonly org: string }>
@@ -265,21 +309,17 @@ function All({ org }: { readonly org: string }) {
       Row={RepoLine}
       text={(item) => repoLabel(item)}
       searchLabel={t('repos.all.search')}
+      filters={filters}
+      filteredByHub
       ready={status.kind === 'ready'}
       intro={
-        status.kind === 'ready' ? (
-          <div className="flex flex-col gap-2">
-            <ReaderNote repos={status.summary.repos} />
-            <BlockedNote repos={status.summary.repos} />
-          </div>
-        ) : (
-          <Status status={status} />
-        )
+        // no note of the blocked ones here: each row names its red branch, and the filter shows them alone
+        status.kind === 'ready' ? <ReaderNote reader={status.summary.reader} /> : <Status status={status} />
       }
       empty={
         status.kind === 'ready' ? (
           <p className="text-sm text-gray-600" data-testid="repos.empty">
-            {t('repos.empty')}
+            {t(showOf(showing) === undefined ? 'repos.empty' : 'repos.open.none')}
           </p>
         ) : null
       }

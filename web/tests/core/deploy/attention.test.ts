@@ -1,8 +1,13 @@
 // The attention records of open deploy requests (ADR-849 section 7, `core/deploy/attention.ts`) and the notification
-// `deploy.attention`: the hub's rows are read as they come (a row of another form is left out), the pages follow
-// `next_before`, and the notification names its sentence and opens the approval page.
+// `deploy.attention`: the hub's rows are read as they come (a row of another form is left out) with its number of
+// all of them, the pages follow `next_before`, and the notification names its sentence and opens the approval page.
 import { describe, expect, it } from 'vitest';
-import { approvalPath, DEPLOY_PAGES, deployApproval, loadDeployApprovals } from '../../../src/core/deploy/attention';
+import {
+  approvalPath,
+  deployApproval,
+  loadDeployApprovals,
+  reloadDeployApprovals,
+} from '../../../src/core/deploy/attention';
 import { DEPLOY_ATTENTION_KIND, notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
 import { isNotificationRow, NOTIFICATION_KINDS } from '../../../src/core/store/slices/notifications';
 import type { RequestsContext } from '../../../src/core/requests/client';
@@ -69,42 +74,32 @@ describe('the records of open deploy requests', () => {
     }
   });
 
-  it('follows the pages of the hub and leaves out a malformed row', async () => {
+  it("reads one page with the hub's number of all and leaves out a malformed row", async () => {
     const { context: ctx, paths } = context([
       { items: [item(T1, R1), item(T1, 'x')], next_before: 'cursor1', total: 3 },
-      { items: [item(T2, R2)], next_before: null, total: 4 },
+      { items: [item(T2, R2)], next_before: null, total: 3 },
     ]);
-    const found = await loadDeployApprovals(ctx, ORG, false);
-    expect(found.records.map((record) => record.request)).toEqual([R1, R2]);
-    // the hub's count of its newest page, never a count of the rows
-    expect(found.total).toBe(4);
+    const first = await loadDeployApprovals(ctx, ORG, 2);
+    expect(first).toMatchObject({ records: [{ request: R1 }], next: 'cursor1', total: 3 });
+    const second = await loadDeployApprovals(ctx, ORG, 2, first.next);
+    expect(second).toMatchObject({ records: [{ request: R2 }], next: null });
     expect(paths).toEqual([
-      `/v1/orgs/${ORG}/deploy-attention?limit=50`,
-      `/v1/orgs/${ORG}/deploy-attention?limit=50&before=cursor1`,
+      `/v1/orgs/${ORG}/deploy-attention?limit=2`,
+      `/v1/orgs/${ORG}/deploy-attention?limit=2&before=cursor1`,
     ]);
   });
 
-  it('asks for one page of ten for an overview, with the total of the whole list', async () => {
-    const { context: ctx, paths } = context([{ items: [item(T1, R1)], next_before: 'cursor1', total: 10_000 }]);
-    const found = await loadDeployApprovals(ctx, ORG, true);
-    expect(found.records.map((record) => record.request)).toEqual([R1]);
-    expect(found.total).toBe(10_000);
-    expect(paths).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=10`]);
-    // past the bound of the hub's count: no number of the list
-    const { context: many } = context([{ items: [item(T1, R1)], next_before: 'cursor1', total: 10_001 }]);
-    expect((await loadDeployApprovals(many, ORG, true)).total).toBeNull();
-  });
-
-  it('stops after DEPLOY_PAGES pages even while the hub names a next page', async () => {
-    const pages = Array.from({ length: DEPLOY_PAGES + 1 }, (_, index) => ({
-      items: [item(T1, R1)],
-      next_before: `cursor${index + 1}`,
-      total: 300,
-    }));
-    const { context: ctx, paths } = context(pages);
-    const found = await loadDeployApprovals(ctx, ORG, false);
-    expect(paths).toHaveLength(DEPLOY_PAGES);
-    expect(found.records).toHaveLength(DEPLOY_PAGES);
+  it('reads a list again as far as it was read, and to its end when it became shorter', async () => {
+    const page = (next: string | null) => ({ items: [item(T1, R1)], next_before: next, total: 3 });
+    const far = context([page('c1'), page('c2'), page(null)]);
+    const found = await reloadDeployApprovals(far.context, ORG, 1, 2);
+    expect(far.paths).toHaveLength(2);
+    expect(found).toMatchObject({ next: 'c2', total: 3 });
+    expect(found.records).toHaveLength(2);
+    const none = context([page('c1')]);
+    expect((await reloadDeployApprovals(none.context, ORG, 1, 0)).records).toHaveLength(1);
+    const short = context([page(null)]);
+    expect((await reloadDeployApprovals(short.context, ORG, 1, 9)).records).toHaveLength(1);
   });
 
   it('fails the read on an answer of another form, never answering an empty or partial list', async () => {
@@ -114,11 +109,12 @@ describe('the records of open deploy requests', () => {
       [{ items: 'x', next_before: null, total: 0 }],
       [{ items: [], next_before: 3, total: 0 }],
       [{ items: [], next_before: null }],
+      [{ items: [], next_before: null, total: -1 }],
       // a later page of another form fails the whole read, never the rows found so far
       [{ items: [item(T1, R1)], next_before: 'cursor1', total: 2 }, { other: true }],
     ]) {
       const { context: ctx } = context(pages);
-      await expect(loadDeployApprovals(ctx, ORG, false)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(reloadDeployApprovals(ctx, ORG, 50, 50)).rejects.toMatchObject({ code: 'unavailable' });
     }
   });
 });

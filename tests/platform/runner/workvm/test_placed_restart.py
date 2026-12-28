@@ -25,7 +25,7 @@ from agent_runner import bulkio, lifecycle, registry, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace import shutdown
 from agent_runner.runplace import target as placed_target
-from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
+from agent_runner.runplace.source import CANCEL, GONE, MAY_HAVE_RUN, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
@@ -228,23 +228,36 @@ def test_a_placed_run_whose_session_ended_over_the_restart_is_cancelled(scene: d
     assert hub.cancels == ["operation_ended"]
 
 
-@pytest.mark.parametrize("case", ["record", "unplaced"])
-def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
-    scene: dict[str, Device], case: str
+def test_a_placed_run_the_hub_places_no_more_is_not_started_again_after_the_restart(scene: dict[str, Device]) -> None:
+    """The switch went off while the runner restarted. Red before: the operation's next attempt ran the command a
+    second time, on the session's own device."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        new.served = lambda _context: False
+        await new.reconcile()
+        return await new.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+    assert hub.cancels == ["operation_ended"]
+    assert scene[DEVICE_A].world.started == []
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "vm_lost")]
+
+
+def test_a_placed_run_whose_record_cannot_be_read_ends_with_the_restart_and_its_attempt(
+    scene: dict[str, Device],
 ) -> None:
-    """A record this runner cannot read, or a hub that places no run of this device any more."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
 
     async def then(_old: Runs, new: Runs, _source: Source) -> OperationFailed:
         assert new.keep is not None
-        if case == "record":
-            begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
-            assert begun is not None
-            del begun["digest"]
-            await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
-        else:
-            new.served = lambda _context: False
+        begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
+        assert begun is not None
+        del begun["digest"]
+        await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
         await new.reconcile()
         with pytest.raises(OperationFailed) as failed:
             await new.execute(again())
@@ -255,6 +268,74 @@ def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", True, testrun.RESTARTED)
     assert hub.cancels == ["operation_ended"]
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+
+
+@pytest.mark.parametrize("record", ["unreadable", "missing", "never written"])
+def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_device_of_its_session(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    """The run ends `restart` for want of its record, and by the operation's next attempt the switch is off. Red before:
+    that attempt ran the command a second time, on the session's own device."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    write = runkeep._write
+
+    def full(*_args: Any) -> None:
+        raise OSError("full")
+
+    if record == "never written":
+        monkeypatch.setattr(runkeep, "_write", full)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        assert new.keep is not None
+        monkeypatch.setattr(runkeep, "_write", write)
+        if record == "unreadable":
+            begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
+            assert begun is not None
+            del begun["digest"]
+            await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
+        elif record == "missing":
+            new.keep.path(TASK, OP, runkeep.BEGUN).unlink()
+        await new.reconcile()
+        with pytest.raises(OperationFailed) as failed:
+            await new.execute(again())
+        assert (failed.value.retryable, failed.value.message) == (True, testrun.RESTARTED)
+        new.served = lambda _context: False
+        return await new.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+    assert rows(scene[DEVICE_A], "SELECT run_id, result->>'reason' FROM runner.test_run") == [
+        (result["run_id"], "restart")
+    ]
+
+
+@pytest.mark.parametrize("reason", ["start_failed", "restart"])
+def test_an_operation_whose_command_cannot_have_started_elsewhere_still_runs_on_the_device_of_its_session(
+    scene: dict[str, Device], reason: str
+) -> None:
+    """Its earlier run failed before the start, or ended with a restart before the hub named an attempt."""
+    a = scene[DEVICE_A]
+    operation(a)
+    placement = None if reason == "restart" else "0193000a-0000-7000-8000-0000000000c1"
+    with psycopg.connect(a.world.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command, cwd,"
+            " cpus, timeout_seconds, digest, state, started_at, ended_at, result, placement_id)"
+            " VALUES ('tr-000000000001', %s, %s, %s, %s, %s, 'unit', 'pytest -q', '/workspace', 2, 60, %s, 'error',"
+            " %s, %s, jsonb_build_object('reason', %s::text), %s)",
+            (OP, SESSION, TASK, WG, WG, "0" * 64, START, START, reason, placement),
+        )
+
+    async def main() -> dict[str, Any]:
+        async with stores(scene):
+            runs = runs_of(a, lambda _context: None)
+            runs.served = lambda _context: False
+            return await runs.execute(ctx())
+
+    assert asyncio.run(main())["state"] == "passed"
+    assert len(a.world.started) == 1
 
 
 @pytest.mark.parametrize("meanwhile", [False, True])

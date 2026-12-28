@@ -12,7 +12,6 @@ import {
   need,
   needStatus,
   ownerAsks,
-  ownerRequests,
   RENEW_PARAM,
   startLoginPath,
   type SubscriptionRow,
@@ -140,12 +139,11 @@ describe('the need of a subscription', () => {
       row('f', 'login_needed', 0, { need: null }),
     ];
     // an older hub names none: the statuses that ask
-    expect(ownerRequests(rows, null).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    expect(rows.filter(ownerAsks(null)).map((found) => found.key)).toEqual(['b', 'a', 'e', 'f']);
     // never one of another owner: only its owner can log it in (ADR-1892 section 6f)
-    const foreign = row('g', 'login_needed', 0, { source: 'shared' });
-    expect(ownerRequests([foreign, ...rows], null).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
-    // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
-    expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
+    expect(ownerAsks(null)(row('g', 'login_needed', 0, { source: 'shared' }))).toBe(false);
+    // else exactly the rows the hub names (`owner_requests`), whatever their status
+    expect(rows.filter(ownerAsks(['b', 'c', 'gone'])).map((found) => found.key)).toEqual(['b', 'c']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     expect(loginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe(
       '/subscriptions/all?login=a%20b',

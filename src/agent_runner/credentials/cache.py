@@ -41,7 +41,7 @@ The cache never goes back to an older version of a record (the upsert keeps a ne
 under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind a
 transfer moves between owners (`ORG_KINDS`), a fetched or written record of another ID than the cached one, which takes
 its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
-an older version of the same one.
+an older version of the same one. A fetch whose caller names the cached record as `gone` replaces it by the same step.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
@@ -383,10 +383,10 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
     Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that the hub holds that record no more (`quota.renewal`, step 7). The fetches of one record
-    run one after the other on this device (`_fetch_lock`: the read of the hub and the change of the cache under one
-    lock), so the answer of an earlier read never replaces that of a later one; the purge of a `404` is decided under
-    it as well, its listeners run after it."""
+    owner's list proved that the hub holds that record no more (`subscriptions.sync_owner`; `quota.renewal`, step 7).
+    The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
+    change of the cache under one lock), so the answer of an earlier read never replaces that of a later one; the purge
+    of a `404` is decided under it as well, its listeners run after it."""
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
