@@ -33,7 +33,11 @@ reading of production.
 `admin_private_accesses` on, every placement judged by the one rule, and with it off in the hub's configuration (the
 routes' and the one the hub bound, `agent_hub.scheduler.settings`), where the placement makes exactly the statements it
 made before #2397 and the rule is never read (`_judged` stays empty). The switch-off figures are the figures before the
-change; they are printed beside those with the switch on and held to `BOUND` as well."""
+change; they are printed beside those with the switch on and held to `BOUND` as well.
+
+**What every test run judges.** The bound is judged only by a measuring run (ADR-3753). What the three routes leave to
+the worker, where it places each session and how often it reads the rule stands in functions of its own, which a test
+without the mark `timing` runs as well, over the sizes of `SMALL` and `SCENE` (`small`)."""
 
 from __future__ import annotations
 
@@ -63,6 +67,7 @@ from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.contexts.test_pr_links import BODY_KEY
 from tests.platform.hub.contexts.test_pr_watch import KEY, NOTICE
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.models import test_admin_private_access_timing as access_timing
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_admin_private_access import WITHOUT
 from tests.platform.hub.models.test_admin_private_access_timing import (
@@ -102,6 +107,17 @@ by the worker; 20 is an owner whose model access lapsed while 20 tasks started, 
 WATCH_HEAVY = watch.ITEMS_MAX
 """Items of one `POST /v1/device/pr-watch`, each a conflict notice of a task whose session ended: the report's own bound
 (`watch.ITEMS_MAX`); it starts at most `watch.STARTS_PER_REPORT` of them."""
+SMALL = {
+    "TRIES": 1,
+    "HEAVY_TRIES": 1,
+    "PLACEMENT_HEAVY": 3,
+    "CREDENTIAL_HEAVY": model_retry.IN_REQUEST + 1,
+    "WATCH_HEAVY": watch.STARTS_PER_REPORT + 1,
+}
+"""The sizes above for the tests that judge no time (`small`): one request of each series, the heavy one leaving more to
+the worker than the request itself starts."""
+SCENE = {"ADMIN_ORGS": 2, "RELEASED": 2, "NOISE": 100}
+"""The sizes of the scene of `test_admin_private_access_timing` for the same tests."""
 ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 """The capacity of every device of these scenes: room for every session they place, so no placement waits for room
 and the worker places exactly what each request left."""
@@ -153,6 +169,16 @@ def statements(monkeypatch: pytest.MonkeyPatch) -> timing.Timings:
 
 
 @pytest.fixture
+def small(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the series of the test at the sizes of `SCENE` and `SMALL`, not quieted, as nothing is measured;
+    requested ahead of the scene (`usefixtures`)."""
+    for name, size in SCENE.items():
+        monkeypatch.setattr(access_timing, name, size)
+    for name, value in {**SMALL, "quiet": lambda *_: None}.items():
+        monkeypatch.setitem(globals(), name, value)
+
+
+@pytest.fixture
 def trio(keys: Keys, migrated_db: HubDatabase, bound: None) -> Trio:
     """The scene of `test_admin_private_access_timing.trio_estate`: `_private_scene` (the volume bound of 180
     candidates) with a third device serving the admin organizations, loaded as the fixture's setup and warmed as
@@ -162,7 +188,7 @@ def trio(keys: Keys, migrated_db: HubDatabase, bound: None) -> Trio:
         _private_scene(keys)
         _serving(keys, source)
         quiet(migrated_db, *SEEDED)
-    _warmed(keys)
+    _warmed(keys, access_timing.ADMIN_ORGS * access_timing.RELEASED)
     return Trio(keys.device, keys.bill.scene.other_device, source)
 
 
@@ -255,12 +281,12 @@ def _measured(
     route: str,
     on: bool,
     placed: Callable[[int], int] = lambda per_request: per_request,
-) -> None:
+) -> dict[str, float]:
     """Each series of `series` (sessions per request: groups) run by `run`, its readings of the rule checked and its
     line printed: with the switch on at least one reading per session placed (`placed` of the sessions per request),
     each judging the serving and the private-only device and finding an organization served; with it off none (the
-    statements before #2397). Then every request of every series and every statement of the scheduler's worker below
-    `BOUND`."""
+    statements before #2397). The slowest request of all series and the slowest call of each statement of the
+    scheduler's worker, in seconds."""
     lines = []
     measured: list[tuple[float, float]] = []
     for per_request, groups in series.items():
@@ -278,9 +304,14 @@ def _measured(
     switch = f"switch {'on' if on else 'off'}"
     worker_statements = _worker_statements(statements)
     assert worker_statements, f"{route}, {switch}: the worker ran no statement"
-    over = [(item.shape.text, round(item.largest * 1000, 1)) for item in worker_statements if item.largest >= BOUND]
-    assert over == [], (route, switch, over)
-    assert all(hub < BOUND for hub, _client in measured), f"{route}, {switch}: {_ms(measured, 0)} (hub)"
+    figures = {f"{route}, {switch}: {item.shape.text}": item.largest for item in worker_statements}
+    return {**figures, f"{route}, {switch}": max(hub for hub, _client in measured)}
+
+
+def _within(figures: dict[str, float]) -> None:
+    """Every figure of `_measured` stays below `BOUND`."""
+    over = {name: round(seconds * 1000, 1) for name, seconds in figures.items() if seconds >= BOUND}
+    assert over == {}, over
 
 
 @pytest.fixture
@@ -307,10 +338,7 @@ def waiting_sessions(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]
     return trio, [(str(task), str(session)) for task, session in started]
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-@SWITCHES
-def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization_to_the_worker_is_measured(
+def _placement_choices(
     keys: Keys,
     *,
     waiting_sessions: tuple[Trio, list[tuple[str, str]]],
@@ -318,7 +346,7 @@ def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization
     monkeypatch: pytest.MonkeyPatch,
     statements: timing.Timings,
     switches: Switches | None,
-) -> None:
+) -> dict[str, float]:
     """`PUT /v1/tasks/{task}/placement` ("Choose automatically") of a task of the private organization: the request
     stores the choice and answers; the worker re-places every waiting session of the workgroup right after it
     (`scheduler.reschedule`, `load.choose_reaching`), each judged by the one rule over the serving and the private-only
@@ -356,7 +384,7 @@ def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization
             assert {str(device) for device, _ in found} <= set(trio.beside), found
             assert sum(int(count) for _, count in found) == len(group), found
 
-    _measured(
+    return _measured(
         trio,
         judged=judged,
         statements=statements,
@@ -364,6 +392,52 @@ def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization
         run=lambda groups: _series(keys, groups, caplog, before=release, call=put, after=placed),
         route="PUT /v1/tasks/{task}/placement",
         on=on,
+    )
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@SWITCHES
+def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization_to_the_worker_is_measured(
+    keys: Keys,
+    *,
+    waiting_sessions: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_placement_choices` at the volume of the module docstring, each figure below `BOUND`."""
+    figures = _placement_choices(
+        keys,
+        waiting_sessions=waiting_sessions,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
+    )
+    _within(figures)
+
+
+@SWITCHES
+@pytest.mark.usefixtures("small")
+def test_after_a_placement_choice_the_worker_places_the_waiting_sessions_by_the_rule(
+    keys: Keys,
+    *,
+    waiting_sessions: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_placement_choices` in every test run."""
+    _placement_choices(
+        keys,
+        waiting_sessions=waiting_sessions,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
     )
 
 
@@ -415,10 +489,7 @@ def _model_record(keys: Keys, record: str, version: int) -> dict[str, Any]:
     return sealed
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-@SWITCHES
-def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_the_worker_is_measured(
+def _model_credentials(
     keys: Keys,
     *,
     failed_tasks: tuple[Trio, list[tuple[str, str]]],
@@ -426,7 +497,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     monkeypatch: pytest.MonkeyPatch,
     statements: timing.Timings,
     switches: Switches | None,
-) -> None:
+) -> dict[str, float]:
     """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates the attempt of at
     most `model_retry.IN_REQUEST` of the owner's tasks that failed for want of model access, each waiting
     (`model_retry.after_credential`, `retry.start` with `later`), and marks the rest; right after the answer the worker
@@ -481,7 +552,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
         assert sum(count for _, count in placed) == len(group), placed
         assert "None" not in dict(placed), placed
 
-    _measured(
+    figures = _measured(
         trio,
         judged=judged,
         statements=statements,
@@ -498,6 +569,53 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
             assert reach.lacking(connection, trio.beside, found, now) == set(), found
             released = dataclasses.replace(found, api_key=None)
             assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released
+    return figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@SWITCHES
+def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_the_worker_is_measured(
+    keys: Keys,
+    *,
+    failed_tasks: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_model_credentials` at the volume of the module docstring, each figure below `BOUND`."""
+    figures = _model_credentials(
+        keys,
+        failed_tasks=failed_tasks,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
+    )
+    _within(figures)
+
+
+@SWITCHES
+@pytest.mark.usefixtures("small")
+def test_after_a_model_credential_the_worker_places_an_attempt_of_every_failed_task(
+    keys: Keys,
+    *,
+    failed_tasks: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_model_credentials` in every test run."""
+    _model_credentials(
+        keys,
+        failed_tasks=failed_tasks,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
+    )
 
 
 def _tag(number: int) -> str:
@@ -558,10 +676,7 @@ def _starts(per_request: int) -> int:
     return min(per_request, watch.STARTS_PER_REPORT)
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-@SWITCHES
-def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_worker_is_measured(
+def _conflict_reports(
     keys: Keys,
     *,
     ended_links: tuple[Trio, list[tuple[str, str]]],
@@ -569,7 +684,7 @@ def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_wor
     monkeypatch: pytest.MonkeyPatch,
     statements: timing.Timings,
     switches: Switches | None,
-) -> None:
+) -> dict[str, float]:
     """`POST /v1/device/pr-watch` by the private-only device with one conflict item and its notice per link of the
     group: the hub starts the next main session of at most `watch.STARTS_PER_REPORT` tasks, the first in the order of
     the items (`watch._wake`, `_start`), each created waiting, and keeps the notices of the others (`waits`); right
@@ -619,7 +734,7 @@ def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_wor
         if on:
             assert trio.private_only.id not in dict(placed), placed
 
-    _measured(
+    return _measured(
         trio,
         judged=judged,
         statements=statements,
@@ -628,4 +743,50 @@ def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_wor
         route="POST /v1/device/pr-watch",
         on=on,
         placed=_starts,
+    )
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@SWITCHES
+def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_worker_is_measured(
+    keys: Keys,
+    *,
+    ended_links: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_conflict_reports` at the volume of the module docstring, each figure below `BOUND`."""
+    figures = _conflict_reports(
+        keys,
+        ended_links=ended_links,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
+    )
+    _within(figures)
+
+
+@SWITCHES
+@pytest.mark.usefixtures("small")
+def test_after_a_conflict_report_the_worker_places_every_started_session_by_the_rule(
+    keys: Keys,
+    *,
+    ended_links: tuple[Trio, list[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    statements: timing.Timings,
+    switches: Switches | None,
+) -> None:
+    """`_conflict_reports` in every test run."""
+    _conflict_reports(
+        keys,
+        ended_links=ended_links,
+        caplog=caplog,
+        monkeypatch=monkeypatch,
+        statements=statements,
+        switches=switches,
     )
