@@ -239,6 +239,16 @@ def test_the_order_of_an_outcome() -> None:
     assert order(waits, exhausted=True).dfx_choice is False  # never while the organization's credit is used up
     tie = access.Outcome(releases=[(LATER, "subscription", own), (LATER, OPERATOR, used)])
     assert order(tie) == Order("subscription", "own", None, LATER, False)
+    # the time of a next try is no release: the access with a known one is named, whatever comes first in the walk,
+    # and the session looks again at the next try; without a known release the earliest try decides
+    tried, known = Step(USED_UP, until=T0, probe=True), Step(USED_UP, SHARED, "b", LATER)
+    unknown = access.Outcome(releases=[(T0, "subscription", tried), (LATER, OPERATOR, known)])
+    assert order(unknown) == Order("subscription", SHARED, "b", T0, False)
+    probed = Step(USED_UP, SHARED, "b", T0, probe=True)
+    behind = access.Outcome(releases=[(LATER, "subscription", own), (T0, OPERATOR, probed)])
+    assert order(behind) == Order("subscription", "own", None, T0, False)
+    neither = access.Outcome(releases=[(T0, "subscription", tried), (T0, OPERATOR, probed)])
+    assert order(neither) == Order("subscription", "own", None, T0, False)
     # a child session does not wait, and a record that does not open is nothing to start on
     assert order(waits, depth=1) == Order(wait_until=T0, dfx_choice=True, reason=access.QUOTA)
     closed = access.Outcome(releases=[(T0, "subscription", None)])
