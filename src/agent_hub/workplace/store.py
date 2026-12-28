@@ -67,6 +67,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.capacity import disk, room
+from agent_hub.capacity.held import held_back
 from agent_hub.capacity.room import booked_many as booked
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
@@ -78,7 +79,7 @@ from agent_hub.features import WORK_VM_ANYWHERE, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.runplace.store import lapsed, served
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, order
+from agent_hub.scheduler.core import Candidate, Capacity, order
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
@@ -190,6 +191,8 @@ def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
 
 
 Verdict = tuple[str, str | None]
+Figures = tuple[Capacity, disk.Reserved]
+"""The caller's capacity and its disk reservations as the judgement of `admit` read them, for `held_back` (ML-16)."""
 CLOSED = "closed"
 """The verdict of `admit` on a start whose own device cannot take it now and that no other device could ever take."""
 
@@ -206,7 +209,7 @@ def admit(
     online: int,
     turn: bool,
     unready: bool = False,
-) -> tuple[Verdict, dict[str, Any] | None]:
+) -> tuple[Verdict, dict[str, Any] | None, Figures | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
     grant beside its open ones (`starts._offering`, "Several grants per device"), has the CPU free, holds the disk of
@@ -224,17 +227,24 @@ def admit(
     `unready`: the caller's own device said with this request that it can start no work VM now (`starts.Request.
     unready`). It is left out like a device that refused the ticket (`REFUSAL_HOLD`), for as long as the ticket's
     requests say so; one without it judges the device like every other again. Where no other device could ever take the
-    start the verdict is `CLOSED`: a wait could end only at the caller, whose runner knows the reason and names it."""
+    start the verdict is `CLOSED`: a wait could end only at the caller, whose runner knows the reason and names it.
+
+    The third value: the caller's figures (`Figures`) for the answer's `held_back` (ML-16, `dispatch`), None where the
+    judgement read none of them (`turn`, or a caller that is no candidate of the task's workgroup)."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     caller = str(device)
     if turn:
-        return ("waiting", starts.TURN), None
+        return ("waiting", starts.TURN), None, None
     # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): the caller
     # holds the placement lock already, under which every promise of disk is written, so the candidates' read decides
     # (#1855, ADR-1452) and their refresh and the judgement of the disk below take it
     reads = disk.Reads(db, now)
     candidates = load.candidates(db, task.wg_id, now, online, reads=reads)
+    # the caller's own figures: `load.candidates` read the reservations of every candidate into `reads`, so this reads
+    # nothing again (ADR-1191)
+    mine = next((item for item in candidates if item.device_id == caller), None)
+    figures = None if mine is None else (mine.capacity, reads.of([caller]).get(caller, disk.NONE))
     classes, held = eligible(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
     if unready:  # it is no candidate, neither now nor as the device a wait could end at
         classes.pop(caller, None)
@@ -247,8 +257,8 @@ def admit(
     if not sized:
         wanted = any(cpus in CLASSES[cls].cpus for cls in held.values())
         if unready and not wanted:
-            return (CLOSED, INELIGIBLE), None
-        return ("waiting", starts.REFUSED if wanted else INELIGIBLE), None
+            return (CLOSED, INELIGIBLE), None, figures
+        return ("waiting", starts.REFUSED if wanted else INELIGIBLE), None, figures
     offering = starts._offering(db, list(sized), cpus, now)
     # the occupancy under the placement lock (the caller holds it) and this decision's round, then the reservations
     # whole: a placed work VM must not take the disk a pending session VM of its own workgroup was promised (#1855)
@@ -282,7 +292,7 @@ def admit(
             disk_mib=target_disk,
             now=now,
         )
-        return ("placed", None), answer(found)
+        return ("placed", None), answer(found), figures
     judged = {**sized, **{key: cls for key, cls in held.items() if cpus in CLASSES[cls].cpus}}
     ever = {
         item.device_id
@@ -291,9 +301,10 @@ def admit(
         and disk.judge(item.capacity, disk.need_mib(cpus, judged[item.device_id])) != disk.NEVER
     }
     if not ever:  # with `unready` the caller was not judged, so nothing is said of it
-        return (CLOSED if unready else starts.IMPOSSIBLE, starts.DISK), None
+        return (CLOSED if unready else starts.IMPOSSIBLE, starts.DISK), None, figures
     held_only = not fits_somewhere and ever <= set(held)
-    return ("waiting", starts.REFUSED if held_only else starts.BUSY if fits_somewhere else starts.DISK), None
+    verdict = starts.REFUSED if held_only else starts.BUSY if fits_somewhere else starts.DISK
+    return ("waiting", verdict), None, figures
 
 
 def place(
@@ -788,7 +799,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     if not judge:
         raise starts._Judge
     ahead = db.execute(starts.AHEAD, (seq, device, now, now - starts.RETRY, now, starts.DISK)).fetchone()
-    (result, reason), placed = admit(
+    (result, reason), placed, figures = admit(
         db,
         task,
         device,
@@ -817,7 +828,20 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ELSEWHERE_SQL} WHERE seq = %s",
         (now + starts.RETRY, reason, False, False, seq),
     )
-    return {"state": "waiting", **rollout}
+    return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
+
+
+def _held(reason: str | None, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
+    """The added field `held_back` of a judged `waiting` (ML-16, `agent_hub.capacity.held`): why it waits, judged over
+    every eligible device (`anywhere`), with the caller's figures that `admit` read, so nothing is read again
+    (ADR-1191); none without a reason."""
+    if reason is None:
+        return {}
+    capacity, reserved = figures or (None, disk.NONE)
+    found = held_back(
+        reason, capacity, cpus=cpus, memory_mib=memory_mib, disk_mib=disk_mib, reserved=reserved, anywhere=True
+    )
+    return {"held_back": found}
 
 
 ORDERS_SQL = (
