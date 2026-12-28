@@ -242,7 +242,7 @@ describe('the form "Use" after a save that failed', () => {
     'names $change as in doubt when its answer was lost, until the person changes it ($provider)',
     async ({ change, ...one }) => {
       const { card, box, choice } = await reopened(one, 'answer lost', 'fails', change);
-      expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: .+\. An earlier save has no answer/);
+      expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: .+\. It is not known here whether/);
       if (choice === 'pool') expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/pool/i);
       fireEvent.click(box(choice));
       expect(card.queryByTestId('subuse.doubt')).toBeNull();
