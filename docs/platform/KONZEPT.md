@@ -4652,7 +4652,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
   Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
   Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
-  Keeps [E-46](#e-46) (no recording of screen content): how a live picture meets both rules is not solved yet and stands in the same row of the open deviations.
+  Keeps [E-46](#e-46) (no recording of screen content): how a live picture, also the one of [Idee 28](#k-idee-28), meets both rules is not solved yet and stands in the same row of the open deviations.
+  Keeps [E-67](#e-67) (no second copy): a stored result that is derived from other data is none.
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
