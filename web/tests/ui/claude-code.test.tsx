@@ -9,6 +9,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setLoad } from '../../src/core/store/slices/chat';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putSession } from '../../src/core/store/slices/tasks';
+import { settling } from '../../src/ui/lists/ends';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { atEnd, END_SLACK_PX, fillHeight, MIN_HEIGHT_PX } from '../../src/ui/task-tabs/terminal/follow';
@@ -769,6 +770,23 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(itemsOf(protocol)[2]).toHaveTextContent('Line 0');
     await waitFor(() => expect(protocol.scrollTop).toBe(place + LINE * 2));
     expect(topOf(protocol, 'Line 0')).toBe(top);
+  });
+
+  it('leaves the place to the list while that holds a line, until the person clicks', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    scrollTo(protocol, 300);
+    settling.add(protocol);
+    heights.set(itemsOf(protocol)[1]!.dataset.key!, LINE * 2);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300);
+    fireEvent.click(within(protocol).getByText('Line 7'));
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(300 + LINE);
   });
 
   it.each([

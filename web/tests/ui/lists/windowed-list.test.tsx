@@ -13,6 +13,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { scrollParent } from '../../../src/ui/lists/ends';
 import { EAGER_PAGES, PAUSE_MS, WindowedList, type WindowedListProps } from '../../../src/ui/lists/WindowedList';
 import { reach, readBack, readOn, watched } from '../reach';
+import { resized } from '../resize-observer';
 
 interface Item {
   readonly id: string;
@@ -1005,6 +1006,75 @@ describe('reading position', () => {
       expect(texts()).toEqual(['t12', 't13', 't14', 't15', 't16', 't17']);
       expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
     } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it('keeps the line below a new row until that has its real height, unless something else scrolls', () => {
+    // t90 has its estimated height until the browser draws it; every other row is 10 px high
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    let scroll = 5;
+    let late = 64;
+    const heightOf = (row: Element) => (row.textContent === 't90' ? late : 10);
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const rows = [...this.parentElement!.children];
+      const top = rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + heightOf(row), -scroll);
+      return { top, bottom: top + heightOf(this) } as DOMRect;
+    };
+    window.scrollBy = ((_left: number, by: number) => {
+      scroll += by;
+    }) as typeof window.scrollBy;
+    vi.useFakeTimers();
+    const props = {
+      newest: 'end',
+      rowAttributes: (item: Item) => (item.text === 't0' ? { 'data-standing': true } : {}),
+    } as const;
+    const [head, , ...rest] = make(0, 4);
+    const joined = (from = 5) => {
+      scroll = from;
+      late = 64;
+      const view = mount({ items: make(0, 4), ...props });
+      view.update({ items: [head!, ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(from + 54);
+      return view;
+    };
+    const draw = (height: number) => {
+      late = height;
+      act(() => resized());
+    };
+    try {
+      const view = joined();
+      draw(10);
+      expect(scroll).toBe(5);
+      // nothing to correct: it goes on watching
+      draw(10);
+      draw(20);
+      expect(scroll).toBe(15);
+      // some time after the last correction it is over: what the person opens then goes down
+      act(() => vi.advanceTimersByTime(200));
+      draw(100);
+      expect(scroll).toBe(15);
+      view.unmount();
+      // the new row and the one it replaces are above the view
+      const past = joined(25);
+      draw(10);
+      expect(scroll).toBe(25);
+      past.unmount();
+      // the person scrolls meanwhile
+      const other = joined();
+      document.documentElement.scrollTop = 40;
+      draw(10);
+      document.documentElement.scrollTop = 0;
+      draw(20);
+      expect(scroll).toBe(59);
+      other.unmount();
+      // the list goes
+      joined().unmount();
+      draw(10);
+      expect(scroll).toBe(59);
+    } finally {
+      vi.useRealTimers();
+      document.documentElement.scrollTop = 0;
       HTMLElement.prototype.getBoundingClientRect = original;
     }
   });

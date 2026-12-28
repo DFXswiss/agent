@@ -14,7 +14,7 @@
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
 //   line then names what the first Esc does there.
 import { createContext, type RefObject, useLayoutEffect, useRef, useState } from 'react';
-import { rowBelowInserted, type RowInView, type View, viewOf } from '../../lists/ends';
+import { rowBelowInserted, type RowInView, settling, type View, viewOf } from '../../lists/ends';
 
 /** Whether the protocol page lies over the whole window (module comment). */
 export const FullScreen = createContext(false);
@@ -144,6 +144,7 @@ export function useFollowEnd(): {
     };
     // a control of a line, by pointer or key; before the line changes
     const onClick = (event: MouseEvent) => {
+      settling.delete(node);
       anchor.current = changed(anchor.current, [event.target as Node]);
     };
     // the first lines and every later change of the content: new lines, a folded run opened, a page loaded
@@ -155,8 +156,11 @@ export function useFollowEnd(): {
       pin();
     });
     changes.observe(node, { childList: true, subtree: true, characterData: true });
-    // a change of size without a change of the DOM: the window, full screen, fonts, rows drawn late
-    const sizes = new ResizeObserver(pin);
+    // a change of size without a change of the DOM: the window, full screen, fonts, rows drawn late. Away, the list
+    // itself holds a line while rows that just came in are drawn
+    const sizes = new ResizeObserver(() => {
+      if (follow.current || !settling.has(node)) pin();
+    });
     sizes.observe(node);
     sizes.observe(inner);
     return () => {

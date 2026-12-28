@@ -106,6 +106,11 @@ export function rowBelowInserted(view: View, now: (key: string) => number | unde
   return found;
 }
 
+/** The scroll boxes in which a list holds a line right now while rows that came in get their real height
+ *  (`ScrollKeeper.settle` of `WindowedList.tsx`): nothing else corrects their position meanwhile, and what the person
+ *  does there ends it (`delete`). */
+export const settling = new WeakSet<Element | Window>();
+
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
  *  that nothing more is reported, the list watches anew once the change is on screen. */
 export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: EndName) => boolean): () => void {

@@ -2843,6 +2843,8 @@ the look of Claude Code started locally.
   older lines can come in between two lines in view: then both hold the first line below the older ones.
   The same holds below a focused row that the list's window left, and when older calls join the first run of tool calls
   or file changes: the run is then a new row in the place of the old one, and the first line below it stays.
+  A new row has an estimated height until the browser draws it: the list goes on holding that line until the new rows
+  have their real height, unless the person scrolls or opens something meanwhile.
   What comes in below a loaded line that stays (an answer above a prompt written during its turn, the line of a finished
   turn) is no older line and changes nothing about which line is held.
   In full screen the status line says "esc to exit full screen" /
