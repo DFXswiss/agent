@@ -82,7 +82,8 @@ NO_PART = "without an entry"
 INHERITED = "still to be repaired above the allow-list, inherited from develop"
 FETCH = ("fetch", "--quiet", "--no-tags")
 FETCH_SECONDS = 60.0
-"""How long one git command that may fetch for the merge base takes at most; then the allow-list alone decides."""
+"""How long one attempt of a git command that may fetch for the merge base takes at most; it is ended then, and when no
+attempt is left (`FETCH_ATTEMPTS`, `REPEAT_SECONDS`) the allow-list alone decides."""
 FETCH_ATTEMPTS = 3
 """How often a git command that fetches for the merge base runs at most: a fetch in GitHub Actions fails now and then
 for a reason of the network that a later attempt no longer meets."""
@@ -1865,10 +1866,11 @@ def limited(
             return output
         pause = FETCH_PAUSES[min(number, len(FETCH_PAUSES)) - 1]
         if number >= attempts or REPEATS.spent + pause + FETCH_SECONDS > REPEAT_SECONDS:
-            tries = f" after {number} attempts" if number > 1 else ""
-            last = f" in the last of {number} attempts" if number > 1 else ""
-            reason = f"failed{tries} ({said})" if said else f"took longer than {FETCH_SECONDS:g} s{last}"
-            raise NoBaseError(f"{what} {reason}")
+            count = "1 attempt" if number == 1 else f"{number} attempts"
+            last = "its only attempt" if number == 1 else f"the last of {count}"
+            reason = f"failed after {count} ({said})" if said else f"took longer than {FETCH_SECONDS:g} s in {last}"
+            early = ", no time left for a repeat" if number < attempts else ""
+            raise NoBaseError(f"{what} {reason}{early}")
         time.sleep(pause)
         REPEATS.spent += pause
         following = again() if again else args

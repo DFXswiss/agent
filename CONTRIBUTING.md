@@ -620,7 +620,8 @@ Where it does not today, that is a bug.
 ## Every page within 100 ms
 
 Every page of agent.dfx.swiss loads within 100 ms.
-A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the check of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
+A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
+The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
@@ -710,30 +711,39 @@ A pull request never lowers it.
 When that manual run measures a floor value above `fail_under`, a pull request of its own raises `fail_under` to it.
 
 Tests marked `timing` assert wall-clock bounds.
-Coverage tracing slows the measured code, so CI runs them in a separate step without it.
-The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the other workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
+A test of the software never fails for a time over a bound ([docs/a38.md](docs/a38.md#tests-result-lists-and-coverage), [ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+So every test marked `timing` is skipped in every test run, legacy and platform, light and heavy (`skip_time_bounds` of `tests/platform/timing_guard.py`, called by `tests/conftest.py` and `tests/platform/conftest.py`).
+It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
+A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
+The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
+The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip as holding, not as missing.
+The rest of this paragraph says how these tests measure where they run.
+Coverage tracing slows the measured code, so they run without it.
+Their calls run without the tracer of `coverage run` (`tests/platform/conftest.py`).
 A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 A hub test marked `timing` reports the server's WAL, I/O and checkpoint figures of its measurement (since `quiet`, else since its start) in the section `io figures` of a failure (`tests/platform/hub/io_figures.py`); the CI jobs let the server record their flush times (`scripts/ci_postgres_observe.sql`, observability only, no durability option).
 A backend adds its counters to the server's statistics at most once per second, an idle one up to 10 s later, so the report of a failed call waits until the figures stayed the same for 11 s (at most 30 s per test, 90 s per test process and until 19.5 s before the test's hard limit, one more reading and the teardown, else the section says so).
 The last line of that section says how long after the call its end was taken, since what the server did until then is counted too.
 The beginning waits for nothing, so up to the last second of each backend's work before it is counted into the measurement; the record of a single slow statement is the server's log (`log_min_duration_statement`).
-Run the same measurement locally with:
+Run the coverage measurement locally with:
 
 ```sh
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
-pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms; under ADR-3753 it is a test that fails for a slow request, so it is an open deviation of this repository until its check moves into the measurement of the response times.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over 100 ms.
+No test of it fails for a time over a bound ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)): a request, a statement or a step of a job over its bound is reported at the end of the output (`tests/platform/hub/volume/overrun.py`) and in the JSON reports (`AGENT_HUB_VOLUME_REPORT`, `AGENT_HUB_V39_REPORT`).
+The measurement of the response times alone judges the rule of 100 ms.
+What still fails it is a check of what the software does: a wrong answer, a scene or a declared state that is not as built, a row of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself.
+It does not measure the other routes (it measures 10 of the inventory's 519 route rows), cold cells with an empty page cache, or the tables its scene leaves empty.
+A call that is not in its list of known violations (`KNOWN_OVER`) is named at the end of the output with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
+Every run measures a listed call with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
+The figures hold for the machine the run was on: on head 8286b60 run 1 ran every statement slower (the 30 reads of context objects of V1's slowest request 84.3 ms in all, against 7.4 ms in run 2) and showed four unlisted calls over, and run 2 none.
+So an overrun in the report names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; an overrun means the code only on a dedicated machine.
 A run of this test in CI on a dedicated runner is no longer owed: under ADR-3753 the separate measurement of the response times takes the place of the CI test of ADR-1191 section 7.
 The separate measurement must also cover routes outside the test's table, calls listed in `KNOWN_OVER`, cold cells with an empty page cache and the tables the test leaves empty.
-A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
-A listed call never decides the verdict: every run measures it with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
-The reason: its violations are rare stalls of single statements, and under the earlier rule "a listed call that holds fails" the same head was red in one run and green in the next.
-The verdict holds for the machine the run was on: on head 8286b60 run 1 ran every statement slower (the 30 reads of context objects of V1's slowest request 84.3 ms in all, against 7.4 ms in run 2) and failed four unlisted calls, and run 2 passed.
-So a red run names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; a red run means the code only on a dedicated machine.
 A call is listed when `docs/platform/hub-call-inventory.md` names it a violation and a run of the test, on the path the call's row measures, showed it over; some went over only on a machine that was slow overall, and the inventory says for each what is not known (the code or the machine).
-Which calls are listed, and so which ones the strict verdict judges, is in `KNOWN_OVER` and the inventory.
+Which calls are listed is in `KNOWN_OVER` and the inventory.
 Every call reads a scene that is production-like for the tables the copy fills, the workgroup and the devices, by the table in the test's module docstring of what each call writes and reads, and at which scope; the tables the scene leaves empty are listed per call with the kind of read in `scene.py`, and the inventory's entries name them.
 A call writes only objects of its own unless its reads need the production-like workgroup; such a call (today `POST /v1/tasks`) is measured last, which the test asserts.
 Before each measured request every device is online and the objects the reading calls read are asserted as built (one shared order, of the session starts' page, is restored first).
@@ -746,7 +756,7 @@ It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON report
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
 Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
-What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine.
+What it is not: a hosted runner is shared with other work, so an overrun in its report names the code or the machine.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
 
 ## Heavy test suites (manual start only)
@@ -840,10 +850,11 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
   - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
+    The `timing` tests skip there: only a measuring run judges a time (ADR-3753).
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
   - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
-    Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
+    Of a file with a test marked `timing` only the tests with that mark are collected, and they skip as in every run that does not measure the response times (ADR-3753); its other tests run in no part.
     An input of blanks alone fails in the job `plan`.
     Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
     There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
@@ -883,8 +894,8 @@ What exists only here:
   A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `python3 scripts/last_test_results.py --ignore "<run>" <time> <task ID>` ignores a row until then, `--unignore "<run>"` takes that back.
-  For a run that is red only for an overrun, `"106.2 ms: <statement or call>"` stands in place of the task ID.
   Which time and which reason it takes says the rule above ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
+  No run is red for a time over a bound any more ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)), so no new ignore names an overrun; an existing one stays until its time.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`.

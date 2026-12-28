@@ -4,6 +4,7 @@ Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor;
 the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2).
 Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (ADR-538 §4a).
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): the screen of a login is the same for `program.login`.
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

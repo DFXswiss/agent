@@ -932,6 +932,16 @@ def test_a_fix_for_the_rows_of_the_heavy_runs_answers_no_red_light_check(
     assert [result for result, _ in _judged("fix_checks", history)] == expected
 
 
+def test_the_reasons_of_a_refused_row_change_no_judgement() -> None:
+    """`heavy_test_rows:ignore_own_task` is the status of the missing rows, whose fix the planner orders as well."""
+    named = f"{plan.HEAVY_ROWS}:ignore_own_task"
+    found = [_judged("fix_checks", _history("fix_checks", RED_THEN_ROWS, state={}, saw=saw)) for saw in
+             (plan.HEAVY_ROWS, named)]  # fmt: skip
+    assert found[0] == found[1]
+    view = parity._views(_history("fix_checks", CLEAN, state={}, saw=named), A)
+    assert [text for _, _, text in view] == [plan.HEAVY_ROWS]
+
+
 @pytest.mark.parametrize("begins", ["light_failed", plan.HEAVY_ROWS])
 def test_a_fix_whose_state_gave_way_to_the_other_ones_is_explained(begins: str) -> None:
     ends = "light_failed" if begins == plan.HEAVY_ROWS else plan.HEAVY_ROWS

@@ -49,8 +49,9 @@ const agentRow = (triple: typeof CLAUDE_SUB) => ({
 });
 /** The workgroup answer with a default set by an admin (`agent_default`) and both rows. */
 const agents =
-  (triple: typeof CLAUDE_SUB, model: string | null = null) =>
+  (triple: typeof CLAUDE_SUB, model: string | null = null, more: Record<string, unknown> = {}) =>
   () => ({
+    ...more,
     devices: [{}],
     agent_default: {
       ...triple,
@@ -215,7 +216,8 @@ describe('the form "New task"', () => {
   });
 
   it('offers an orchestrator task the models of both programs while its workgroup default is the third', async () => {
-    const { t } = await composer({ config: MULTI, workgroup: agents(AGY_SUB), models: FAMILY_MODELS });
+    const workgroup = agents(AGY_SUB, null, { agent_program_choice: true });
+    const { t } = await composer({ config: MULTI, workgroup, models: FAMILY_MODELS });
     fireEvent.click(await screen.findByTestId('composer.handling.orchestrator'));
     const select = () => screen.getByTestId('composer.model');
     await waitFor(() => expect(within(select()).queryByRole('option', { name: 'gpt-5.2-codex' })).not.toBeNull());
@@ -228,6 +230,19 @@ describe('the form "New task"', () => {
     await waitFor(() => expect(posted(t)).toHaveLength(1));
     expect(posted(t)[0]).toMatchObject({ handling: 'orchestrator', model_id: 'gpt-5.2-codex' });
     expect(posted(t)[0]).not.toHaveProperty('agent_program');
+  });
+
+  it("offers an orchestrator task the first program's models alone while the hub does not say it chooses", async () => {
+    // an older hub whose stored default is the third program refuses a model of the second one
+    const { t } = await composer({ config: MULTI, workgroup: agents(AGY_SUB), models: FAMILY_MODELS });
+    fireEvent.click(await screen.findByTestId('composer.handling.orchestrator'));
+    const select = () => screen.getByTestId('composer.model');
+    await waitFor(() => expect(within(select()).queryByRole('option', { name: 'Opus 5.5' })).not.toBeNull());
+    expect(within(select()).queryByRole('option', { name: 'gpt-5.2-codex' })).toBeNull();
+    prompt('Coordinate the release');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(1));
+    expect(posted(t)[0]).not.toHaveProperty('model_id');
   });
 
   it('names the default line by what is sent', async () => {

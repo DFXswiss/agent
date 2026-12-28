@@ -145,7 +145,14 @@ TOKEN_ENV = "LOGIN_TOKEN"
 """The one variable a container gets: the random path of its browser server for this login (`Bridge`)."""
 ARCHITECTURES = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 SIGNIN_HOSTS = frozenset(
-    {"claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com", "challenges.cloudflare.com"}
+    {
+        "claude.ai",
+        "claude.com",
+        "platform.claude.com",
+        "console.anthropic.com",
+        "auth.openai.com",
+        "challenges.cloudflare.com",
+    }
 )
 """The only destinations of a login's browser (ADR-538 section 2: the provider's sign-in pages), exact names without
 subdomains: the authorize and sign-in pages of the login programs' URLs and the magic link of their origin
@@ -160,12 +167,17 @@ EMBEDDED_HOSTS = frozenset(
         "newassets.hcaptcha.com",
         "api.hcaptcha.com",
         "api2.hcaptcha.com",
+        "auth-cdn.oaistatic.com",
+        "sentinel.openai.com",
+        "chatgpt.com",
+        "ab.chatgpt.com",
     }
 )
 """What the provider's sign-in page loads besides its own hosts (read on 2026-12-24 from `claude.ai/login` and the
 authorize page in this image's browser): its scripts and pictures, and the hCaptcha that attests the request for the
 sign-in mail. Without them the page has no scripts and the provider sends no sign-in mail; destinations of the proxy
-only, never of a login's authorize URL (`signin_url`)."""
+only, never of a login's authorize URL (`signin_url`). The last four are what the sign-in page of the second agent
+program loads (read on 2026-12-27 from `auth.openai.com/codex/device`, which leads to `/log-in` without a session)."""
 EMBEDDED_HOST_RE = re.compile(r"^(?:imgs[0-9]?|[0-9a-f]{12}\.w)\.hcaptcha\.com$")
 """hCaptcha's hosts with names of their own per visit (its workers, `<12 hex>.w.hcaptcha.com`) and the hosts of the
 pictures of a challenge it shows a person (`imgs`, `imgs3`)."""

@@ -42,7 +42,9 @@ for the same ticket and goes on from the attempt's state.
 
 The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
 reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
-by the target through the platform's own per-task release (`agent_runner.vaultuse.vm`), as on this device.
+by the target through the platform's own per-task release (`agent_runner.vaultuse.vm`), as on this device. The ticket
+names their IDs, so the hub places such a run on own devices of the organization only and answers its target for
+exactly these items while the attempt runs (`agent_hub.vault.store`, "Use").
 """
 
 from __future__ import annotations
@@ -151,6 +153,8 @@ class Order:
     timeout_seconds: int
     digest: str
     vault: list[Any] = field(default_factory=list)
+    """The vault items of the run (`[{item, name, as}]`). The ticket names their IDs in clear as well, never a value:
+    the hub places the run by them and lets its target open exactly these."""
     org_id: str = ""
     """The run's organization: an own device's keys come only from its membership log (`peer_keys`)."""
     declared: Mapping[str, Any] | None = None
@@ -232,6 +236,7 @@ class Source:
         body = {
             **start_of(order.session_id, order.operation_id, ticket or new_ticket(), order.cpus, order.declared),
             **({} if order.model is None else {"model": dict(order.model)}),
+            **({"vault": list({str(entry["item"]): None for entry in order.vault})} if order.vault else {}),
         }
         follow, self.unstarted = _Follow(begun=begun), False
         try:

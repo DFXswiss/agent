@@ -270,7 +270,7 @@ class Hub:
             "id": rid,
             "owner_id": self.owners[rid],
             "created_at": TS,
-            "updated_at": TS,
+            "updated_at": header["ts"],
             "primary": False,
             "version": header["version"],
             "epoch": header["epoch"],

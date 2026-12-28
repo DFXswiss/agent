@@ -59,7 +59,8 @@ def test_the_code_of_an_admins_login_names_the_organization(monkeypatch: pytest.
     monkeypatch.setattr(creds, "wait", lambda account, found, seconds, steps: {"step": "done"})
     context = SimpleNamespace(read_stdin=lambda: "the-code\n")
     args = SimpleNamespace(request=request, code=True, wait=0)
-    creds.claude_login(cast(Any, SimpleNamespace()), args, cast(Any, context))
+    # the hub's view names no written record (an older hub): nothing to compare
+    creds.claude_login(_account({}), args, cast(Any, context))
     assert sent == [((device, KEYS), "claude.login", {"code": "the-code", "owner": org}, request, {"org": org})]
     # a user's own login: the code alone, no organization
     prepared["org"] = None

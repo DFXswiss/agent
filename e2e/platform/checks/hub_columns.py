@@ -1118,7 +1118,7 @@ work_placement: operations | id:uuid work_start:number session_id:uuid task_id:u
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
-  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time
+  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number

@@ -290,6 +290,8 @@ rejected for every other item.
   seals items to the VM's boot key (P7).
   **For a session on a device of an organization** (the recorded exception of
   ADR-538 section 6, until D-538-1) that device opens the item and hands it to its own VM.
+  A `test.run` of such a session that the hub placed on another own device of the organization has its items opened by
+  that target, only while its attempt runs ([ADR-1776](1776-placed-test-runs.md#amendment-of-2026-12-28-the-hub-knows-the-vault-items-of-a-run), amendment of 2026-12-28).
   **Residual, stated plainly:**
   that device's runner process holds the plain value in memory while it opens it and writes it into the job spec on
   the helper's standard input over its SSH channel (never an argument, a file of the runner, an event or a log line),
