@@ -656,7 +656,7 @@ Runner, the session's device (source):
 - `agent_runner/workvm/service.py` `HubLink.start_request` returns the state `placed` with its placement.
 - `agent_runner/workvm/manager.py` `_central_start`: on `placed` no local `attempt()`; the work VM's record names the target and the placement, and the start waits for the target's report `started` within the queue's deadline.
 - `Deps.shell_for(vm)` returns a `RemoteShell` for a placed VM, so every call through `shell(...)` works unchanged: `jobs.start_argv` of `workvm_exec`, `_wait`, `_kill`, `_jobs`, the `HELPER apply` of `push` and `_mirror`, the `HELPER pack` of `_sync` and `pack_into`, `packfile` of `fetch_file` and the browser helper.
-- `stop` and `release` of a placed VM end its placement at the hub, and the target deletes the VM; the mirror's manifests (`records.mirror`, `records.set_mirror`) stay with the source, which holds the session's workspace anyway.
+- `release` of a placed VM ends its placement at the hub, and the target deletes the VM; `stop` keeps the disk on the target until `kept_until`; the mirror's manifests (`records.mirror`, `records.set_mirror`) stay with the source.
 
 Runner, the target device, a new `agent_runner/workvm/remote.py`:
 
