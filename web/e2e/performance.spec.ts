@@ -1,7 +1,8 @@
 // Performance budget of 06-web.md section 12.2 on the production build (minified, as released), on desktop and both
 // phones: the initial JavaScript fits the guard of the build (`INITIAL_JS_BUDGET`, 225 KiB gzip), and the first screen
-// (sign-in) is interactive within 3 s on a mid-range phone profile – CPU throttled ×4 and the "Fast 3G" network of
-// Chrome's DevTools. The build is served gzip
+// (sign-in) is interactive on a mid-range phone profile – CPU throttled ×4 and the "Fast 3G" network of Chrome's
+// DevTools –, its time measured and reported against the budget of 3 s without failing the test (ADR-3753). The build
+// is served gzip
 // compressed with the hub's headers and `/v1/config` (`fixtures/server.ts`), as the edge in front of the hub delivers
 // it (decision WEB-13). This spec does not use the coverage fixture: the minified build is not the build under coverage.
 // It runs after every other project of the suite (`PERFORMANCE` of playwright.config.ts): the profile is a phone, not a
@@ -17,6 +18,7 @@ import { buildWeb } from '../scripts/build.mjs';
 import { PORT, WEB_DIR } from './fixtures/env.ts';
 import { handler } from './fixtures/server.ts';
 import { CSP_BINDING, type CspViolation } from './fixtures/test.ts';
+import { over, reportTimes } from './helpers/time-report.ts';
 
 /** Time to interactive of 06-web.md section 12.2. */
 export const TTI_BUDGET_MS = 3000;
@@ -117,7 +119,9 @@ test('the initial JavaScript of the production build fits its guard', () => {
   test.info().annotations.push({ type: 'initial JS', description: `${(total / 1024).toFixed(1)} KiB gzip` });
 });
 
-test('the first screen is interactive within 3 s with CPU ×4 and Fast 3G', async ({ browser }, info) => {
+test('the first screen becomes interactive with CPU ×4 and Fast 3G, its time reported against 3 s', async ({
+  browser,
+}, info) => {
   const runs: number[] = [];
   for (let run = 0; run < 3; run += 1) {
     // the spec's own server answers the configuration (`testConfig`, without `features`): the start page of net free
@@ -137,5 +141,6 @@ test('the first screen is interactive within 3 s with CPU ×4 and Fast 3G', asyn
   const description = `median ${median} ms of ${runs.join(', ')} ms`;
   info.annotations.push({ type: 'time to interactive', description });
   console.log(`time to interactive (${info.project.name}): ${description}`);
-  expect(median).toBeLessThanOrEqual(TTI_BUDGET_MS);
+  // the time is measured and reported against its budget, and fails no test (ADR-3753)
+  reportTimes(`time to interactive (${info.project.name})`, over('median', median, TTI_BUDGET_MS), info);
 });
