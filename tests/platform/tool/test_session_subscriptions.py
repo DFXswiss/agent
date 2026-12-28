@@ -125,32 +125,56 @@ def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
 
 
 @pytest.mark.parametrize("provider", ["claude", "openai"])
-def test_a_served_subscription_the_user_gave_away_is_named_by_the_address_its_entry_carries(
+def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_address_its_entry_carries(
     tool: Tool, hub: HubFake, account: User, provider: str
 ) -> None:
-    """The user held it at the use and holds another one of the same program now: the address the hub returns with the
-    entry, or why there is none; "no longer in your list" only for an entry of an older hub that carries neither."""
+    """The user held it at the use and holds another one of the same program now, which stays the user's own: `own`
+    false with the label and no owner, as every shared one, and as title the address the hub returns with the entry, or
+    why there is none; "no longer in your list" only for an entry of an older hub that carries neither."""
     acme = team(tool, "Acme")
     if provider == "openai":
-        second(hub, account, PROGRAM_LOGINS["decodable"][0])
+        kept = second(hub, account, PROGRAM_LOGINS["decodable"][0])
     else:
-        add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+        kept = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     given, unstored, silent = uuid7(), uuid7(), uuid7()
     known = _sealed_for(tool, acme, given, "given@example.com")
-    entries = [_served(record, account.id, 0.3, provider=provider) for record in (given, unstored, silent)]
+    entries = [_served(record, account.id, 0.2, provider=provider) for record in (given, unstored, silent, kept)]
     entries[0]["address"], entries[1]["address"] = known, {"sealed": None, "missing": "admins"}
     sessions_of(hub).served[session] = _block("subscription", _now(entries[0]), *entries)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
-    assert [item["title"] for item in found["served"]] == [
+    *away, mine = found["served"]
+    assert [item["title"] for item in away] == [
         "given@example.com",
-        subaddresses.missing("admins", unstored, org=account.id)["title"],
+        # the repair never names the user as the organization
+        subaddresses.missing("admins", unstored)["title"],
         subaddresses.missing("gone", silent)["title"],
     ]
+    for item, record in zip((found["now"], *away), (given, given, unstored, silent), strict=True):
+        assert (item["own"], item["name"], item["label"]) == (False, None, f"shared-{record[-8:]}")
+        assert (item["subscription_id"], item["provider"]) == (record, provider)
+        assert "owner_id" not in item
+        assert "email_text" not in item
     assert found["now"]["title"] == "given@example.com"
     assert "sealed" not in found["served"][0]
+    assert (mine["own"], mine["owner_id"], "label" in mine) == (True, account.id, False)
+
+
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_login_the_hub_calls_the_users_primary_one_stays_the_own_one(
+    tool: Tool, hub: HubFake, account: User, provider: str
+) -> None:
+    """`primary` is true only while the owner at the use holds the login, so it is the user's own one although the list
+    does not hold it."""
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    entry = _served(uuid7(), account.id, 0.5, primary=True, provider=provider)
+    sessions_of(hub).served[session] = _block("subscription", _now(entry), entry)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    for item in (shown["subscriptions"]["now"], *shown["subscriptions"]["served"]):
+        assert (item["own"], item["owner_id"], "label" in item) == (True, account.id, False)
 
 
 @pytest.mark.parametrize("workspace", [True, False])
