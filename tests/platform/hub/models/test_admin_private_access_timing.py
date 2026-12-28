@@ -76,6 +76,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
+from tests.platform.hub.models.test_program_limits_timing import _plan
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
@@ -314,10 +315,17 @@ def _ms(found: list[tuple[float, float]], index: int) -> list[float]:
     return [round(item[index] * 1000, 1) for item in found]
 
 
-def _plan(keys: Keys, statement: str, params: Any) -> str:
+def _members_by_key(keys: Keys, statement: str, params: dict[str, Any]) -> None:
+    """The plan of `statement` reads `hub.org_member`, and every read has an organization or a principal in its index
+    condition: none is a sequential scan or an index read whole."""
     with keys.hub.pool.connection() as connection:
-        found = connection.execute(f"EXPLAIN {statement}", params).fetchall()
-    return "\n".join(str(row[0]) for row in found)
+        nodes = _plan(connection, statement, params)
+    reads = [node for node in nodes if node.get("Relation Name") == "org_member"]
+    assert reads, nodes
+    for node in reads:
+        # a bitmap heap scan carries the condition of its index scan as its recheck condition
+        condition = str(node.get("Index Cond") or node.get("Recheck Cond"))
+        assert ".org_id = " in condition or ".principal_id = " in condition, node
 
 
 def _selected(
@@ -327,8 +335,7 @@ def _selected(
     writer = keys.bill.scene.writer
     names = {"org": private, "owner": writer.id, "device": keys.device.id, **shared.FEATURE_NAMES}
     for condition in (shared.ON_DEVICE, shared.ON_ORG_DEVICE):
-        plan = _plan(keys, shared.ADMIN_ORGS + condition, names)
-        assert "Seq Scan on org_member" not in plan, plan
+        _members_by_key(keys, shared.ADMIN_ORGS + condition, names)
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
         released = shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
