@@ -2,7 +2,7 @@
 // the first one): no test waits inside, and the pace holds over the new process that follows a failed test.
 import { test } from '../fixtures/environment.ts';
 
-// shorter than the wait before each test
+// often shorter than the wait before a test, which counts into no timeout of a test
 test.describe.configure({ timeout: 4_000 });
 
 test('the first test', async ({ request }) => {
