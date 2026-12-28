@@ -2176,8 +2176,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`resource`, `identity`) PK, `last_hour`
   - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): a page of the quota chart lists its identities from it; not exported
 - Table: `github_quota_scarcest`
-  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`
-  - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported
+  - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
+  - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
+    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
   - Notes: the executors' reports and the passes of the hub's own meter (`hub_meter`, ADR-1914 section 2a) added up per hour as `github_budget_count` per minute (class `additive`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the capacity view `GET /v1/platform/github-capacity`; not exported.
