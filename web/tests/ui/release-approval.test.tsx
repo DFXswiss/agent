@@ -2035,6 +2035,18 @@ describe("the person's own act (ADR-3726)", () => {
     expect(screen.queryByTestId('release.approve.github')).toBeNull();
   });
 
+  it('offers the act in place of the checks GitHub requires', async () => {
+    const checks = {
+      lock: 'github_requires_checks',
+      exception: { reason: 'github_requires_checks', checks: ['unit'] },
+    };
+    const made = await ready({ ...checks, own: own() });
+    inApp(made.t, made.auth.credentials, null);
+    expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('release anyway');
+    expect(screen.queryByTestId('release.exception.required.item')).toBeNull();
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+  });
+
   it('opens to a person without a merge grant of the platform, also with nothing open', async () => {
     const made = await ready({ own: own({ conditions: [] }) }, { grant: false });
     await withExecutor(made.t);

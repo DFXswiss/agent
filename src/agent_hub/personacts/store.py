@@ -5,12 +5,14 @@ own connected account, so GitHub judges the right at the write and nobody gains 
 
 - **Judged** (`judge`): what holds an act now, from the hub's own tables alone. `refusal` is what GitHub would refuse
   too - the wrong state, a conflict, a right the account does not have (`rights`) -, and nothing lifts it. `conditions`
-  are the platform's own, and what GitHub's rules hold (`GITHUB_HOLDS`), which only the role `admin` passes. A right the
-  hub does not know refuses. What the hub does not know of GitHub's rules refuses nothing: GitHub judges the write.
+  are the platform's own, and what GitHub's rules hold (`GITHUB_HOLDS`). Who may pass those the hub cannot know, a
+  ruleset's bypass list names others than administrators, so they refuse nothing: GitHub judges the write. A right the
+  hub does not know refuses.
 - **Asked** (`create`, `POST /v1/orgs/{org}/person-acts`): the act with the head pinned, every condition the person
   passes over (`passed_over`) and the request `github.person_act`, sealed to the central executor. A list that leaves a
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
-  The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next.
+  The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next;
+  only an assessment that was not read (`checks_unread`) has to be named itself.
   Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
   (`release`), never here (`release_approval_required`).
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
@@ -79,14 +81,15 @@ NEEDS = {
 """The role GitHub asks for each act."""
 OF_THE_AUTHOR = frozenset({READY, CLOSE, REOPEN})
 """What GitHub lets the author of a pull request do without that role."""
-ADMIN = "admin"
 GITHUB_HOLDS = {"blocked": "github_blocked", "behind": "github_behind"}
-"""GitHub's words for a head one of its own rules holds, which only an administrator passes."""
+"""GitHub's words for a head one of its own rules holds."""
 ANSWER_WITHIN = timedelta(minutes=16)
 """How long after its creation an act without an outcome may still get one: the 15 minutes of a device request."""
 SHOWN = 10
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
 """The conditions the checks of the head make: their summaries, the gate over them, and each check with its state."""
+UNREAD = "checks_unread"
+"""The whole assessment of the head was not read, its reviews and migrations included."""
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
     " workflow, branch, passed_over, role, role_read_at, release_id, created_at, written_at, outcome, outcome_at"
@@ -221,10 +224,10 @@ def _merge(found: Pull) -> Judged:
     if found.draft and found.node_id is None:
         return Judged("facts_missing")
     held = found.holds()
-    codes = ["checks_unread"] if found.blockers is None else list(found.blockers)
+    codes = [UNREAD] if found.blockers is None else list(found.blockers)
     named = (("draft", found.draft), ("frozen", found.frozen), ("opt_out", found.off), (str(held), held is not None))
     conditions = dict.fromkeys([*(code for code, applies in named if applies), *codes])
-    return Judged(None, tuple(conditions), ADMIN if held else NEEDS[MERGE])
+    return Judged(None, tuple(conditions), NEEDS[MERGE])
 
 
 def _ready(found: Pull) -> Judged:
@@ -303,10 +306,14 @@ def judge(connection: Connection, scope: Scope, asked: Asked, right: rights.Righ
 
 def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = False) -> bool:
     """A present condition the person did not name. The checks move by themselves while one decides, so an open check
-    the person named covers every check in every state; and once the act is `ordered`, a check holds it no more. GitHub
-    merges a pinned head at once, and what its own rules require it judges itself at the write."""
+    the person named covers every check in every state. `UNREAD` stands for more than checks, so it is named itself.
+    Once the act is `ordered`, neither holds it any more: GitHub merges a pinned head at once, and what its own rules
+    require it judges itself at the write."""
     checks = ordered or any(OF_CHECKS.fullmatch(code) for code in given)
-    return any(code not in given and not (checks and OF_CHECKS.fullmatch(code)) for code in present)
+    return any(
+        code not in given and not (checks and OF_CHECKS.fullmatch(code) and (ordered or code != UNREAD))
+        for code in present
+    )
 
 
 def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetime) -> None:

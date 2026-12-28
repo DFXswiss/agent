@@ -6,8 +6,9 @@ grant of the platform and passes its conditions over, each by its name, in the s
 
 - **Open** (`merge`): the person's own account merges the pull request with a merge commit, as the release text says
   (`METHOD`). Only what makes the text wrong refuses: not open, no fresh facts, no merge GitHub computed. The freeze,
-  the overview, the checks, the reviews and the workgroup's criteria are conditions. What GitHub's own rules hold - a
-  required check, a missing review, a rule, a head behind its base - needs the role `admin`.
+  the overview, the checks, the reviews and the workgroup's criteria are conditions, and so is what GitHub's own rules
+  hold - a required check, a missing review, a rule, a head behind its base: GitHub judges at the write whether the
+  account may pass them.
 - **Merged on GitHub** (`rollout`): the person merged there, and the approval orders the rollout of exactly that merge
   alone. The hub takes it when its own facts show the pull request merged at the text's head (`merged_as`); it writes
   nothing on GitHub. A person with a merge grant of `main` needs no named account for it, everybody else a *confirmed*
@@ -39,7 +40,6 @@ METHOD = "merge"
 ON_GITHUB = "merged_on_github"
 """The one condition of a rollout: the platform did not merge the release."""
 UNCONFIRMED = "account_unconfirmed"
-HELD_BY_GITHUB = frozenset({merge_word.REVIEW, merge_word.BLOCKED, merge_word.BEHIND})
 _MERGED = (
     "SELECT p.state, p.base, p.head, p.head_sha, g.merge_sha, f.head_sha, f.parent_base, f.tree"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -59,8 +59,9 @@ _HELD = (
     "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over FROM hub.person_act a"
     " JOIN hub.release_request q ON q.id = a.release_id"
     " JOIN hub.merge_request m ON m.person_act = a.id AND m.state = 'queued' AND m.id = q.merge_request_id"
-    " WHERE a.id = %s"
+    " WHERE a.id = %s FOR UPDATE OF m"
 )
+"""Locked until the write is recorded: a cancel (`merging.requests`) comes before it, or finds it written."""
 
 
 @dataclass(frozen=True)
@@ -111,15 +112,14 @@ def conditions(connection: Connection, org: UUID, shown: Shown, found: exception
         if applies
     ]
     if found is None or found.state == exception.UNREAD:
-        return Judged(None, (*codes, "checks_unread"))
+        return Judged(None, (*codes, store.UNREAD))
     codes += found.blockers
     if found.workgroup is not None:
         codes.append(found.workgroup)
     if found.state != exception.GREEN:
         codes.append(f"checks_{found.state}")
     codes += [f"{check.state}: {check.name}" for check in found.open]
-    held = bool(HELD_BY_GITHUB & set(found.blockers)) or bool(exception.needed(found.open, found.rules))
-    return Judged(None, tuple(dict.fromkeys(codes)), store.ADMIN if held else store.NEEDS[store.MERGE])
+    return Judged(None, tuple(dict.fromkeys(codes)), store.NEEDS[store.MERGE])
 
 
 def merged_as(connection: Connection, org: UUID, number: int, release: Release | None = None) -> tuple[str | None, str]:

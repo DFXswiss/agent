@@ -146,6 +146,8 @@ def test_a_condition_the_person_did_not_name_refuses(checkpoints: Checkpoints) -
         (["checks_red"], ["text"], True, False),
         (["checks", "text"], ["checks"], True, True),
         (["release_reviews"], ["checks_red"], True, True),
+        (["checks_unread"], ["checks_red"], True, False),
+        (["checks_red"], ["checks_unread"], False, False),
         ([], [], False, False),
     ],
 )
@@ -188,15 +190,17 @@ def test_an_unread_head_is_a_condition_like_any_other(checkpoints: Checkpoints) 
 
 
 @pytest.mark.parametrize(("state", "code"), [("blocked", "github_blocked"), ("behind", "github_behind")])
-def test_what_githubs_own_rule_holds_only_an_administrator_passes(
+def test_what_githubs_own_rule_holds_github_judges_at_the_write(
     checkpoints: Checkpoints, state: str, code: str
 ) -> None:
-    acts = Acts(checkpoints, role="maintain")
+    """A ruleset's bypass list names others than administrators, and the hub does not see it."""
+    acts = Acts(checkpoints, role="triage")
     conditions_of(checkpoints, [], state=state)
     assert acts.shown("merge") == ("right_missing", [code])
     assert reason(acts.ask("merge", code)) == (409, "conflict", "right_missing")
-    right(checkpoints, "admin")
+    right(checkpoints, "write")
     assert acts.shown("merge") == (None, [code])
+    assert reason(acts.ask("merge"))[2] == "conditions_changed"
     assert acts.ask("merge", code)[0] == 200
 
 
