@@ -551,8 +551,12 @@ class PlacedTarget:
     async def _stopped(self, vm: WorkVm) -> bool:
         """Whether the VM is stopped: no job runs in it, so its job list is answered empty, as a device answers for a
         stopped VM of its own (`WorkVms._status`). The answer neither starts the VM nor is a use of it: the source's
-        idle pass asks for the list, and would otherwise start the VM at the moment both devices count it as unused."""
-        current = await records.get(self.workvms.deps.db, vm.id)
+        idle pass asks for the list, and would otherwise start the VM at the moment both devices count it as unused. A
+        stop in progress is waited for (the VM's lock) and settled first, as in `_ready`: the list must not wait for it
+        there, where it would start the VM again."""
+        async with self.workvms._lock(vm.id):
+            current = await records.get(self.workvms.deps.db, vm.id)
+        current = await self.workvms._settled(current)
         return current is not None and current.state == "stopped"
 
     async def _volume(self, running: WorkVm, holder: LocalSession) -> jobs.ShellResult:
