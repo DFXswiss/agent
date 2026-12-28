@@ -281,7 +281,7 @@ describe.each([
     expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
     hub.failGet.clear();
-    t.client.on('GET /v1/me/subscriptions', () => hub.list());
+    t.client.on(OWN_LIST, () => ({ ...hub.list(), total: 2 }));
     fireEvent.click(screen.getByTestId('submanage.retry'));
     await counted(2);
     await waitFor(() => expect(screen.queryByTestId('submanage.failed')).toBeNull());
@@ -368,7 +368,7 @@ describe('Manage subscriptions: while the list is read', () => {
     await screen.findByTestId('submanage.list');
     await counted(2);
     const { until, release } = late();
-    if (slow === null) t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    if (slow === null) t.client.on(OWN_LIST, () => until.then(() => ({ ...hub.list(), total: 2 })));
     else hub.heldGet.set(id(slow), until);
     fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
     await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
@@ -434,7 +434,7 @@ describe('Manage subscriptions: while the list is read', () => {
     const { t, hub } = await page(view.path, fill, watched);
     await waitFor(() => expect(number()).toMatch(/2/));
     const { until, release } = late();
-    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    t.client.on(OWN_LIST, () => until.then(() => ({ ...hub.list(), total: 2 })));
     const retry = await screen.findByTestId('submanage.retry');
     seen = [];
     fireEvent.click(retry);

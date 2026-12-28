@@ -1,5 +1,0 @@
-6b0a3ea6,0,0,new,GET /o/{org}/github/all
-6b0a3ea6,0,0,new,GET /o/{org}/t/{task}/ci
-6b0a3ea6,0,0,new,GET /o/{org}/t/{task}/ci/checks
-6b0a3ea6,0,0,new,GET /o/{org}/t/{task}/pulls/linked
-6b0a3ea6,0,0,new,GET /settings/connections/github

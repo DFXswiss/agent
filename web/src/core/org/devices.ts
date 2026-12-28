@@ -345,6 +345,10 @@ export function listedRows(rows: readonly DeviceRow[], more: boolean): readonly 
   return more ? rows.filter((row) => row.hub !== null) : rows;
 }
 
+/** Whether a platform device is a member of the org by its verified log. */
+export const hasPlatformDevice = (state: OrgState): boolean =>
+  [...state.principals.values()].some((p) => p.kind === DEVICE && p.removedSeq === null && p.platformSeq !== null);
+
 /** The retirement mark the hub's row of a device carries (ADR-1006), null for a device that is not retired. */
 const retirementOf = (row: DeviceRow): DeviceRetirement | null => row.hub?.retired ?? null;
 

@@ -4603,6 +4603,7 @@ The measured values open by themselves only for the warnings of the host beside 
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
+  While the log names a platform device, the page also reads the retired ones among them (`?retired=only&kind=platform`), only to leave them out of its list.
   The detail stays open when newer devices push its device out of the ten; it closes when the organization no longer has the device.
   From then on the hub's list is read until it names that device, again every 15 s, so the detail never shows what an earlier read said.
   The page of the device `/o/:org/devices/:device`, where a name of the list page leads, shows the same detail with the first ten VMs always in sight.

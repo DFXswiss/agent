@@ -132,7 +132,7 @@ export function SubscriptionManager() {
     },
   ];
   // the hub's number alone decides on the way to the full list, never what of the first rows opens here
-  const more = whole && total !== null && total > limit;
+  const more = total !== null && total > limit;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
       {adding === 'one' && <AddSubscription onAdded={added} onClose={() => setAdding('none')} />}

@@ -2324,7 +2324,12 @@ export function PlatformFleetVmsScreen() {
           {orgs.map((org) => (
             <NameSource key={org} org={org} label={false} />
           ))}
-          <StaleFailure read={failure} failed="platform-fleet.vms.failed" testId="platform-fleet.vms" />
+          <StaleFailure
+            read={failure}
+            failed="platform-fleet.vms.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.vms"
+          />
         </>
       }
       searchLabel={t('platform-fleet.vms.search')}
@@ -2415,7 +2420,12 @@ export function PlatformFleetOrgsScreen() {
           {orgs.map((org) => (
             <NameSource key={org} org={org} label={false} />
           ))}
-          <StaleFailure read={failure} failed="platform-fleet.orgs.failed" testId="platform-fleet.orgs" />
+          <StaleFailure
+            read={failure}
+            failed="platform-fleet.orgs.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.orgs"
+          />
         </>
       }
       searchLabel={t('platform-fleet.orgs.search')}

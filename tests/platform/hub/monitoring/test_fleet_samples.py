@@ -430,7 +430,8 @@ def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
     cut = reader.get(path, params={"limit": "1"}).json()
     assert (cut["devices_total"], cut["vms_total"], cut["summary"]) == (count, held, whole["summary"])
     assert (cut["devices"], len(cut["vms"])) == (devices[:1], min(1, devices[0]["vms_total"]))
-    assert refused(reader, path, part="orgs") == ["/part"]
+    assert refused(reader, path, part="people") == ["/part"]
+    assert refused(reader, path, part="orgs") == ["/device"]
     assert refused(reader, path, device=watch.own.id) == ["/device"]
     assert refused(reader, path, part="vms", device="x") == ["/device"]
     assert refused(reader, path, part="vms", before="x") == ["/before"]

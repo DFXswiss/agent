@@ -1834,7 +1834,9 @@ describe('platform overview: one device', () => {
         : { ...page, orgs: all.slice(0, 10), next_before: 'next' };
     });
     mount(w, at, `/platform/fleet/${DEVICE}`);
-    const orgs = within(await screen.findByTestId('platform-fleet.device.orgs'));
+    await screen.findByTestId('platform-fleet.device.values.toggle');
+    openDeviceValues();
+    const orgs = within(screen.getByTestId('platform-fleet.device.orgs'));
     expect(orgs.getAllByTestId('platform-fleet.org')).toHaveLength(10);
     const link = orgs.getByTestId('platform-fleet.device.orgs-list.show-all');
     expect(link).toHaveTextContent('Show all 12');

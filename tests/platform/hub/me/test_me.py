@@ -757,8 +757,9 @@ def test_the_number_of_the_passkeys_is_exact_above_the_bound_of_the_lists(
     with browser.hub.pool.connection() as connection:
         for _ in range(4):
             connection.execute(
-                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at) VALUES (%s, %s, %s, %s)",
-                (secrets.token_bytes(32), uuid.UUID(account.user_id), b"\x04" + bytes(64), now),
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (secrets.token_bytes(32), uuid.UUID(account.user_id), b"\x04" + bytes(64), now, now),
             )
     assert client.get("/v1/me/passkeys", params={"limit": "1"}).json()["total"] == 5
     assert client.get("/v1/me", params={"passkeys": "1"}).json()["passkeys_total"] == 5

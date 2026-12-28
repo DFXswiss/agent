@@ -109,7 +109,7 @@ function OrgList({
   const whole = state.kind === 'ready';
   const total = found?.numbers?.total ?? null;
   const asking = whole ? (found?.numbers?.waiting ?? null) : null;
-  const more = whole && total !== null && total > limit;
+  const more = total !== null && total > limit;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
       {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}

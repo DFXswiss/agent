@@ -287,6 +287,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one, and ' +
       'the reads of its opened VMs, which render nothing',
   },
+  'src/ui/screens/devices/DeviceVmsScreen.tsx': {
+    count: 1,
+    reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',

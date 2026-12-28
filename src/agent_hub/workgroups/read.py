@@ -54,11 +54,11 @@ the stable order `enrolled_at DESC, id DESC` with `next_before` (a page of candi
 capacity change between two pages and would make a ranked page skip or repeat devices).
 
 `org_devices` also takes the filters `retired` (`RETIRED`), `kind` (`KINDS`) and `device`, and `candidates` the filter
-`search`, a part of the device ID (`device_search`), so a chooser asks for the few devices that match instead of reading every page. Every page of both
-names the `total` of the devices the filter leaves, counted in the statement of the rows up to `DEVICES_TOTAL_MAX`: a
-client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not depend on the cursor, but may
-change between two requests. The list without `before`/`limit` names none. The VMs of `org_devices` are read for the
-devices of the answer only.
+`search`, a part of the device ID (`device_search`), so a chooser asks for the few devices that match instead of reading
+every page. Every page of both names the `total` of the devices the filter leaves, counted in the statement of the rows
+up to `DEVICES_TOTAL_MAX`: a client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not
+depend on the cursor, but may change between two requests. The list without `before`/`limit` names none. The VMs of
+`org_devices` are read for the devices of the answer only.
 """
 
 from __future__ import annotations
@@ -93,8 +93,8 @@ RETIRED = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NO
 """The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
 without the devices a platform operator retired, or only those (ADR-1006)."""
 KINDS = {"org": " AND d.kind = 'org'", "platform": " AND d.kind = 'platform'"}
-"""The values of the query parameter `kind` of `GET /v1/orgs/{org}/devices` and the condition of each: the organization's
-own devices, or the platform devices that serve it."""
+"""The values of the query parameter `kind` of `GET /v1/orgs/{org}/devices` and the condition of each: the
+organization's own devices, or the platform devices that serve it."""
 ONE = " AND m.principal_id = %(device)s"
 """The condition of `device` of `org_devices`: the one device of that ID."""
 SEARCHED = " AND strpos(d.id::text, %(search)s) > 0"

@@ -174,15 +174,15 @@ describe('the open device invitations', () => {
 });
 
 describe('one device', () => {
-  it('reads the list of the hub on until it names the device', async () => {
+  it('asks the hub for that device alone, however many are newer', async () => {
     const { w, dev1, dev2 } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
-      String(target).includes('before=')
+      String(target).includes(`device=${dev1}`)
         ? { devices: [hubDevice(dev1)], next_before: null }
         : { devices: [hubDevice(dev2)], next_before: 'c1' },
     );
     mount(w, `${dev1}/vms`);
-    await waitFor(() => expect(targets(w, 'devices')).toHaveLength(2));
+    await waitFor(() => expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?device=${dev1}&limit=1`]));
     expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
     expect(await screen.findByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev1);
   });

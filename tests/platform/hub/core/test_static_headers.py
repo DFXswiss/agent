@@ -363,7 +363,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
     # GitHub identities with their free share (06-web.md section 4.0)
-    assert len(SPA_ROUTES) == 217
+    assert len(SPA_ROUTES) == 218
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
