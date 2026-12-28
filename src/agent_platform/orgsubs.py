@@ -346,8 +346,9 @@ def _held_account(
 
 def _not_compared(record_id: str, code: str) -> dict[str, str]:
     """An entry of `not_compared`: a subscription of the organization whose account is unknown here, since its record
-    does not open, and why (`unverifiable`, as `subscriptions org` names it). It may be of the compared account."""
-    return {"id": record_id, "unverifiable": code}
+    does not open, and why (`unverifiable`, as `subscriptions org` names it). It may be of the compared account. Only
+    subscriptions of the second program are compared, so its provider is known without opening it."""
+    return {"id": record_id, "provider": PROGRAM_PROVIDER, "unverifiable": code}
 
 
 def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str, Any]:
@@ -895,7 +896,8 @@ def _back_one(account: Account, org: str, record_id: str) -> dict[str, Any]:
 
 
 def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
-    """Move every pending item of the job, one request each; the job's status afterwards."""
+    """Move every pending item of the job, one request each; the job's status afterwards. Every entry of `items` names
+    its `provider` as `moved` does (`_stored`), null when an older hub sends none."""
     view = _job(account, org, job)
     direction = view["transfer"].get("direction")
     target = None if direction == "to_org" else account.user_id
@@ -907,7 +909,7 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     programs = _program_ids(account, org, to_org=target is None) if pending else frozenset()
     moved = [_move(account, org, job, record_id, target, program=record_id in programs) for record_id in pending]
     final = _job(account, org, job)
-    items = final["items"]
+    items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
 
 

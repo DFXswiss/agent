@@ -71,6 +71,7 @@ export const orgRequests = (state: StoreState): number | null =>
 export interface OrgSubscriptionRow {
   readonly key: string;
   readonly org: string;
+  /** Its program and so its provider (`providerName`). */
   readonly program: Program;
   /** The second program's login names the record's ID: every record but the primary one without a name and a note,
    *  whose plain login every device takes. */

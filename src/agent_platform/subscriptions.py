@@ -1326,7 +1326,8 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
     waits its `retry_after` and is read again in the next round. The use of every subscription whose login is done is
-    set at the end (`_used`)."""
+    set at the end (`_used`). Every result names its `provider`: each login is one of the first program
+    (`claude.login`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
@@ -1368,7 +1369,7 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
     return {
         "subscriptions": [
-            {"name": entry["name"], **_used(account, record_id, entry, results[record_id])}
+            {"name": entry["name"], **_used(account, record_id, entry, results[record_id]), "provider": FIRST_PROVIDER}
             for record_id, entry, _prepared in started
         ]
     }

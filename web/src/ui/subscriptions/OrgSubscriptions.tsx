@@ -3,8 +3,8 @@
 // every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` -
 // exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
 //
-// - `OrgEntryRow`: one of them in the list - titled with its address, its own name beside it, its organization, what it
-//   needs with the cause (`needText`) and since when, and its actions: "Log in now" (the login of KOR-69 on a device of
+// - `OrgEntryRow`: one of them in the list - titled with its address, its own name and its provider beside it, its
+//   organization, what it needs with the cause (`needText`) and since when, and its actions: "Log in now" (the login of KOR-69 on a device of
 //   the organization's key, automatic with its own mailbox, so the provider's check for humans is shown here and the
 //   admin's click goes to the device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check
 //   it, `SubscriptionMailbox` with `org`).
@@ -22,6 +22,7 @@ import {
   type OrgSubscriptions as Loaded,
   orgWaiting,
 } from '../../core/subscriptions/orgs';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -105,6 +106,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
+        <span className="text-gray-600" data-testid="orgsubs.row.provider">
+          {providerName(row.program)}
+        </span>
         {blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
             {needText(row.need!)}

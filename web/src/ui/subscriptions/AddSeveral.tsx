@@ -2,8 +2,8 @@
 // of a new account, its own mailbox; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and
 // one button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
 // own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
-// row as soon as its login started (`LoginRequest`: stages, the check for humans, link and code, done or failed);
-// "again" restarts the login of that row alone. No record is written before its login is complete: the device stores it
+// row, which names its provider (SUB-PROVIDER), as soon as its login started (`LoginRequest`: stages, the check for
+// humans, link and code, done or failed); "again" restarts the login of that row alone. No record is written before its login is complete: the device stores it
 // with the account's own address and the mailbox of its row, then its use is set (`CompleteSubscription.tsx`). A login
 // that fails leaves nothing behind.
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +21,7 @@ import {
 } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import type { PreparedRequest } from '../../core/requests/client';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -128,6 +129,10 @@ function Started({
     >
       {/* by the entered name: until the login is complete there is no record that names its address */}
       <h4 className="font-semibold [overflow-wrap:anywhere]">{entry.name}</h4>
+      {/* every login of a batch is one of the first program (`startSubscriptionLogin`) */}
+      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider="claude">
+        {providerName('claude')}
+      </p>
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>

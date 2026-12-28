@@ -171,6 +171,9 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
     expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
+    // each names its provider, also the one that does not open here
+    const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
+    expect(shown).toEqual(['Claude', 'ChatGPT', 'ChatGPT', 'ChatGPT']);
     for (const [index, id] of [plain, named].entries()) {
       fireEvent.click(within(row(id)).getByTestId('orgsubs.row.login'));
       await waitFor(() => expect(d.sent).toHaveLength(index + 1));

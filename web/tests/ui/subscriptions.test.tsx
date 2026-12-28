@@ -15,7 +15,7 @@ import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
-import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
+import { KIND, OPERATOR_ROLE, programRow } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -2207,8 +2207,23 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the longest waiting first; the platform at work asks nobody
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
     expect(found[2]).toHaveTextContent(
-      'Subscription “claude@example.com (Night)”Check needed – pass the check now · for 13 h',
+      'Subscription “claude@example.com (Night)”ClaudeCheck needed – pass the check now · for 13 h',
     );
+    // every entry names its provider (SUB-PROVIDER), the own login of the second program too
+    const providers = () =>
+      screen.getAllByTestId('attention.subscription.provider').map((el) => [el.dataset.provider, el.textContent]);
+    expect(providers()).toEqual(found.map(() => ['claude', 'Claude']));
+    cleanup();
+    const second = programRow({
+      key: id(9),
+      provider: 'openai',
+      measuredAt: null,
+      unreadable: false,
+      need: { cause: 'token_expired', blocker: 'manual', since: NOW - H },
+      verified: true,
+    });
+    mount(t, [{ path: '/', element: <SubscriptionRequests rows={[second]} asking={null} now={NOW} /> }], '/');
+    await waitFor(() => expect(providers()).toEqual([['openai', 'ChatGPT']]));
     cleanup();
     render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
