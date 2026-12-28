@@ -640,13 +640,64 @@ def test_a_reload_without_a_next_worker_takes_no_more_prompts(
     if end == "raised":
         with pytest.raises(OSError, match="no process"):
             manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+        assert failures(context) == ["agent_exited"]
     else:
         assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
-        assert state_of(context) == end
+    assert state_of(context) == ("stopped" if end == "stopped" else "failed")
     assert manager._reloading == {}
     refused()
     assert len(launcher.processes) == 1
     assert len(turns(launcher)) == before
+
+
+def failures(context: ControlContext) -> list[Any]:
+    return [record.get("reason") for record in records(context, "session.state") if record["state"] == "failed"]
+
+
+def set_state(context: ControlContext, state: str) -> None:
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state=state))
+
+
+@pytest.mark.parametrize("end", ["turned", "unwritten", "closing"])
+def test_a_reload_that_leaves_no_worker_ends_the_session(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """`test_reload.test_a_replacement_that_ends_without_a_next_run_leaves_no_running_session` has the same for the
+    first program: ``agent_exited``, but at the end of the control process the next one finds the session."""
+    launcher = started(manager, context)
+    events: list[str] = []
+    real_stop_unit = manager.system.stop_unit
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(manager.system, "stop_unit", real_stop_unit)
+        if end == "turned":
+            set_state(context, "working")
+        if end == "closing":
+            manager._closed.set()
+            raise OSError("read-only file system")
+        real_stop_unit(name)
+
+    def unwritten(_session_id: str, _sentence: str) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(manager.system, "stop_unit", meanwhile)
+    monkeypatch.setattr(manager, "_emit", lambda event, _sid: events.append(event))
+    if end == "turned":
+        assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
+    else:
+        monkeypatch.setattr(manager, "_add_notice", unwritten)
+        with pytest.raises(OSError, match="read-only"):
+            manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+    manager._closed.clear()  # the fixture closes the manager itself
+    assert (manager._reloading, manager._codex) == ({}, {})
+    assert len(launcher.processes) == 1
+    if end == "closing":
+        assert (state_of(context), failures(context), events) == ("idle", [], [])
+    else:
+        assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
+        assert events == ["agent_ended", "agent_ended"]
 
 
 class SteppedLock:
@@ -1110,6 +1161,26 @@ def test_an_idle_session_goes_on_after_a_restart_of_the_control_process(
     assert "failed" not in state_records(context)
     assert context.state.session(SESSION).token_sha256 != token  # type: ignore[union-attr]
     assert again.reattach() == {}
+
+
+def test_a_turn_that_ends_while_the_restart_stops_its_unit_leaves_no_session_without_a_worker(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    set_state(context, "working")
+    real_stop_unit = again.system.stop_unit
+
+    def turn_ends(name: str) -> None:
+        monkeypatch.setattr(again.system, "stop_unit", real_stop_unit)
+        set_state(context, "idle")
+        real_stop_unit(name)
+
+    monkeypatch.setattr(again.system, "stop_unit", turn_ends)
+    again.reattach()
+    assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
+    assert (again._reloading, again._codex) == ({}, {})
+    assert len(launcher.processes) == 1
 
 
 def test_a_window_that_waits_for_its_first_prompt_still_waits_after_a_restart(
