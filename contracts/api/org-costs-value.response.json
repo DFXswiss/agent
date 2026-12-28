@@ -335,7 +335,7 @@
             "items": {
               "$ref": "#/$defs/tier"
             },
-            "description": "the plans of the record's provider in the order of the tier list: the tiers an assignment of this subscription takes (any other is 400 request_invalid with the pointer of its tier); absent from an older hub, which counts claude_subscription records only and takes the first six"
+            "description": "the plans of the record's provider in the order of the tier list: the tiers an assignment of this subscription takes (any other is 400 request_invalid with the pointer of its tier); absent from an older hub, which counts the records of one provider only and takes the first six"
           }
         },
         "required": [

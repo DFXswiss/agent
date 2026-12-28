@@ -62,9 +62,10 @@ A `<list>` names the cases of the tests: `pytest --collect-only -q`, `vitest lis
 
 A run is entered from the reports of one call, so the reports of all of its parts belong into one call. It says `fail`
 when one of its tests failed, and `pass` only when every test the source holds for it ran with every case and passed; a
-test the definition lists under `skipped` need not run. A run of which a test is missing or skipped, and none failed, is
-no result: its row stays as it is, and the call names it. The start is the one of its first test, so the row is as old
-as its oldest part.
+test the definition lists under `skipped` need not run. A pytest test that failed as its `xfail` expects passed: the
+platform suite's marks are strict (`xfail_strict`), so one that passes against its mark has failed. A run of which a
+test is missing or skipped, and none failed, is no result: its row stays as it is, and the call names it. The start is
+the one of its first test, so the row is as old as its oldest part.
 
 A test passes only when the given reports hold every case the list names, so a report with cases needs its list. A case
 that failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in
@@ -110,6 +111,8 @@ HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignore
 """Its columns; a file or a row from before the last one is read as well."""
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
+EXPECTED_FAILURE = "pytest.xfail"
+"""The type of the `<skipped>` pytest writes for a test that failed as expected."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
 """The test directories of the Playwright configurations of the repository."""
 TIME = "%Y-%m-%dT%H:%M:%SZ"
@@ -240,8 +243,10 @@ def junit(text: str, cores: str, root: Path) -> Cases:
     for suite in ET.fromstring(text).iter("testsuite"):
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
-            skip = skip_result(case.find("skipped"))
-            result = "fail" if bad else "pass" if skip is None else skip
+            left_out = case.find("skipped")
+            # a test that failed as its `xfail` says ran, and pytest writes it as a skip of this type
+            did_run = left_out is None or left_out.get("type") == EXPECTED_FAILURE
+            result = "fail" if bad else "pass" if did_run else skip_result(left_out) or ""
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:

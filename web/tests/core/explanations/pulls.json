@@ -113,6 +113,7 @@
     "pulls.every.capped": "state",
     "pulls.every.release.empty": "empty",
     "pulls.every.uncounted": "state",
+    "pulls.every.work.code.failed": "error",
     "pulls.every.work.none": "state",
     "pulls.every.work.step.fork_head": "state",
     "pulls.every.work.step.person_merge": "state",
