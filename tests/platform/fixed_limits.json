@@ -4566,7 +4566,10 @@
    "/$defs/orchestration_passes/properties/events/maximum": "page",
    "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer",
    "/$defs/github_right/properties/account_id/anyOf/0/maximum": "integer",
-   "/$defs/person_act/properties/passed_over/maxItems": "answer"
+   "/$defs/person_act/properties/passed_over/maxItems": "answer",
+   "/$defs/person_act_asked/properties/number/anyOf/0/maximum": "integer",
+   "/$defs/person_act_asked/properties/passed_over/maxItems": "answer",
+   "/$defs/person_act_asked/properties/run_id/anyOf/0/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -6979,6 +6982,9 @@
    "/properties/acts/items/properties/conditions/maxItems": "answer",
    "/properties/acts/maxItems": "page",
    "/properties/newest/maxItems": "page",
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/api/org-person-pulls-post.request.json": {
    "/properties/number/maximum": "integer"
   },
   "contracts/audit/pr.person_act.json": {

@@ -9,9 +9,11 @@ The body (`contracts/requests/github.person_act.request.json`) names the act wit
 neither the hub nor the body alone and writes only when every check holds, in this order:
 
 1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
-2. the body has the form of its act (`_formed`); the merge of a release of DFXswiss/agent carries the approval of the
-   release text, which verifies as in `release_review` and names exactly this pull request and head, and no other act
-   carries one (`_governed`);
+   What an agent of the person asked for the person confirmed in their browser, which sealed and signed this request
+   (`agent_hub.stepconfirm.gate.ACT`), so this check knows no exception for an agent;
+2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
+   of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
+   `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
 3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
    operator's account (`credentials.acting.opened_for_approval`);
 4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names
@@ -72,6 +74,8 @@ REASONS = {
 """The outcome of an act the hub ended, by its reason; every other one is `act_stale`."""
 FIELDS = ("act", "repo", "number", "base", "head_sha", "method", "run_id", "workflow", "branch")
 """The act as the body and the hub's answer name it."""
+ONLY = "failed_only"
+"""A re-run of the failed jobs alone: beside `FIELDS`, in a `rerun` alone, and never any other value than true."""
 PULL = frozenset({"number", "base", "head_sha"})
 NEEDS: dict[str, frozenset[str]] = {
     "merge": PULL | {"method"},
@@ -113,12 +117,13 @@ def _well(name: str, value: object) -> bool:
 def _formed(body: dict[str, Any]) -> dict[str, Any]:
     """The act of the body (check 2 of the module docstring); `act_invalid` for anything else."""
     needs = NEEDS.get(str(body.get("act")))
-    if needs is None or set(body) != {*FIELDS, "approval"}:
+    only = {ONLY: True} if body.get("act") == "rerun" and body.get(ONLY) is True else {}
+    if needs is None or set(body) != {*FIELDS, *only, "approval"}:
         raise Ended(INVALID)
     named = needs | {"repo"}
     if not all(_well(name, body[name]) if name in named else body[name] is None for name in FIELDS[1:]):
         raise Ended(INVALID)
-    return {name: body[name] for name in FIELDS}
+    return {name: body[name] for name in FIELDS} | only
 
 
 def _governed(flow: Flow, act: dict[str, Any]) -> None:
@@ -187,7 +192,8 @@ async def _write(github: GitHubClient, act: dict[str, Any], node: str | None) ->
     elif name in ("close", "reopen"):
         await github.request("PATCH", pull, body={"state": "closed" if name == "close" else "open"})
     elif name == "rerun":
-        await github.request("POST", f"{repo}/actions/runs/{act['run_id']}/rerun")
+        again = "rerun-failed-jobs" if act.get(ONLY) else "rerun"
+        await github.request("POST", f"{repo}/actions/runs/{act['run_id']}/{again}")
     elif name == "dispatch":
         await github.request(
             "POST", f"{repo}/actions/workflows/{act['workflow']}/dispatches", body={"ref": act["branch"]}

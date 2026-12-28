@@ -825,6 +825,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "person_act": (Kept(ORG, ("id",)),),
         "github_account": (Kept(_user(), ("user_id",)),),
         "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
+        # a pull request a person named (20261228164500_person_acts_any_repository): overwritten by each read of the job
+        # `personacts.pulls`; the times of asking and reading alone keep nothing
+        "person_pull": (Kept(ORG, ("person_id", "org_id", "repo", "number"), bumped=("asked_at", "read_at")),),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing

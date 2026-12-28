@@ -1,0 +1,24 @@
+{
+  "repo": "dfxswiss/example",
+  "number": 41,
+  "state": null,
+  "draft": null,
+  "base": null,
+  "head": null,
+  "head_sha": null,
+  "right": {
+    "account_id": 101,
+    "role": null,
+    "read_at": null,
+    "reason": "right_unread"
+  },
+  "acts": [],
+  "release_wg": null,
+  "newest": [],
+  "outside": {
+    "outcome": null,
+    "waiting": true,
+    "asked_at": "2026-12-28T12:29:50.000Z",
+    "read_at": null
+  }
+}

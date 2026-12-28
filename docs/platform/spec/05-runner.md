@@ -4692,6 +4692,8 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 `github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
 It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
+An act an agent asked for reaches it signed by the person like every other one, because the person's browser signs it with the confirmation.
+A `rerun` with `failed_only` runs only the failed jobs again.
 The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
 It then asks the hub once whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.

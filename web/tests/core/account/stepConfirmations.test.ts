@@ -12,6 +12,7 @@ import {
   loadConfirmations,
   parseConfirmations,
 } from '../../../src/core/account/stepConfirmations';
+import { askedAct, HEAD } from '../personacts/acts-hub';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
 vi.mock('../../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
@@ -48,6 +49,7 @@ describe('the open confirmations', () => {
         route: ROW.route,
         target: ROW.target,
         fields: [],
+        act: null,
         createdAt: Date.parse(ROW.created_at),
         expiresAt: Date.parse(ROW.expires_at),
       },
@@ -84,6 +86,14 @@ describe('the open confirmations', () => {
     expect(parseConfirmations(null)).toEqual([]);
   });
 
+  it('reads the act on GitHub whole, and leaves out a row that shows none', () => {
+    const acts = { ...ROW, method: 'POST', route: '/v1/orgs/{org}/person-acts' };
+    const [row] = parseConfirmations({ confirmations: [{ ...acts, act: askedAct() }] });
+    expect(row?.act).toMatchObject({ order: { act: 'merge', head_sha: HEAD }, over: ['draft'] });
+    const broken = [acts, { ...acts, act: null }, { ...acts, act: askedAct({ head_sha: 'x' }) }];
+    expect(parseConfirmations({ confirmations: broken })).toEqual([]);
+  });
+
   it('names a known step in words', () => {
     expect(STEP_WORDS[`${ROW.method} ${ROW.route}`]).toBe('agent-revoke');
     expect(STEP_WORDS['POST /v1/orgs/{org}/log']).toBe('org-trust');
@@ -105,6 +115,14 @@ describe('the decision of the person', () => {
     expect(request.mock.calls).toEqual([
       ['POST', '/v1/me/step-confirmations/a%2Fb/confirm', { body: { assertion: ASSERTION } }],
     ]);
+  });
+
+  it('carries the request the person signed for the act it shows', async () => {
+    fresh.assertion.mockResolvedValue(ASSERTION);
+    const request = vi.fn().mockResolvedValue({});
+    const sealed = { header: {}, ct: 'YQ' } as never;
+    await confirmStep(request, CREDENTIALS, 'a', sealed);
+    expect(request.mock.calls[0]![2]).toEqual({ body: { assertion: ASSERTION, request: sealed } });
   });
 
   it('confirms nothing when the passkey gesture is cancelled', async () => {

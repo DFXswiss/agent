@@ -1,0 +1,40 @@
+// An act on GitHub an agent of the person asks for, whole, before the person confirms it (ADR-3726, "The command line"):
+// what it does, in which repository, on which pull request with its head and its base, how it merges, and every
+// condition it passes over. The confirmation signs exactly what stands here.
+import type { AskedAct } from '../../core/personacts/acts';
+import { useI18n } from '../i18n';
+import { actName, Conditions } from './words';
+
+export function AskedActView({ asked }: { readonly asked: AskedAct }) {
+  const { t } = useI18n();
+  const { order, over } = asked;
+  const lines: readonly (readonly [string, string])[] =
+    order.act === 'rerun'
+      ? [['run', String(order.run_id)]]
+      : order.act === 'dispatch'
+        ? [
+            ['workflow', order.workflow],
+            ['branch', order.branch],
+          ]
+        : [
+            ['pull', String(order.number)],
+            ['base', order.base],
+            ['head', order.head_sha],
+            ...(order.method === undefined ? [] : [['method', t(`acts.method.${order.method}`)] as const]),
+          ];
+  const shown = [['act', t(`acts.do.${actName(order)}`)], ['repo', order.repo], ...lines] as const;
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="confirmations.act">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        {shown.map(([name, value]) => (
+          <div key={name} className="contents" data-field={name}>
+            <dt className="text-gray-700">{t(`acts.asked.${name}`)}</dt>
+            <dd className="break-all font-medium text-gray-900">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {over.length > 0 && <Conditions codes={over} testId="confirmations.act.conditions" />}
+      <p className="m-0 text-sm text-gray-700">{t(over.length > 0 ? 'acts.logged' : 'acts.named')}</p>
+    </div>
+  );
+}

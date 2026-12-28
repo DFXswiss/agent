@@ -4,6 +4,12 @@
 // person confirmed exactly that request here with a fresh passkey assertion. Only the Agent API is read and written:
 // `GET /v1/me/step-confirmations`, `POST .../{id}/confirm {assertion}` (the proof of `freshAssertion`, as before a
 // further passkey) and `POST .../{id}/decline {}`. The agent tool's twin is `agent_platform/security.py`.
+//
+// An act of the person on GitHub (`PERSON_ACTS`, ADR-3726) shows whole (`act`), and its confirmation carries the request
+// the person's own identity signed for exactly that act (`request`): an agent only asks, and never signs it. A row of
+// that step without an act in form is left out, so nobody confirms what they do not see.
+import type { Envelope } from '../crypto/request';
+import { type AskedAct, askedOf } from '../personacts/acts';
 import { isRecord } from '../registry';
 import type { Credentials } from './ceremony';
 import { freshAssertion } from './proof';
@@ -24,6 +30,8 @@ export interface StepConfirmation {
   readonly route: string;
   readonly target: string;
   readonly fields: readonly (readonly [string, StepField])[];
+  /** The act of the person on GitHub the request asks for, null for every other step. */
+  readonly act: AskedAct | null;
   readonly createdAt: number;
   readonly expiresAt: number;
 }
@@ -57,6 +65,9 @@ const fieldsOf = (value: unknown): (readonly [string, StepField])[] => {
     .sort(([a], [b]) => a.localeCompare(b));
 };
 
+/** The step of an act of the person on GitHub. */
+const PERSON_ACTS = 'POST /v1/orgs/{org}/person-acts';
+
 /** The catalog key (`confirmations.step.<key>`) of each step in words, by `METHOD route`; another step shows as is. */
 export const STEP_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/me/agents': 'agent-confirm',
@@ -77,6 +88,7 @@ export const STEP_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/agent-pairings/{pairing_id}/orchestrator-handover': 'orchestrator-handover',
   'POST /v1/orgs/{org}/log': 'org-trust',
   'POST /v1/orgs/{org}/invites': 'org-admin',
+  [PERSON_ACTS]: 'person-act',
 };
 
 /** The routes on which a request can make an admin, and the fields the hub itself adds there (`orgs.appoint.SHOWN`).
@@ -118,9 +130,11 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
       expiresAt === null
     )
       continue;
+    const act = askedOf(row.act);
+    if (act === null && `${method} ${route}` === PERSON_ACTS) continue;
     const admin = ADMIN_STEPS.has(`${method} ${route}`);
     const fields = fieldsOf(row.fields).filter(([name]) => admin || !ADMIN_FIELDS.has(name));
-    found.push({ id, agentId, method, route, target, fields, createdAt, expiresAt });
+    found.push({ id, agentId, method, route, target, fields, act, createdAt, expiresAt });
   }
   return found;
 }
@@ -131,10 +145,16 @@ export async function loadConfirmations(request: SignedRequest): Promise<StepCon
 }
 
 /** `POST /v1/me/step-confirmations/{id}/confirm` with a fresh passkey assertion (a cancelled gesture rejects with
- *  `CeremonyCancelled`). */
-export async function confirmStep(request: SignedRequest, credentials: Credentials, id: string): Promise<void> {
+ *  `CeremonyCancelled`); `sealed` is the person's own request for the act the confirmation shows. */
+export async function confirmStep(
+  request: SignedRequest,
+  credentials: Credentials,
+  id: string,
+  sealed: Envelope | null = null,
+): Promise<void> {
   const assertion = await freshAssertion(request, credentials);
-  await request('POST', `${PATH}/${encodeURIComponent(id)}/confirm`, { body: { assertion } });
+  const body = { assertion, ...(sealed !== null && { request: sealed }) };
+  await request('POST', `${PATH}/${encodeURIComponent(id)}/confirm`, { body });
 }
 
 /** `POST /v1/me/step-confirmations/{id}/decline`. */

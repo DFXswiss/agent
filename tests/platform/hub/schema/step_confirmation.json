@@ -13,12 +13,16 @@
     ["decided_at", "timestamp with time zone"],
     ["outcome", "text"],
     ["proven_by", "text"],
-    ["used_at", "timestamp with time zone"]
+    ["used_at", "timestamp with time zone"],
+    ["act", "jsonb"],
+    ["envelope", "jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)"
+      "the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)",
+      "act and envelope: the act of the person on GitHub an agent asks for, and the request the person's browser sealed",
+      "for it (ADR-3726, migration 20261228164500_person_acts_any_repository)"
     ],
     "writer": [
       "decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)"

@@ -357,11 +357,12 @@ The hub is operated as exactly one process
   - Request → Response: `{action}` (`pause`, `resume`) → as the read; `409 conflict` `no_orchestrator` without a hosted orchestrator
 - Endpoint: `GET /v1/me/step-confirmations`
   - Right: user (feature `step_confirmation`, ADR-1750 gap G1)
-  - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in); the web client and every agent of the user read it
+  - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields,act}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50, each with the decisive fields of its body (`fields`, with the defaults the handler fills in), and with `act`, the whole act on GitHub it asks for (ADR-3726), null for every other step; the web client and every agent of the user read it
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, every open confirmation, bounded: 10001 means more than 10000.
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
   - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`)
-  - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`
+  - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;
+    for a confirmation with an `act` also `request`, the device request `github.person_act` (§4.10) the person sealed for exactly that act (`400 request_invalid` without it, and with it for another step)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/decline`
   - Right: user
   - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires
@@ -893,21 +894,31 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `checks` and its `total` are never null: `[]` and `0` for a head without checks and for a release pull request that is not open.
     Every page of `checks` also carries `checks_state`, `open`, `exception`, `lock` and `own`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/person-acts?repo=&number=` / `POST /v1/orgs/{org}/person-acts` **(new, ADR-3726, contracts/changes/ADR-3726.md)**
-  - Right: org:member / org:member, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
-  - Request → Response: → `{repo, number, state, draft, base, head_sha, right, acts, release_wg, newest}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
-    The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold; read audit `read.org.person_acts`.
+  - Right: org:member / org:member; an agent of the person only with the person's step confirmation (`agents.scope.ORCHESTRATOR_EXCEPTIONS`), without one `403 forbidden` reason `human_only`; a session `403 mode_needs_instruction`
+  - Request → Response: → `{repo, number, state, draft, base, head, head_sha, right, acts, release_wg, newest, outside}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, failed_only, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
+    The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
+    `outside` is null for a pull request the hub keeps.
+    For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due.
+    Unless the outcome is `read`, `state`, `draft`, `base`, `head` and `head_sha` are null and `acts` is empty; `right` is then the one of that read.
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:
-    `not_open`, `not_closed`, `not_draft`, `not_mergeable`, `facts_missing`, `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
+    `not_open`, `not_closed`, `not_draft`, `not_mergeable`, `facts_missing`, `release_base` (a merge into `main`, `master` or `staging` of a repository the hub does not keep), `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
     `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which only the role `admin` passes.
+    In a repository the hub does not keep these are `draft`, `frozen`, GitHub's two and `github_unread`, when GitHub said no word on its rules.
     `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it).
     `newest` are the newest 10 acts on the pull request `{id, act, person_id, head_sha, passed_over, role, created_at, state, outcome, outcome_at}`, `state` `waiting`, `done` or `failed`; an act without an outcome for 16 minutes is `failed` with `act_unanswered`.
-    The `POST` also takes `rerun` (`run_id`) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
-    Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown` or `run_active`;
+    The `POST` also takes `rerun` (`run_id`, with `failed_only` true its failed jobs alone) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
+    Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown`, `run_active` or `nothing_failed`;
     `409 conflict` reason `conditions_changed` with the present conditions in `detail.open_conditions` when `passed_over` leaves one out, because the person decided on something else.
     One open check among them covers every check of the head in every state, and once the act is ordered no check holds it.
-    `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
+    `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`.
+    An agent sends `request` null: the confirmation shows the person this act, their browser signs it, and the hub takes the request from the confirmation; the conditions of such an act hold at most 8192 characters together (`400 request_invalid`)
+- Endpoint: `POST /v1/orgs/{org}/person-pulls` **(new, ADR-3726, contracts/changes/ADR-3726-ANY-REPOSITORY.md)**
+  - Right: org:member; a session `403 mode_needs_instruction`
+  - Request → Response: `{repo, number}` → as `GET /v1/orgs/{org}/person-acts`: the caller names a pull request of a repository the hub does not keep, and the job `personacts.pulls` reads it at GitHub within seconds, with the role of the caller's account; no request waits for GitHub.
+    Naming it again asks for a new read, at most one in 10 seconds; at most 100 pull requests of one person wait at a time (`429 rate_limited`).
+    A pull request of a kept repository is not named: its page is answered as it is, `404 not_found` for one the hub does not keep there
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager
   - Request → Response: → `{frozen, set_by, set_at, can_manage}` / `{frozen}` → `merge_freeze`: the emergency stop of every merge of the organization (`hub.merge_freeze`), set only by a live merge manager (anyone else `403 forbidden` reason `not_merge_manager`), never by a session; it holds no text; audit `org.merge_freeze {frozen}`; read audit `read.org.merge_freeze`
@@ -4304,10 +4315,11 @@ The central executor answers once, `done` with the `outcome` and `final`, and po
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
 
-A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflow, branch, approval}` (ADR-3726) is one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
-Every field that is not of the act is null; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
+A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflow, branch, failed_only?, approval}` (ADR-3726) is one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
+Every field that is not of the act is null; `failed_only` is there only as `true` and only for `rerun`; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
 It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity signed is carried out, never one of an agent or a session.
+For an act an agent asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
 Before its one write the central executor names the account of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing at GitHub.
 The hub gives one permission per request, so a write whose answer was lost (`act_unclear`) is never repeated.
 The central executor answers once, `done` with the `outcome`, the GitHub `login` and `final`, and posts the same outcome beside the sealed response:

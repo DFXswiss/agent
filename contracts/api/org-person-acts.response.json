@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-person-acts.response.json",
   "title": "GET /v1/orgs/{org}/person-acts response",
-  "description": "What the caller may do on the pull request with their own GitHub account (ADR-3726), from the hub's own tables only: right is the account's right in the repository, acts names each act with refusal - why GitHub would refuse it too, or why the hub does not know the right - and conditions, what the platform or GitHub's rules hold and the caller passes over with it. merge of a release of DFXswiss/agent is refused release_approval_required: it goes with the release approval. release_wg is, for such a release, the workgroup its approval is given in when the caller may write in it - the one of the bound production target -, else null. newest are the newest 10 acts on the pull request.",
+  "description": "What the caller may do on the pull request with their own GitHub account (ADR-3726), from the hub's own tables only: right is the account's right in the repository, acts names each act with refusal - why GitHub would refuse it too, or why the hub does not know the right - and conditions, what the platform or GitHub's rules hold and the caller passes over with it. merge of a release of DFXswiss/agent is refused release_approval_required: it goes with the release approval. release_wg is, for such a release, the workgroup its approval is given in when the caller may write in it - the one of the bound production target -, else null. newest are the newest 10 acts on the pull request. outside is null for a pull request of a repository the hub keeps; for one the caller named (POST /v1/orgs/{org}/person-pulls) in any other repository it says what came of the hub's last read of it: outcome read, unknown (GitHub shows the hub no such pull request, or the caller's account may not read the repository), unread (no answer) or null before the first read ended, and waiting while a newer read is asked for. While there are no facts, state, draft, base, head and head_sha are null and acts and newest are empty.",
   "type": "object",
   "properties": {
     "repo": {
@@ -15,30 +15,65 @@
       "maximum": 2147483647
     },
     "state": {
-      "type": "string",
-      "enum": [
-        "open",
-        "closed",
-        "merged"
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed",
+            "merged"
+          ]
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "draft": {
-      "type": "boolean"
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "base": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 255
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "head": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 255,
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        {
+          "type": "null"
+        }
+      ],
       "description": "the head branch"
     },
     "head_sha": {
-      "type": "string",
-      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "right": {
       "$ref": "objects.json#/$defs/github_right"
@@ -104,6 +139,56 @@
       "items": {
         "$ref": "objects.json#/$defs/person_act"
       }
+    },
+    "outside": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "unknown",
+                    "unread"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "waiting": {
+              "type": "boolean"
+            },
+            "asked_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "read_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "outcome",
+            "waiting",
+            "asked_at",
+            "read_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -117,7 +202,8 @@
     "right",
     "acts",
     "release_wg",
-    "newest"
+    "newest",
+    "outside"
   ],
   "additionalProperties": false
 }

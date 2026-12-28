@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
 
@@ -282,22 +281,11 @@ def test_a_recorded_review_is_no_condition_of_ready(checkpoints: Checkpoints) ->
     assert set(acts.shown("ready")[1]) <= set(before)
 
 
-def test_an_agent_and_a_session_are_refused(checkpoints: Checkpoints) -> None:
-    """A person's own explicit act in the browser: nobody orders it for them."""
+def test_an_agent_and_a_session_bring_no_request_of_their_own(checkpoints: Checkpoints) -> None:
+    """Only the person's browser signs an act: an agent asks for it (`test_every_repository`), a session never does."""
     acts = Acts(checkpoints)
     for client in (local_client(checkpoints, acts.writer.id), session_client(checkpoints, acts.writer.id)):
-        assert acts.ask("close", actor=client)[0] in (401, 403)
-    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
-
-
-def test_a_session_that_speaks_for_a_person_orders_nothing(checkpoints: Checkpoints) -> None:
-    """The second barrier behind the route's sign-in: the act itself refuses a session, before it looks at anything."""
-    acts = Acts(checkpoints)
-    scope = store.Scope(UUID(acts.writer.id), UUID(acts.org), acts.hub.clock())
-    asked = store.Asked(act="close", repo=KEPT, number=NUMBER, base="develop", head_sha=HEAD)
-    with acts.hub.pool.connection() as connection, pytest.raises(HubError) as refused:
-        store.create(connection, scope, asked, (), acts.sealed(), root_key=b"", session=True)
-    assert refused.value.code == "mode_needs_instruction"
+        assert acts.ask("close", actor=client)[0] in (400, 401, 403)
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 

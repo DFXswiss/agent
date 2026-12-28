@@ -653,6 +653,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // the acts of a person on GitHub (ADR-3726)
   'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
+  'src/ui/personacts/AskedActView.tsx': { count: 1, reason: 'the fields of one act on GitHub (six at most)' },
   'src/ui/personacts/PersonActs.tsx': {
     count: 5,
     reason:

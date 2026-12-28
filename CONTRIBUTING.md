@@ -418,7 +418,10 @@ The review does not change files.
   - What GitHub's own rules hold, a head that is blocked or behind its base, needs the role `admin` of the account in that repository.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
   - The head is pinned, the act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
-  - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
+  - Only the person gives such an act: in the browser, or by confirming with the passkey exactly the request their own local agent or hosted orchestrator asks for, which their browser then signs.
+    No session, no subagent and no automatic path gives one.
+  - It works for every repository the organization's GitHub connection reaches.
+    In one the hub does not keep, no condition of the platform but the freeze exists, and `main`, `master` and `staging` are merged on github.com only.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   Only **A person's own act** above passes over what this rule and the rules below ask for.

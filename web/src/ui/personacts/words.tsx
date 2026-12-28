@@ -15,6 +15,8 @@ export const OWN = [
   'right_unread',
   'right_missing',
   'own_pull',
+  'github_unread',
+  'nothing_failed',
   'facts_missing',
   'conditions_changed',
   'not_draft',
@@ -79,6 +81,15 @@ export function reasonText(t: T, code: string): string {
   const key = reasonKey(code);
   return key === 'merge.reason.other' ? t('acts.reason.other', { code }) : t(key, reasonValues(code));
 }
+
+/** The words of a refusal of an act: into a release base the hub refuses a person's act only in a repository it does not
+ *  keep, and the text names the way that works. */
+export const refusalText = (t: T, code: string): string =>
+  code === 'release_base' ? t('acts.refused.release_base') : reasonText(t, code);
+
+/** The name of an act in the catalog (`acts.do.<name>`): a re-run of the failed jobs alone has its own. */
+export const actName = (order: { readonly act: string; readonly failed_only?: true }): string =>
+  order.failed_only === true ? 'rerun_failed' : order.act;
 
 /** Everything the person passes over, whole: nothing is confirmed unseen. */
 export function Conditions({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {

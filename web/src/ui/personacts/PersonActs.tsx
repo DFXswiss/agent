@@ -1,8 +1,11 @@
 // "With your GitHub account" on the page of a pull request (ADR-3726, rule E-102): beside what the platform refuses, a
 // person does what GitHub lets them do - merge, mark ready, approve, close, reopen, run a workflow again or start one.
 //
-// - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
-//   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
+// - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; for one
+//   that does not keep the repository the page names the pull request (`askPull`), the hub reads it in the background
+//   and the page reads the stored state (`outside`): quiet words while it waits, when GitHub did not answer, and when
+//   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible. The runs of the branch
+//   are there for a kept repository only.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
 //   to the hub from the person's sealed record when the hub does not know it (`nameAccount`), once.
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
@@ -17,6 +20,8 @@ import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
 import {
+  askPull,
+  type Facts,
   loadActs,
   loadRuns,
   nameAccount,
@@ -43,12 +48,14 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
-import { Conditions, reasonText } from './words';
+import { Conditions, reasonText, refusalText } from './words';
 import '../../core/i18n/lazy/acts';
 
 /** How often the page reads again while it is visible, and while an act is being written. */
 export const EVERY_MS = 30_000;
 export const WAITING_MS = 3_000;
+/** How often a visible page asks for a new read of a pull request outside the kept repositories. */
+export const ASK_MS = 60_000;
 const BUTTON = `${KIT_BUTTON} disabled:opacity-50`;
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 const SHORT = 12;
@@ -66,6 +73,14 @@ export interface OwnPlace {
 
 type Read = { readonly kind: 'loading' | 'absent' | 'failed' } | { readonly kind: 'ready'; readonly answer: Answer };
 
+/** Whether the page asks the hub to read the pull request now: the organization does not keep it, or its last read is
+ *  over; one that GitHub does not show the platform is asked for once per visit (`last` null: not yet). */
+function asksNow(answer: Answer | null, last: number | null): boolean {
+  if (answer === null || last === null) return answer === null || answer.outside?.waiting === false;
+  if (answer.outside === null || answer.outside.waiting || answer.outside.outcome === 'unknown') return false;
+  return Date.now() - last >= ASK_MS;
+}
+
 /** The acts of one organization (module comment); `connected` is false once the person turned out to have no account. */
 function useActs(org: string, pull: PullRef) {
   const { app } = useAppEnv();
@@ -73,11 +88,18 @@ function useActs(org: string, pull: PullRef) {
   const [connected, setConnected] = useState(true);
   const absent = useRef(false);
   const newest = useRef(0);
+  const asked = useRef<number | null>(null);
   const reload = useCallback(() => {
     if (absent.current) return;
     newest.current += 1;
     const mine = newest.current;
-    loadActs(app.tasks, org, pull).then(
+    const load = async () => {
+      const answer = await loadActs(app.tasks, org, pull);
+      if (mine !== newest.current || !asksNow(answer, asked.current)) return answer;
+      asked.current = Date.now();
+      return askPull(app.tasks, org, pull);
+    };
+    load().then(
       (answer) => {
         if (mine !== newest.current) return;
         absent.current = answer === null;
@@ -94,7 +116,8 @@ function useActs(org: string, pull: PullRef) {
   }, [reload]);
   useFreshReload(app.store, reload, EVERY_MS);
   const answer = read.kind === 'ready' ? read.answer : null;
-  const waiting = answer !== null && answer.newest.some((item) => item.state === 'waiting');
+  const waiting =
+    answer !== null && (answer.outside?.waiting === true || answer.newest.some((item) => item.state === 'waiting'));
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = setInterval(reload, WAITING_MS);
@@ -134,6 +157,18 @@ function RightLine({ answer, connected }: { readonly answer: Answer; readonly co
   );
 }
 
+/** What a pull request outside the kept repositories says of its own read, while nothing of it is known. */
+function Unread({ answer }: { readonly answer: Answer }) {
+  const { t } = useI18n();
+  const { waiting, outcome } = answer.outside!;
+  const state = waiting ? 'waiting' : outcome === 'unknown' ? 'unknown' : 'unread';
+  return (
+    <p role="status" className="m-0 text-sm text-gray-700" data-testid="acts.outside" data-state={state}>
+      {t(`acts.outside.${state}`)}
+    </p>
+  );
+}
+
 /** Why an act has no button, with what else holds it. */
 function Held({ offer }: { readonly offer: Offer }) {
   const { t } = useI18n();
@@ -144,7 +179,7 @@ function Held({ offer }: { readonly offer: Offer }) {
       data-reason={offer.refusal}
     >
       <span className="font-medium">{t('acts.held', { act: t(`acts.do.${offer.act}`) })}</span>
-      <span className="text-gray-700">{reasonText(t, offer.refusal!)}</span>
+      <span className="text-gray-700">{refusalText(t, offer.refusal!)}</span>
     </div>
   );
 }
@@ -194,7 +229,9 @@ const RUN_RING: Readonly<Record<string, 'ok' | 'bad' | 'cancel' | 'wait' | 'work
   in_progress: 'work',
 };
 
-type RunItem = Run & { readonly repo: string; readonly onAgain: () => void };
+type RunItem = Run & { readonly repo: string; readonly onAgain: (failedOnly: boolean) => void };
+/** The conclusions with a job GitHub counts as failed. */
+const FAILED: readonly (string | null)[] = ['failure', 'timed_out', 'cancelled'];
 const runKey = (item: RunItem): string => String(item.id);
 
 function RunRow({ item }: RowProps<RunItem>) {
@@ -218,8 +255,13 @@ function RunRow({ item }: RowProps<RunItem>) {
       <code className="font-mono text-xs">{item.head_sha.slice(0, SHORT)}</code>
       <TimeLabel at={Date.parse(item.created_at)} testId="acts.run.at" />
       {item.conclusion !== null && (
-        <button type="button" className={BUTTON} onClick={item.onAgain} data-testid="acts.run.again">
+        <button type="button" className={BUTTON} onClick={() => item.onAgain(false)} data-testid="acts.run.again">
           {t('acts.do.rerun')}
+        </button>
+      )}
+      {FAILED.includes(item.conclusion) && (
+        <button type="button" className={BUTTON} onClick={() => item.onAgain(true)} data-testid="acts.run.failed">
+          {t('acts.do.rerun_failed')}
         </button>
       )}
     </div>
@@ -233,7 +275,7 @@ function Runs({
   onAsk,
 }: {
   readonly org: string;
-  readonly answer: Answer;
+  readonly answer: Answer & Facts;
   readonly onAsk: (order: Order, target: string) => void;
 }) {
   const { app } = useAppEnv();
@@ -264,7 +306,11 @@ function Runs({
   const items = found.runs.map((run): RunItem => ({
     ...run,
     repo,
-    onAgain: () => onAsk({ act: 'rerun', repo, run_id: run.id }, `${run.workflow ?? ''} #${run.id}`.trim()),
+    onAgain: (failedOnly) =>
+      onAsk(
+        { act: 'rerun', repo, run_id: run.id, ...(failedOnly && { failed_only: true as const }) },
+        `${run.workflow ?? ''} #${run.id}`.trim(),
+      ),
   }));
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="acts.runs">
@@ -319,7 +365,7 @@ function Runs({
   );
 }
 
-/** The acts of one organization that keeps the pull request. */
+/** The acts of one organization that keeps the pull request, or whose GitHub connection reaches it. */
 function OrgActs({
   org,
   pull,
@@ -351,6 +397,16 @@ function OrgActs({
           <span className="text-red-800">{t('acts.failed')}</span>
           <Again onClick={reload} testId="acts.retry" />
         </div>
+      </section>
+    );
+  // of several organizations only those say something that GitHub shows the pull request
+  if (named && answer.outside?.outcome === 'unknown' && !answer.outside.waiting) return null;
+  if (answer.state === null)
+    return (
+      <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
+        <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
+        {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
+        <Unread answer={answer} />
       </section>
     );
   const { repo, number, base, head_sha: head, acts, newest } = answer;
@@ -404,14 +460,16 @@ function OrgActs({
           />
         </div>
       )}
-      <Disclosure summary={t('acts.runs')} testId="acts.branch">
-        <Runs
-          key={newest[0]?.id}
-          org={org}
-          answer={answer}
-          onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
-        />
-      </Disclosure>
+      {answer.outside === null && (
+        <Disclosure summary={t('acts.runs')} testId="acts.branch">
+          <Runs
+            key={newest[0]?.id}
+            org={org}
+            answer={answer}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}` })}
+          />
+        </Disclosure>
+      )}
       {asked !== null && (
         <ActDialog
           org={org}

@@ -539,6 +539,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("person_act", ORG_ROWS),
     TableRule("github_account", USER_ROWS),
     TableRule("github_right", ORG_ROWS),
+    # the pull requests people named in repositories the hub does not keep (20261228164500_person_acts_any_repository)
+    TableRule("person_pull", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),

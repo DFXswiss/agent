@@ -12,6 +12,8 @@ import {
   ACT_FAILURES,
   ACT_OUTCOMES,
   ACTS,
+  askedOf,
+  askPull,
   loadActs,
   loadRuns,
   nameAccount,
@@ -32,11 +34,15 @@ import {
   connectAccount,
   actsPage,
   actsRoute,
+  askedAct,
   HEAD,
+  outside,
   PULL,
+  pullsRoute,
   right,
   run,
   runsRoute,
+  unreadPage,
   withExecutor,
 } from './acts-hub';
 
@@ -53,6 +59,7 @@ const NONE = {
   branch: null,
   approval: null,
 };
+const NO_PULL = { number: null, base: null, head_sha: null, method: null };
 const APPROVAL = { text: 'dfx-agent-release-v1\n', signature: 'sig', key: 'A'.repeat(87) };
 
 describe('the bodies of github.person_act', () => {
@@ -78,6 +85,7 @@ describe('the bodies of github.person_act', () => {
     for (const act of ['ready', 'approve', 'close', 'reopen']) expect(takes({ ...pull, act })).toBe(true);
     const repo = 'dfxswiss/agent';
     expect(takes({ ...NONE, act: 'rerun', repo, run_id: 7 })).toBe(true);
+    expect(takes({ ...NONE, act: 'rerun', repo, run_id: 7, failed_only: true })).toBe(true);
     expect(takes({ ...NONE, act: 'dispatch', repo, workflow: 'ci.yml', branch: 'develop' })).toBe(true);
     expect(takes(merge, true)).toBe(false);
     for (const bad of [
@@ -87,6 +95,8 @@ describe('the bodies of github.person_act', () => {
       { ...merge, head_sha: 'x' },
       { ...merge, number: 0 },
       { ...merge, run_id: 7 },
+      { ...merge, failed_only: true },
+      { ...NONE, act: 'rerun', repo, run_id: 7, failed_only: false },
       { ...merge, more: 1 },
       { ...merge, act: 'rollout' },
       { ...merge, approval: { ...APPROVAL, key: 'x' } },
@@ -171,6 +181,66 @@ describe('an order', () => {
   });
 });
 
+describe('an act an agent asks for', () => {
+  it('is the order of its kind with what it passes over', () => {
+    const { passed_over: over, ...merge } = askedAct();
+    expect(askedOf({ ...merge, passed_over: over })).toEqual({
+      order: { act: 'merge', repo: merge.repo, number: 41, base: 'develop', head_sha: HEAD, method: 'squash' },
+      over,
+    });
+    const run = askedAct({ ...NO_PULL, act: 'rerun', run_id: 7, passed_over: [] });
+    expect(askedOf(run)?.order).toEqual({ act: 'rerun', repo: merge.repo, run_id: 7 });
+    expect(askedOf({ ...run, failed_only: true })?.order).toMatchObject({ failed_only: true });
+    const start = askedAct({ ...NO_PULL, act: 'dispatch', workflow: 'ci.yml', branch: 'develop' });
+    expect(askedOf(start)?.order).toEqual({
+      act: 'dispatch',
+      repo: merge.repo,
+      workflow: 'ci.yml',
+      branch: 'develop',
+    });
+  });
+
+  it.each([
+    ['no object', null],
+    ['a field left out', { ...askedAct(), passed_over: undefined }],
+    ['a field nobody named', { ...askedAct(), approval: null }],
+    ['another act', askedAct({ act: 'rollout' })],
+    ['a field of another act', askedAct({ run_id: 7 })],
+    ['no head', askedAct({ head_sha: null })],
+    ['a repository out of form', askedAct({ repo: 'example' })],
+    ['conditions out of form', askedAct({ passed_over: [1] })],
+    ['failed jobs of a merge', askedAct({ failed_only: true })],
+    ['a flag out of form', askedAct({ failed_only: null })],
+  ])('is none for %s', (_name, value) => {
+    expect(askedOf(value)).toBeNull();
+  });
+});
+
+describe('a pull request outside the kept repositories', () => {
+  it('is named to the hub, which answers what it knows', async () => {
+    const t = await taskWorld();
+    t.client.on(pullsRoute(t), () => unreadPage());
+    expect(await askPull(t.context, t.org, PULL)).toMatchObject({ state: null, outside: { waiting: true } });
+    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([PULL]);
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ outside: outside() }));
+    expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: { outcome: 'read' } });
+  });
+
+  it('is null for an organization that is not theirs, and every other refusal is said', async () => {
+    const t = await taskWorld();
+    const refuse = (code: string, status: number) =>
+      t.client.on(pullsRoute(t), () => {
+        throw new HubError(code, status);
+      });
+    refuse('not_found', 404);
+    expect(await askPull(t.context, t.org, PULL)).toBeNull();
+    refuse('rate_limited', 429);
+    await expect(askPull(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'rate_limited' });
+    t.client.on(pullsRoute(t), () => ({}));
+    await expect(askPull(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});
+
 describe('the page of a pull request', () => {
   it('is read by its address, null for one the organization does not keep', async () => {
     const t = await taskWorld();
@@ -206,6 +276,10 @@ describe('the page of a pull request', () => {
     ['a workgroup out of form', { release_wg: 'x' }],
     ['no newest acts', { newest: {} }],
     ['a newest act out of form', { newest: [{}] }],
+    ['no word on the read', { outside: undefined }],
+    ['a read out of form', { outside: outside({ outcome: 'gone' }) }],
+    ['a kept pull request without facts', { ...unreadPage(), outside: null }],
+    ['a read one without facts', { ...unreadPage(), outside: outside() }],
   ])('refuses %s', async (_name, change) => {
     const t = await taskWorld();
     t.client.on(`GET ${actsRoute(t)}`, () => (change === null ? null : actsPage(change)));

@@ -110,8 +110,9 @@ Read in the source at `d4304cc5`, before any change.
    A freeze, an opt-out and the switch hold what the hub does by itself and what sessions ask for.
    They are named in the warning like every other condition.
 9. **Sessions keep their limits.**
-   The browser alone gives such an act: no session, no subagent, no command line and no automatic path does.
+   No session, no subagent and no automatic path gives such an act.
    The central executor takes only a request the person's own identity signed.
+   How the command line asks for one is in the [amendment](#amendment-2026-12-28-every-repository-and-the-command-line).
 
 There is no feature switch.
 
@@ -119,10 +120,88 @@ There is no feature switch.
 
 - An account on a ruleset's bypass list that is no administrator is not visible to the hub.
   The page does not offer it the merge while GitHub's rule holds the pull request.
-- The acts cover the repositories whose pull requests the hub keeps (listed and coordinated); for another one the hub knows no head and no right.
+- For a repository the hub does not keep, it reads one pull request when a person names it, and knows no run of it ([amendment](#amendment-2026-12-28-every-repository-and-the-command-line)).
 - The hub offers an act only while the right it read is not older than 15 minutes.
 - For a merge that is no release, the named conditions come from the stored decision of the pull request, which does not judge the workgroup's own merge criteria ([ADR-094](094-rights-profiles-and-agent-roles.md)).
   Such a criterion neither holds the act nor stands in its list; the approval of a release lists it.
+
+## Amendment (2026-12-28): every repository and the command line
+
+On the day of the decision the owner, an administrator on GitHub, could neither take a draft out of draft nor merge it in a repository the hub does not keep.
+The command line answered `not_kept`, and the owner merged on github.com.
+Rule E-102 names no list of repositories and no kind of client, so three limits go.
+
+### Every repository
+
+1. The person names the pull request (`POST /v1/orgs/{org}/person-pulls`), on its page or with a command.
+   The request stores the name in `hub.person_pull` and reads nothing at GitHub.
+2. The job `personacts.pulls` reads it with the App's read access within seconds: state, draft, base, head, node ID, conflict, GitHub's own word on the merge, and the role of the person's account in that repository.
+   It reads only a repository the organization's GitHub connection reaches.
+3. The API serves the stored state with the time and the outcome of the read (`outside`): `read`, `unread` when GitHub did not answer, or `unknown`.
+   `unknown` stands for a pull request that does not exist, a repository the connection does not reach and a private one the account may not read, so nobody learns that a private repository exists.
+4. The row belongs to the person who named it: nobody else sees it, and no act of another person is judged from it.
+   Its right counts for 15 minutes, like every other one.
+5. The act pins base and head from that read, and GitHub judges the write.
+   No condition of the platform exists there but the organization's merge freeze.
+   What GitHub's own rules hold is a warning that needs the role `admin`.
+   When GitHub said no word on its rules, as for every draft, that is a warning too (`github_unread`).
+6. A merge into `main`, `master` or `staging` of such a repository stays refused (`release_base`).
+   The hub cannot tell what a release of that repository needs; the text names the way that works, the merge on github.com.
+7. `rerun` and `dispatch` stay with the kept repositories, because the hub keeps no run of another one.
+8. A repository the hub keeps is never judged from such a read.
+
+### The failed jobs
+
+`rerun` takes `failed_only`: only the failed jobs run again, as GitHub offers it.
+The field is in the sealed body only when it is true, so an executor from before this amendment refuses that one act (`act_invalid`) and reads every other one as before.
+A run without a failed job is refused (`nothing_failed`).
+
+### The command line
+
+1. The person's own local agent and the hosted orchestrator ask for an act with the same route and `request` null.
+   The route is an entry of `agents.scope.ORCHESTRATOR_EXCEPTIONS` ([ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1), so both need the person's step confirmation of exactly that request.
+2. The confirmation stores and shows the whole act: repository, pull request, base, head, method and every condition passed over.
+3. The person confirms it in the browser with a fresh passkey assertion, and the browser seals and signs `github.person_act` for exactly the act it shows.
+   The hub keeps that request with the confirmation, takes it when the agent repeats its request, and never answers it to the agent.
+4. So the central executor's check does not change: it takes only a request the person's own identity signed.
+   An agent never signs an act, and no second kind of signature exists that the executor would have to trust.
+5. An agent without a confirmation is refused (`human_only`), for example while the account has no passkey.
+   An agent paired to a session is refused always (`mode_needs_instruction`).
+6. `pr ready`, `pr merge`, `merge target` and `merge request` use the act in a repository the hub does not keep.
+   In every other one `pr merge` and `pr ready` name it after a refusal, and `--own-account` asks for it.
+   The command line never uses it for a release base; there the page and the release approval stay the way.
+7. The tool names the GitHub account with its number from the person's own sealed record, as the browser does.
+   Naming one changes no right.
+
+A session keeps its refusals (`not_coordinated`, `merge_unsupported`), whose texts name the page and the command.
+
+### Threats and the check that stops each
+
+| Threat | Check |
+| --- | --- |
+| A forged confirmation | needs the person's passkey and the signature of the person's identity |
+| A replayed request | one request ID, one use of a confirmation, one permission to write |
+| Another repository, head or base | the executor compares the sealed act with the one the hub names |
+| A head that moved | the merge names the head, and GitHub refuses another one |
+| A hub that lies | it can hold an act back, never change one: only the sealed act is written |
+| A session posing as a local agent | the pairing at the hub refuses it, and it cannot sign for the person |
+| An agent that asks for the wrong act | the person sees the whole act and the agent before confirming |
+
+Three limits stay:
+
+- GitHub's merge names the head and not the base.
+  In a repository the hub does not keep, a base changed between the last read and the write is not seen; the hub asks for a new read when the person confirms an agent's request, to keep that time short.
+- An agent paired before [ADR-082](082-agent-own-identity.md) may still hold a copy of the person's identity key, and with it could sign as the person, as it could before this decision.
+- A client can name an account that is not the person's.
+  It then sees that account's role in a repository; the executor names the real account before every write.
+
+The names of the repository, base and head of such a pull request are stored in clear, as `hub.pull_record_pull` stores them, because the hub has to judge them.
+
+### Rejected
+
+- A request the agent signs, which the executor checks against the agent's place in the key log and the confirmation: rejected, because the executor would have to trust the hub's word that the person confirmed.
+- A read of GitHub inside the request: rejected by [E-93](../KONZEPT.md#e-93) and [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md).
+- Keeping every repository of the organization: rejected, because the reader would read them all the time for one act.
 
 ## Consequences
 

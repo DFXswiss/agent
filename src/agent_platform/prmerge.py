@@ -22,6 +22,12 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
   calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
   takes a draft out of draft.
+- **The person's own account** (ADR-3726, `personacts`). What the hub refuses, and every pull request of a repository it
+  does not keep, a person may merge or take out of draft as they may on github.com: the act goes to the hub with every
+  open condition, the person confirms exactly it with their passkey, and the central executor writes it with their
+  GitHub account. For a repository the hub does not keep `pr merge` and `pr ready` do so by themselves; for every other
+  one only with `--own-account`, which a refused answer of `pr merge` names (`own_way`). `--method` is the merge method
+  of such a merge. Never with `--all`, and never into a release base.
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
@@ -74,7 +80,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, missionclaim, pulls, pullstate, sessions, tasks
+from agent_platform import mergerequests, missionclaim, personacts, pulls, pullstate, sessions, tasks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -116,6 +122,11 @@ LOCAL_TEXTS = {
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
+METHODS = ("squash", "merge", "rebase")
+NOT_LIFTED = frozenset(
+    {"not_open", "release_pull", "stale_head", "base_mismatch", "not_mergeable", "conflict", "mode_needs_instruction"}
+)
+"""The blockers an act of the person does not pass over either."""
 UNANSWERED = (
     "The hub did not answer as expected, so whether it holds a merge request is unknown and it may still merge:"
     " check with merge list --wg <wg_id> or merge show <request_id> --follow before asking again."
@@ -485,19 +496,57 @@ def _prepared(account: Account, hub: Hub, org: str, wg: str | None) -> Run:
     return Run(account, hub, org, _Places(account, wg), Provisioning(account, org))
 
 
-def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) -> dict[str, Any]:
-    """`pr merge <pull>`: ask the hub to merge one pull request now and report the merge commit or every blocker."""
+def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:
+    """A refused result with the person's own act as the way past it (`own_way`, module docstring, "The person's own
+    account"), where that act passes over what refused it."""
+    codes = {item["code"] for item in result.get("blockers") or []}
+    if result["outcome"] != "blocked" or not codes or codes & NOT_LIFTED:
+        return result
+    way = {
+        "who": "a person whose GitHub account may do it there confirms it with their passkey (ADR-3726)",
+        "command": f"agent-platform {command} {result['pull']} --own-account",
+    }
+    return {**result, "own_way": way, "lines": [*lines_of(result), f"  > {way['who']}: {way['command']}"]}
+
+
+def _own(
+    account: Account, ref: str, act: str, *, orgs: list[str], method: str | None, wait: int
+) -> dict[str, Any] | None:
+    """The act of the person (`personacts`), None where no organization of the user names the pull request."""
+    repo, number = pulls.parse_ref(ref)
+    found = personacts.page(account, orgs, repo, number)
+    if found is None:
+        return None
+    org, page = found
+    if act == "merge" and page["outside"] is None and mergerequests.is_release(page["base"]):
+        result = _blocked(f"{repo}#{number}", [_blocker("release_pull")])
+        return {**result, "lines": lines_of(result)}
+    return personacts.give(account, org, page, act, method=method, wait=wait)
+
+
+def pr_merge(
+    account: Account, ref: str, *, wg: str | None, wait: int | None, own: bool = False, method: str | None = None
+) -> dict[str, Any]:
+    """`pr merge <pull>`: ask the hub to merge one pull request now and report the merge commit or every blocker; with
+    `own`, and for a repository the hub does not keep, the merge of the person's own account."""
     seconds = _wait(wait)
     repo, number = pulls.parse_ref(ref)
     shown = f"{repo}#{number}"
     hub = Hub(account)
-    org = _org_of(hub, _orgs(account, wg), repo)
+    orgs = _orgs(account, wg)
+    org = None if own else _org_of(hub, orgs, repo)
     row = None if org is None else hub.row(org, repo, number)
+    if org is None:
+        given = _own(account, ref, "merge", orgs=orgs, method=method or METHODS[0], wait=seconds)
+        if given is not None:
+            return given
     if org is None or row is None:
         result = _blocked(shown, [_blocker("not_kept")])
         return {**result, "lines": lines_of(result)}
+    if method is not None:
+        raise PlatformError("invalid_argument", reason="method_needs_own_account")
     [result] = _run(_prepared(account, hub, org, wg), [(shown, _checked(row))], seconds)
-    return result
+    return _offered(result, "pr merge")
 
 
 def _open_rows(account: Account, org: str, repo: str) -> list[dict[str, Any]]:
@@ -573,14 +622,20 @@ READY_TEXT = (
 checked against the head it names before anything is sent; it never orders a merge (ADR-1905)."""
 
 
-def pr_ready(account: Account, ref: str) -> dict[str, Any]:
-    """`pr ready <pull>`: hand the step out of draft to the session of the pull request's task (module docstring, "A
-    draft"): `handed` with the task and the prompt the hub took, or `blocked` with the one reason no instruction was
-    sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`, `led_by_other`)."""
+def pr_ready(account: Account, ref: str, *, own: bool = False) -> dict[str, Any]:
+    """`pr ready <pull>`: with `own`, and for a repository the hub does not keep, the Ready of the person's own account
+    (module docstring). Otherwise hand the step out of draft to the session of the pull request's task (module
+    docstring, "A draft"): `handed` with the task and the prompt the hub took, or `blocked` with the one
+    reason no instruction was sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`, `led_by_other`)."""
     repo, number = pulls.parse_ref(ref)
     shown = f"{repo}#{number}"
     hub = Hub(account)
-    org = _org_of(hub, _orgs(account, None), repo)
+    orgs = _orgs(account, None)
+    org = None if own else _org_of(hub, orgs, repo)
+    if org is None:
+        given = _own(account, ref, "ready", orgs=orgs, method=None, wait=WAIT_DEFAULT)
+        if given is not None:
+            return given
     row = None if org is None else hub.row(org, repo, number)
     code: str | None = "not_kept" if org is None or row is None else None
     if row is not None:
@@ -597,7 +652,8 @@ def pr_ready(account: Account, ref: str) -> dict[str, Any]:
         code = "led_by_other"  # the order is sealed, so the hub sees its task but not its pull request
     if code is not None or row is None:
         result = _blocked(shown, [_blocker(code or "not_kept")])
-        return {**result, "lines": lines_of(result)}
+        shown_as = {**result, "lines": lines_of(result)}
+        return _offered(shown_as, "pr ready") if code == "no_task" else shown_as
     text = READY_TEXT.format(ref=shown, head=row["head_sha"], repo=repo, number=number)
     sent = tasks.task_prompt(account, str(task), text)
     result = {
@@ -617,7 +673,7 @@ def pr_ready(account: Account, ref: str) -> dict[str, Any]:
 
 
 def _ready(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return pr_ready(account, args.pull)
+    return pr_ready(account, args.pull, own=args.own_account)
 
 
 # --- the command ---
@@ -627,10 +683,18 @@ def _merge(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.all:
         if args.pull is not None or args.repo is None:
             raise PlatformError("invalid_argument", reason="all_needs_repo")
+        if args.own_account or args.method is not None:
+            raise PlatformError("invalid_argument", reason="own_account_one_pull")
         return pr_merge_all(account, args.repo, wg=args.wg, wait=args.wait)
     if args.pull is None or args.repo is not None:
         raise PlatformError("invalid_argument", reason="pull_request")
-    return pr_merge(account, args.pull, wg=args.wg, wait=args.wait)
+    return pr_merge(account, args.pull, wg=args.wg, wait=args.wait, own=args.own_account, method=args.method)
+
+
+OWN_HELP = (
+    "past the hub's conditions with the person's own GitHub account, which they confirm with their passkey; a"
+    " repository the hub does not keep always goes this way"
+)
 
 
 def register(tree: Tree) -> None:
@@ -653,6 +717,8 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--wait", type=int, help=f"seconds to wait for the hub's merge, 0-{WAIT_MAX} (default {WAIT_DEFAULT})"
     )
+    sub.add_argument("--own-account", action="store_true", help=OWN_HELP)
+    sub.add_argument("--method", choices=METHODS, help="the merge method of the person's own merge (default squash)")
     ready = tree.command(
         group,
         "ready",
@@ -665,3 +731,4 @@ def register(tree: Tree) -> None:
         then="agent-platform pr merge <owner>/<name>#<n>",
     )
     ready.add_argument("pull", help=pulls.PULL_HELP)
+    ready.add_argument("--own-account", action="store_true", help=OWN_HELP)

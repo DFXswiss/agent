@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-github-account-put.request.json",
   "title": "PUT /v1/me/github-account request",
-  "description": "Body of PUT /v1/me/github-account (ADR-3726): the number of the caller's connected GitHub account, which the caller's browser reads from the sealed record. It proves nothing and only decides what the page offers.",
+  "description": "Body of PUT /v1/me/github-account (ADR-3726): the number of the caller's connected GitHub account, which the caller's browser or an agent of the caller reads from the sealed record, never an agent acting as a session. It proves nothing: the hub reads the right of the account at GitHub, the central executor names the account of the record it opens, and only decides what the page offers.",
   "type": "object",
   "properties": {
     "account_id": {

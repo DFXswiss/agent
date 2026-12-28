@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation-confirm-post.request.json",
   "title": "POST /v1/me/step-confirmations/{confirmation_id}/confirm request",
-  "description": "Body of POST /v1/me/step-confirmations/{confirmation_id}/confirm (ADR-1750 gap G1): a fresh assertion of an active sign-in passkey of the caller over the challenge of POST /v1/me/recovery/begin, checked as before a further passkey is added (04-crypto.md section 5.6). Only a browser session sends it: no agent confirms a step of the person.",
+  "description": "Body of POST /v1/me/step-confirmations/{confirmation_id}/confirm (ADR-1750 gap G1): a fresh assertion of an active sign-in passkey of the caller over the challenge of POST /v1/me/recovery/begin, checked as before a further passkey is added (04-crypto.md section 5.6). Only a browser session sends it: no agent confirms a step of the person. request goes only, and always, with a confirmation that names an act of the person on GitHub (act, ADR-3726): the device request of kind github.person_act the person's browser sealed and signed for exactly that act; else 400 request_invalid.",
   "type": "object",
   "properties": {
     "assertion": {
@@ -38,6 +38,16 @@
         "signature"
       ],
       "additionalProperties": false
+    },
+    "request": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/device_request_envelope"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

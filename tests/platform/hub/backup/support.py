@@ -343,12 +343,13 @@ class Estate:
                 " VALUES (%s, %s, %s, 0, %s)",
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
-            # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
+            # a used step confirmation of an agent's request, an act of the person, every column filled (ADR-1750 gap
+            # G1, ADR-3726)
             (
                 "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
-                " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
-                " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
-                " 'confirmed', 'AAAA', %s)",
+                " created_at, expires_at, decided_at, outcome, proven_by, used_at, act, envelope)"
+                " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s,"
+                " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
@@ -1277,6 +1278,27 @@ class Estate:
                 " (%s, %s, %s, %s, 101, 'dispatch', 'dfxswiss/agent', NULL, 'test.yml', 'develop', '{}', 'write', %s,"
                 " %s)",
                 (*(new_id(), new_id(), org, writer.id, now, now), *(new_id(), new_id(), org, writer.id, now, now)),
+            ),
+            (
+                # a pull request the writer named in a repository the hub does not keep, every column filled, and one
+                # that waits for its first read (migration 20261228164500_person_acts_any_repository)
+                "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
+                " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id) VALUES"
+                " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
+                " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101)",
+                (writer.id, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at) VALUES"
+                " (%s, %s, 'dfxswiss/example', 173, %s)",
+                (writer.id, org, now),
+            ),
+            (
+                # a re-run of the failed jobs alone
+                "INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, run_id,"
+                " failed_only, passed_over, role, role_read_at, created_at) VALUES"
+                " (%s, %s, %s, %s, 101, 'rerun', 'dfxswiss/agent', 9002, true, '{}', 'write', %s, %s)",
+                (new_id(), new_id(), org, writer.id, now, now),
             ),
             (
                 "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, 101, %s, %s)",
