@@ -22,7 +22,7 @@ from agent_hub.agents import acceptance, review2_fallback, review_child
 from agent_hub.automerge.rules import draft_hold, guard, guard_reviews, policy
 from agent_hub.coordinator import carry, writes
 from agent_hub.coordinator import store as coordinator_store
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.openpulls import store as openpulls_store
 from agent_hub.pulls import store as pulls_store
 
@@ -257,6 +257,13 @@ def test_a_subscription_used_up_by_its_newest_reading_is_too_little_quota(monkey
         ("own org", "own", True, None, ("subscription", None, "org")),
         ("own org", "own", False, None, (None, "quota", None)),
         ("own org key", "own", False, None, ("api_key", None, None)),
+        # a further one of the own sessions, with or without a marked one, serves and bars like it
+        ("further org", "", False, None, ("subscription", None, "further")),
+        ("own further org", "own", False, None, ("subscription", None, "further")),
+        ("own further org", "", False, "token", ("subscription", None, "further")),
+        ("further org", "further", False, None, (None, "quota", None)),
+        ("own further org", "further", False, "blocked", (None, "quota", None)),
+        ("further org", "further", True, None, ("subscription", None, "org")),
         # one its provider refused or that needs a login bars nothing
         ("own org", "", False, "blocked", ("subscription", None, "org")),
         ("own org", "", False, "token", ("subscription", None, "org")),
@@ -285,9 +292,12 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415
 
     org, owner, record, task = UUID(int=11), UUID(int=12), UUID(int=13), UUID(int=14)
+    mine = [shared.Release(UUID(int=15), owner, "openai_subscription", (str(owner),), ())]
     asked: list[Any] = []
 
     def judged(_connection: Any, records: Any, primary: Any, key: str, **_named: Any) -> tuple[set[UUID], bool]:
+        if records == [item.id for item in mine]:
+            return (set(), True) if "further" in used_up.split() else (set(records), False)
         asked.append((records, primary, key))
         return (set(), True) if "org" in used_up.split() else (set(records), False)
 
@@ -310,6 +320,9 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     monkeypatch.setattr(access, "has_record", has_record)
     monkeypatch.setattr(access, "own_refusal", lambda *_: refusal)
     monkeypatch.setattr(access, "crosses", may_cross)
+    monkeypatch.setattr(access, "own_serving", lambda *_, **_named: mine if "further" in holds.split() else [])
+    monkeypatch.setattr(shared, "own_startable", lambda *_: True)
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: None)
 
     def found(now: datetime | None) -> tuple[Any, str | None]:
         return review_child._access(object(), CODEX, task=task, owner=owner, org=org, model=ASTRA, now=now)  # type: ignore[arg-type]
@@ -317,7 +330,8 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     kind, reason, served = expected
     combination, why = found(NOW)
     assert (None if combination is None else combination.kind, why) == (kind, reason)
-    if served == "own":
+    assert (None if combination is None else combination.needs) == (OWN_RECORDS if served == "further" else None)
+    if served in ("own", "further"):
         assert asked == []
     elif served == "org":
         assert asked == [([record], record, limits.own_key(org, "openai"))]
@@ -402,9 +416,11 @@ def test_no_task_no_pull_request_and_no_preferred_model_in_effect_read_nothing(m
     assert rows.asked == []
 
 
-def _opening(monkeypatch: pytest.MonkeyPatch, *opened: tuple[str | None, bool, str]) -> list[Any]:
-    """The organizations with a device that opens the records of a feature, as `(feature, platform, organization)`; the
-    questions asked."""
+def _opening(
+    monkeypatch: pytest.MonkeyPatch, *opened: tuple[str | None, bool, str], own: str | None = None
+) -> list[Any]:
+    """The organizations with a device that opens the records of a feature, as `(feature, platform, organization)`, and
+    the one, `own`, whose device takes the records of the own sessions; the questions asked."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
     asked: list[Any] = []
@@ -416,7 +432,13 @@ def _opening(monkeypatch: pytest.MonkeyPatch, *opened: tuple[str | None, bool, s
             asked.append((feature, platform, set(orgs)))
         return {org for name, on_platform, org in opened if (name, on_platform) == (feature, platform)} & set(orgs)
 
+    def taking_own(_connection: Any, orgs: Any) -> set[str]:
+        if orgs:
+            asked.append((OWN_RECORDS, set(orgs)))
+        return {own} & set(orgs)
+
     monkeypatch.setattr(shared, "taking_further", taking)
+    monkeypatch.setattr(shared, "taking_own", taking_own)
     return asked
 
 
@@ -426,10 +448,10 @@ def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_withou
     _opening(monkeypatch)
     task = UUID(int=5)
     kinds = {"org_kind": "openai_subscription", "owner_kinds": ["openai_subscription", "openai_api_key"]}
-    rows = _Rows((str(task), ORG, False))
+    rows = _Rows((str(task), ORG, False, False))
     assert review2_fallback.task_models(rows, [task, task]) == {str(task): {ASTRA: FABLE}}  # type: ignore[arg-type]
     assert rows.asked == [(review2_fallback.NO_ACCESS_OF_TASKS, {"tasks": [str(task)], **kinds})]
-    pulls = _Rows((str(REPO_ID), 7, ORG, False))
+    pulls = _Rows((str(REPO_ID), 7, ORG, False, False))
     assert review2_fallback.unstartable_pulls(pulls, [(REPO_ID, 7)]) == {(REPO_ID, 7): FABLE}  # type: ignore[arg-type]
     assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
 
@@ -440,7 +462,7 @@ def test_a_further_record_alone_serves_only_while_a_device_of_the_organization_o
     """ADR-1882, several subscriptions per organization: a task whose organization holds further records alone cannot
     start the preferred model while none of its devices opens one, as `review_child._access` decides; the devices are
     asked once for all such organizations, and never without one."""
-    rows: Any = [("a", ORG, True), ("b", ORG, True), ("c", OTHER_ORG, True)]
+    rows: Any = [("a", ORG, True, False), ("b", ORG, True, False), ("c", OTHER_ORG, True, False)]
     asked = _opening(monkeypatch)
     assert review2_fallback._unstartable(None, rows, CODEX) == ["a", "b", "c"]  # type: ignore[arg-type]
     both = {ORG, OTHER_ORG}
@@ -450,6 +472,21 @@ def test_a_further_record_alone_serves_only_while_a_device_of_the_organization_o
     assert asked == [(PROGRAM_RECORDS, False, both), (PROGRAM_PERSONAL, False, {OTHER_ORG})]
     assert review2_fallback._unstartable(None, [], CODEX) == []  # type: ignore[arg-type]
     assert len(asked) == 2
+
+
+def test_a_record_of_the_owners_own_sessions_serves_only_while_a_device_of_the_organization_takes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1882, "Built: the own sessions as a use": it serves its owner's tasks alone, never another one of the same
+    organization, and no more devices are asked for those it serves."""
+    rows: Any = [("mine", ORG, False, True), ("theirs", ORG, False, False), ("away", OTHER_ORG, False, True)]
+    asked = _opening(monkeypatch, own=ORG)
+    assert review2_fallback._unstartable(None, rows, CODEX) == ["theirs", "away"]  # type: ignore[arg-type]
+    both = {ORG, OTHER_ORG}
+    assert asked == [(OWN_RECORDS, both), (PROGRAM_PERSONAL, False, both)]
+    asked = _opening(monkeypatch, own=ORG)
+    assert review2_fallback._unstartable(None, rows[:1], CODEX) == []  # type: ignore[arg-type]
+    assert asked == [(OWN_RECORDS, {ORG})]
 
 
 @pytest.mark.parametrize("verified", [True, False])
@@ -480,7 +517,8 @@ def test_a_released_record_starts_the_preferred_model_as_the_reviewers_request_c
     monkeypatch.setattr(shared, "lent", lambda *_args, **_options: [release])
     monkeypatch.setattr(verdict, "of_records", lambda *_args, **_kinds: {release.id: judged})
     _opening(monkeypatch, *opened)
-    left = review2_fallback._unstartable(None, [("a", ORG, False), ("b", OTHER_ORG, False)], CODEX)  # type: ignore[arg-type]
+    rows = [("a", ORG, False, False), ("b", OTHER_ORG, False, False)]
+    left = review2_fallback._unstartable(None, rows, CODEX)  # type: ignore[arg-type]
     assert left == (["b"] if starts and verified else ["a", "b"])
 
 
@@ -497,7 +535,7 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     class _Both(_Rows):
         def fetchall(self) -> list[Any]:
             return [
-                (str(task), None, None, None, None, ORG, False),
+                (str(task), None, None, None, None, ORG, [False, False]),
                 (str(other), "quota", FABLE, ASTRA, at, ORG, None),
             ]
 

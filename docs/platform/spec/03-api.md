@@ -2757,6 +2757,7 @@ names its own in `combination_detail` (below).
   `model_id`.
   Absent: the workgroup's `agent_default` is copied into the task at creation; for the migrated default (`agent_program` `auto`, `provider_family` and `access_kind` null) the hub chooses program, family and kind from **the creator's current access** at the creation and stores them with the task.
   The accesses of the first and the second program take part alike (ADR-1027 §5 "One choice across both agent programs", `agent_hub.agents.choice`): the creator's preference and crossing rules, then the best free subscription.
+  An own subscription is the marked one of each program and every one whose use names the own sessions, while a device of the workgroup takes such records ([ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-28).
   A `model_id` without a combination decides the program by its family.
   A repetition without `model_id` and without a combination is the same request when the first one took its model from the workgroup's default, also after an admin changed that default.
   A task a session captures (`task.capture`, §9) gets its combination in the same way.
