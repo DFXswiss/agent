@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -166,10 +167,25 @@ def test_a_record_of_the_own_sessions_is_an_occasion_of_its_owners_sessions(keys
         assert occasions.unserved(connection, [other], keys.hub.config) == []
 
 
+def older_executor(keys: Keys, device: Any) -> None:
+    """`device` is an active executor of the central relay whose runner does not know the use."""
+    keys.bill.platform(device)
+    keys.execute(
+        "UPDATE hub.device SET features = %s, runner_version = %s, certified_seq = 1 WHERE id = %s",
+        [shared.RELAY_EXECUTOR],
+        runner_version.MINIMUM,
+        device.id,
+    )
+    keys.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 2, %s, %s)",
+        *(device.id, bytes(64), T0),
+    )
+
+
 def test_every_relay_executor_must_know_the_use(keys: Keys) -> None:
     """A platform device whose sessions the central relay serves takes such a record only while no active executor of
     the relay lacks `model.own_records`."""
-    device, executor = keys.bill.platform(keys.device), keys.bill.platform(keys.issuer)
+    device, executor = keys.bill.platform(keys.device), keys.issuer
     keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [OWN_RECORDS, shared.RELAY_RUNNER], device.id)
 
     def takes() -> bool:
@@ -177,16 +193,7 @@ def test_every_relay_executor_must_know_the_use(keys: Keys) -> None:
             return shared.takes_own(connection, [UUID(device.id)]) == {device.id}
 
     assert takes()
-    keys.execute(
-        "UPDATE hub.device SET features = %s, runner_version = %s, certified_seq = 1 WHERE id = %s",
-        [shared.RELAY_EXECUTOR],
-        runner_version.MINIMUM,
-        executor.id,
-    )
-    keys.execute(
-        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 2, %s, %s)",
-        *(executor.id, bytes(64), T0),
-    )
+    older_executor(keys, executor)
     assert not takes()
     keys.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", OWN_RECORDS, executor.id)
     assert takes()
