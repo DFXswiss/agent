@@ -1,4 +1,4 @@
-"""U-HUB-attention (volume, E-02/E-19): 1 500 tasks over 10 workgroups, each with a subagent tree of depth 2 (4
+"""U-HUB-attention (volume, E-02/E-19): 1 500 tasks over 20 workgroups, each with a subagent tree of depth 2 (4
 children with 2 children each), backfilled and read page by page - every page complete without duplicates, the
 counters equal the pages, the subagent counters right (ADR-076 section 4; KOR-39)."""
 
@@ -16,7 +16,8 @@ from tests.platform.hub.orgs.support import Actor, new_id
 
 TASKS = 1500
 """Every category of both readers takes more than one page of `read.LIST_MAX`."""
-WORKGROUPS = 10
+WORKGROUPS = 20
+"""The readable half holds tasks of both owners in every state, so the list `mine` of each reader has tasks."""
 CHILDREN, GRANDCHILDREN = 4, 2
 STATES = ("working", "idle", "failed", "closed", "scheduling")
 EXPECTED = {
@@ -153,7 +154,7 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: tuple
         assert seen <= tasks
         assert len(seen) == (TASKS if name == "writer" else TASKS // 2)
         mine = _pages(situation, actor, "needs_decision", mine="1")
-        assert {item["task"]["owner_id"] for item in mine} <= {actor.id}
+        assert {item["task"]["owner_id"] for item in mine} == {actor.id}
         # the overview of the open tasks: the list "No agent" holds the stuck and the idle tasks, never a closed one
         no_agent = _pages(situation, actor, "", overview="no_agent")
         reasons = [(item["attention"]["category"], item["attention"]["reason"]) for item in no_agent]
