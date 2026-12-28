@@ -62,6 +62,24 @@ def test_a_job_runs_until_it_is_done_and_starts_the_thread_once(made: Callable[.
     assert [thread.name for thread in threading.enumerate()].count("agent-guest-test") == 1
 
 
+def test_a_thread_that_cannot_start_keeps_no_job_and_the_next_job_starts_one(
+    made: Callable[..., Ticker], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = made(inotify=False)
+    lost, job = Counter(), Counter()
+
+    def refused(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", refused)
+        with pytest.raises(RuntimeError, match="new thread"):
+            jobs.schedule("a", lost)
+    jobs.schedule("b", job)
+    wait_for(lambda: len(job.runs) == 1)
+    assert lost.runs == []
+
+
 def test_wake_runs_a_waiting_job_at_once_but_not_before_its_gap(made: Callable[..., Ticker]) -> None:
     jobs = made(inotify=False)
     job = Counter()

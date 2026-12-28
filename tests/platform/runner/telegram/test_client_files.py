@@ -176,8 +176,8 @@ def test_a_download_whose_content_length_is_over_the_cap_is_refused_before_its_b
 
 def test_a_download_past_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """A body whose second chunk never comes has not ended within `DOWNLOAD_MAX_S` (patched small): `unreachable`,
-    without the URL. Only the outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing`
-    test's); a body that waits forever cannot end the test any other way than by the bound."""
+    without the URL. Only the outcome is checked: a body that waits forever cannot end the test any other way than by
+    the bound."""
     monkeypatch.setattr(client_module, "DOWNLOAD_MAX_S", 0.05)
 
     async def stalled() -> AsyncIterator[bytes]:
@@ -221,14 +221,15 @@ def test_a_voice_message_holds_the_poller_about_820_s() -> None:
     assert timeout + DOWNLOAD_MAX_S + VOICE_TIMEOUT_S + timeout == 820
 
 
-@pytest.mark.timing
 def test_a_download_slower_than_its_total_bound_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every read is within its own timeout, but the whole download is not within `DOWNLOAD_MAX_S`: `unreachable`,
-    without the URL; one within the bound is the file."""
+    without the URL; one within the bound is the file. The slow body needs twice its bound, so a slower machine changes
+    nothing; the quick one keeps the real bound."""
     assert DOWNLOAD_MAX_S > DOWNLOAD_TIMEOUT_S
-    monkeypatch.setattr(client_module, "DOWNLOAD_MAX_S", 0.2)
     slow = Telegram(httpx.Response(200, content=chunks(b"a", b"b", b"c", b"d", pause=0.1)))
-    error = failure(slow, lambda client: client.download(PATH))
+    with monkeypatch.context() as patch:
+        patch.setattr(client_module, "DOWNLOAD_MAX_S", 0.2)
+        error = failure(slow, lambda client: client.download(PATH))
     assert error.kind == "unreachable"
     assert_clean(error)
     quick = Telegram(httpx.Response(200, content=chunks(b"a", b"b", pause=0.01)))

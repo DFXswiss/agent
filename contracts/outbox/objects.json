@@ -688,46 +688,70 @@
       "description": "memory pressure inside a VM (PSI, percent of wall time); null on a kernel without PSI"
     },
     "quota_need": {
-      "type": "object",
       "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses",
-      "properties": {
-        "cause": {
-          "type": "string",
-          "enum": [
-            "token_expiring",
-            "token_expired",
-            "token_refused",
-            "renewal_failed",
-            "address_unknown",
-            "login_incomplete"
-          ]
-        },
-        "blocker": {
-          "anyOf": [
-            {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "cause": {
               "type": "string",
               "enum": [
-                "mailbox_missing",
-                "human_check",
-                "login_failed",
-                "manual"
+                "token_expiring",
+                "token_expired",
+                "token_refused",
+                "renewal_failed",
+                "address_unknown"
               ]
             },
-            {
-              "type": "null"
+            "blocker": {
+              "$ref": "#/$defs/quota_need_blocker"
             }
+          },
+          "required": [
+            "cause",
+            "blocker"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cause": {
+              "type": "string",
+              "const": "login_incomplete"
+            },
+            "blocker": {
+              "$ref": "#/$defs/quota_need_blocker"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "cause",
+            "blocker",
+            "version"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "quota_need_blocker": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "mailbox_missing",
+            "human_check",
+            "login_failed",
+            "manual"
           ]
         },
-        "version": {
-          "type": "integer",
-          "minimum": 1
+        {
+          "type": "null"
         }
-      },
-      "required": [
-        "cause",
-        "blocker"
-      ],
-      "additionalProperties": false
+      ]
     },
     "metric_sample": {
       "type": "object",

@@ -151,9 +151,9 @@ SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
 which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
-"""The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
-section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
-peer_outdated` otherwise)."""
+"""The GitHub approval of a release of DFXswiss/agent through the platform's GitHub App in the approving person's name
+(ADR-1821 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review`
+(`409 peer_outdated` otherwise)."""
 PERSON_ACT = "github.person_act"
 """An act of a person on GitHub through their own connected account (ADR-3726). Stored only for a valid central executor
 (`CENTRAL_ONLY`) that announced `github.person_act` (`409 peer_outdated` otherwise)."""

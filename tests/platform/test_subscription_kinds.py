@@ -15,6 +15,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -428,6 +429,13 @@ def test_a_kind_below_another_operator_or_a_call_is_judged_by_itself(tmp_path: P
 def test_every_format_string_that_fills_a_kind_is_found(tmp_path: Path, gap: str) -> None:
     assert python(tmp_path, f'TEXT = "a {gap}_subscription"') == ["TEXT | built | _subscription"]
     assert python(tmp_path, f'TEXT = "a {gap}_subscriptions"') == []
+
+
+@pytest.mark.parametrize("gap", ["{0:{1}}", "{x:>{w}}", "{x!r:{w}.{p}}", "{0: >{1}}", "{0: >9}", "{:{}}"])
+def test_a_width_that_is_a_field_itself_hides_no_kind(tmp_path: Path, gap: str) -> None:
+    for text in (f'"{gap}_subscription"', f'"{gap}_subscription".format(family, len(family))'):
+        assert python(tmp_path, f"TEXT = {text}") == ["TEXT | built | _subscription"]
+        assert python(tmp_path, f"TEXT = {text.replace('_subscription', '_subscriptions')}") == []
 
 
 def test_an_imported_ending_and_a_text_that_goes_on_are_found(tmp_path: Path) -> None:
@@ -875,6 +883,18 @@ HIDING = {
     "a division by a name called `of`": "const u = of / (kind === 1 ? 2 : 3) / 2 + of / 2 + (of ? /`/ : 1); // it's `",
     "a name called `of` in the head of a loop": "for (const of of xs) f(of / 2); for (let i = of / 2; ;) g; // it's `",
     "a regular expression a loop goes over": "for (const [a] of /`/.exec(b)) f(a); for await (const c of /'/g) f(c);",
+    "a loop over one with a binding called `using`": "for (const using of /'/.test(a) ? xs : ys) f(using);",
+    "a loop over one with `using` alone": "for (using of /'/.exec(a)) f(using);",
+    "a loop over one with a binding called `let`": "for (var let of /'/.exec(a)) f(let);",
+    "a loop over one with a binding called `yield`": "for (var yield of /'/.exec(a)) f(1);",
+    "a loop over one with a binding called `of`": "for (const of of /'/.exec(a)) f(of);",
+    "a loop over one that disposes of `of`": "for (await using of of /'/.exec(a)) f(of);",
+    "a loop over one with a member called `let`": "for (a.let of /'/.exec(b)) f(a);",
+    "a loop over one with a value in parentheses": "for ((a) of /'/.exec(b)) f(a);",
+    "a loop over one with a value that is not null": "for (a! of /'/.exec(b)) f(a);",
+    "a loop over one with a value of a type": "for (a as Array<b> of /'/.exec(c)) f(a);",
+    "a loop over a name called `of`": "for (x of of / 2 ? a : b) f(x); for (using of of / 2 ? a : b) f(1); // it's `",
+    "a loop over the keys of `of`": "for (const k in of / 2 ? a : b) f(k); // it's `",
     "a division by a name of another script": "const u = π / 2 + größe / 2 + \\u0061b / 2 + \\u{f6} / 2; // it's `",
     "a division behind an object": "const u = {} / 'a/b' / 2;",
     "a division behind one without another slash": "const u = {} / 2;",
@@ -1227,6 +1247,26 @@ PROVEN = {
     "a class field of its own": "class Rule:\n    NAME = 'z'\n    y = @",
 }
 """Places where the name stands for something else for certain."""
+REBINDING = {
+    "a default of a lambda in a comprehension": "print([lambda a=(NAME := z): a for z in x])",
+    "a keyword default of a lambda in a comprehension": "print([lambda *, a=(NAME := z), b: a for z in x])",
+    "a comprehension in such a default": "print([lambda a=[w for w in z if (NAME := w)]: a for z in x])",
+    "a default of a lambda": "print(lambda a=(NAME := z): a)",
+    "a default of a function": "def other(a=(NAME := z)): pass",
+    "a keyword default of a function": "def other(*, a=(NAME := z)): pass",
+    "an annotation of an argument": "def other(a: (NAME := z)): pass",
+    "an annotation of a result": "async def other() -> (NAME := z): pass",
+    "a decorator of a function": "@wrap(NAME := z)\ndef other(): pass",
+    "a decorator of a class": "@wrap(NAME := z)\nclass Other: pass",
+    "a base of a class": "class Other(wrap(NAME := z)): pass",
+    "a keyword of a class": "class Other(metaclass=wrap(NAME := z)): pass",
+}
+"""The `:=` in the parts of a function, a class or a lambda that run around it: they bind the name there."""
+DOUBT |= {f"behind {what} in the module": f"{code}\ny = @" for what, code in REBINDING.items()}
+PROVEN |= {
+    f"behind {what} in a function": f"def use(x, row, z):\n{textwrap.indent(code, '    ')}\n    return @"
+    for what, code in REBINDING.items()
+}
 SCRIPT_NAMES = """export const OWN = 'claude_subscription';
 export const KEY = 'renew_' + OWN;
 export const FIRST = 'claude';

@@ -1200,10 +1200,11 @@ def shared_rows(
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
     verdicts = verdict_rule.of_records(connection, pairs, platform, kinds={shared.kind for shared in usable})
+    # the failures before the readings, as in `store.rows_for`: no row has neither
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    failed = outcomes.failures(connection, [shared.id for shared in usable])
     return [
         replace(
             shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),

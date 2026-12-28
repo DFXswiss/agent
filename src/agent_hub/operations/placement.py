@@ -420,8 +420,10 @@ def device_for(
     `needs`: a feature the child's access needs of its device besides that runtime (`combinations.Combination.needs`: a
     reviewer whose only usable subscription is a further record of its organization); only such a device is a candidate.
     `devices`: those that open one of the child's accesses (`combinations.Combination.devices`: by the key of the
-    record's owner, that feature and, for one of the operator's pool alone, a platform device); no other one is a
-    candidate, however empty it is, since the access decision would refuse the record there. None: no condition.
+    record's owner, that feature and, for one of the operator's pool alone, a platform device), and for a program the
+    hub chose (`agent_hub.agents.choice.for_child`) those the access that won can be used on; no other one, the parent's
+    included, is a candidate, however empty it is, since the access decision would refuse the record there. None: no
+    condition.
     `own`: the hub chose the child's program (`agent_hub.agents.choice.for_child`), whose runtime is `runtime` (None:
     the first program): the task's program is asked of no device, and the parent's device is a candidate like any
     other while its runner starts the child on that program (`parent_starts`).

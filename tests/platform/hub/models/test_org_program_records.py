@@ -852,6 +852,7 @@ def test_a_task_with_a_released_record_alone_starts_the_preferred_model_only_onc
     serves on a platform device alone: the hub names the base's model exactly while the request falls back, also for a
     record the hub does not verify."""
     session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    _kind(keys, keys.issuer, "org")  # the scene made it a platform device
     keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
     keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
     [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)

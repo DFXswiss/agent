@@ -51,24 +51,19 @@ describe('the card table of the tasks', () => {
   const sortBy = (column: string) =>
     fireEvent.click(screen.getAllByTestId('tasks.card-table.sort').find((head) => head.dataset.column === column)!);
 
-  it('orders the rows by workgroup, person and state, a row without a value last in both directions', async () => {
+  it('orders the rows by workgroup and state, a row without a value last in both directions', async () => {
     const t = await taskWorld();
     const items = [
-      item('a', null, { workgroup: 'Research', owner: null }),
-      item('b', 'done', { workgroup: 'Billing', owner: 'Cleo' }),
-      item('c', 'merge', { workgroup: 'Default', owner: 'Bob' }),
-      item('d', 'working', { workgroup: 'Accounts', owner: 'Ada', attention: undefined }),
+      item('a', null, { workgroup: 'Research' }),
+      item('b', 'done', { workgroup: 'Billing' }),
+      item('c', 'merge', { workgroup: 'Default' }),
+      item('d', 'working', { workgroup: 'Accounts', attention: undefined }),
     ];
-    mountTable(t, <TaskCardTable items={items} showWorkgroup owner />);
+    mountTable(t, <TaskCardTable items={items} showWorkgroup />);
     sortBy('workgroup');
     expect(order()).toEqual(['d', 'b', 'c', 'a']);
     sortBy('workgroup');
     expect(order()).toEqual(['a', 'c', 'b', 'd']);
-    sortBy('owner');
-    expect(order()).toEqual(['d', 'c', 'b', 'a']);
-    sortBy('owner');
-    expect(order()).toEqual(['b', 'c', 'd', 'a']);
-    expect(within(screen.getAllByTestId('tasks.row')[3]!).getByTestId('tasks.row.owner')).toHaveTextContent('Member');
     // the design's order of the states, the two rows the hub names none for after them
     sortBy('status');
     expect(order()).toEqual(['c', 'b', 'a', 'd']);

@@ -90,7 +90,7 @@ import psycopg.errors
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices
+from agent_hub.credentials import claims, notices
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
@@ -507,6 +507,14 @@ def _created_under(connection: Connection, kind: str, record_id: UUID, now: date
         addresses.clear(connection, record_id, now)
 
 
+def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
+    """A new primary subscription starts without the reading and the refusal of the one before it
+    (`agent_hub.subscriptions.outcomes.forget`)."""
+    from agent_hub.subscriptions import outcomes  # noqa: PLC0415 - the subscriptions area imports this module
+
+    outcomes.forget(connection, owner=owner, kind=kind)
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -680,6 +688,7 @@ def put_record(
             connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
         )
         _created_under(connection, kind, record_id, now)
+        _first_of(connection, owner, kind)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -1145,6 +1154,7 @@ def rotate(
             " WHERE id = %s",
             values,
         )
+    claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
         connection,
         "credential.rotate",

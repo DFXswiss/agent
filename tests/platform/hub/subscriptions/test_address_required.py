@@ -28,6 +28,7 @@ from tests.platform.hub.subscriptions.test_subscription_address import (
     _sealed,
     _shared,
 )
+from tests.platform.kind_cases import each_kind
 
 ALONE = {"addressed": False}
 """A request the test client sends as it is (`subscription_addresses.addressed`)."""
@@ -51,8 +52,8 @@ def _version(studio: Studio, record: str) -> list[tuple[Any, ...]]:
     return studio.rows("SELECT version FROM hub.credential WHERE id = %s", record)
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_the_database_refuses_a_subscription_without_its_address(desk: Any, kind: str) -> None:
+@each_kind()
+def test_the_database_refuses_a_subscription_without_its_address(desk: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     user = studio.scene.writer.id
     insert = (
@@ -71,8 +72,8 @@ def test_the_database_refuses_a_subscription_without_its_address(desk: Any, kind
     )
     for address in wrong:
         with pytest.raises(psycopg.errors.CheckViolation):
-            studio.execute(insert, record, user, kind, *ciphertext, *address)
-    studio.execute(insert, record, user, kind, *ciphertext, scenes.SEALED, 1, False)
+            studio.execute(insert, record, user, subscription_kind, *ciphertext, *address)
+    studio.execute(insert, record, user, subscription_kind, *ciphertext, scenes.SEALED, 1, False)
     # a stored address never ends
     gone = "address = NULL, address_epoch = NULL"
     for ended in (gone, f"{gone}, address_legacy = true"):
@@ -83,14 +84,15 @@ def test_the_database_refuses_a_subscription_without_its_address(desk: Any, kind
         studio.execute(insert, str(uuid7()), user, "github", *ciphertext, scenes.SEALED, 1, False)
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_an_organizations_new_record_is_stored_only_with_both_addresses(desk: Any, kind: str) -> None:
+@each_kind()
+def test_an_organizations_new_record_is_stored_only_with_both_addresses(desk: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     admin = studio.scene.admin
     _keyed(studio)
     record = str(uuid7())
     url = f"/v1/subscriptions/{record}"
-    body: Json = {"record": _org_sealed(studio, kind, record, 1, admin), "expected_version": 0, "org_id": studio.org}
+    sealed = _org_sealed(studio, subscription_kind, record, 1, admin)
+    body: Json = {"record": sealed, "expected_version": 0, "org_id": studio.org}
     item = _sealed(studio, record)
     _refused(admin.browser.put(url, json=body, extensions=ALONE), "/address")
     _refused(admin.browser.put(url, json={**body, "addresses": [item]}, extensions=ALONE), "/address")
@@ -106,18 +108,20 @@ def test_an_organizations_new_record_is_stored_only_with_both_addresses(desk: An
     [entry] = [found for found in listed if found["id"] == record]
     assert (entry["address"], entry["owner_due"], entry["sealed"], entry["due"]) == (OWN, False, [item], [])
     # another name or note of the same account keeps what is stored
-    renamed = {"record": _org_sealed(studio, kind, record, 2, admin, name="Other"), "expected_version": 1}
+    renamed = {"record": _org_sealed(studio, subscription_kind, record, 2, admin, name="Other"), "expected_version": 1}
     kept = admin.browser.put(url, json=renamed, extensions=ALONE)
     assert (kept.status_code, kept.json()) == (200, {"version": 2}), kept.text
     assert _reasons(studio, record) == [("written",)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_a_persons_shared_record_shows_its_address_in_the_first_answer_that_names_it(desk: Any, kind: str) -> None:
+@each_kind()
+def test_a_persons_shared_record_shows_its_address_in_the_first_answer_that_names_it(
+    desk: Any, subscription_kind: str
+) -> None:
     studio = Studio(desk)
     admin, reader = studio.scene.admin, studio.scene.reader
     record = str(uuid7())
-    sealed = desk.record(admin, kind, record_id=record, body=_login_body(kind))
+    sealed = desk.record(admin, subscription_kind, record_id=record, body=_login_body(subscription_kind))
     use = {"pool": False, "orgs": [studio.org]}
     body: Json = {"record": sealed, "expected_version": 0, "use": use}
     item = _sealed(studio, record)
@@ -135,16 +139,16 @@ def test_a_persons_shared_record_shows_its_address_in_the_first_answer_that_name
     ]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_a_use_that_newly_names_an_organization_brings_its_address(desk: Any, kind: str) -> None:
+@each_kind()
+def test_a_use_that_newly_names_an_organization_brings_its_address(desk: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     admin = studio.scene.admin
     record = str(uuid7())
     url = f"/v1/subscriptions/{record}"
 
     def write(version: int, orgs: list[str], **extra: Any) -> Any:
-        login = _login_body(kind, name=f"Seat {version}")
-        sealed = desk.record(admin, kind, record_id=record, version=version, body=login)
+        login = _login_body(subscription_kind, name=f"Seat {version}")
+        sealed = desk.record(admin, subscription_kind, record_id=record, version=version, body=login)
         body = {"record": sealed, "expected_version": version - 1, "use": {"pool": False, "orgs": orgs}, **extra}
         return admin.browser.put(url, json=body, extensions=ALONE)
 
@@ -157,16 +161,17 @@ def test_a_use_that_newly_names_an_organization_brings_its_address(desk: Any, ki
     assert _reasons(studio, record) == [("written",)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
+@each_kind()
 def test_a_repeat_of_the_stored_record_that_newly_names_an_organization_brings_its_address(
-    desk: Any, kind: str
+    desk: Any, subscription_kind: str
 ) -> None:
     """The same bytes again write no version, but their use counts: it releases the record to nobody without the
     address, and a repeat of the whole write stays one write."""
     studio = Studio(desk)
     admin = studio.scene.admin
     record = str(uuid7())
-    sealed = desk.record(admin, kind, record_id=record, version=1, body=_login_body(kind, name="Seat"))
+    login = _login_body(subscription_kind, name="Seat")
+    sealed = desk.record(admin, subscription_kind, record_id=record, version=1, body=login)
 
     def write(orgs: list[str], **extra: Any) -> Any:
         body = {"record": sealed, "expected_version": 0, "use": {"pool": False, "orgs": orgs}, "address": OWN, **extra}
@@ -186,13 +191,13 @@ def test_a_repeat_of_the_stored_record_that_newly_names_an_organization_brings_i
     assert _version(studio, record) == [(1,)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_an_upload_of_the_users_own_record_needs_the_address_every_time(desk: Any, kind: str) -> None:
+@each_kind()
+def test_an_upload_of_the_users_own_record_needs_the_address_every_time(desk: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     user = studio.scene.writer
-    url = f"/v1/me/credentials/{kind}"
-    body = _login_body(kind)
-    first = desk.record(user, kind, body=body)
+    url = f"/v1/me/credentials/{subscription_kind}"
+    body = _login_body(subscription_kind)
+    first = desk.record(user, subscription_kind, body=body)
     record = str(first["header"]["id"])
     _refused(user.browser.put(url, json={"record": first, "expected_version": 0}, extensions=ALONE), "/address")
     assert _version(studio, record) == []
@@ -201,13 +206,13 @@ def test_an_upload_of_the_users_own_record_needs_the_address_every_time(desk: An
     assert user.browser.put(url, json=named, extensions=ALONE).status_code == 200
     assert _reasons(studio, record) == [("written",)]
     # the next upload may be another account's: it names its own
-    second = desk.record(user, kind, body=body, record_id=record, version=2)
+    second = desk.record(user, subscription_kind, body=body, record_id=record, version=2)
     _refused(user.browser.put(url, json={"record": second, "expected_version": 1}, extensions=ALONE), "/address")
     assert _version(studio, record) == [(1,)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any, kind: str) -> None:
+@each_kind()
+def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     scene = studio.scene
     _keyed(studio)
@@ -217,9 +222,9 @@ def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any, kind:
     url = f"/v1/device/subscriptions/{record}"
     body: Json = {
         "owner_id": studio.org,
-        "record": _org_sealed(studio, kind, record, 1, scene.device),
+        "record": _org_sealed(studio, subscription_kind, record, 1, scene.device),
         "expected_version": 0,
-        "request_id": _login_request(studio, kind, record, new=True),
+        "request_id": _login_request(studio, subscription_kind, record),
     }
     item = _sealed(studio, record)
     _refused(client.put(url, json=body, extensions=ALONE), "/address")
@@ -230,7 +235,7 @@ def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any, kind:
     # the device's renewal is the same account
     renewed = {
         "owner_id": studio.org,
-        "record": _org_sealed(studio, kind, record, 2, scene.device, token="renewed"),
+        "record": _org_sealed(studio, subscription_kind, record, 2, scene.device, token="renewed"),
         "expected_version": 1,
     }
     kept = client.put(url, json=renewed, extensions=ALONE)
@@ -239,7 +244,7 @@ def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any, kind:
     # a write without a request that names an address names the account anew (a pool secret of another account)
     other = {
         "owner_id": studio.org,
-        "record": _org_sealed(studio, kind, record, 3, scene.device, token="other"),
+        "record": _org_sealed(studio, subscription_kind, record, 3, scene.device, token="other"),
         "expected_version": 2,
         "address": {"epoch": 1, "sealed": "B" * 496},
     }
@@ -269,19 +274,21 @@ def test_a_login_of_the_second_program_on_a_device_is_stored_only_with_both_addr
     assert _reasons(studio, found) == [("written",)]
 
 
-@pytest.mark.parametrize("kind", scenes.KINDS)
-def test_a_record_that_moves_to_an_organization_brings_the_addresses_of_its_new_owner(desk: Any, kind: str) -> None:
+@each_kind()
+def test_a_record_that_moves_to_an_organization_brings_the_addresses_of_its_new_owner(
+    desk: Any, subscription_kind: str
+) -> None:
     studio = Studio(desk)
     admin = studio.scene.admin
     _keyed(studio)
     record, job = str(uuid7()), str(uuid7())
-    mine = desk.record(admin, kind, record_id=record, body=_login_body(kind))
+    mine = desk.record(admin, subscription_kind, record_id=record, body=_login_body(subscription_kind))
     first = {"record": mine, "expected_version": 0, "address": OWN, "addresses": [_sealed(studio, record)]}
     assert admin.browser.put(f"/v1/subscriptions/{record}", json=first, extensions=ALONE).status_code == 200
     start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [record]}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record}"
-    body: Json = {"record": _org_sealed(studio, kind, record, 2, admin), "expected_version": 1}
+    body: Json = {"record": _org_sealed(studio, subscription_kind, record, 2, admin), "expected_version": 1}
     _refused(admin.browser.put(url, json=body, extensions=ALONE), "/address")
     _refused(admin.browser.put(url, json={**body, "address": OWN}, extensions=ALONE), "/addresses")
     assert studio.rows("SELECT owner_id::text, version FROM hub.credential WHERE id = %s", record) == [(admin.id, 1)]

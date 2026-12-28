@@ -124,14 +124,35 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 The pages of the fleet state what is still free, not how much is in use (contracts/changes/FLEET-FREE-CAPACITY.md).
 
 - The overview opens with the free capacity of the whole platform as one large figure with a short bar, in the look of "Model availability", and beside it how many devices are usable.
-- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`), so it equals the end of the chart; one function takes every such figure from 100 (`fleet_series.free_pct`).
+- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`).
+  It equals the last computed point of the chart in the ranges with 300-s steps (1h, 5h and the default 24h); the last point of 7d, 30d and 90d averages a longer step and may differ.
+- The free percentages of the platform and of each device are stored with their step as the pages show them, and no request computes one ([E-101](../KONZEPT.md#e-101); Review 2 of #3811, point 1).
+  Triggers of migration `20261228174450_fleet_step_free` write them with every row, so the steps a hub of the release before writes when it runs on this schema again have them too.
+  The migration fills the stored steps the ranges can show (24 hours of 300-s steps, 7 days of 1800-s, 30 days of 7200-s and 90 days of 21600-s steps, each with six hours more), so the charts keep their whole history after the release (Review 1 of #3854, point 2).
+  The hub is stopped while it migrates (ADR-1191 section 9), so no request waits for that update; it writes about 1,432 steps of the platform and of each device.
+  Measured with 50 devices and 92 days of steps on 4 cores (`tr-8a6f6571d265`), it took 6 ms for 1,428 steps of the platform and 390 ms for 71,400 steps of the devices.
+  The older steps, which no range shows, take theirs through the redo of point 6.
+- `summary.usable` is the count of the newest build and is never counted in a request either: after an operator's change the answer leaves it out until the next build.
+  The stored count would contradict the rows laid over it ("10 of 9 devices usable" after a retirement).
+  Nor does a request count them to subtract them (Review 2 of #3854).
+- The figure of the platform always shows its one decimal place ("38.0% free"); a device's figure is a whole percent.
 - The background build of the stored answer reads it, so no request gains a statement.
+- The averages of the use in both series round a half up, as the database does for the free figures, no longer to the even digit: 28.25 % in use reads 28.3 instead of 28.2, and 71.7 % free (Review 2 of #3854).
 - A step that ended more than 15 minutes before the build is no current measurement: the hub sends null and the page says so in words, never 0 % free.
-- A device is usable while it takes new work: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+- Whether a device is usable follows from its state alone, as every state on the page: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+  A device whose starts keep failing still counts: failed starts are no reason of a state (08-monitoring.md section 1.2), though the scheduler passes it over while another device can take the work.
 - The one figure per device is its free share (`load_use.free_pct`), ordered with the least free first, which is the order of the highest load before; a device without a figure comes last.
 - The meter warns from 20 % free down and is red at 0 %: the thresholds stay, read from the free side, and "Restricted" keeps its meaning.
-- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so no page holds percentages of both directions.
+  At 0 % the bar has nothing to fill, so the figure itself is red, as in "Model availability" and "GitHub quota", which share the look (Review 2 of #3811, point 3).
+- The full list orders by the free share of CPU, memory or disk the device's page shows, the least free first, a device without one last (Review 2 of #3811, point 5).
+- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so every percentage of a device and of the platform points the same way.
+  The lines of the VMs on a device's page keep the memory in use of the VM, as the monitoring of VMs shows it.
 - "Work carried" stays, since core hours are no share.
-- The fields of the use stay in every answer for older clients, the new ones are optional, and `fleet_store.FORM` stays 2.
+- The fields of the use stay in every answer for older clients, the new ones are optional.
+- The stored answer has the form 3: a hub of the release before subtracts a changed device from every figure of a stored summary and fails on `usable`, so it must not read one (Review 2 of #3811, point 2).
+  #3605 raised the form for its own fields, which covers this too; a hub reads its own form alone, since the index of a form 2 answer lacks the sections of the new parts.
 - No feature switch: the change is on wherever it is deployed.
-- The head figure adds 40 px to the overview on the desktop and 74 px on the phone (measured in a rig of the screens at 1 470 × 923 and 390 × 844); the desktop falls under the accepted exception of ADR-3757 point 9, the phone stays within C2.
+- The head figure adds 40 px to the overview on the desktop, which falls under the accepted exception of ADR-3757 point 9.
+  On the phone it adds 50 px (72 px without a measurement), of which the tiles standing 8 px apart instead of 16 px give 16 px back: 34 px (56 px) more than before, both measured in a rig of the screens at 1 470 × 923 and 390 × 844.
+  On the 2 385 px of `tr-8fd0cb603556` that is about 2 419 px (2 441 px), within the 2 532 px of C2.
+- The page of one device keeps its height: the small line of the free share stands in a row of values that has a second line already.

@@ -1862,7 +1862,8 @@ def _place_chosen(
     `agent_hub.agents.choice.for_child`): one that nobody named a model for - neither its request, the orchestrator's
     executor model, its owner's setting for subagents nor its task -, of a task whose program the hub chose as well. It
     runs the other program only while that one's access wins the same choice as for a new task - the better free
-    subscription, or for a task on API keys the key with fewer live sessions - and a device takes the child on it now;
+    subscription, or for a task on API keys the key with fewer live sessions - and a device that can use that access
+    (`Combination.devices`) takes the child on it now;
     its combination is then this registration's decision (`_REVIEWED`), which the child is created with. None: it runs
     its task's program and is placed as any child."""
     known = settings.access()
