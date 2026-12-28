@@ -229,6 +229,30 @@ def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
     return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
 
 
+def figures_of(
+    took: list[float], hub: float, statements: list[Any], passed: list[Any], lists_asked: int, ages: str
+) -> None:
+    """Print the figures of the pull request's text and the hub call inventory: the requests' times at the client and
+    at the hub, the statements of the route and those of the pass of the job."""
+    longest = max(statements, key=lambda kept: kept.largest)
+    slowest = max(passed, key=lambda kept: kept.largest)
+    print(
+        f"{ROUTE}: {len(took)} requests of {lists_asked} lists over {REPOS * OPEN} open and {REPOS * ENDED} ended pull"
+        f" requests; slowest {max(took):.1f} ms at the client, {hub * 1000:.1f} ms at the hub;"
+        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
+        f" ({longest.shape.text!r})"
+    )
+    print(ages)
+    print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
+    for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
+        print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
+    print(
+        f"job {nextstore.JOB.name}: {sum(kept.count for kept in passed)} statements of a pass over {REPOS * OPEN} pull"
+        f" requests, {sum(kept.seconds for kept in passed) * 1000:.1f} ms in the database, the longest"
+        f" {slowest.largest * 1000:.1f} ms ({slowest.shape.text!r})"
+    )
+
+
 def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
     """The hub of the test with the switch `records_decide` in the state `records` (the test hub's own state is on)."""
     state = desk.hub.app.state
@@ -313,23 +337,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     longest = max(statements, key=lambda kept: kept.largest)
     passed = [kept for kept in snapshot.statements if kept.owner == f"job {nextstore.JOB.name}"]
     hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
-    # the figures of the pull request's text and the hub call inventory
-    print(
-        f"{ROUTE}: {len(took)} requests of {len(queries)} lists over {REPOS * OPEN} open and {REPOS * ENDED} ended pull"
-        f" requests; slowest {max(took):.1f} ms at the client, {hub * 1000:.1f} ms at the hub;"
-        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
-        f" ({longest.shape.text!r})"
-    )
-    print(by_age(measured))
-    print(f"median {sorted(took)[len(took) // 2]:.1f} ms at the client; the slowest of each statement:")
-    for kept in sorted(statements, key=lambda kept: kept.largest, reverse=True)[:12]:
-        print(f"  {kept.largest * 1000:5.1f} ms of {kept.count}: {kept.shape.text!r}")
     slowest = max(passed, key=lambda kept: kept.largest)
-    print(
-        f"job {nextstore.JOB.name}: {sum(kept.count for kept in passed)} statements of a pass over {REPOS * OPEN} pull"
-        f" requests, {sum(kept.seconds for kept in passed) * 1000:.1f} ms in the database, the longest"
-        f" {slowest.largest * 1000:.1f} ms ({slowest.shape.text!r})"
-    )
+    figures_of(took, hub, statements, passed, len(queries), by_age(measured))
     assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"

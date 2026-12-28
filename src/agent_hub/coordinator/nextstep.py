@@ -887,7 +887,7 @@ def read(connection: Connection, pulls: Mapping[UUID, bool], now: datetime) -> d
     tasks = _tasks(connection, {row[6]: bool(row[9]) for row in rows if row[6] is not None}, now)
     lives = {ident: task.lives() for ident, task in tasks.items()}
     states = {row[0]: tasks[row[6]].of(str(row[1]), int(row[2])) for row in rows if row[6] is not None}
-    kept = {row[0]: Kept(state, bool(row[9])) for row in rows if (state := states.get(row[0])) is not None}
+    kept = {row[0]: Kept(value, bool(row[9])) for row in rows if (value := states.get(row[0])) is not None}
     checks = _checks(connection, sorted(ident for ident, state in kept.items() if state.checked))
     found: dict[UUID, Shown] = {}
     for row in rows:
@@ -903,8 +903,8 @@ def read(connection: Connection, pulls: Mapping[UUID, bool], now: datetime) -> d
             given = task.sessions.get(next(iter(session))) if session else None
             rests, reviews = state is not None and state.rests, state is not None and state.reviews
             around = task.around(key, rests, works, checks.get(ident, (False, None)), reviews=reviews)
-        value = None if state is None else state.value
-        work = derive(pull, value, live, now, given=given, main=main, around=around)
+        machine_state = None if state is None else state.value
+        work = derive(pull, machine_state, live, now, given=given, main=main, around=around)
         wgs = {wg for wg in (row[7], None if pull.request is None else row[14]) if wg is not None}
         found[ident] = _shown(wgs, pull, work, now)
     return found

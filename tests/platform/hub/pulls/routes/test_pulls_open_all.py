@@ -14,10 +14,10 @@ import psycopg
 import pytest
 
 from agent_hub import features
-from agent_hub.coordinator import nextstore
+from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
-from agent_hub.pulls import every
+from agent_hub.pulls import every, frames
 from agent_hub.tasks import people
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -385,7 +385,7 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     browsers are told of it."""
     world = work_world(desk, seed)
     told: list[Any] = []
-    monkeypatch.setattr(nextstore.frames, "send", lambda orgs: told.extend(orgs))
+    monkeypatch.setattr(frames, "send", told.extend)
     assert set(works(desk, stored=False).values()) == {None}
     assert store(desk) == 8
     assert {str(org) for org in told} == {seed.org}
@@ -407,14 +407,14 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
 ) -> None:
     work_world(desk, seed)
     [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 2")
-    real = nextstore.nextstep.read
+    real = nextstep.read
 
     def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
         if broken in pulls:
             raise ValueError("invented")
         return real(connection, pulls, now)
 
-    monkeypatch.setattr(nextstore.nextstep, "read", read_but_one)
+    monkeypatch.setattr(nextstep, "read", read_but_one)
     assert store(desk) == 7
     found = works(desk, stored=False)
     assert [number for number, work in found.items() if work is None] == [2]
@@ -424,7 +424,7 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
         raise psycopg.OperationalError("invented")
 
     # without the database a pass ends at its first page: the next one tries again
-    monkeypatch.setattr(nextstore.nextstep, "read", lost)
+    monkeypatch.setattr(nextstep, "read", lost)
     with pytest.raises(psycopg.OperationalError):
         store(desk)
 

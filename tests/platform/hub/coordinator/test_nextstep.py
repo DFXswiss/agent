@@ -531,6 +531,7 @@ def test_a_job_of_a_workgroup_the_hub_does_not_lead_never_comes_again(kind: str,
 UNBOUNDED = {
     # it ends with the work or the pull request it waits for
     "work": "work of the session without a job of the machine",
+    "hand_back": "work of the session, which runs the whole process of its pull request itself",
     "closing": "the machine goes on at its next pass after the turn",
     "quick_checks": "a job of before ADR-3486, withdrawn at the next pass",
     "other_job": "the running turn of the session, or the job of another pull request",
