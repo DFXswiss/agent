@@ -4997,8 +4997,11 @@ A name that was written stays written when the note could not be saved; the form
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
 The saves of one subscription's name and note, use and mailbox run one after the other, so an older one never writes over a later one; while its save runs or waits, a form is locked but for its way out, so nothing typed there is lost with it.
 That order and what failed belong to the subscription and its owner, not to the row on the screen (`ui/subscriptions/writes.ts`): both hold when a search, a filter or another page took the row away meanwhile, until the browser is locked.
-Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left, and nothing at all once the keys change; an opened subscription is never kept beside the list it stands in.
+Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left.
+Once the keys change nothing at all is left: the save that runs is aborted and the ones that wait end with it, at once.
+An opened subscription is never kept beside the list it stands in.
 A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, so the list is read again and the next save reads the record anew.
+A logout and a removal have the same time, and the list is read again after it as well.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

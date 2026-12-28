@@ -1,6 +1,6 @@
 // U-WEB-ui-subscriptions: the writes of one subscription (`ui/subscriptions/writes.ts`), for both providers wherever the
 // form exists. A write that never ends is given up after its time and holds no later one back, also when the hub stored
-// it all the same; none is sent once the browser is unlocked with other keys, which see neither the failures nor the
+// it all the same, and so is a logout or a removal; none is sent once the browser is unlocked with other keys, which see neither the failures nor the
 // labels of the ones before; and the focus is back where it was after a save that failed. Nothing opened is kept once the
 // cards are gone. The form "Use" is locked while it is saved and says when there are too many organizations.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -11,7 +11,16 @@ import { setIdentity } from '../../src/core/store/slices/me';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { Writes } from '../../src/ui/subscriptions/writes';
-import { fill, manageDevices, type ManageWorld, manageWorld, MINE, P2, SEAT } from '../core/credentials/manage-hub';
+import {
+  fill,
+  manageDevices,
+  type ManageWorld,
+  manageWorld,
+  MINE,
+  P2,
+  programBody,
+  SEAT,
+} from '../core/credentials/manage-hub';
 import { A, body } from '../core/credentials/sub-hub';
 import { actor } from '../core/log/world';
 import { mount } from './chat-world';
@@ -105,6 +114,21 @@ async function holdRead(w: ManageWorld, id: string) {
   };
 }
 
+/** The first `method` request of the record `id` gets no answer; `reaches`: the hub does what it asks all the same. */
+function silent(w: ManageWorld, method: string, id: string, reaches = false) {
+  const request = w.t.client.request.bind(w.t.client);
+  const found = { sent: false, signal: undefined as AbortSignal | undefined, calls: [] as string[] };
+  w.t.client.request = async (sent: string, target: string, options?: RequestOptions) => {
+    found.calls.push(`${sent} ${target}`);
+    if (sent !== method || !target.endsWith(`/${id}`) || found.sent) return request(sent, target, options);
+    found.signal = options?.signal;
+    if (reaches) await request(sent, target, options);
+    found.sent = true;
+    return new Promise(() => undefined);
+  };
+  return found;
+}
+
 /** The browser takes the focus from an element that is disabled; the document of the tests does not. */
 const loseFocus = () =>
   flush(() => {
@@ -187,6 +211,49 @@ describe('a write that never ends', () => {
     fireEvent.click(found.getByTestId('submailbox.remove'));
     await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
     expect(await w.opened(id)).not.toHaveProperty('mailbox');
+  });
+});
+
+describe('a logout or a removal that never ends', () => {
+  it.each(
+    LABELLED.flatMap(({ provider, id }) =>
+      (['logout', 'remove'] as const).flatMap((what) =>
+        [true, false].map((reaches) => ({ provider, id, what, reaches })),
+      ),
+    ),
+  )('is given up after its time ($provider, $what, reached the hub: $reaches)', async ({ id, what, reaches }) => {
+    const w = await page();
+    await card(id);
+    const time = bounds();
+    const lost = silent(w, what === 'logout' ? 'PUT' : 'DELETE', id, reaches);
+    const start = async () => {
+      const found = await act(id, what);
+      if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
+      return found;
+    };
+    const found = await start();
+    await waitFor(() => expect(lost.sent).toBe(true));
+    const lists = () => lost.calls.filter((call) => /^GET .*\/subscriptions(\?|$)/.test(call)).length;
+    const before = lists();
+    time.end();
+    expect(lost.signal?.aborted).toBe(true);
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    if (what === 'remove' && reaches) {
+      // the list that is read again no longer holds it
+      await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+      return;
+    }
+    const failed = await found.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent(what === 'logout' ? /^The logout failed: / : /^The removal failed: /);
+    if (what === 'logout' && reaches) expect(await w.opened(id)).not.toHaveProperty('token');
+    if (reaches) return;
+    // nothing was done: the next one does it
+    if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
+    else await start();
+    if (what === 'remove') await waitFor(() => expect(w.hub.rows.has(id)).toBe(false));
+    else await waitFor(async () => expect(await w.opened(id)).not.toHaveProperty('token'));
+    await waitFor(() => expect(time.running.size).toBe(0));
   });
 });
 
@@ -393,6 +460,78 @@ describe('what is kept of a subscription once its card is gone', () => {
     expect(held.texts()).not.toContain('Earlier');
   });
 
+  // the second provider has no mailbox form until #3379
+  it.each(
+    [SEAT, A].flatMap((id) => [
+      { id, end: 'sign-out' },
+      { id, end: 'other keys' },
+    ]),
+  )('is no mailbox save that hangs nor one that waits after $end ($id)', async ({ id, end }) => {
+    const w = await page((world) =>
+      world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
+    );
+    const turns = vi.spyOn(Writes.prototype, 'inTurn');
+    const found = await act(id, 'mailbox.open');
+    const lost = silent(w, 'PUT', id);
+    for (const [field, value] of [
+      ['host', 'imap.example.org'],
+      ['user', 'other'],
+      ['password', 'not-real-either'],
+      ['email', 'other@example.org'],
+    ] as const)
+      fireEvent.change(found.getByTestId(`submailbox.fields.${field}`), { target: { value } });
+    fireEvent.click(found.getByTestId('submailbox.save'));
+    await waitFor(() => expect(lost.sent).toBe(true));
+    fireEvent.click(found.getByTestId('submailbox.close'));
+    await act(id, 'mailbox.open');
+    fireEvent.click(found.getByTestId('submailbox.remove'));
+    await w.leave();
+    const other = (await actor('another one')).identity;
+    const over: unknown[] = [];
+    for (const { value } of turns.mock.results)
+      (value as Promise<unknown>).catch((error: unknown) => over.push((error as HubError).code));
+    await settle();
+    expect(over).toEqual([]);
+    const calls = lost.calls.length;
+    if (end === 'sign-out') w.t.store.reset();
+    else setIdentity(w.t.store, other);
+    expect(lost.signal?.aborted).toBe(true);
+    // both are over without waiting for the time of a write, and nothing more is sent
+    await settle();
+    expect(over).toEqual(['unavailable', 'unavailable']);
+    expect(lost.calls).toHaveLength(calls);
+  });
+
+  it.each(LABELLED)('is no name that was stored, beside the failure of its note ($provider)', async ({ id }) => {
+    const w = await page();
+    const held = watch();
+    await w.leave();
+    await w.back();
+    const found = await act(id, 'edit');
+    // the note is sent once the page was left, and refused
+    const request = w.t.client.request.bind(w.t.client);
+    let release: () => void = () => undefined;
+    const left = new Promise<void>((resolve) => (release = resolve));
+    let puts = 0;
+    w.t.client.request = async (method: string, target: string, options?: RequestOptions) => {
+      if (method === 'PUT' && ++puts === 2) {
+        await left;
+        throw new HubError('forbidden', 403);
+      }
+      return request(method, target, options);
+    };
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Stored name' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed note' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(puts).toBe(2));
+    await w.leave();
+    release();
+    await waitFor(() => expect(held.texts()).toContain('forbidden'));
+    expect(held.texts()).toContain('typed note');
+    expect(held.texts()).not.toContain('Stored name');
+    expect(await w.opened(id)).toMatchObject({ name: 'Stored name' });
+  });
+
   it.each(LABELLED)('is no longer a write that is done ($provider)', async ({ id }) => {
     const w = await page();
     const held = watch();
@@ -411,22 +550,38 @@ describe('what is kept of a subscription once its card is gone', () => {
   });
 });
 
-// an organization's subscription and one of the second provider have no use of their own
+// an organization's subscription and a person's primary one have no use to choose
 describe('the form "Use"', () => {
-  it('is there for an own further subscription of the first provider alone', async () => {
-    await page();
-    for (const id of [SEAT, A, P2, MINE]) {
+  /** An own further subscription of the second provider. */
+  const SECOND = '0190f000-0000-7000-8000-0000000000fb';
+  const FURTHER = [
+    { provider: 'claude', id: SEAT, login: body },
+    { provider: 'openai', id: SECOND, login: programBody },
+  ] as const;
+  const store = (w: ManageWorld, one: (typeof FURTHER)[number], orgs: string[] = []) => {
+    const content = {
+      name: 'Shared',
+      email: 'shared@example.com',
+      ...(orgs.length > 0 && { use: { pool: false, orgs } }),
+    };
+    return w.put(one.id, one.login(content), { own: true, program: one.provider === 'openai' });
+  };
+
+  it('is there for the own further subscriptions of both providers alone', async () => {
+    await page((w) => store(w, FURTHER[1]));
+    for (const id of [SEAT, SECOND, A, P2, MINE]) {
       const found = await card(id);
       fireEvent.click(found.getByTestId('subcard.actions.more'));
-      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id === SEAT);
+      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id === SEAT || id === SECOND);
     }
   });
 
-  it('is locked while it is saved and keeps what was chosen when the save fails', async () => {
-    const w = await page();
-    const read = await holdRead(w, SEAT);
+  it.each(FURTHER)('is locked while it is saved and keeps the choice when that fails ($provider)', async (one) => {
+    const { id: subscription } = one;
+    const w = await page((world) => store(world, one));
+    const read = await holdRead(w, subscription);
     w.hub.failPut = [new HubError('forbidden', 403)];
-    const found = await act(SEAT, 'use');
+    const found = await act(subscription, 'use');
     fireEvent.click(found.getByTestId('subuse.shared'));
     fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
     const controls = ['subuse.measure', 'subuse.shared', `subuse.org.${w.t.org}`, 'subuse.save'];
@@ -442,7 +597,7 @@ describe('the form "Use"', () => {
     expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
     fireEvent.click(found.getByTestId('subuse.save'));
     await found.findByTestId('subuse.saved');
-    expect(await w.opened(SEAT)).toMatchObject({ use: { pool: false, orgs: [w.t.org] } });
+    expect(await w.opened(subscription)).toMatchObject({ use: { pool: false, orgs: [w.t.org] } });
   });
 
   const TOO_MANY = {
@@ -452,20 +607,21 @@ describe('the form "Use"', () => {
   const some = (count: number) =>
     Array.from({ length: count }, (_, n) => `0190f000-0000-7000-8000-${(n + 1).toString(16).padStart(12, '0')}`);
 
-  it.each([
-    { locale: 'en', closed: false },
-    { locale: 'de', closed: false },
-    { locale: 'en', closed: true },
-    { locale: 'de', closed: true },
-  ] as const)('says that another device filled it up ($locale, closed: $closed)', async ({ locale, closed }) => {
-    const store = (w: ManageWorld, orgs: string[]) =>
-      w.put(SEAT, body({ name: 'Shared', use: { pool: false, orgs } }), { own: true });
-    const w = await page((world) => store(world, some(MAX_ORGS - 1)), locale);
-    const read = await holdRead(w, SEAT);
-    const found = await act(SEAT, 'use');
+  it.each(
+    FURTHER.flatMap((one) => [
+      { ...one, locale: 'en' as const, closed: false },
+      { ...one, locale: 'de' as const, closed: false },
+      { ...one, locale: 'en' as const, closed: true },
+      { ...one, locale: 'de' as const, closed: true },
+    ]),
+  )('says that another device filled it up ($provider, $locale, closed: $closed)', async (row) => {
+    const { id, locale, closed } = row;
+    const w = await page((world) => store(world, row, some(MAX_ORGS - 1)), locale);
+    const read = await holdRead(w, id);
+    const found = await act(id, 'use');
     fireEvent.click(found.getByTestId(`subuse.org.${w.t.org}`));
     // the last place goes to another organization on the other device
-    await store(w, some(MAX_ORGS));
+    await store(w, row, some(MAX_ORGS));
     const lists = vi.spyOn(w.t.client, 'request');
     fireEvent.click(found.getByTestId('subuse.save'));
     await read.begun();
@@ -474,8 +630,8 @@ describe('the form "Use"', () => {
     const failed = await found.findByTestId(closed ? 'subcard.failed' : 'subuse.failed');
     expect(failed).toHaveAttribute('data-code', 'invalid_argument');
     expect(failed).toHaveTextContent(TOO_MANY[locale]);
-    expect(putsOf(w, SEAT)).toHaveLength(0);
-    expect(await w.opened(SEAT)).toMatchObject({ use: { orgs: some(MAX_ORGS) } });
+    expect(putsOf(w, id)).toHaveLength(0);
+    expect(await w.opened(id)).toMatchObject({ use: { orgs: some(MAX_ORGS) } });
     // the list is read again, so the form opens with the current use
     await waitFor(() =>
       expect(lists.mock.calls.some(([, target]) => target.startsWith('/v1/me/subscriptions'))).toBe(true),

@@ -10,6 +10,7 @@
 // - the page never reuses a record answer by its listed version (`keptAnswers`, `recordAnswer` with a kept map).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '../../src');
@@ -63,6 +64,44 @@ const ACCEPTED: Readonly<Record<string, string>> = {
  *  also with a type annotation and type arguments; a constant filled from a literal or typed `Readonly…` is none. */
 const MAP_RE =
   /^(?:export )?(?:const|let) (\w+)(\s*:[^=\n]+)?\s*=\s*new (?:Weak)?(?:Map|Set)\b(?:<[^()\n]*>)?\(\s*\)/gm;
+
+/**
+ * The places of a module that hold an opened subscription longer than a render: a module-level constant, a field of a
+ * class, and the values of any map or set, each with the types of the module they name. The key of a `WeakMap` is not
+ * held, and neither is what a function takes or gives; the properties of a component are no field of a class.
+ */
+function held(text: string): string[] {
+  const source = ts.createSourceFile('module.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const types = new Map<string, ts.Node>();
+  for (const statement of source.statements)
+    if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement))
+      types.set(statement.name.text, statement);
+  const names = (node: ts.Node | undefined, seen: readonly string[] = []): boolean => {
+    if (node === undefined || ts.isFunctionLike(node)) return false;
+    if (!ts.isTypeReferenceNode(node) && !ts.isNewExpression(node))
+      return ts.forEachChild(node, (child) => names(child, seen) || undefined) === true;
+    const name = (ts.isNewExpression(node) ? node.expression : node.typeName).getText();
+    if (name === 'Subscription') return true;
+    if (!seen.includes(name) && names(types.get(name), [...seen, name])) return true;
+    return (node.typeArguments ?? []).slice(/^Weak(Map|Set)$/.test(name) ? 1 : 0).some((type) => names(type, seen));
+  };
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const field =
+      ts.isPropertyDeclaration(node) ||
+      (ts.isVariableDeclaration(node) &&
+        ts.isVariableStatement(node.parent.parent) &&
+        node.parent.parent.parent === source) ||
+      (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent));
+    const collection =
+      (ts.isNewExpression(node) && /^(Weak)?(Map|Set)$/.test(node.expression.getText())) ||
+      (ts.isTypeReferenceNode(node) && /^(Readonly|Weak)?(Map|Set)$/.test(node.typeName.getText()));
+    if (field ? names(node.type) || names(node.initializer) : collection && names(node)) found.push(node.getText());
+    else ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
 
 describe('the frontend shows what the database holds', () => {
   it('keeps no hub answer in a module-level map of a module that reads the hub, beyond the accepted ones', () => {
@@ -142,10 +181,32 @@ describe('the frontend shows what the database holds', () => {
       [...readFileSync(path, 'utf8').matchAll(MAP_RE)].map((match) => `${relative(ROOT, path)}:${match[1]!}`),
     );
     expect(kept).toEqual(['ui/subscriptions/writes.ts:kept']);
-    const writes = readFileSync(join(ROOT, 'ui/subscriptions/writes.ts'), 'utf8');
-    // no field, constant or value of a map holds one; as the key of a `WeakMap` it is not held
-    expect(writes).not.toMatch(/^\s*(?:(?:private|readonly|static|const|let) )*\w+\??:[^()=;\n]*\bSubscription\b/m);
-    expect(writes).not.toMatch(/\bMap<[^<>\n]*,\s*Subscription\b|\bSet<Subscription\b/);
+    for (const path of files(join(ROOT, 'ui/subscriptions')))
+      expect(held(readFileSync(path, 'utf8')), relative(ROOT, path)).toEqual([]);
     // what is held in use: `tests/ui/subscription-writes.test.tsx`
+  });
+
+  it.each([
+    'const kept = new Map<string, { over: Subscription }>();',
+    'const kept = new Map<string, readonly Subscription[]>();',
+    'const kept: Map<string, Subscription | null> = new Map();',
+    'function list() { return new Set<Subscription>(); }',
+    'let last: Subscription | null = null;',
+    'class Writes { private item: Subscription | null = null; }',
+    'class Writes { constructor(private readonly item: Subscription) {} }',
+    'interface Outcome { over: Subscription }\nclass Writes { private current: Outcome | null = null; }',
+    'type Rows = readonly Subscription[];\nconst kept = new Map<string, Rows>();',
+    'const kept = new WeakMap<object, Subscription>();',
+  ])('finds an opened subscription that is held: %s', (text) => {
+    expect(held(text)).toHaveLength(1);
+  });
+
+  it.each([
+    'const reads = new WeakMap<Subscription, { labels: string }>();',
+    'class Writes { show(item: Subscription): void {} }',
+    'class Writes { private readonly show: (item: Subscription) => void = () => undefined; }',
+    'interface Props { readonly item: Subscription }\nexport function Card({ item }: Props) { return item.id; }',
+  ])('finds none where nothing is held: %s', (text) => {
+    expect(held(text)).toEqual([]);
   });
 });

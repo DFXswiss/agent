@@ -5,12 +5,14 @@
 // - `inTurn`: the saves of name and note, use and mailbox run one after the other, in the order they were sent, so an
 //   older one - its read, its write and its second try - never writes over a later one. A write that is not done in
 //   time is given up (`WRITE_MS`), so none holds the later ones back for ever, and none starts under other keys.
+// - `atOnce`: a logout or a removal takes no turn and has the same time.
 // - `outcome`: what failed since the last write was started. Whichever card is there shows it.
 // - `labels`: what was written since the record shown was read.
 //
 // No subscription is kept (CONTRIBUTING.md "The frontend shows what the database holds"): a read is known by an opaque
 // mark (`Read`), which goes with the list that holds the read. A subscription is forgotten once no card shows it, no
-// write of it runs or waits and no failure is left to say; all of it once the keys change, also with no card there.
+// write of it runs or waits and no failure is left to say; all of it once the keys change, also with no card there: the
+// write that runs is aborted then and every one is over at once, so nothing of what they were to store stays either.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../core/net/signedFetch';
@@ -60,13 +62,15 @@ class Unlocked {
   private readonly writes = new Map<string, Writes>();
   /** By the object a list holds, which is not held here: the mark goes with it. */
   private readonly reads = new WeakMap<Subscription, Read>();
-  private ended = false;
+  private readonly over = new AbortController();
+  /** Aborted once the keys changed (`end`). */
+  readonly ended = this.over.signal;
 
   constructor(private readonly same: () => boolean) {}
 
   /** Whether the browser is still unlocked with these keys. */
   open(): boolean {
-    return !this.ended && this.same();
+    return !this.ended.aborted && this.same();
   }
 
   of(name: string): Writes {
@@ -84,12 +88,12 @@ class Unlocked {
   /** Keeps the writes `name`, or forgets them (`needed` false). */
   hold(name: string, writes: Writes, needed: boolean): void {
     const kept = this.writes.get(name);
-    if (needed && kept === undefined && !this.ended) this.writes.set(name, writes);
+    if (needed && kept === undefined && !this.ended.aborted) this.writes.set(name, writes);
     if (!needed && kept === writes) this.writes.delete(name);
   }
 
   end(): void {
-    this.ended = true;
+    this.over.abort();
     for (const writes of this.writes.values()) writes.forget();
     this.writes.clear();
   }
@@ -109,8 +113,10 @@ export class Writes {
     private readonly name: string,
   ) {}
 
-  /** Kept while a card shows them, a write runs or waits, or a failure is left to say. */
+  /** Kept while a card shows them, a write runs or waits, or a failure is left to say. The labels written stay with the
+   *  read they were written over alone, once there is neither a card nor a write: they go with the list that holds it. */
   private keep(): void {
+    if (this.listeners.size === 0 && this.pending === 0) this.shown = null;
     const needed = this.listeners.size > 0 || this.pending > 0 || this.current.failures.length > 0;
     this.unlocked.hold(this.name, this, needed);
   }
@@ -138,8 +144,8 @@ export class Writes {
     this.shown = null;
   }
 
-  /** Counts `work` as a write that runs until it is done, for one that takes no turn. */
-  track<T>(work: Promise<T>): Promise<T> {
+  /** Counts `work` as a write that runs until it is done. */
+  private track<T>(work: Promise<T>): Promise<T> {
     this.pending += 1;
     this.keep();
     const done = () => {
@@ -158,9 +164,14 @@ export class Writes {
     return this.track(turn);
   }
 
+  /** Runs `write` now, beside the ones that take their turn. */
+  atOnce<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
+    return this.track(this.bounded(context, write));
+  }
+
   /** `write` for at most `WRITE_MS`: then its request is aborted, no further one is sent, and it failed as
    *  `unavailable`. The hub may have stored the aborted one all the same: the list is read again, and a later write
-   *  reads the record anew as every one does. No request is sent once the keys changed. */
+   *  reads the record anew as every one does. Once the keys changed it is given up at once, and no request is sent. */
   private async bounded<T>(context: RequestsContext, write: (context: RequestsContext) => Promise<T>): Promise<T> {
     const abort = new AbortController();
     const sends = () => !abort.signal.aborted && this.unlocked.open();
@@ -171,18 +182,23 @@ export class Writes {
         return context.client.request(method, target, { ...options, signal: abort.signal });
       },
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let giveUp = () => abort.abort();
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+      giveUp = () => {
         reject(unavailable());
         abort.abort();
-        for (const read of this.readers) read();
-      }, WRITE_MS);
+      };
     });
+    const timer = setTimeout(() => {
+      giveUp();
+      for (const read of this.readers) read();
+    }, WRITE_MS);
+    this.unlocked.ended.addEventListener('abort', giveUp);
     try {
       return await Promise.race([write({ store: context.store, now: () => context.now(), client }), late]);
     } finally {
       clearTimeout(timer);
+      this.unlocked.ended.removeEventListener('abort', giveUp);
     }
   }
 

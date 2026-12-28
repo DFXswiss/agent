@@ -231,7 +231,7 @@ export function SubscriptionCard({
   ) => {
     writes.start();
     try {
-      await writes.track(work());
+      await work();
       after();
       changed();
     } catch (error) {
@@ -317,7 +317,7 @@ export function SubscriptionCard({
     () =>
       void run(
         () => 'logout',
-        () => logoutManaged(app.tasks, item),
+        () => writes.atOnce(app.tasks, (context) => logoutManaged(context, item)),
         () => setRevoke(true),
       ),
   );
@@ -513,7 +513,10 @@ export function SubscriptionCard({
             onClick={() =>
               void run(
                 () => 'remove',
-                () => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
+                () =>
+                  writes.atOnce(app.tasks, (context) =>
+                    removeSubscription(context, item.id, owned === undefined && item.provider === 'openai'),
+                  ),
               )
             }
             data-testid="subcard.remove.yes"
