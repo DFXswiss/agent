@@ -582,6 +582,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.merge_held",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },

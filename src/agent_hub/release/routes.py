@@ -55,7 +55,7 @@ def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> 
         found = approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
         org = cast(UUID, rights.wg_org(connection, wg))  # before the click: could the caller's canary run at all
         found["canary"] = {
-            "model_access": canary.access(connection, user, org, context.clock()),
+            "model_access": canary.access(connection, context.config, user, org=org, wg=wg, now=context.clock()),
             "created": canary.created(connection, wg, [item["request_id"] for item in found["requests"]]),
         }
         return found

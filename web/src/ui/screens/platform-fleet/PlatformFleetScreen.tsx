@@ -147,7 +147,7 @@ import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
-import { HostValue, LoadOf, STATE_TONE, StateOf } from './FleetState';
+import { HostValue, LoadOf, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -412,12 +412,17 @@ export function HardwareTotals({ total }: { readonly total: HardwareTotal | null
 /** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
  *  are its host's, measured by its runner; a VM's own values are on the page of its device. On the landing page below
  *  it the installed hardware of the listed devices (`HardwareTotals`, `total`), which the page shows in no row or tile
- *  of its own; the full list names the source alone, so each sum stands in one place only (rule E-61). */
+ *  of its own; the full list names the source alone, so each sum stands in one place only (rule E-61). Below `md`,
+ *  where the table has no head row and so no (i) of its load column, the same sentence of what the load figure is
+ *  (Review 2 of #3035); from `md` it stands beside the column's head alone. */
 function HostSource({ total }: { readonly total?: HardwareTotal | null }) {
   const { t } = useI18n();
   return (
     <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
+      <span className="mt-2 block md:hidden" data-testid="platform-fleet.devices.info.load">
+        {t('platform-fleet.col.load.info')}
+      </span>
       {total !== undefined && <HardwareTotals total={total} />}
     </Info>
   );
@@ -556,11 +561,21 @@ function VmTotal({
  *  active VMs - those agent VMs and its running work VMs, which run no session of their own, so the two figures stand
  *  side by side and neither is a part of the other; a dash where the hub sent none (an older hub), never a zero it did
  *  not count. */
-function ActiveWork({ device }: { readonly device: FleetDevice }) {
+function ActiveWork({ device, starts = true }: { readonly device: FleetDevice; readonly starts?: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
   const { active } = device;
-  if (active === null) return <span data-testid="platform-fleet.device.active">–</span>;
+  // the starts that did not come up are a detail of the scheduling beside the work, never a reason of the state
+  // (`StartsInfo`); the page of one device names them in a value of their own (`starts` false)
+  const info = starts ? <StartsInfo starts={device.start_failures} /> : null;
+  if (active === null) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-x-1" data-testid="platform-fleet.device.active">
+        <span>–</span>
+        {info}
+      </span>
+    );
+  }
   return (
     <span
       className="flex min-w-0 flex-col"
@@ -568,10 +583,13 @@ function ActiveWork({ device }: { readonly device: FleetDevice }) {
       data-sessions={active.sessions}
       data-vms={active.vms}
     >
-      <span>
-        {active.sessions === 1
-          ? t('platform-fleet.active.sessions.one')
-          : t('platform-fleet.active.sessions.many', { count: units.number(active.sessions) })}
+      <span className="inline-flex min-w-0 items-center gap-x-1">
+        <span>
+          {active.sessions === 1
+            ? t('platform-fleet.active.sessions.one')
+            : t('platform-fleet.active.sessions.many', { count: units.number(active.sessions) })}
+        </span>
+        {info}
       </span>
       <span className="text-xs text-gray-600">
         {active.vms === 1
@@ -646,10 +664,11 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
   count === null || count === 0 || state === 'online' ? 'neutral' : STATE_TONE[state];
 
 /** The rows of the landing page (06-web.md section 7.6; "Show all" leads to every device): the first five of the
- *  chosen order, at every size. Below `md` each row is a card of its lines, and ten of them made the page higher than a
- *  phone's landing page (§12.3c C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate,
- *  over the 1 385 px of C2, and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the
- *  filters and an order chosen work on all of them. */
+ *  chosen order, at every size, as the table's own bound (`ResponsiveTable`'s `limit`), so no further row is rendered.
+ *  Below `md` each row is a card of its lines, and ten of them made the page higher than a phone's landing page (§12.3c
+ *  C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate, over the 1 385 px of C2,
+ *  and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the filters and an order chosen
+ *  work on all of them before the five are taken. */
 export const LANDING_ROWS = 5;
 
 /** The address of "Show all" with the landing page's filters and order taken along (ADR-796 C4: a link leads to the
@@ -708,18 +727,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
   // tiles (C14: the summary keeps at most six figures); null from an older hub
   const work = fleet.work_state;
-  // the first `LANDING_ROWS` of the rows in their order stand on the page at every size; "Show all" reaches the rest.
-  // `hidden` before `md` and `md:hidden` from it: each comes after the row's own display of that size (a card, a table
-  // row) in the stylesheet, so the row stays hidden at every size
-  const shown = useMemo(() => new Set(rows.slice(0, LANDING_ROWS).map(deviceKey)), [rows]);
-  const landingAttributes = (item: DeviceItem) => {
-    const visible = shown.has(deviceKey(item));
-    return {
-      ...deviceAttributes(item),
-      'data-shown': String(visible),
-      ...(!visible && { className: 'hidden md:hidden' }),
-    };
-  };
   const columns: Column<DeviceItem>[] = [
     {
       id: 'name',
@@ -798,6 +805,22 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // Reset where the prototype shows it: while a filter or an order is chosen
   const filtered = state !== null || search !== '' || kind !== '' || sort !== null;
   const states = counts.states;
+  // the number of "Show all": the hub's devices while no search, state or kind narrows them (an order alone changes no
+  // count); with one, the matches only where the page knows them exactly - it holds every device of the hub, or the
+  // state alone is chosen and the hub counts that state - and else no number, never the count of the cut list
+  const narrowed = state !== null || search.trim() !== '' || kind !== '';
+  const matches = !narrowed
+    ? null
+    : fleet.devices_truncated !== true
+      ? rows.length
+      : search.trim() === '' && kind === '' && state !== null
+        ? (states?.[state] ?? null)
+        : null;
+  // "Show all" while the full list holds more than the page shows: more rows than `LANDING_ROWS`, or more devices (or
+  // matches) at the hub than the page holds; else the plain way to the full list, which every fleet keeps for its
+  // filter "needs attention" and its orders by hardware (Review 2 of #3035)
+  const total = narrowed ? matches : counts.devices;
+  const more = rows.length > LANDING_ROWS || (total === null ? fleet.devices_truncated === true : total > rows.length);
   return (
     <>
       <Truncated fleet={fleet} />
@@ -819,6 +842,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                     ? t('platform-fleet.figure.of-devices.one')
                     : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
               })}
+              // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity below "Restricted", the figure the page had
+              // before the one state - whatever their state, so no part of the restricted ones; an older hub sends none
+              {...(shown === 'restricted' &&
+                counts.capacityLow !== null && {
+                  hint:
+                    counts.capacityLow === 1
+                      ? t('platform-fleet.figure.capacity-low.one')
+                      : t('platform-fleet.figure.capacity-low.many', { count: units.number(counts.capacityLow) }),
+                })}
             />
           ))}
           {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
@@ -869,6 +901,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               fleet.hardware_total?.pool_ready == null
                 ? null
                 : t('platform-fleet.summary.pool-ready', { count: units.number(fleet.hardware_total.pool_ready) }),
+              // FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together, the figure the page had before the
+              // one state; never added up here (E-58)
+              counts.testVmsTotal === null
+                ? null
+                : counts.testVmsTotal === 1
+                  ? t('platform-fleet.figure.test-vms.one')
+                  : t('platform-fleet.figure.test-vms.many', { count: units.number(counts.testVmsTotal) }),
               counts.testVms === null
                 ? null
                 : t('platform-fleet.summary.tests', {
@@ -976,12 +1015,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </button>
           )}
         </div>
+        {/* the first `LANDING_ROWS` of the rows in their order, at every size (the table renders no more); "Show all"
+            reaches the rest */}
         <ResponsiveTable
           label={t('platform-fleet.devices')}
           columns={columns}
           rows={rows}
+          limit={LANDING_ROWS}
           getKey={deviceKey}
-          rowAttributes={landingAttributes}
+          rowAttributes={deviceAttributes}
           empty={items.length === 0 ? t('platform-fleet.empty') : t('platform-fleet.filter.none')}
           {...(sort !== null && { sort })}
           onSort={(column) =>
@@ -992,23 +1034,28 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* "Show all" once the page shows fewer rows than there are (`LANDING_ROWS`): every device stays reachable, and
-            the link takes the search, the state, the kind and the order along, so the full list opens with the same
-            rows (`showAllAddress`) */}
-        {rows.length > LANDING_ROWS && (
-          <div
-            className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
-            data-testid="platform-fleet.devices.footer"
+        {/* the way to the full list at every size of the fleet, taking the search, the state, the kind and the order
+            along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
+            shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs
+            attention" and its orders by hardware, which the landing page does not offer */}
+        <div
+          className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
+          data-testid="platform-fleet.devices.footer"
+        >
+          <Link
+            className={LINK}
+            to={showAllAddress({ search, state, kind, sort })}
+            data-testid={more ? 'platform-fleet.show-all' : 'platform-fleet.full-list'}
           >
-            <Link
-              className={LINK}
-              to={showAllAddress({ search, state, kind, sort })}
-              data-testid="platform-fleet.show-all"
-            >
-              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
-            </Link>
-          </div>
-        )}
+            {!more
+              ? t('platform-fleet.full-list')
+              : !narrowed
+                ? t('platform-fleet.show-all', { count: units.number(counts.devices) })
+                : matches === null
+                  ? t('platform-fleet.show-all.matches.uncounted')
+                  : t('platform-fleet.show-all.matches', { count: units.number(matches) })}
+          </Link>
+        </div>
       </Card>
       {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3) */}
       <WorkStartsSection devices={namedDevices} />
@@ -1783,6 +1830,7 @@ function DeviceDetail({
 }: Pick<DeviceItem, 'device' | 'name' | 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
+  const startsText = useStartsText();
   const latest = device.latest;
   const groups = useMemo(() => groupsOf(fleet, device), [fleet, device]);
   const { values, set, reset } = useUrlFilters(DEVICE_KEYS);
@@ -1859,8 +1907,14 @@ function DeviceDetail({
         >
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
-              <ActiveWork device={device} />
+              <ActiveWork device={device} starts={false} />
             </Metric>
+            {/* a detail of the scheduling beside the work, apart from the state (08-monitoring.md section 1.2) */}
+            {device.start_failures != null && (
+              <Metric label={t('platform-fleet.starts.title')} testId="platform-fleet.device.starts.detail">
+                <span className="[overflow-wrap:anywhere]">{startsText(device.start_failures)}</span>
+              </Metric>
+            )}
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>
