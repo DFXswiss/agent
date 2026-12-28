@@ -144,26 +144,26 @@ def test_the_open_obligations_split_by_their_responsible_person(checkpoints: Che
     opener = owner(checkpoints, sessions[0][0])
     other = scene.reader.id if opener != scene.reader.id else scene.writer.id
     checkpoints.outbox.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", other, sessions[2][0])
-    for number, (_task, session) in enumerate(sessions):
+    for number, (_task, session) in enumerate(sessions, start=1):
         assert device_link(checkpoints, session, tag=tag(number))[0] == 200
     reviews = ("missing", "missing", "missing", "clean")
     status, body = report(
         checkpoints,
         *(
             merged(session, review2=review2, tag=tag(number))
-            for number, ((_task, session), review2) in enumerate(zip(sessions, reviews, strict=True))
+            for number, ((_task, session), review2) in enumerate(zip(sessions, reviews, strict=True), start=1)
         ),
     )
     assert status == 200, body
     states = [entry.get("obligation", {}).get("state") for entry in body["items"]]
     assert states == ["review", "review", "review", None]
     whole = pages(checkpoints, state="obligation")
-    assert sorted(row["tag"] for row in whole) == sorted(tag(number) for number in range(3))
+    assert sorted(row["tag"] for row in whole) == sorted(tag(number) for number in range(1, 4))
     nobody = str(uuid7())
     split = {person: pages(checkpoints, state="obligation", person=person) for person in (opener, other, nobody)}
     assert {person: sorted(row["tag"] for row in rows) for person, rows in split.items()} == {
-        opener: sorted([tag(0), tag(1)]),
-        other: [tag(2)],
+        opener: sorted([tag(1), tag(2)]),
+        other: [tag(3)],
         nobody: [],
     }
     for person, rows in split.items():
