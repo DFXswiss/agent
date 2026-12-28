@@ -412,7 +412,7 @@ def test_an_act_on_a_draft_waits_for_its_node(checkpoints: Checkpoints) -> None:
 
 def test_a_merge_a_conflict_holds_is_refused(checkpoints: Checkpoints) -> None:
     acts = Acts(checkpoints)
-    acts.set_pull(mergeable="conflict", mergeable_head_sha=HEAD)
+    acts.set_pull(mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
     assert reason(acts.ask("merge")) == (409, "conflict", "not_mergeable")
 
 

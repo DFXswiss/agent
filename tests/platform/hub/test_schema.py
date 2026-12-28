@@ -149,6 +149,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
         "pulls",
+        # the index of the acts of a person on GitHub by their pull request, always of a listed core repository, whose
+        # pull requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts)
+        "person_act_pull",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -511,6 +514,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     tied = {"closed", "completed"} if table == "task" else set()
     if (table, column) == ("pull_record", "carried_proof"):
         tied = {"carried_review"}
+    if (table, column) == ("person_act", "role"):  # only a rollout has no account and no role (ADR-3726)
+        tied = {"rollout"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
