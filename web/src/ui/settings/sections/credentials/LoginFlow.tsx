@@ -1,16 +1,18 @@
-// Connecting a Claude subscription (06-web.md section 8.2, 05-runner.md sections 11.2 and 11.3, ADR-011): the device
-// (and, with a stored mailbox, the mode "automatic"), then the `claude.login` request. Relay: the device answers with
-// the authorization link (opened in a new tab), the user pastes the code shown there, which goes to the device as a
-// follow-up request; the device stores the subscription token itself (CK-encrypted) and answers with the account's
-// e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
-// continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check for humans
-// in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
-// myself" gives the automation up; the reason why the automation gave up is named with the link. Where the device
-// offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only devices that can
-// run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
-// when none can.
+// Connecting a subscription of either agent program (06-web.md section 8.2, 05-runner.md sections 11.2 and 11.3,
+// ADR-011): the device (and, with a stored mailbox, the mode "automatic"), then the `claude.login` request. Relay: the
+// device answers with the authorization link (opened in a new tab), the user pastes the code shown there, which goes to
+// the device as a follow-up request; the device stores the subscription token itself (CK-encrypted) and answers with
+// the account's e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`)
+// the relay continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check
+// for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the
+// device, "sign in myself" gives the automation up; the reason why the automation gave up is named with the link.
+// Where the device offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only
+// devices that can run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07),
+// with the cause when none can. The second program's login (`program.login`, the owner's order of 2026-12-27: both log
+// in alike) runs through the same flow; it differs only in how a person confirms: at the address with the code shown
+// here (`Confirm`), so nothing is pasted back.
 import { type FormEvent, useEffect, useState } from 'react';
-import { loginDevices } from '../../../../core/credentials/subscriptions';
+import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -24,7 +26,9 @@ import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
 import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import type { TasksContext } from '../../../../core/tasks/pull';
 import { LoginTakeOver } from '../../../browser/TakeOver';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -40,20 +44,88 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
+/** The test IDs of a program's login. */
+const TEST_ID: Readonly<Record<Program, string>> = { claude: 'claude', openai: 'openai-login' };
+
+/** The devices of each program, one function each (the picker reads again when it changes). */
+const LOAD: Readonly<Record<Program, (context: TasksContext) => ReturnType<typeof loginDevices>>> = {
+  claude: (context) => loginDevices(context),
+  openai: (context) => loginDevices(context, 'openai'),
+};
+
+/** Why the automation gave up, before the person takes over. */
+function GaveUp({
+  id,
+  failed,
+  reason,
+}: {
+  readonly id: string;
+  readonly failed: boolean;
+  readonly reason: AutomationReason | null;
+}) {
+  const { t, error } = useI18n();
+  return (
+    <>
+      {failed && (
+        <p role="alert" data-testid={`${id}.automation-failed`} data-code={AUTOMATION_FAILED}>
+          {error(AUTOMATION_FAILED).title}. {error(AUTOMATION_FAILED).action}
+        </p>
+      )}
+      {reason !== null && (
+        <p data-testid={`${id}.automation-reason`} data-reason={reason}>
+          {t(`login-check.reason.${reason}`)}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The second program's confirmation: the address, opened in a new tab, and the code to enter there. */
+function Confirm({ url, userCode }: { readonly url: string; readonly userCode: string | undefined }) {
+  const { t } = useI18n();
+  const id = TEST_ID.openai;
+  return (
+    <div className="flex flex-col gap-2" data-testid={`${id}.authorize`}>
+      <InfoRow
+        info={
+          <Info topic={t('credentials.program-login.title')} testId="openai-login.info">
+            {t('credentials.program-login.stored')}
+          </Info>
+        }
+      >
+        <p>{t('credentials.program-login.authorize')}</p>
+      </InfoRow>
+      <a
+        className={`${PRIMARY} flex items-center`}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid={`${id}.open`}
+      >
+        {t('credentials.program-login.open')}
+      </a>
+      {userCode !== undefined && (
+        <p>
+          {t('credentials.program-login.code')}{' '}
+          <code className="font-mono text-lg" data-testid={`${id}.code`}>
+            {userCode}
+          </code>
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Authorize({
   url,
-  automationFailed,
-  reason,
   sent,
   onCode,
 }: {
   readonly url: string;
-  readonly automationFailed: boolean;
-  readonly reason: AutomationReason | null;
   readonly sent: boolean;
   readonly onCode: (code: string) => void;
 }) {
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const [code, setCode] = useState('');
   const valid = CODE_RE.test(code.trim()) && code.trim().length <= 512;
   const submit = (event: FormEvent) => {
@@ -62,16 +134,6 @@ function Authorize({
   };
   return (
     <form className="flex flex-col gap-4" onSubmit={submit} data-testid="claude.authorize">
-      {automationFailed && (
-        <p role="alert" data-testid="claude.automation-failed" data-code={AUTOMATION_FAILED}>
-          {error(AUTOMATION_FAILED).title}. {error(AUTOMATION_FAILED).action}
-        </p>
-      )}
-      {reason !== null && (
-        <p data-testid="claude.automation-reason" data-reason={reason}>
-          {t(`login-check.reason.${reason}`)}
-        </p>
-      )}
       <p>{t('credentials.claude.authorize.intro')}</p>
       <a
         className={`${PRIMARY} flex items-center`}
@@ -100,8 +162,8 @@ function Authorize({
   );
 }
 
-/** The relay of one `claude.login` request: progress, the authorization link and the code, the outcome (also used by
- * the login of a further subscription, KOR-69). */
+/** One login request of either program: progress, the check for humans, the link and the code, the outcome (also used
+ * by the login of a further subscription, KOR-69). */
 export function LoginRequest({
   prepared,
   onDone,
@@ -118,6 +180,7 @@ export function LoginRequest({
   const [sendError, setSendError] = useState<string | null>(null);
   // the frame the owner last clicked into (a new frame shows the outcome)
   const [clickedFrame, setClickedFrame] = useState<number | null>(null);
+  const id = TEST_ID[prepared.kind === 'program.login' ? 'openai' : 'claude'];
   const original = useRequestView(prepared);
   const follow = useRequestView(followUp);
   const progress = original.view === null ? { step: 'waiting' as const } : loginProgress(original.view, follow.view);
@@ -154,23 +217,24 @@ export function LoginRequest({
   return (
     <div className="flex flex-col gap-4">
       {progress.step === 'waiting' && (
-        <p aria-live="polite" data-testid="claude.waiting">
+        <p aria-live="polite" data-testid={`${id}.waiting`}>
           {t('credentials.waiting')}
         </p>
       )}
       {progress.step === 'progress' && (
-        <p aria-live="polite" data-testid="claude.progress" data-stage={progress.stage}>
+        <p aria-live="polite" data-testid={`${id}.progress`} data-stage={progress.stage}>
           {t(`credentials.claude.stage.${progress.stage}`)}
         </p>
       )}
       {progress.step === 'authorize' && (
-        <Authorize
-          url={progress.url}
-          automationFailed={progress.automationFailed}
-          reason={progress.reason}
-          sent={followUp !== null}
-          onCode={(code) => void send(code)}
-        />
+        <>
+          <GaveUp id={id} failed={progress.automationFailed} reason={progress.reason} />
+          {prepared.kind === 'program.login' ? (
+            <Confirm url={progress.url} userCode={progress.userCode} />
+          ) : (
+            <Authorize url={progress.url} sent={followUp !== null} onCode={(code) => void send(code)} />
+          )}
+        </>
       )}
       {progress.step === 'verify' && (
         <HumanCheck
@@ -183,16 +247,16 @@ export function LoginRequest({
       )}
       <LoginTakeOver login={prepared} open={original.view !== null && screenOffered(original.view)} />
       {progress.step === 'done' && (
-        <p role="status" data-testid="claude.done">
-          {t('credentials.claude.done')}
+        <p role="status" data-testid={`${id}.done`}>
+          {t(prepared.kind === 'program.login' ? 'credentials.program-login.done' : 'credentials.claude.done')}
         </p>
       )}
       {progress.step === 'failed' && (
         <>
-          <p role="alert" data-testid="claude.failed" data-code={progress.code}>
+          <p role="alert" data-testid={`${id}.failed`} data-code={progress.code}>
             {t('credentials.claude.failed', { reason: reason(progress.code) })}
           </p>
-          <button type="button" className={BUTTON} onClick={onRetry} data-testid="claude.retry">
+          <button type="button" className={BUTTON} onClick={onRetry} data-testid={`${id}.retry`}>
             {t('credentials.retry')}
           </button>
         </>
@@ -203,7 +267,7 @@ export function LoginRequest({
         </p>
       )}
       {readError !== null && (
-        <p className="text-sm text-red-800" data-testid="claude.read-failed" data-code={readError}>
+        <p className="text-sm text-red-800" data-testid={`${id}.read-failed`} data-code={readError}>
           {t('credentials.read-failed', { reason: reason(readError) })}
         </p>
       )}
@@ -212,10 +276,12 @@ export function LoginRequest({
 }
 
 export function LoginFlow({
+  program = 'claude',
   automatic,
   onDone,
   onClose,
 }: {
+  readonly program?: Program;
   /** A mailbox is stored: the automatic mode may be chosen. */
   readonly automatic: boolean;
   readonly onDone: (email: string | null) => void;
@@ -224,66 +290,74 @@ export function LoginFlow({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
+  const id = TEST_ID[program];
+  const second = program === 'openai';
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
-      setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode) });
+      const send = second ? startPrimaryProgramLogin : startLogin;
+      setPhase({ kind: 'request', prepared: await send(app.tasks, device, mode) });
     } catch (error) {
       setPhase({ kind: 'error', code: requestErrorCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="claude.flow">
-      <h4 className="font-semibold">{t('credentials.claude.flow.title')}</h4>
+    <section
+      className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"
+      data-testid={second ? id : 'claude.flow'}
+    >
+      <h4 className="font-semibold">
+        {t(second ? 'credentials.program-login.title' : 'credentials.claude.flow.title')}
+      </h4>
       {phase.kind === 'pick' && (
         <DevicePicker
-          testId="claude"
-          startLabel={t('credentials.claude.start')}
+          testId={id}
+          startLabel={t(second ? 'credentials.program-login.start' : 'credentials.claude.start')}
           onPick={(device) => void start(device)}
-          load={loginDevices}
+          load={LOAD[program]}
         >
-          <fieldset className="flex flex-col gap-1" data-testid="claude.mode">
+          <fieldset className="flex flex-col gap-1" data-testid={`${id}.mode`}>
             <legend>{t('credentials.claude.mode.label')}</legend>
             <label className="flex min-h-11 items-center gap-2">
               <input
                 type="radio"
-                name="claude-mode"
+                name={`${id}-mode`}
                 checked={mode === 'manual'}
                 onChange={() => setMode('manual')}
-                data-testid="claude.mode.manual"
+                data-testid={`${id}.mode.manual`}
               />
-              {t('credentials.claude.mode.manual')}
+              {t(second ? 'credentials.program-login.mode.manual' : 'credentials.claude.mode.manual')}
             </label>
             <label className="flex min-h-11 items-center gap-2">
               <input
                 type="radio"
-                name="claude-mode"
+                name={`${id}-mode`}
                 checked={mode === 'automatic'}
                 disabled={!automatic}
                 onChange={() => setMode('automatic')}
-                data-testid="claude.mode.automatic"
+                data-testid={`${id}.mode.automatic`}
               />
               {automatic ? t('credentials.claude.mode.automatic') : t('credentials.claude.mode.needs-mailbox')}
             </label>
           </fieldset>
         </DevicePicker>
       )}
-      {phase.kind === 'starting' && <p data-testid="claude.starting">{t('credentials.starting')}</p>}
+      {phase.kind === 'starting' && <p data-testid={`${id}.starting`}>{t('credentials.starting')}</p>}
       {phase.kind === 'error' && (
         <>
-          <p role="alert" data-testid="claude.failed" data-code={phase.code}>
+          <p role="alert" data-testid={`${id}.failed`} data-code={phase.code}>
             {t('credentials.claude.failed', { reason: reason(phase.code) })}
           </p>
-          <button type="button" className={BUTTON} onClick={retry} data-testid="claude.retry">
+          <button type="button" className={BUTTON} onClick={retry} data-testid={`${id}.retry`}>
             {t('credentials.retry')}
           </button>
         </>
       )}
       {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={onDone} onRetry={retry} />}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid="claude.close">
+      <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}
       </button>
     </section>

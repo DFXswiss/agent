@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
+import { isProgram } from '../../../core/credentials/subscriptions';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
 import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
 import { CATEGORIES } from '../../../core/subscriptions/summary';
@@ -45,7 +46,6 @@ import { useAppEnv } from '../../shell/context';
 import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
-import { OrgProgramLogin } from '../../subscriptions/OrgProgramLogin';
 import type { OnLogin } from '../../subscriptions/ProviderList';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import {
@@ -141,7 +141,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
   const { login } = state;
   // no login of a provider this version does not know
-  if (login === null || !['claude', 'openai'].includes(login.provider)) return null;
+  if (login === null || !isProgram(login.provider)) return null;
   // every click is a new login
   const key = `${login.key}:${state.round}`;
   const done = () => {
@@ -156,23 +156,18 @@ function LoginSection({ state }: { readonly state: ListState }) {
       data-mode={login.mailbox ? 'automatic' : 'manual'}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
-      {login.provider === 'openai' && (
-        // by its ID: the plain login fills the user's primary record
-        <OrgProgramLogin key={key} target={{ subscriptionId: login.key }} onDone={done} onClose={state.closeLogin} />
-      )}
-      {login.provider === 'claude' && (
-        <SubscriptionLogin
-          key={key}
-          // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
-          input={{
-            subscriptionId: login.key,
-            mode: login.mailbox ? 'automatic' : 'manual',
-            ...(login.mailbox && { ownMailbox: true }),
-          }}
-          onDone={done}
-          onClose={state.closeLogin}
-        />
-      )}
+      <SubscriptionLogin
+        key={key}
+        // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+        input={{
+          program: login.provider,
+          subscriptionId: login.key,
+          mode: login.mailbox ? 'automatic' : 'manual',
+          ...(login.mailbox && { ownMailbox: true }),
+        }}
+        onDone={done}
+        onClose={state.closeLogin}
+      />
     </section>
   );
 }

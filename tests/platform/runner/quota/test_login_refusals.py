@@ -217,7 +217,8 @@ def test_a_403_keeps_the_need_of_its_own_version_and_withdraws_the_one_of_anothe
 @EVERY_LOGIN
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_403_starts_no_own_login_of_the_platform(store_dsn: str, kind: str, owner: str, status: int) -> None:
-    """The mailbox is there; only a further record of the first program has an own login, and only a `401` starts it."""
+    """The mailbox is there; every record but the first program's primary one has an own login, and only a `401`
+    starts it."""
     started: list[str] = []
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -225,12 +226,12 @@ def test_a_403_starts_no_own_login_of_the_platform(store_dsn: str, kind: str, ow
             started.append(item.id)
             return unattended.HUMAN_CHECK
 
-        scene.further.login = login
+        scene.further.login = scene.renewing.login = login
         provider.broken = DENIED
         if status == 403:
             provider.refused, provider.forbidden = set(), {"access-0"}
         await ticks(scene, NOW, 600, 30)
-        expected = [scene.id] if (kind, status) == (KIND, 401) else []
+        expected = [scene.id] if status == 401 and kind != PRIMARY else []
         assert started == expected
         assert await scene.causes() == ([] if status == 403 else ["renewal_failed"] * (1 + len(expected)))
 

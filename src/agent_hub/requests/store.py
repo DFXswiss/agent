@@ -55,8 +55,8 @@ authorization code typed during `claude.login`). Rules:
 Expiry is enforced lazily inside every write that depends on it and by the job `requests.expire`
 (`agent_hub.requests.jobs`), which also fails the active requests of devices that are no longer eligible.
 
-**The picture of a check for humans** (`claude.login`, ADR-100 section 4 and its amendment of 2026-12-12: the hub
-stores no pictures). A stored response never carries it; the device posts it apart (`POST
+**The picture of a check for humans** (`claude.login` and `program.login`, ADR-100 section 4 and its amendment of
+2026-12-12: the hub stores no pictures). A stored response never carries it; the device posts it apart (`POST
 /v1/device/requests/{id}/picture`, `post_picture`): a response envelope sealed to the requester like every response,
 whose header `seq` is the number of the picture (`frame`, 1 to `MAX_FRAMES`) and `final` false. It goes only into the
 unlogged relay `hub.request_picture`, one row per root request: the newest picture replaces an older one (a picture
@@ -194,10 +194,11 @@ MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
 """At most this many responses per request (`contracts/api/requests-get.response.json`)."""
-PICTURE_KINDS = frozenset({"claude.login"})
+PICTURE_KINDS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The kinds whose root may relay the picture of a check for humans (module docstring)."""
 MAX_FRAMES = 100
-"""The highest number of a picture (`contracts/requests/claude.login.picture.json` `frame`)."""
+"""The highest number of a picture (`contracts/requests/claude.login.picture.json` and
+`program.login.picture.json` `frame`)."""
 CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
@@ -521,7 +522,9 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
     return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
 
 
-_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = %s"
+SUBSCRIPTION_LOGINS = ("claude.login", PROGRAM_LOGIN)
+"""The logins of a subscription of either program: each writes one record, which the hub names (`bound_record`)."""
+_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = ANY(%s)"
 """The binding a `program.login` holds in its own row (the hub of #2325 and the previous hub code write it there), read
 without a lock by the request's primary key; no row for a request of another kind (`bind_record`)."""
 _BIND = (
@@ -530,13 +533,17 @@ _BIND = (
 """The binding of `bind_record` in `hub.request_binding`; a request bound already keeps its row."""
 
 
-def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
-    """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
+def bind_record(
+    connection: Connection, request_id: UUID, record_id: str, kinds: tuple[str, ...] = (PROGRAM_LOGIN,)
+) -> bool:
+    """Bind a login request to the record its first stored write named, in the write's transaction (the
     migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind binds nothing (True).
+    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with the write
+    of a subscription named by its ID, so the client that followed it can compare its account
+    (`agent_platform.orgsubs.refuse_same_account`).
 
     The binding lives outside the request's row (`hub.request_binding`, the migration
     `20261224005232_request_binding`), and the request is read without a lock, as `authorizes_write` reads it: the
@@ -547,7 +554,7 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
     NOTHING`). A binding the hub of #2325 or the previous hub code wrote into the request's row
     (`hub.device_request.credential_id`, kept for the roll-out and a rollback) is honoured as well: the write is refused
     when its record differs from any binding."""
-    found = connection.execute(_BINDINGS, (request_id, PROGRAM_LOGIN)).fetchone()
+    found = connection.execute(_BINDINGS, (request_id, list(kinds))).fetchone()
     if found is None:
         return True
     connection.execute(_BIND, (request_id, UUID(record_id)))
@@ -559,7 +566,7 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
 
 
 def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The record a `program.login` wrote already (`bind_record`), None before its first stored write."""
+    """The record a login wrote already (`bind_record`), None before its first stored write."""
     row = connection.execute(
         "SELECT credential_id FROM hub.request_binding WHERE request_id = %s", (request_id,)
     ).fetchone()
@@ -856,14 +863,16 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
     request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
-    follows such a request, its follow-ups and its screen with the device of the organization's key. A `program.login`
-    also names the record it wrote (`subscription_id`, `bound_record`; null before its first stored write), so the
-    admin's client that followed it compares exactly that one with the organization's others (ADR-1882 point 8)."""
+    follows such a request, its follow-ups and its screen with the device of the organization's key. A login of a
+    subscription of either program also names the record it wrote (`subscription_id`, `bound_record`; null before its
+    first stored write), so the admin's client that followed it compares exactly that one with the organization's others
+    (ADR-1882 point 8); a follow-up with the code names the one of its root, whose request the device writes for."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
     org = request_org(connection, row.id)
-    bound = bound_record(connection, row.id) if row.kind == PROGRAM_LOGIN else None
+    login = row.kind in SUBSCRIPTION_LOGINS
+    bound = bound_record(connection, row.root) if login else None
     return {
         "request_id": str(row.id),
         "kind": row.kind,
@@ -874,7 +883,7 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
         "picture": picture(connection, row, now),
-        **({"subscription_id": None if bound is None else str(bound)} if row.kind == PROGRAM_LOGIN else {}),
+        **({"subscription_id": None if bound is None else str(bound)} if login else {}),
     }
 
 

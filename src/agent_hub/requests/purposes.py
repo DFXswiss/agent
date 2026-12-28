@@ -16,6 +16,10 @@ last live-channel connection (`agent_hub.device.features`):
 - `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
   `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
   by the runner itself, so an older runner without that login is never chosen for it;
+- `program_parallel`: that login takes every option of the first program's (`login.program` and
+  `login.program_options`, the owner's order of 2026-12-27) - the second program's twin of `subscription_parallel`: the
+  automatic login, the record's own mailbox and its check, the registration;
+- `program_screen`: it shows such a login on a screen (and `vnc`) - the twin of `subscription_screen`;
 - `release_review`: it submits the GitHub approval of a release through the person's own account
   (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
   is chosen for it (`choose`, below).
@@ -26,11 +30,11 @@ last live-channel connection (`agent_hub.device.features`):
   every other purpose by the devices that `can` serve it (no device reads the state of a pull request: the hub keeps
   it, ADR-1137, ADR-1316);
 - `org` keeps only the rows of that organization (a company account's connection, KOR-47); for a subscription purpose
-  (`ORG_KEY_PURPOSES`: the three of the first program's subscription and `program_login`, the login of the
+  (`ORG_KEY_PURPOSES`: the three of the first program's subscription and the three of the second's, the login of the
   organization's subscription of the second program, ADR-1882 amendment of 2026-12-21) of an active admin of `org`
   while the switch `org_subscriptions` is on, the rows of that organization are the devices that hold its credential
   key now (ADR-1892: the devices a login of its subscription goes to, also for an admin admitted without consent or
-  without own workgroup access; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23), with `can`,
+  without own workgroup access; for the second program the same devices, ADR-1882 amendment of 2026-12-23), with `can`,
   presence and the runner-version rule as for every row;
 - `task` (a task the caller reads, `404 not_found` otherwise) names the device of its current main session;
 - the order: the task's device first, then the devices that serve the purpose, then online ones, then those assigned
@@ -47,7 +51,7 @@ last live-channel connection (`agent_hub.device.features`):
   (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
   device requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any
   other device, `agent_hub.requests.store.require_central`, and refuses a `model.login` at all until the owner
-  decides). The second agent program's subscription login (the request kind `program.login`) takes `program_login`,
+  decides). The second agent program's subscription login (the request kind `program.login`) takes the `program_*` ones,
   chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
   where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
 - `release_review` (ADR-1821 section 7, rule E-62): like `model_access` only the rows of central executors that take
@@ -66,6 +70,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
+from agent_hub.device.features import PROGRAM_OPTIONS
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -79,6 +84,9 @@ SUBSCRIPTION_PARALLEL = "subscription_parallel"
 SUBSCRIPTION_SCREEN = "subscription_screen"
 PROGRAM_LOGIN = "program_login"
 """The second agent program's subscription login (`program.login`): devices that announced `login.program`."""
+PROGRAM_PARALLEL = "program_parallel"
+PROGRAM_SCREEN = "program_screen"
+"""The same with every option of the first program's login, and on a screen (module docstring)."""
 RELEASE_REVIEW = "release_review"
 """The GitHub approval of a release through the person's own account (`github.release_review`, ADR-1821 section 7):
 served by central executors only (`choose`)."""
@@ -94,12 +102,23 @@ CAPABILITIES = (
     SUBSCRIPTION_PARALLEL,
     SUBSCRIPTION_SCREEN,
     PROGRAM_LOGIN,
+    PROGRAM_PARALLEL,
+    PROGRAM_SCREEN,
     RELEASE_REVIEW,
 )
 PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
-ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN, PROGRAM_LOGIN})
+ORG_KEY_PURPOSES = frozenset(
+    {
+        SUBSCRIPTION_LOGIN,
+        SUBSCRIPTION_PARALLEL,
+        SUBSCRIPTION_SCREEN,
+        PROGRAM_LOGIN,
+        PROGRAM_PARALLEL,
+        PROGRAM_SCREEN,
+    }
+)
 """The purposes of a login or mailbox check of an organization's subscription (ADR-1892), the second program's login
-of the organization's record included (`program_login`, `agent-platform program login --org`, ADR-1882 amendment of
+of the organization's record included (`program_login`, `program_parallel`, `program_screen`, ADR-1882 amendment of
 2026-12-21 and 2026-12-23): with `org` an active admin of that organization gets its devices that hold its credential
 key (`agent_hub.credentials.eligibility.org_key_holders`), for every one of these purposes alike, not the devices of the
 admin's own `CK`."""
@@ -120,13 +139,16 @@ def can(features: list[str] | tuple[str, ...]) -> list[str]:
     """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
     announced = set(features)
     logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced
+    program = PROGRAM_LOGIN_FEATURE in announced
     served = {
         GITHUB_SIGN_IN: WAYS not in announced or bool(announced & SIGN_IN),
         GITHUB_OAUTH_APP: OAUTH_APP in announced,
         SUBSCRIPTION_LOGIN: logins,
         SUBSCRIPTION_PARALLEL: logins and PARALLEL in announced,
         SUBSCRIPTION_SCREEN: logins and PARALLEL in announced and SCREEN in announced,
-        PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced,
+        PROGRAM_LOGIN: program,
+        PROGRAM_PARALLEL: program and PROGRAM_OPTIONS in announced,
+        PROGRAM_SCREEN: program and PROGRAM_OPTIONS in announced and SCREEN in announced,
         RELEASE_REVIEW: RELEASE_REVIEW_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]

@@ -124,7 +124,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(d.sent).toHaveLength(2);
   });
 
-  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second provider in, and offers its own mailbox', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -134,7 +134,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
-    expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+    expect(within(row(named)).getByTestId('orgsubs.row.mailbox')).toBeVisible();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
     // each names its provider, also the one that does not open here
     const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
@@ -149,7 +149,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     // the device logged it in: the login closes and the list is read again
     await screen.findByTestId('openai-login.waiting');
     await d.respond(1, { step: 'done' }, true);
-    await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
   });
 
   it('logs one without a mailbox in by hand, and a second click closes it again', async () => {

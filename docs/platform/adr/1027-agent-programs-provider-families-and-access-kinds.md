@@ -669,6 +669,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
     *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
     *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
     *Amended a fourth time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
+    *Amended a fifth time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): the login takes every option of the first program's, the automatic login, the own mailbox, the registration and the screen included, and the platform logs a record in again by itself.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
    dual path:

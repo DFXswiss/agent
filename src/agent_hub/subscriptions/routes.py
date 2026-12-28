@@ -108,7 +108,7 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
+from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
     addresses,
@@ -870,10 +870,8 @@ async def put_device_subscription(
             kind=kind,
             create=create,
         )
-        if (
-            program
-            and body.request_id is not None
-            and not bind_record(connection, UUID(body.request_id), str(record_id))
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if body.request_id is not None and change.stored:

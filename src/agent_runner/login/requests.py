@@ -36,11 +36,20 @@ follow-up body is `upstream_error` resp. `code_invalid`. The temporary directory
 of the login program logs the form of its screen before the code (`runner.login screen rows=… marker=yes|no
 token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
 
-`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"}`): `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/
-count_tokens` with the credential (`x-api-key`, resp. `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`)
--> `{step:"done", valid}` (2xx valid, 401/403 not valid); other answers `upstream_error`, network errors
-`upstream_unreachable`, no credential `credential_missing`. `/api/hello` carries no credential check, so both kinds
-use `count_tokens`.
+`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"|"openai_subscription"}`) sends one request with
+the stored credential of the owner's primary record; the answers are the same for each kind: `{step:"done", valid}`
+(2xx valid, a refused credential not valid), another answer `upstream_error`, a network error `upstream_unreachable`, no
+usable credential `credential_missing`.
+
+- The first program's kinds: `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens` (`x-api-key`, resp.
+  `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`); 401 and 403 refuse the credential. `/api/hello`
+  carries no credential check, so both kinds use `count_tokens`.
+- The second program's subscription: one `GET` of its usage endpoint, as the quota poller sends it
+  (`quota.program_quota.Login`), the cheapest request that needs the login: it runs no model and uses nothing up.
+  `program_quota.refused` says what refuses the login; a `403` of anything in front of the endpoint says nothing about
+  it. The check reads the status only: it reports no quota (measuring stays with the central executor, rule E-62), and
+  it renews, stores and changes no login. An access token that ran out is not valid until the central executor renewed
+  it (`quota.program_renewal`).
 
 `mailbox.check` (`{}`): IMAPS login with the owner's `mailbox` credential and `LIST` -> `{step:"done", valid}` (a
 refused login is not valid); a connection or TLS failure `upstream_unreachable`, a failed `LIST` `upstream_error`.
@@ -59,18 +68,28 @@ import ssl
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
 
 from agent_cli.account_login import Mailbox
+from agent_runner.config import PROGRAM_USAGE_URL
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
 from agent_runner.httpshare import AsyncClient
 from agent_runner.login import automation, container, program_login
-from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
+from agent_runner.login.automation import (
+    CODE_RE,
+    EMAIL_RE,
+    MAX_EMAIL,
+    AutomationFailed,
+    DeviceCode,
+    Plan,
+    mailbox_fields,
+)
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import CLASSIFY, Page, parse
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession, options
@@ -83,6 +102,7 @@ from agent_runner.login.sandbox import (
     use_browsers,
     vm_sandbox,
 )
+from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
 from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -100,7 +120,12 @@ VERIFY_FRAMES = 80
 """Pictures of a check for humans per login (the hub keeps at most 100 responses per request)."""
 LABEL_LIMITS = {"name": 64, "note": 500}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-CHECK_KINDS = {"anthropic_api_key": ("api_key", "key"), "claude_subscription": ("subscription", "token")}
+CHECK_KINDS = {
+    "anthropic_api_key": ("api_key", "key"),
+    "claude_subscription": ("subscription", "token"),
+    program_login.KIND: ("subscription", "token"),
+}
+"""The kinds `credential.check` takes, each with its access kind and the field of its secret."""
 CHECK_MODEL = "claude-haiku-4-5"
 """Model of the `count_tokens` probe when the catalog names no default for the access kind."""
 ANTHROPIC_VERSION = "2023-06-01"
@@ -109,10 +134,8 @@ HTTP_TIMEOUT = 30.0
 IMAP_TIMEOUT = 30.0
 
 
-class Failed(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+Failed = program_login.Failed
+"""One failure of both logins, so each reads the other's checks (`program_login.wanted`)."""
 
 
 class LoginJob(Protocol):
@@ -207,13 +230,19 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
     return found
 
 
-async def _stored(flow: Flow, record_id: object) -> Stored | None:
-    """The address and own mailbox of the further subscription (None when there is none or it cannot be read)."""
+async def _stored(flow: Flow, record_id: object, kind: str | None = subscriptions.KIND) -> Stored | None:
+    """The address and own mailbox of the subscription (None when there is none or it cannot be read), without `kind`
+    of whichever kind the record is. The primary record of the first program keeps neither; the second program's primary
+    one is a record as every other."""
     if not isinstance(record_id, str):
         return None
     try:
-        found = await subscriptions.fetch(flow.context, record_id)
-        if found is None or found.primary or found.owner != flow.user:
+        found = await (
+            subscriptions.fetch_named(flow.context, record_id)
+            if kind is None
+            else subscriptions.fetch(flow.context, record_id, kind)
+        )
+        if found is None or (found.primary and found.kind == subscriptions.KIND) or found.owner != flow.user:
             return None
         async with subscriptions.opened(flow.context, found) as body:
             email, box = body.get("email"), body.get("mailbox")
@@ -396,9 +425,18 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
 
 
 async def _automate(
-    flow: Flow, url: str, plan: Plan, opts: LoginOptions, workdir: Path, *, extended: bool, vnc: bool = False
+    flow: Flow,
+    url: str,
+    plan: Plan,
+    opts: LoginOptions,
+    workdir: Path,
+    *,
+    extended: bool,
+    vnc: bool = False,
+    device: DeviceCode | None = None,
 ) -> str:
-    """The code from the automation (`AutomationFailed` with the reason of a fall-back)."""
+    """The code from the automation (`AutomationFailed` with the reason of a fall-back); with `device`, the second
+    program's login, "" once its program ended."""
 
     async def progress(stage: str) -> None:
         if extended or stage in BASIC_STAGES:
@@ -409,7 +447,8 @@ async def _automate(
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
     try:
-        return await automation.authorize(
+        drive = automation.authorize if device is None else partial(automation.confirm, device=device)
+        return await drive(
             url,
             plan,
             sandbox=sandbox,
@@ -582,30 +621,59 @@ def _model(config: Any, access: str) -> str:
     return default or CHECK_MODEL
 
 
-async def _probe(flow: Flow, kind: str) -> bool:
+async def _first_program(flow: Flow, kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
+    """The answer to the first program's request and whether it refuses the credential."""
     access, field = CHECK_KINDS[kind]
     config = flow.context.config
-    try:
-        async with opened(flow.context, flow.user, kind) as body:
-            secret = body.get(field)
-            if not isinstance(secret, str) or not secret:
-                raise Failed("credential_missing")
-            headers, payload = _check_request(kind, secret, _model(config, access))
-    except CredentialUnavailable as unavailable:
-        _line(flow, f"credential_unavailable reason={unavailable.reason}")
-        raise Failed("credential_missing") from None
+    secret = body.get(field)
+    if not isinstance(secret, str) or not secret:
+        raise Failed("credential_missing")
+    headers, payload = _check_request(kind, secret, _model(config, access))
     try:
         async with AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
             answer = await client.post(
                 f"{config.model_upstream_anthropic}/v1/messages/count_tokens", headers=headers, json=payload
             )
+    finally:
+        headers.clear()
+    return answer, answer.status_code in (401, 403)
+
+
+async def _second_program(kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
+    """The same for the second program's subscription: the quota poller's read of the usage endpoint (module
+    docstring)."""
+    from agent_runner.quota import (  # noqa: PLC0415 - they read the platform's own login, which reads this module
+        program_quota,
+        reader,
+    )
+
+    token, account = owner_secret(kind, body), owner_account(kind, body)
+    if token is None or account is None:
+        raise Failed("credential_missing")
+    async with reader.default_client() as client:
+        answer = await client.get(PROGRAM_USAGE_URL, headers=program_quota.Login(token, account).headers())
+    return answer, program_quota.refused(answer)
+
+
+async def _probe(flow: Flow, kind: str) -> bool:
+    try:
+        async with opened(flow.context, flow.user, kind) as body:
+            stored = dict(body)
+    except CredentialUnavailable as unavailable:
+        _line(flow, f"credential_unavailable reason={unavailable.reason}")
+        raise Failed("credential_missing") from None
+    try:
+        if kind == program_login.KIND:
+            answer, refused = await _second_program(kind, stored)
+        else:
+            answer, refused = await _first_program(flow, kind, stored)
     except httpx.HTTPError:
         raise Failed("upstream_unreachable") from None
     finally:
-        headers.clear()
+        stored.clear()
     if 200 <= answer.status_code < 300:
         return True
-    if answer.status_code in (401, 403):
+    if refused:
         return False
     _line(flow, f"check_refused status={answer.status_code}")
     raise Failed("upstream_error")
@@ -660,8 +728,8 @@ async def mailbox_check(flow: Flow) -> None:
             if given is None:
                 raise Failed("upstream_error")
             mailbox, _email = given
-        elif record_id is not None:  # the own mailbox of a further subscription (KOR-73, ADR-100 section 1)
-            stored = await _stored(flow, record_id)
+        elif record_id is not None:  # the own mailbox of a subscription of either kind (KOR-73, ADR-100 section 1)
+            stored = await _stored(flow, record_id, None)
             if stored is None or stored.mailbox is None:
                 raise Failed("credential_missing")
             mailbox = stored.mailbox[0]

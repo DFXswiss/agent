@@ -5077,6 +5077,10 @@
    "/properties/scopes/maxItems": "answer",
    "/properties/use/properties/orgs/maxItems": "open"
   },
+  "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/mailbox/properties/imap_port/maximum": "integer",
+   "/anyOf/1/properties/mailbox/properties/imap_port/maximum": "integer"
+  },
   "contracts/credentials/cloudflare_pages.json": {
    "/properties/projects/maxItems": "answer",
    "/properties/use/properties/wgs/maxItems": "answer"
@@ -5580,6 +5584,19 @@
    "/properties/image/properties/width/maximum": "size"
   },
   "contracts/requests/claude.login.response.json": {
+   "/oneOf/2/properties/frame/maximum": "answer"
+  },
+  "contracts/requests/program.login.picture.json": {
+   "/properties/frame/maximum": "answer",
+   "/properties/image/properties/height/maximum": "size",
+   "/properties/image/properties/width/maximum": "size"
+  },
+  "contracts/requests/program.login.request.json": {
+   "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
+   "/oneOf/1/properties/click/properties/x/maximum": "integer",
+   "/oneOf/1/properties/click/properties/y/maximum": "integer"
+  },
+  "contracts/requests/program.login.response.json": {
    "/oneOf/2/properties/frame/maximum": "answer"
   },
   "contracts/requests/github.connect.response.json": {

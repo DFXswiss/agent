@@ -119,6 +119,7 @@ async def run(context: Any) -> None:
     further = getattr(context, FURTHER, None)
     if isinstance(further, FurtherPoller):
         await further.stop()  # the platform's own logins end with the daemon
+    await program_renewal.renewer(context).stop()
 
 
 TASKS = [TaskSpec("quota", run)]

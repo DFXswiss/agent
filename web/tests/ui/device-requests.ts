@@ -1,5 +1,5 @@
 // A platform device behind the fake hub for the login dialogs in jsdom: it announces its features
-// (`GET /v1/me/devices`), keeps every `claude.login` the page sends (`POST /v1/device-requests`) and answers it with
+// (`GET /v1/me/devices`), keeps every login the page sends (`POST /v1/device-requests`) and answers it with
 // sealed responses the test gives (`respond`); `opened` reads a sent request as the device would. `verify` is a check
 // for humans as the runner sends it: the picture sealed like a response (`seq` = its frame, not final) into the hub's
 // relay - the view's `picture`, never a stored response - and then the response `verify {frame}` (ADR-100 amendment
@@ -14,6 +14,8 @@ import { noteResponse } from '../../src/core/store/slices/requests';
 import type { CredWorld } from '../core/credentials/world';
 
 export const PARALLEL = ['subscriptions', 'subscriptions.parallel'];
+/** A device that runs the logins of both agent programs side by side. */
+export const BOTH = [...PARALLEL, 'login.program', 'login.program_options'];
 
 export interface Sent {
   id: string;

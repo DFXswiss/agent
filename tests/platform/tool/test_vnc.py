@@ -36,6 +36,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
 
 from .conftest import Tool
+from .fakes.programs import BOTH, Program, runs_both
 from .fakes.relay import Picture, opened, relay, respond
 from .fakes.subscriptions import state_of
 from .hubfake import HubFake, User
@@ -62,7 +63,7 @@ def fast_polls(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
 
 def screen_device(tool: Tool, hub: HubFake, account: User) -> str:
     _org, _wg, device = assign_device(tool, hub, account)
-    state_of(hub).parallel.add(device)
+    runs_both(hub, device)
     state_of(hub).screens.add(device)
     return device
 
@@ -185,12 +186,19 @@ def viewer(seen: list[bytes], password: str = PASSWORD) -> vnc.Opener:
     return opener
 
 
+@BOTH
 def test_vnc_takes_the_login_screen_over_through_the_tunnel(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    program: Program,
 ) -> None:
     screen_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False)]]
-    code, login = tool.run("subscriptions", "add", "--name", "Ada", "--automatic", "--wait", "1")
+    relay(hub).script[program.request] = [[(NEEDS_HUMAN, False)]]
+    code, login = tool.run("subscriptions", "add", *program.flag, "--name", "Ada", "--automatic", "--wait", "1")
     assert code == 0, login
     assert login["step"] == "needs_human"
     assert login["next"] == (
@@ -198,7 +206,9 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
         "--out frame.jpg` writes its picture once the step is `verify`; or open its screen for your user with "
         f"`agent-platform vnc --login {login['request_id']}`"
     )
-    without = subscriptions._next(login["request_id"], {"step": "needs_human", "vnc_available": False})
+    without = subscriptions._next(
+        {"id": login["request_id"], "kind": program.request}, {"step": "needs_human", "vnc_available": False}
+    )
     assert without == login["next"].split("; or open")[0]  # a login without a screen names none
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     device = Device(hub)
@@ -227,26 +237,28 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     assert PASSWORD not in told  # nothing for the person to type
 
 
+@BOTH
 def test_subscriptions_add_with_vnc_opens_the_screen_by_itself_and_follows_the_login(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, program: Program
 ) -> None:
     screen_device(tool, hub, account)
     # the check for humans as the runner answers it: the picture into the hub's relay (`relay_picture`), then the
     # stored response `verify {frame}` without it (ADR-100 amendment of 2026-12-12: the hub stores no pictures)
     image = {"width": 960, "height": 600, "data": "AAAA"}
-    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False), (Picture(frame=1, image=image), False)]]
+    relay(hub).script[program.request] = [[(NEEDS_HUMAN, False), (Picture(frame=1, image=image), False)]]
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     seen: list[bytes] = []
     devices: list[Device] = []
 
     def connect(url: str, headers: Mapping[str, str]) -> Any:
-        login = next(r for r, s in relay(hub).requests.items() if s["kind"] == "claude.login")
+        login = next(r for r, s in relay(hub).requests.items() if s["kind"] == program.request)
         devices.append(Device(hub, login_done=login))
         return devices[-1].connect(url, headers)
 
     monkeypatch.setattr(vnc, "websocket_connect", connect)
     monkeypatch.setattr(vnc, "open_viewer", viewer(seen))
-    code, added = tool.run("subscriptions", "add", "--name", "Ada", "--automatic", "--vnc", "--wait", "5")
+    argv = ("subscriptions", "add", *program.flag, "--name", "Ada", "--automatic", "--vnc", "--wait", "5")
+    code, added = tool.run(*argv)
     assert code == 0, added
     assert added["step"] == "done"
     assert added["vnc"]["reason"] == "ended"

@@ -21,12 +21,15 @@ const NOTHING = () => undefined;
 
 export function ProgramSubscription({
   stored,
+  automatic,
   ended = false,
   onSaved,
   asked = false,
   onAsked = NOTHING,
 }: {
   readonly stored: boolean;
+  /** A mailbox is stored: the login may run by itself. */
+  readonly automatic: boolean;
   /** Whether the stored login has ended (`LoginState`). */
   readonly ended?: boolean;
   readonly onSaved: () => void;
@@ -58,7 +61,13 @@ export function ProgramSubscription({
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin login={{ stored, ended }} onDone={onSaved} asked={asked} onAsked={onAsked} />
+      <ProgramLogin
+        login={{ stored, ended }}
+        automatic={automatic}
+        onDone={onSaved}
+        asked={asked}
+        onAsked={onAsked}
+      />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}

@@ -16,6 +16,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { PROGRAMS } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
+import { multiAgentOn } from '../../core/tasks/combination';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
 import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../core/subscriptions/ownmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
@@ -23,6 +24,7 @@ import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -70,7 +72,11 @@ export function SubscriptionManager() {
   const { t, locale } = useI18n();
   const { state, reload, ended } = useManaged();
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
-  const parallel = useParallel();
+  const { app } = useAppEnv();
+  // a device that runs logins of either program side by side takes several at once
+  const first = useParallel();
+  const second = useParallel(useStore(multiAgentOn, app.store) ? 'openai' : null);
+  const several = [first, second].some((found) => found === true || found === null);
   const added = useCallback(() => {
     setAdding('none');
     reload();
@@ -112,7 +118,7 @@ export function SubscriptionManager() {
           <button type="button" className={PRIMARY} onClick={() => setAdding('one')} data-testid="submanage.add">
             {t('subscription-login.add')}
           </button>
-          {(parallel === true || parallel === null) && (
+          {several && (
             <button
               type="button"
               className={BUTTON}

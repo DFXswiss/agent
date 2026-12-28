@@ -11,7 +11,7 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   `subscriptions` with every one of both providers, each with the same fields: its `provider` (`claude` or `openai`),
   `primary`, version, state and need as the hub names them, its name, note, address and status opened with the
   organization's key and its one name `title` (`subaddresses.own_title`: its address, else why there is none with its
-  ID); a second login of one account of the second provider names the other one (`same_account_as`), `rotation_due`,
+  ID); a second login of one account of a provider names the other one (`same_account_as`), `rotation_due`,
   `unchecked` (only while the hub has not checked the signature of some of them yet: their IDs; it makes the checks
   right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
@@ -364,13 +364,14 @@ def _not_compared(record_id: str, code: str, kind: str = PROGRAM_KIND) -> dict[s
     return {"id": record_id, "provider": provider, "unverifiable": code}
 
 
-def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str, Any]:
+def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any]:
     """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
-    `record_id` of the second program ended, by the client of the admin who followed it: a login learns its account only
-    at the provider, so it can be compared (`_same_account`) only now. When another logged-in one of the organization is
-    of the same account and was written before this one (the time in its header), this login is taken back - the record
-    it created is removed, one that existed keeps its name and note and is logged out - and refused with
-    `same_account_login` and the other's ID, with `address_fallback` when a stored address decided it (`_decided_by`).
+    `record_id` of `kind` ended, by the client of the admin who followed it: a login learns its account only
+    at the provider, so it can be compared (`_same_account`) only now, with the organization's others of its provider.
+    When another logged-in one is of the same account and was written before this one (the time in its header), this
+    login is taken back - the record it created is removed, one that existed before it keeps what its owner set
+    (`subscriptions.KEPT`) and is logged out - and refused with `same_account_login` and the other's ID, with
+    `address_fallback` when a stored address decided it (`_decided_by`).
 
     A renewal or a change of the name signs that time again, so it tells which record was written last, not which login
     is the older one: right after a login that is this login. When the other one was written since, both stay and
@@ -379,26 +380,32 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
 
     Returned are the fields the login's result says of a login that stays: `address_fallback` when a stored address
     decided that it is not of an earlier one's account, and `not_compared`, the subscriptions this login was not
-    compared with because they do not open here (`_not_compared`). The login's own record is among them when it does not
-    open: then it was compared with none."""
+    compared with (`_not_compared`) because they do not open here, or because one of the two logins names no address.
+    The login's own record is among them when it does not open: then it was compared with none."""
     rows = _rows(account, org)
     written = {str(row.get("id")): str(_header(row).get("ts")) for row in rows}
     found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []
     ended = False  # the record holds no login (any more), so there is no account to compare
-    for held, version, opened in _org_logins(account, org, rows):
+    for held, version, opened in _org_logins(account, org, rows, kind):
         if isinstance(opened, str):
-            skipped.append(_not_compared(held, opened))
+            skipped.append(_not_compared(held, opened, kind))
             continue
         if "token" in opened:
-            found[held] = (version, _account_of(opened))
+            found[held] = (version, _account_of(opened, kind))
         elif held == record_id:
             ended = True
+        opened.pop("mailbox", {}).clear()
         opened.clear()
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
     if record_id not in found:
         return {} if ended else named
     version, ours = found[record_id]
+    nameless = [
+        held for held, (_version, theirs) in found.items() if held != record_id and None in (ours[0], theirs[0])
+    ]
+    if nameless:
+        named["not_compared"] = [*skipped, *(_not_compared(held, NO_ADDRESS, kind) for held in nameless)]
     earlier = {
         held: theirs
         for held, (_version, theirs) in found.items()
@@ -411,20 +418,27 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
     if version == 1:
         subscriptions.discard(account, record_id)
     else:
-        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_login)
-    revoke_at = subscriptions.PROGRAM_REVOKE_AT
+        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_program_login)
+    revoke_at = subscriptions.REVOKE_PAGES[kind]
     decided = subaddresses.fallback_field(_decided_by(ours, earlier[same]))
     raise PlatformError(
         "invalid_argument", reason="same_account_login", subscription_id=same, revoke_at=revoke_at, **decided
     )
 
 
-def _refused_login(body: dict[str, Any]) -> None:
-    """The logged-out form of a record whose new login was refused: only the owner's words and the use stay, not the
-    address, which is the other record's."""
+def _refused_program_login(body: dict[str, Any]) -> None:
+    """The logged-out form of a record of the second provider whose new login was refused: only what its owner set
+    stays, not the address, which is the other record's."""
     kept = {name: body[name] for name in subscriptions.KEPT if name in body}
     body.clear()
     body.update(kept, relogin="logged_out")
+
+
+def _refused_login(body: dict[str, Any]) -> None:
+    """The same for a record of the first provider, whose body always says how it is logged in and its address."""
+    _refused_program_login(body)
+    body.pop("relogin")
+    body.update(kind="oauth_login", email=None)
 
 
 def _program_entry(record_id: str, version: int, body: dict[str, Any], now: float) -> dict[str, Any]:
@@ -519,7 +533,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     answer = sublist.of_org(account, org, sealed=True)
     open_checks = _open_checks(answer)
     keys = account.org_cred_keys(org)
-    accounts: list[tuple[str, Login]] = []
+    accounts: list[tuple[str, str, Login]] = []
     shown = [_shown(account, org, row, keys, accounts) for row in _with_records(answer)]
     listed: dict[str, Any] = {
         "org_id": org,
@@ -540,15 +554,15 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _shown(
-    account: Account, org: str, row: dict[str, Any], keys: dict[int, bytes], accounts: list[tuple[str, Login]]
+    account: Account, org: str, row: dict[str, Any], keys: dict[int, bytes], accounts: list[tuple[str, str, Login]]
 ) -> dict[str, Any]:
     """One subscription of `subscriptions org`, of either provider with the same fields: what the hub names of it, its
     name, note and address from the opened record, never a secret, and its one name `title`, as the page's list of the
     organization names it (`recordTitle` of the web). One that does not verify or open names why (`unverifiable`) and no
-    status; one removed since the list was read is no longer there. A login of the second provider of the account of an
-    earlier row of `accounts` names that row (`same_account_as`: both share one quota, `_same_account`), with
+    status; one removed since the list was read is no longer there. A login of the account of an earlier row of its
+    provider in `accounts` names that row (`same_account_as`: both share one quota, `_same_account`), with
     `address_fallback` when the stored address of either login decided it (`_decided_by`)."""
-    record_id, second = str(row.get("id")), row.get("kind") == PROGRAM_KIND
+    record_id, kind = str(row.get("id")), str(row.get("kind"))
     entry: dict[str, Any] = {
         "id": record_id,
         "provider": row.get("provider"),
@@ -563,15 +577,15 @@ def _shown(
         entry["unverifiable"] = error.code
         gone = error.code == "not_found"
         return {**entry, **(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))}
-    entry.update(name=body.get("name"), note=body.get("note"), email=_address(str(row["kind"]), body))
+    entry.update(name=body.get("name"), note=body.get("note"), email=_address(kind, body))
     entry.update(own_mailbox="mailbox" in body, status="logged_in" if "token" in body else "not_logged_in")
-    if second:
-        ours = _account_of(body)
-        entry.update(subaddresses.fallback_field(ours[2]))
-        same = next(((found, other) for found, other in accounts if _same_account(ours, other)), None)
-        if same is not None:
-            entry.update(same_account_as=same[0], **subaddresses.fallback_field(_decided_by(ours, same[1])))
-        accounts.append((record_id, ours))
+    ours = _account_of(body, kind)
+    entry.update(subaddresses.fallback_field(ours[2]))
+    held = ((found, other) for known, found, other in accounts if known == kind and _same_account(ours, other))
+    same = next(held, None)
+    if same is not None:
+        entry.update(same_account_as=same[0], **subaddresses.fallback_field(_decided_by(ours, same[1])))
+    accounts.append((kind, record_id, ours))
     body.pop("mailbox", {}).clear()
     body.clear()
     return {**entry, **subaddresses.own_title(entry)}

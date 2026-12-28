@@ -24,7 +24,6 @@ import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, T0 } from '../log/world';
 import {
   orgLoginDevices,
-  PROGRAM_LOGIN,
   setSubscriptionMailbox,
   startSubscriptionLogin,
 } from '../../../src/core/credentials/subscriptions';
@@ -387,11 +386,16 @@ describe("an organization's subscriptions in an admin's browser", () => {
     });
     const answer = (rows: unknown[], preferred: string | null) => () => ({ devices: rows, preferred });
     t.client.on('GET /v1/me/devices', answer([row(['program_login'])], t.device.id));
-    const found = await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN);
+    const found = await orgLoginDevices(t.context, t.org, false, 'openai');
     expect([found.preselected, found.cause]).toEqual([t.device.id, null]);
     expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toContain('purpose=program_login');
     t.client.on('GET /v1/me/devices', answer([row(['subscription_login'], ['login.cli_missing'])], null));
-    expect((await orgLoginDevices(t.context, t.org, false, PROGRAM_LOGIN)).cause).toBe('device_outdated');
+    expect((await orgLoginDevices(t.context, t.org, false, 'openai')).cause).toBe('device_outdated');
+    // with its own mailbox a device that takes the options, as for the first program
+    expect(found.parallel).toBe(false);
+    t.client.on('GET /v1/me/devices', answer([row(['program_login', 'program_parallel'])], t.device.id));
+    expect(await orgLoginDevices(t.context, t.org, true, 'openai')).toMatchObject({ parallel: true, cause: null });
+    expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toContain('purpose=program_parallel');
   });
 
   it('changes nothing of an organization whose key has not reached the user', async () => {

@@ -1,6 +1,6 @@
-"""Subscriptions logged in centrally against the hub double (ADR-090, rules E-30, E-31): `subscriptions list`
-(status, use and the last reading, never a token), `add` and `login` (a `claude.login` with the subscription's ID to a
-device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again by the user) and `remove`."""
+"""Subscriptions of both programs logged in centrally against the hub double (ADR-090, rules E-30, E-31): `list`
+(status, use and the last reading, never a token), `add` and `login` (the program's login with the subscription's ID to
+a device that runs it), `rename`, `note`, `logout` (sealed again by the user) and `remove`."""
 
 from __future__ import annotations
 
@@ -25,14 +25,14 @@ from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
 from .fakes import onelist
-from .fakes.relay import opened, relay
+from .fakes.programs import BOTH, Program, runs_both
+from .fakes.relay import opened, relay, respond
 from .fakes.subscriptions import KIND, KINDS, PROGRAM_KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
 from .test_admit import paired, team
 
 TOKEN = "double-SUBSCRIPTIONCANARY-0123456789"
-AUTHORIZE = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
 ORG = "01930001-0000-7000-8000-0000000000aa"
 
 
@@ -85,30 +85,49 @@ def stored(hub: HubFake, user: User, record_id: str) -> Json:
     return cast(Json, parse_json(open_credential(user.cred_keys[1], record, key)))
 
 
-def test_add_and_login_send_the_subscription_to_a_capable_device(tool: Tool, hub: HubFake, account: User) -> None:
+@BOTH
+def test_add_and_login_send_the_subscription_to_a_capable_device(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
-    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    runs_both(hub, device, side=False)  # a runner from before the options takes the plain login
+    relay(hub).script[program.request] = [[(program.authorize, False)]]
     seen = len(tool.opened())
-    code, added = tool.run("subscriptions", "add", "--name", "Team 2", "--note", "reviews", "--wait", "5")
+    new = ("subscriptions", "add", *program.flag)
+    code, added = tool.run(*new, "--name", "Team 2", "--note", "reviews", "--wait", "5")
     assert code == 0, added
-    assert (added["step"], added["url"]) == ("authorize", AUTHORIZE["url"])
-    assert f"claude login --request {added['request_id']} --code" in added["next"]
-    assert wait_for(lambda: tool.opened()[seen:]) == [AUTHORIZE["url"]]
-    assert opened(hub, added["request_id"]) == {
-        "mode": "manual",
-        "subscription_id": added["subscription_id"],
-        "name": "Team 2",
-        "note": "reviews",
-    }
-    relay(hub).script["claude.login"] = [[({"step": "done", "email": "x@example.com"}, True)]]
-    done = tool.run("subscriptions", "add", "--name", "Mail", "--automatic", "--email", "a+2@example.com")[1]
+    assert (added["step"], added["url"]) == ("authorize", program.authorize["url"])
+    assert program.follow(added["request_id"]) in added["next"]
+    assert str(program.authorize.get("user_code", "")) in added["next"]
+    assert wait_for(lambda: tool.opened()[seen:]) == [program.authorize["url"]]
+    root = program.root(added["subscription_id"], side=False, name="Team 2", note="reviews")
+    assert opened(hub, added["request_id"]) == root
+    # one command follows the login of either program until it is done
+    relay(hub).script[program.request] = [[]]
+    follow = ("subscriptions", "login", "--request", added["request_id"], "--wait", "0")
+    assert tool.run(*follow)[1]["step"] == "authorize"
+    code, sent = tool.run(*follow, "--code", stdin="the-code\n")
+    if program.written_first:
+        assert opened(hub, sent["request_id"]) == {"code": "the-code"}
+        assert tool.run(*follow, "--code", stdin="two words")[1]["error"] == "invalid_argument"
+    else:
+        assert (code, sent["error"], sent["reason"]) == (1, "invalid_argument", "login_code")
+    respond(hub, added["request_id"], {"step": "done", "email": "x@example.com"}, final=True)
+    ended = tool.run(*follow)[1]
+    assert (ended["step"], "next" in ended) == ("done", False)
+    runs_both(hub, device)
+    relay(hub).script[program.request] = [[({"step": "done", "email": "x@example.com"}, True)]]
+    done = tool.run(*new, "--name", "Mail", "--automatic", "--email", "a+2@example.com")[1]
     assert done["step"] == "done"
     assert "next" not in done
     assert cast(Json, opened(hub, done["request_id"]))["email"] == "a+2@example.com"
+    # the address names it, so the label is optional
+    unnamed = tool.run(*new, "--wait", "0")[1]
+    assert opened(hub, unnamed["request_id"]) == program.root(unnamed["subscription_id"])
     # log in again: the subscription's ID only
-    record_id = add(hub, account.id, sealed(hub, account, body(token=None, name="Old")))
+    record_id = add(hub, account.id, sealed(hub, account, login_of(program.kind, name="Old"), kind=program.kind))
     again = tool.run("subscriptions", "login", "--id", record_id, "--device", device, "--wait", "0")[1]
-    assert opened(hub, again["request_id"]) == {"mode": "manual", "subscription_id": record_id}
+    assert opened(hub, again["request_id"]) == program.root(record_id)
     for argv in (
         ("add", "--name", ""),
         ("add", "--name", "a\nb"),
@@ -117,7 +136,11 @@ def test_add_and_login_send_the_subscription_to_a_capable_device(tool: Tool, hub
         ("add", "--name", "x", "--automatic", "--email", "bad"),
         ("add", "--name", "x", "--wait", "700"),
     ):
-        assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
+        assert tool.run("subscriptions", *argv, *program.flag)[1]["error"] == "invalid_argument", argv
+    by_id = ("--id", record_id)
+    targets: tuple[tuple[str, ...], ...] = ((), (*by_id, "--code"), (*by_id, "--request", uuid7()))
+    for target in targets:
+        assert tool.run("subscriptions", "login", *target)[1]["reason"] == "login_target", target
     assert tool.run("subscriptions", "login", "--id", uuid7())[1]["error"] == "not_found"
 
 
@@ -871,7 +894,7 @@ def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
 ) -> None:
     """The user's primary login of the second provider by its ID: the plain login of that record, which every device
-    takes."""
+    takes; the automatic one names its mode, for a device that takes the options."""
     state_of(hub).older = form == "older-hub"
     hub.features = {"multi_agent": True}
     _org, _wg, device = assign_device(tool, hub, account)
@@ -882,7 +905,11 @@ def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     assert code == 0, started
     assert (started["subscription_id"], started["step"]) == (rid, "authorize")
     assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
-    assert tool.run("subscriptions", "login", "--id", rid, "--automatic")[1]["reason"] == "program_options"
+    runs_both(hub, device)
+    relay(hub).script["program.login"] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
+    again = tool.run("subscriptions", "login", "--id", rid, "--automatic", "--wait", "5")[1]
+    assert (again["subscription_id"], again["step"]) == (rid, "done")
+    assert opened(hub, again["request_id"]) == {"kind": PROGRAM_KIND, "mode": "automatic"}
 
 
 def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
@@ -1027,10 +1054,20 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
         opened.close()
 
 
+OWN_BOX: Json = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mail-password",
+    "email": "team@example.com",
+}
 LOGGED_OUT: dict[str, tuple[Json, str]] = {
-    KIND: ({"email": "team@example.com", "kind": "setup_token", "name": "New"}, "https://claude.ai/settings"),
+    KIND: (
+        {"email": "team@example.com", "kind": "setup_token", "name": "New", "mailbox": OWN_BOX},
+        subscriptions.REVOKE_AT,
+    ),
     PROGRAM_KIND: (
-        {"email": "team@example.com", "relogin": "logged_out", "name": "New"},
+        {"email": "team@example.com", "relogin": "logged_out", "name": "New", "mailbox": OWN_BOX},
         subscriptions.PROGRAM_REVOKE_AT,
     ),
 }
@@ -1050,7 +1087,8 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     tool: Tool, hub: HubFake, account: User, kind: str
 ) -> None:
     kept, page = LOGGED_OUT[kind]
-    record_id = add(hub, account.id, sealed(hub, account, login_of(kind, name="Old", note="n"), kind=kind))
+    content = login_of(kind, name="Old", note="n", mailbox=OWN_BOX)
+    record_id = add(hub, account.id, sealed(hub, account, content, kind=kind))
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "New")[1]["version"] == 2
     assert stored(hub, account, record_id)["name"] == "New"
     tool.run("subscriptions", "note", "--id", record_id, "--note", "for the review org")
@@ -1091,8 +1129,10 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
 
 
-def test_the_primary_subscription_is_not_logged_in_by_its_id(tool: Tool, hub: HubFake, account: User) -> None:
-    primary = sealed(hub, account, body())
+def test_the_primary_subscription_of_the_first_provider_is_not_logged_in_by_its_id(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    primary = sealed(hub, account, login_of(KIND))
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     assert tool.run("subscriptions", "login", "--id", primary["header"]["id"])[1]["reason"] == "primary"
 

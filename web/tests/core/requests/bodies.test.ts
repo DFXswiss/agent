@@ -53,10 +53,12 @@ describe('validRequestBody', () => {
     expect(validRequestBody('github.connect', { app: 'oauth_app', token: 'ghp_x' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'x', extra: 1 }, false)).toBe(false);
     expect(validRequestBody('mailbox.check', {}, false)).toBe(true);
-    expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, false)).toBe(true);
-    expect(validRequestBody('credential.check', { kind: 'claude_subscription' }, false)).toBe(true);
+    for (const kind of ['anthropic_api_key', 'claude_subscription', 'openai_subscription']) {
+      expect(validRequestBody('credential.check', { kind }, false)).toBe(true);
+      expect(validRequestBody('credential.check', { kind }, true)).toBe(false);
+      expect(validRequestBody('credential.check', { kind, extra: 1 }, false)).toBe(false);
+    }
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
-    expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, true)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'automatic' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'other' }, false)).toBe(false);
@@ -255,6 +257,71 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
+describe.each([
+  ['claude.login', { mode: 'automatic' }],
+  ['program.login', { kind: 'openai_subscription', mode: 'automatic' }],
+] as const)('the options of a subscription login (%s, the order of 2026-12-27)', (kind, automatic) => {
+  const subscription_id = '0190f000-0000-7000-8000-0000000000e1';
+  const owner = '0190f000-0000-7000-8000-0000000000d1';
+  const manual = { ...automatic, mode: 'manual' };
+  const url = 'https://auth.example/device';
+
+  it('take the same root and follow-ups', () => {
+    const valid = (body: object, followUp = false) => validRequestBody(kind, body, followUp);
+    const account = { name: 'Ada', consents: ['terms'] };
+    for (const body of [
+      manual,
+      automatic,
+      { ...manual, subscription_id, name: 'Second', note: 'for reviews', extended: true },
+      { ...automatic, subscription_id, email: 'a@example.com', account, extended: true },
+      { ...automatic, owner, subscription_id },
+    ])
+      expect(valid(body)).toBe(true);
+    for (const body of [
+      { ...automatic, mode: 'other' },
+      { ...manual, extended: false },
+      { ...manual, email: 'a@example.com' },
+      { ...manual, account },
+      { ...automatic, email: 'no' },
+      { ...automatic, subscription_id: 'x' },
+      { ...automatic, owner: 'x', subscription_id },
+      { ...automatic, other: 1 },
+    ])
+      expect(valid(body)).toBe(false);
+    for (const body of [{ click: { x: 0, y: 1 } }, { relay: true }, { relay: true, owner }])
+      expect(valid(body, true)).toBe(true);
+    for (const body of [manual, { relay: false }, { click: { x: 2, y: 0 } }, { relay: true, owner: 'x' }])
+      expect(valid(body, true)).toBe(false);
+    // the one step the programs do not share: a code is pasted back for the first one only
+    expect(valid({ code: 'abc' }, true)).toBe(kind === 'claude.login');
+  });
+
+  it('read the same steps', () => {
+    const read = (body: object) => checkResponseBody(kind, body);
+    for (const body of [
+      { step: 'progress', stage: 'mail_code_received' },
+      { step: 'verify', frame: 2 },
+      { step: 'authorize', url, automation: 'failed', reason: 'human_check' },
+      { step: 'done', email: 'a@example.com' },
+      { step: 'done' },
+      { step: 'failed', code: 'timeout' },
+    ])
+      expect(read(body)).toEqual(body);
+    for (const body of [
+      { step: 'progress', stage: 'other' },
+      { step: 'verify', frame: 0 },
+      { step: 'authorize', url, automation: 'worked' },
+      { step: 'authorize', url, reason: 'other' },
+      { step: 'done', email: 'no' },
+      { step: 'done', token: 'never' },
+    ])
+      expect(read(body)).toBeNull();
+    // only an account of the second program allows the sign-in with a code, or does not
+    const off = { step: 'authorize', url, automation: 'failed', reason: 'device_code_off' };
+    expect(read(off)).toEqual(kind === 'program.login' ? off : null);
+  });
+});
+
 describe('program.login (the owner decision of 2026-12-14)', () => {
   it("takes only the second program's subscription and a token-free device-code login", () => {
     expect(isRequestKind('program.login')).toBe(true);
@@ -262,13 +329,12 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
     expect(validRequestBody('program.login', { kind: 'openai_subscription' }, true)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'google_subscription' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_api_key' }, false)).toBe(false);
-    expect(validRequestBody('program.login', { kind: 'openai_subscription', mode: 'manual' }, false)).toBe(false);
     // an organization's one (ADR-1882) names its owner; either owner's the record, the label and the note only with it
     const [owner, subscription_id] = ['0190f000-0000-7000-8000-0000000000d1', '0190f000-0000-7000-8000-0000000000e1'];
     const valid = (more: object) => validRequestBody('program.login', { kind: 'openai_subscription', ...more }, false);
     const byId = { owner, subscription_id };
     const own = { subscription_id, name: 'Mine' };
-    for (const body of [{ owner }, byId, { ...byId, name: 'Second' }, { ...byId, note: 'for reviews' }, own])
+    for (const body of [{ owner }, byId, { subscription_id }, { ...byId, name: 'Second' }, { ...byId, note: 'n' }, own])
       expect(valid(body)).toBe(true);
     for (const body of [
       { owner: 'x' },
@@ -279,8 +345,13 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
       { ...byId, name: '' },
       { ...byId, name: 'x'.repeat(65) },
       { ...byId, note: 'x'.repeat(501) },
+      // its own mailbox only with the record, and only for the login that reads it
+      { ...byId, mailbox: {} },
+      { mode: 'automatic', mailbox: {} },
+      { ...byId, mode: 'automatic', mailbox: 'x' },
     ])
       expect(valid(body)).toBe(false);
+    expect(valid({ ...byId, mode: 'automatic', mailbox: {} })).toBe(true);
     const authorize = { step: 'authorize', url: 'https://auth.example/device', user_code: 'ABCD-1234' };
     expect(checkResponseBody('program.login', authorize)).toEqual(authorize);
     expect(checkResponseBody('program.login', { step: 'authorize', url: 'https://auth.example/d' })).not.toBeNull();

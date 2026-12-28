@@ -175,6 +175,7 @@ export function CredentialsSection() {
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
           <ProgramSubscription
             {...loginState(entries, 'openai_subscription', now)}
+            automatic={stored('mailbox')}
             onSaved={load}
             asked={asked}
             onAsked={answered}

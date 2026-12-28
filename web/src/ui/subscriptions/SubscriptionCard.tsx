@@ -11,8 +11,7 @@
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
 // as its active admin manages it: no "Use" (its use mirror says whom it serves, by default its organization; an admin
 // changes it with the agent tool) and "Move back to me"; an own one offers "Move to an organization" to an admin of one
-// (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
-// #3379 builds the second one's automatic login.
+// (`MoveSubscription.tsx`). Every card names its provider beside the state.
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -35,7 +34,6 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
-import { OrgProgramLogin } from './OrgProgramLogin';
 import { failureCode, useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -85,10 +83,9 @@ export function cardRow(item: Subscription): SubscriptionRow {
   };
 }
 
-/** The login of the card's subscription: of the second provider the one with a code (`OrgProgramLogin`) - an own
- *  primary one and an organization's primary one without a name and a note by the plain login every device takes, any
- *  other one by its ID, so the device fills that record and keeps what it holds
- *  (`agent_platform.subscriptions._login_program`) -, else the first one's. */
+/** The login of the card's subscription, of either provider: by its ID, so the device fills that record and keeps what
+ *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the plain
+ *  login every device takes (`agent_platform.subscriptions.login`). */
 function CardLogin({
   item,
   onDone,
@@ -98,16 +95,16 @@ function CardLogin({
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
-  if (item.provider === 'openai') {
-    const org = item.owned?.org;
-    const plain = item.primary && (org === undefined || (item.name === null && item.note === null));
-    const target =
-      org === undefined && plain
-        ? null
-        : { ...(org !== undefined && { org }), ...(!plain && { subscriptionId: item.id }) };
-    return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
-  }
-  const input = { subscriptionId: item.id, mode: 'manual' as const, ownMailbox: item.mailbox !== null };
+  const ownMailbox = item.mailbox !== null;
+  const holds = item.owned !== undefined && (item.name !== null || item.note !== null || ownMailbox);
+  const plain = item.provider === 'openai' && item.primary && !holds;
+  const input = {
+    program: item.provider ?? 'claude',
+    subscriptionId: item.id,
+    mode: 'manual' as const,
+    ownMailbox,
+    ...(plain && { plain }),
+  };
   return (
     <SubscriptionLogin
       input={input}
@@ -306,8 +303,7 @@ export function SubscriptionCard({
                       // the use of a further one alone is a choice: a primary one serves the own sessions, an
                       // organization's its own
                       ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
-                      // the second provider's automatic login from a mailbox comes with #3379
-                      ...(item.provider === 'claude' ? [action('mailbox', t('subscription-login.mailbox'))] : []),
+                      action('mailbox', t('subscription-login.mailbox')),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0
@@ -387,6 +383,7 @@ export function SubscriptionCard({
         <SubscriptionMailbox
           id={item.id}
           email={item.mailbox}
+          program={item.provider ?? 'claude'}
           {...(owned !== undefined && { org: owned.org })}
           onChanged={onChanged}
           onClose={() => setOpen('none')}

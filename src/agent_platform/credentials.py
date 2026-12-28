@@ -70,6 +70,8 @@ SCOPE_RE = re.compile(r"[a-z0-9:_-]{1,64}")
 NAME_RE = re.compile(r"[ -;=?-~]{1,255}")
 MAILBOX_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "email"})
+MAILBOX_KEYS = MAILBOX_FIELDS | {"imap_password"}
+"""Exactly the fields of a subscription's own mailbox (`mailbox` of both subscription contracts)."""
 SMTP_FIELDS = frozenset({"smtp_host", "smtp_port", "smtp_saves_sent"})
 """The SMTP server of `mail.send` (ADR-904 stage S2a), only in a body with an IMAP password."""
 MAILBOX_OPTIONAL = frozenset({"name", "purpose", "use", "imap_password", "oauth"}) | SMTP_FIELDS
@@ -442,7 +444,8 @@ def _instructions(body: dict[str, Any]) -> bool:
 
 
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
-    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email", "use"}
+    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
+    | {"use", "mailbox"}
 )
 PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
 MAX_ORGS = 50
@@ -471,7 +474,8 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
     with its expiry when the login names one, or the program's device-code login (`kind` `oauth_login` with the
     refresh token and the account), and `relogin` once a renewal was refused or an admin logged it out (no token then);
     `name`, `note` and `email` are its owner's own words for it (ADR-1882, amendment of 2026-12-24), `use` which
-    sessions besides the owner's own may use it (amendment of 2026-12-27)."""
+    sessions besides the owner's own may use it (amendment of 2026-12-27), `mailbox` its own mailbox (as in
+    `claude_subscription`, ADR-100 section 1)."""
 
     def fits(name: str, check: Callable[[object], bool]) -> bool:
         return name not in body or check(body[name])
@@ -492,6 +496,7 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
         and fits("note", lambda value: words(value, 500))
         and fits("email", is_email)
         and fits("use", valid_use)
+        and fits("mailbox", lambda box: isinstance(box, dict) and set(box) == MAILBOX_KEYS and valid_mailbox(box))
     )
 
 
