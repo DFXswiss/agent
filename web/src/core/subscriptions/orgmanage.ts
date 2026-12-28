@@ -281,6 +281,15 @@ async function takenBack(
   return true;
 }
 
+/** An opened login of the organization's list, to compare. */
+interface Login {
+  readonly row: ReturnType<typeof orgRows>[number];
+  readonly version: number;
+  readonly ts: string;
+  readonly account: ProgramAccount;
+  readonly title: string | null;
+}
+
 /** One comparison of `refuseSameAccount`; null when the login changed before it was taken back. */
 async function compareLogin(
   context: RequestsContext,
@@ -294,7 +303,7 @@ async function compareLogin(
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   if (own === undefined) return { listed: false, refused: null, notCompared: [] };
   const keys = await orgKeys(context, org);
-  const logins = [];
+  const logins: Login[] = [];
   const notCompared: NotCompared[] = [];
   for (const row of rows) {
     let opened;
@@ -319,11 +328,10 @@ async function compareLogin(
     if (row !== own && (mine.account.email === null || account.email === null))
       notCompared.push({ id: row.id, provider, code: NO_ADDRESS });
   // in the same millisecond the ID decides, so of two logins exactly one is taken back
-  const earlier = (item: (typeof logins)[number]) =>
-    item.ts < mine.ts || (item.ts === mine.ts && item.row.id < mine.row.id);
+  const earlier = (item: Login) => item.ts < mine.ts || (item.ts === mine.ts && item.row.id < mine.row.id);
   const other = logins.find((item) => earlier(item) && sameAccount(mine.account, item.account));
   if (other === undefined) return { listed: true, refused: null, notCompared };
-  const state = ({ row, version }: (typeof logins)[number]) => ({
+  const state = ({ row, version }: Login) => ({
     version,
     sig: (row.record as { sig: string }).sig, // checked when the record was opened
   });

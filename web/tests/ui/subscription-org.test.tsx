@@ -858,7 +858,13 @@ describe("the actions of the organization's subscriptions", () => {
     }
     expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
     expect(d.sent[0]!.posted).not.toHaveProperty('slot');
-    expect(await d.opened(1)).toEqual({ kind: 'openai_subscription', owner: t.org, subscription_id: P2, mode: 'manual', extended: true });
+    expect(await d.opened(1)).toEqual({
+      kind: 'openai_subscription',
+      owner: t.org,
+      subscription_id: P2,
+      mode: 'manual',
+      extended: true,
+    });
     cleanup();
     await put(P1, programBody({ name: 'Main', email: 'first@example.com' }), { program: true, primary: true });
     mount(t, PAGES, '/subscriptions/manage');
@@ -878,7 +884,7 @@ describe("the actions of the organization's subscriptions", () => {
     ['openai', MINE],
     ['claude', A],
     ['claude', SEAT],
-  ])('sends the login of a stored one of %s (%s) to no older device, which would drop its mailbox', async (_name, id) => {
+  ])('sends the login of a stored one of %s (%s) to no device that would drop its mailbox', async (_name, id) => {
     const w = await page();
     manageDevices(w);
     const found = await act(id, 'login');

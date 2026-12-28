@@ -380,7 +380,12 @@ export async function fill(w: ManageWorld): Promise<void> {
 /** `GET /v1/me/devices` for a login of the organization's subscription of either program; `can` of the one device. */
 export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscription_login', 'program_login']) {
   const { t } = w;
-  t.client.on('GET /v1/me/devices', () => ({
+  // the hub prefers no device that cannot serve the purpose it is asked for
+  const serves = (target: string) => {
+    const purpose = new URLSearchParams(target.split('?')[1]).get('purpose');
+    return purpose === null ? can.length > 0 : can.includes(purpose);
+  };
+  t.client.on('GET /v1/me/devices', (_body, target) => ({
     devices: [
       {
         device_id: t.device.id,
@@ -392,6 +397,6 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         can,
       },
     ],
-    preferred: can.length > 0 ? t.device.id : null,
+    preferred: serves(target) ? t.device.id : null,
   }));
 }

@@ -15,11 +15,7 @@
 // device takes it only when it keeps the mailbox a stored record holds (`loginDevices` with `parallel`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
-import {
-  loginDevices,
-  type Program,
-  startPrimaryProgramLogin,
-} from '../../../../core/credentials/subscriptions';
+import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
