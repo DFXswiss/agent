@@ -28,6 +28,13 @@ minute of a six-hour step reads as 0. Four rules keep it honest:
 (`hub.github_hub_word`), whichever shows more used: the remaining of the live window and its reset; null while neither
 has a live word. `scarcest` names the identity with the smallest current share of all identities, before its rounding.
 
+**The free share** (`free`) is the headline of the section: what is left of the live windows of all identities together,
+the sum of their remaining by the sum of their limits, from the same current figures as `now` and `scarcest`, so the
+headline, the rows and the newest point of the chart tell one story. An identity without a live word counts neither as
+free nor as used. Beside it stand how many identities have a live word (`live`), how many of them are usable now
+(`usable`: something is left and the hub's floor of the read lane lets a read go, below which an executor holds it,
+`view.floors`; what background work alone waits for makes no identity unusable) and when the scarcest one is full again.
+
 **Held requests** (`held`) are the requests the platform kept back for the quota in the window, all lanes; over the
 hours the first and the last one count whole. The minutes know only the executors' holds; what an hour holds beyond its
 minutes are the hub's own, which count with that hour. `Quota.held` is the sum over all identities.
@@ -35,14 +42,16 @@ minutes are the hub's own, which count with that hour. `Quota.held` is the sum o
 **The figures of all identities are kept, never computed per request** (E-87, ADR-1191 section 4): their number has no
 bound. `held` adds the kept totals per hour and per minute (`hub.github_held_total`): the trigger
 `github_budget_hour_kept` adds each change of an hour's holds, and the fold those of a report in its minute, so a
-total follows a report as the hour does, within seconds. `scarcest` is what the job `github_budgets.quota` found
-within the last ten seconds (`hub.github_quota_scarcest`), and null once the reset of that window passed. A page lists
-its identities from `hub.github_quota_identity` and reads the hours, minutes, words and names of those alone.
+total follows a report as the hour does, within seconds. `scarcest` and `free` are what the job `github_budgets.quota`
+found within the last ten seconds (`hub.github_quota_scarcest`). `scarcest` is null once the reset of that window
+passed; `free` is a figure of many windows and lasts to the next pass, and is null once no pass wrote it for `KEPT_FOR`.
+A page lists its identities from `hub.github_quota_identity` and reads the hours, minutes, words and names of those
+alone.
 
 **In pages** of at most `PAGE` identities in their order: `next_after` names the last one while more follow, and the
 next page begins after it. So no identity is ever left out, however many there are and whatever the others have left.
-`held` and `scarcest` are those of all identities on every page, so a client adds and compares nothing. The next page
-names the window of the first one (`to`), so a step that begins between two pages moves no page (`window`).
+`held`, `scarcest` and `free` are those of all identities on every page, so a client adds and compares nothing. The next
+page names the window of the first one (`to`), so a step that begins between two pages moves no page (`window`).
 
 **The names** (`names`): an installation is named by its App's slug and the GitHub account it is installed on, an
 account by its login, both from what the hub holds already (`hub.github_app`, `hub.gh_repo`, `hub.gh_pull`); what the
@@ -60,7 +69,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_hub.dfx_app import identity as dfx_app
-from agent_hub.github_budgets import store
+from agent_hub.github_budgets import store, view
 from agent_hub.monitoring.read import range_window
 
 RESOURCE = "core"
@@ -145,13 +154,21 @@ those of the minutes inside it and, whole, what each of its hours holds beyond i
 total and its minutes' are written in one transaction, so an hour never has less than its minutes. At most 1,500 kept
 totals for a day, whatever the number of identities."""
 
-SCARCEST = "SELECT identity FROM hub.github_quota_scarcest WHERE resource = %s AND reset_at > %s"
-SCARCEST_UPSERT = (
-    "INSERT INTO hub.github_quota_scarcest AS s (resource, identity, reset_at, written_at) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (resource) DO UPDATE SET identity = EXCLUDED.identity, reset_at = EXCLUDED.reset_at,"
-    " written_at = EXCLUDED.written_at"
-    " WHERE (s.identity, s.reset_at) IS DISTINCT FROM (EXCLUDED.identity, EXCLUDED.reset_at)"
+KEPT = (
+    "SELECT identity, reset_at, written_at, rate_limit, remaining, free_percent, usable, live"
+    " FROM hub.github_quota_scarcest WHERE resource = %s"
 )
+KEPT_UPSERT = (
+    "INSERT INTO hub.github_quota_scarcest"
+    " (resource, identity, reset_at, written_at, rate_limit, remaining, free_percent, usable, live)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (resource) DO UPDATE SET identity = EXCLUDED.identity, reset_at = EXCLUDED.reset_at,"
+    " written_at = EXCLUDED.written_at, rate_limit = EXCLUDED.rate_limit, remaining = EXCLUDED.remaining,"
+    " free_percent = EXCLUDED.free_percent, usable = EXCLUDED.usable, live = EXCLUDED.live"
+)
+"""The current figures of all identities, one row, written by every pass: `written_at` tells whether they are kept."""
+KEPT_FOR = timedelta(seconds=view.VALID_FOR_S)
+"""How long the free share of a pass is shown while no newer one follows: as long as an executor goes by a view."""
 
 APPS = (
     "SELECT a.slug, a.app_id, i.installation_id, i.account_id FROM hub.github_app a"
@@ -186,11 +203,31 @@ class Name:
 
 @dataclass(frozen=True)
 class Now:
-    """The live window of an identity: GitHub's limit, what is left of it, the share in percent and the reset."""
+    """The live window of an identity: GitHub's limit, what is left of it, the share in percent, the reset and whether a
+    read may use it now (module docstring, "The free share")."""
 
     limit: int
     remaining: int
     percent: float
+    reset: datetime
+    usable: bool
+
+    @property
+    def left(self) -> int:
+        """What is left of the limit, never more than the limit."""
+        return min(self.remaining, self.limit)
+
+
+@dataclass(frozen=True)
+class Free:
+    """What is left of the live windows of all identities together (module docstring): the sums, their share in percent,
+    how many identities are usable of how many with a live word, and the reset of the scarcest one."""
+
+    limit: int
+    remaining: int
+    percent: float
+    usable: int
+    live: int
     reset: datetime
 
 
@@ -218,6 +255,8 @@ class Quota:
     scarcest: str | None = None
     """The identity with the smallest current share of all, the first of equal ones, as the job kept it; null while none
     has a live word."""
+    free: Free | None = None
+    """The free share of all identities, as the job kept it; null while none has a live word or no pass keeps it."""
     next_after: str | None = None
     """The last identity of the page while more follow it."""
 
@@ -353,16 +392,22 @@ def _hour(at: datetime) -> datetime:
 def _now(connection: Any, now: datetime, identities: Iterable[str]) -> Mapping[str, Now]:
     """The current figure of each identity with a live word (module docstring)."""
     listed = list(identities)
-    found = {
-        view.identity: (view.limit, view.remaining, datetime.fromtimestamp(view.reset, UTC))
-        for view in store.views(connection, now, [(identity, RESOURCE) for identity in listed])
-    }
+    merged = store.views(connection, now, [(identity, RESOURCE) for identity in listed])
+    found = {one.identity: (one.limit, one.remaining, datetime.fromtimestamp(one.reset, UTC)) for one in merged}
+    # the floor below which an executor holds a read; an identity the hub alone uses has none
+    floors = {one.identity: one.floors["read"] for one in merged}
     for identity, limit, remaining, reset in connection.execute(store.HUB_WORDS, (listed, RESOURCE, now)).fetchall():
         kept = found.get(identity)
         if kept is None or limit - remaining > kept[0] - kept[1]:
             found[identity] = (int(limit), int(remaining), reset)
     return {
-        identity: Now(limit, remaining, percent(max(min(remaining / limit, 1.0), 0.0)), reset)
+        identity: Now(
+            limit,
+            remaining,
+            percent(max(min(remaining / limit, 1.0), 0.0)),
+            reset,
+            usable=remaining >= max(floors.get(identity, 0), 1),
+        )
         for identity, (limit, remaining, reset) in found.items()
     }
 
@@ -391,13 +436,32 @@ def _held(connection: Any, start: datetime, end: datetime, step: int) -> int:
 
 def keep_scarcest(connection: Any, now: datetime) -> str | None:
     """One pass of the job `github_budgets.quota`: the identity with the smallest current share of all, before its
-    rounding and the first of equal ones, kept for the requests with the reset of its window
-    (`hub.github_quota_scarcest`); none while no identity has a live word."""
+    rounding and the first of equal ones, with the reset of its window, and the free share of all of them, kept for the
+    requests (`hub.github_quota_scarcest`); none while no identity has a live word."""
     active = [str(row[0]) for row in connection.execute(ACTIVE, (RESOURCE, _hour(now - timedelta(hours=1)))).fetchall()]
     current = _now(connection, now, active) if active else {}
     found = min(current, key=lambda name: (current[name].remaining / current[name].limit, name), default=None)
-    connection.execute(SCARCEST_UPSERT, (RESOURCE, found, None if found is None else current[found].reset, now))
+    free: tuple[object, ...] = (None,) * 5
+    if found is not None:
+        limit = sum(one.limit for one in current.values())
+        left = sum(one.left for one in current.values())
+        usable = sum(one.usable for one in current.values())
+        free = (limit, left, percent(left / limit), usable, len(current))
+    reset = None if found is None else current[found].reset
+    connection.execute(KEPT_UPSERT, (RESOURCE, found, reset, now, *free))
     return found
+
+
+def _kept(connection: Any, now: datetime) -> tuple[str | None, Free | None]:
+    """The scarcest identity and the free share as the job kept them, each only while it holds (module docstring)."""
+    row = connection.execute(KEPT, (RESOURCE,)).fetchone()
+    if row is None or row[0] is None:
+        return None, None
+    identity, reset, written, limit, remaining, share, usable, live = row
+    scarcest = str(identity) if reset > now else None
+    if live is None or now - written > KEPT_FOR:
+        return scarcest, None
+    return scarcest, Free(int(limit), int(remaining), float(share), int(usable), int(live), reset)
 
 
 def read(connection: Any, found_window: tuple[datetime, datetime, int], now: datetime, after: str = "") -> Quota:
@@ -408,10 +472,9 @@ def read(connection: Any, found_window: tuple[datetime, datetime, int], now: dat
     identities = [str(row[0]) for row in listed[:PAGE]]
     next_after = identities[-1] if len(listed) > PAGE else None
     held = _held(connection, start, end, step)
-    row = connection.execute(SCARCEST, (RESOURCE, now)).fetchone()
-    scarcest = None if row is None else str(row[0])
+    scarcest, free = _kept(connection, now)
     if not identities:
-        return Quota(start, end, step, [], held, scarcest)
+        return Quota(start, end, step, [], held, scarcest, free)
     if step < HOUR_S:
         found = _by_minutes(connection, identities, start, end, step)
     else:
@@ -426,4 +489,4 @@ def read(connection: Any, found_window: tuple[datetime, datetime, int], now: dat
         shares = found[identity].shares
         values = [percent(shares[index]) if index in shares else None for index in range(count)]
         lines.append(Line(identity, named[identity], current.get(identity), found[identity].held_sum, values))
-    return Quota(start, end, step, sorted(lines, key=_order), held, scarcest, next_after)
+    return Quota(start, end, step, sorted(lines, key=_order), held, scarcest, free, next_after)

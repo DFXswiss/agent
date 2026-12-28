@@ -1770,8 +1770,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_quota_scarcest": (
             "3c",
-            "the identity with the smallest current share of a GitHub quota left, computed anew from the kept words by"
-            " the job github_budgets.quota (20261227150750_github_quota_shares)",
+            "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
+            " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
+            " 20261228161000_github_quota_free)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (
