@@ -21,9 +21,14 @@
     ["on_behalf_of", "uuid"]
   ],
   "indexes": [
-    "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)",
-    "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)",
-    "(wg_id, action, seq DESC) INCLUDE (at, org_id) WHERE (wg_id IS NOT NULL)",
+    "(org_id, on_behalf_of, seq DESC) INCLUDE (action, at) WHERE ((org_id IS NOT NULL) AND (on_behalf_of IS NOT NULL))",
+    "(org_id, actor_id, seq DESC) INCLUDE (action, at, wg_id) WHERE ((org_id IS NOT NULL) AND (actor_id IS NOT NULL))",
+    "(org_id, wg_id, seq DESC) INCLUDE (at) WHERE ((org_id IS NOT NULL) AND (wg_id IS NOT NULL))",
+    "(org_id, wg_id, action, seq DESC) INCLUDE (at) WHERE ((org_id IS NOT NULL) AND (wg_id IS NOT NULL))",
+    "(org_id, task_id, wg_id, ((- seq))) INCLUDE (seq, action, at) WHERE ((org_id IS NOT NULL) AND (task_id IS NOT NULL))",
+    "(org_id, session_id, wg_id, ((- seq))) INCLUDE (seq, action, at) WHERE ((org_id IS NOT NULL) AND (session_id IS NOT NULL))",
+    "(org_id, actor_id, task_id, ((- seq))) INCLUDE (seq, action, at, wg_id) WHERE ((org_id IS NOT NULL) AND (actor_id IS NOT NULL) AND (task_id IS NOT NULL) AND (actor_kind <> ALL (ARRAY['device'::text, 'main_agent'::text, 'subagent'::text])))",
+    "(org_id, actor_id, session_id, ((- seq))) INCLUDE (seq, action, at, wg_id) WHERE ((org_id IS NOT NULL) AND (actor_id IS NOT NULL) AND (session_id IS NOT NULL) AND (actor_kind <> ALL (ARRAY['device'::text, 'main_agent'::text, 'subagent'::text])))",
     "(org_id, at) WHERE (org_id IS NOT NULL)",
     "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))",
     "(actor_id, (((at AT TIME ZONE 'UTC'::text))::date), ((- seq))) INCLUDE (at, seq) WHERE ((org_id IS NULL) AND (actor_kind <> 'device'::text) AND (NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))))",

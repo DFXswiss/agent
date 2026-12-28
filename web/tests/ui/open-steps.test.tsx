@@ -1,7 +1,7 @@
-// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first eight on the start page with the
-// way to all of them, nothing while none waits; the full list on the sub-page of the situations (`?show=steps`) with
-// the hub's next page at its end, the search, the order and the empty sentence; at both places a failed read with
-// "Reload" and the kept rows of the last good one; a new notification and a changed number of the hub read the steps
+// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): on the start page the tile with
+// the hub's number of them and the way to all of them (ADR-3861); the full list on the sub-page of the situations
+// (`?show=steps`) with the hub's next page at its end, the search, the order and the empty sentence; at both places a
+// failed read with "Reload" and what the last good one said; a new notification and a changed number of the hub read the steps
 // again.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -12,7 +12,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
-import { OpenStepList } from '../../src/ui/screens/home/OpenSteps';
+import { StepTile } from '../../src/ui/screens/home/OpenSteps';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { at, record } from '../core/attention/rows';
 import { notification } from '../core/notifications/rows';
@@ -47,7 +47,7 @@ function mount(t: TaskWorld, path: string) {
   const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id });
   const router = createMemoryRouter(
     [
-      { path: '/o/:org', element: <OpenStepList org={t.org} /> },
+      { path: '/o/:org', element: <StepTile org={t.org} /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
     ],
     { initialEntries: [path] },
@@ -64,90 +64,68 @@ function mount(t: TaskWorld, path: string) {
 const home = (t: TaskWorld) => mount(t, `/o/${t.org}`);
 const full = (t: TaskWorld) => mount(t, `/o/${t.org}/situation?show=steps`);
 
+/** The tile of the start page. */
+const tile = () => screen.getByTestId('home.steps');
+
 describe('the open steps on the start page', () => {
-  it('reads and shows the first eight in the order of the hub, each with the way to its task, and the way to all', async () => {
-    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total: 12 }));
+  it("shows the hub's number of them and leads to their list, reading no more than one and showing none", async () => {
+    const t = await world((w) => ({ items: steps(w, 1), next_before: 'c', total: 12 }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
-    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=8']);
-    const links = screen.getAllByTestId('home.steps.open');
-    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 8).map((one) => one.task.task_id));
-    expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
-    expect(links[0]).toHaveTextContent('Task without a readable title');
-    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(8);
-    const all = screen.getByTestId('home.steps.show-all');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
+    // before the first answer the number is unknown, not zero
+    expect(tile()).toHaveTextContent(/^Tasks assigned to you –$/);
+    expect(tile()).toHaveAttribute('data-count', '');
     // the hub's number of all steps, not that of the read ones
-    expect(all).toHaveTextContent('Show all 12');
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
+    expect(tile()).toHaveTextContent(/^Tasks assigned to you 12$/);
+    expect(tile()).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=1']);
+    // no step itself, and nothing read for its title
+    expect(screen.queryByTestId('home.steps.open')).toBeNull();
+    expect(t.client.calls).toHaveLength(1);
   });
 
-  it('has no way to all while it shows every step', async () => {
-    const t = await world((w) => ({ items: steps(w, 8), next_before: null }));
-    home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
-    expect(screen.queryByTestId('home.steps.show-all')).toBeNull();
-  });
-
-  it.each([9, 10])('has the way to all with %i steps, although fewer than the usual ten are shown', async (total) => {
-    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total }));
-    home(t);
-    expect(await screen.findByTestId('home.steps.show-all')).toHaveTextContent(`Show all ${total}`);
-    expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8);
-  });
-
-  it('shows the urgency and a step of another organization with the way into that one', async () => {
-    const t = await world((w) => ({
-      items: [step(w, 1, { org_id: OTHER, urgency: 'urgent' })],
-      next_before: null,
-    }));
-    home(t);
-    expect(await screen.findByTestId('home.steps.open')).toHaveAttribute('href', `/o/${OTHER}/t/${id(1)}`);
-    expect(screen.getByTestId('home.steps.urgency')).toHaveAttribute('data-urgency', 'urgent');
-    expect(screen.getByTestId('home.steps.org')).not.toBeEmptyDOMElement();
-  });
-
-  it('shows nothing while none waits', async () => {
+  it('keeps its place with 0 while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
-    const { container } = home(t);
-    await waitFor(() => expect(t.client.of(ROUTE)).toHaveLength(1));
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    home(t);
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
+    expect(screen.queryByTestId('home.steps.failed')).toBeNull();
   });
 
-  it('says that a read failed, keeps the rows of the last good one, and reads again on "Reload"', async () => {
+  it('says that a read failed, keeps the number of the last good one, and reads again on "Reload"', async () => {
     let fail = true;
     const t = await world((w) =>
       fail ? Promise.reject(new Error('offline')) : { items: steps(w, 1), next_before: null },
     );
     home(t);
-    // the first read failed: a person must not take the empty place for "nothing waits"
+    // the first read failed: a person must not take it for "nothing waits"
     expect(await screen.findByTestId('home.steps.failed')).toHaveTextContent(
       /^The tasks assigned to you could not be read: \S/,
     );
-    expect(screen.queryByTestId('home.steps.list')).toBeNull();
+    expect(tile()).toHaveAttribute('data-count', '');
     fail = false;
     fireEvent.click(screen.getByTestId('home.steps.reload'));
-    expect(await screen.findByTestId('home.steps.open')).toBeVisible();
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(screen.queryByTestId('home.steps.failed')).toBeNull();
     fail = true;
     act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));
     expect(await screen.findByTestId('home.steps.failed')).toBeVisible();
-    expect(screen.getByTestId('home.steps.open')).toBeVisible();
+    expect(tile()).toHaveAttribute('data-count', '1');
   });
 
-  it('reads the steps again on a new notice and on a changed number of the hub', async () => {
+  it('reads the number again on a new notice and on a changed number of the hub', async () => {
     let count = 1;
-    const t = await world((w) => ({ items: steps(w, count), next_before: null }));
+    const t = await world((w) => ({ items: steps(w, Math.min(count, 1)), next_before: null, total: count }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(1));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     count = 2;
     // another kind of notice changes nothing; one of a task that waits for the person does
     act(() => putPage(t.store, [notification('n1')], null));
     expect(t.client.of(ROUTE)).toHaveLength(1);
     act(() => putPage(t.store, [notification('n2', { kind: 'task.attention' })], null));
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(2));
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '2'));
     count = 0;
     act(() => putAcross(t.store, { total: { open_person: 0 }, orgs: [] } as unknown as AttentionAcross));
-    await waitFor(() => expect(screen.queryByTestId('home.steps.card')).toBeNull());
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
   });
 
   it('ignores an answer that comes after the page is gone', async () => {
@@ -174,6 +152,23 @@ describe('every open step on the sub-page of the situations', () => {
     expect(screen.getByTestId('home.steps.page.back')).toHaveAttribute('href', `/o/${t.org}`);
     // how the list works stands behind the (i) of its heading, also that completing the task approves nothing
     expect(explained('home.steps.info')).toMatch(/longest waiting first.*completing the task alone, approves nothing/);
+    // in the order of the hub, each with the way to its task and since when it waits
+    const links = screen.getAllByTestId('home.steps.open');
+    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 12).map((one) => one.task.task_id));
+    expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
+    expect(links[0]).toHaveTextContent('Task without a readable title');
+    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(12);
+  });
+
+  it('shows the urgency and a step of another organization with the way into that one', async () => {
+    const t = await world((w) => ({
+      items: [step(w, 1, { org_id: OTHER, urgency: 'urgent' })],
+      next_before: null,
+    }));
+    full(t);
+    expect(await screen.findByTestId('home.steps.open')).toHaveAttribute('href', `/o/${OTHER}/t/${id(1)}`);
+    expect(screen.getByTestId('home.steps.urgency')).toHaveAttribute('data-urgency', 'urgent');
+    expect(screen.getByTestId('home.steps.org')).not.toBeEmptyDOMElement();
   });
 
   it('brings the next page of the hub at the end of the list, without a control', async () => {

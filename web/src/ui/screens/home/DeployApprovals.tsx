@@ -1,11 +1,14 @@
-// The open deploy requests that wait for the signed-in person (ADR-849 section 7, `core/deploy/attention.ts`), shown like
-// a task's decision, as a calm overview (REVIEW.md "Calm pages"): on Home above "Waiting for you" at most the first ten
-// (C3), and no more are read (above the lists "Needs a decision" and "Waiting for me", which read on while scrolling, one
-// link with the hub's number stands in their place, `DeployApprovalsLink`); each with its workgroup, since when it waits
-// and until when it is valid (`TimeLabel`, C7) and the way to its approval page `/deploy/<target>/<request ID>`; "Show all {n}" with the hub's number leads to the one sub-page of the full list
-// (`DeploysScreen.tsx`, the shared windowed list, C4). The hub counts them in "Waiting for me" (rule E-58); nothing is
-// shown here while there is none or no read answered yet. A new `deploy.attention` notification reads them again; a
-// failed read keeps the rows of the last good one, and the full list says that it failed, with a way to read again.
+// The open deploy requests that wait for the signed-in person (ADR-849 section 7, `core/deploy/attention.ts`): the reads
+// and the row of their one list (`DeploysScreen.tsx`, `/o/:org/deploys`, the shared windowed list, C4), and the two ways
+// to it with the hub's number. On Home that is the first tile of the page (`DeployTile`, ADR-3861), shown always, also
+// with 0; above the lists "Needs a decision" and "Waiting for me", which read on while scrolling, one link, shown while
+// there is one (`DeployApprovalsLink`). Both read the smallest page alone. A row of the list names the workgroup, since
+// when the request waits and until when it is valid (`TimeLabel`, C7) and the way to its approval page
+// `/deploy/<target>/<request ID>`. The hub counts the requests in "Waiting for me" (rule E-58). A new `deploy.attention`
+// notification reads them again; a failed read keeps what the last good one said, and the tile and the full list say that
+// it failed, with a way to read again.
+// The web holds no fact whether the person may approve deploys (the hub decides it per request and workgroup), so the tile
+// does not ask for it: somebody who may approve none reads 0.
 import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/home';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,12 +23,13 @@ import {
 import { formatNumber } from '../../../core/i18n';
 import { DEPLOY_ATTENTION_KIND } from '../../../core/notifications/text';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { SummaryTile } from './SummaryTile';
 
 /** One record with the name of its workgroup as the page shows it. */
 export interface DeployEntry {
@@ -157,50 +161,55 @@ export function DeployRow({ item }: RowProps<DeployEntry>) {
   );
 }
 
-export interface DeployApprovalListProps {
-  readonly org: string;
-  /** The name of a workgroup as the page shows it. */
-  readonly wgName: (wg: string) => string;
-  readonly testId?: string;
+const NO_NAME = (): string => '';
+
+/** The hub's number of the open deploy requests in words: it counts them only up to its bound. */
+function useDeployNumber(): (total: number) => string {
+  const { t, locale } = useI18n();
+  return (total) =>
+    total > DEPLOYS_COUNTED
+      ? t('calm.list.over', { count: formatNumber(DEPLOYS_COUNTED, locale) })
+      : formatNumber(total, locale);
 }
 
-export function DeployApprovalList({ org, wgName, testId = 'home.deploys' }: DeployApprovalListProps) {
+/** The first tile of the start page: how many open deploy requests wait for the signed-in person, the link to their
+ *  list. It keeps its place whatever the number is: 0 while none waits, a dash until the first answer; a failed read says
+ *  so below it with "Reload", beside the last good number or a dash, so nobody takes a failure for "nothing waits". */
+export function DeployTile({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { entries, total } = useDeployEntries(org, wgName, OVERVIEW_LIMIT);
-  if (entries === null || entries.length === 0) return null;
-  const titleId = `${testId.replace(/\./g, '-')}-title`;
+  // only the number is shown: the smallest page the hub answers names it as well
+  const { entries, total, error, again } = useDeployEntries(org, NO_NAME, 1);
+  const number = useDeployNumber();
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-labelledby={titleId} data-count={total}>
-      <h2 id={titleId} className="text-lg font-bold tracking-tight">
-        {t('home.deploys.title')}
-      </h2>
-      <Overview total={total} bound={DEPLOYS_COUNTED} allTo={deploysPath(org)} testId={testId}>
-        <OverviewList
-          items={entries}
-          getKey={deployKey}
-          Row={DeployRow}
-          label={t('home.deploys.title')}
-          limit={OVERVIEW_LIMIT}
-          testId={`${testId}.list`}
+    <div className="flex min-w-0 flex-col gap-1" data-testid="home.deploys.first">
+      <SummaryTile
+        label={t('home.deploys.title')}
+        count={entries === null ? null : total}
+        text={number(total)}
+        to={deploysPath(org)}
+        testId="home.deploys"
+      />
+      {error !== null && (
+        <ReadState
+          read={{ answer: entries, error, reload: again }}
+          failed="home.deploys.failed"
+          loading="home.deploys.loading"
+          testId="home.deploys"
         />
-      </Overview>
-    </section>
+      )}
+    </div>
   );
 }
-
-const NO_NAME = (): string => '';
 
 /** The way to the open deploy requests that wait for the signed-in person, with the hub's number of them, on a page that
  *  shows another list as a whole; nothing while there is none or no read answered yet. */
 export function DeployApprovalsLink({ org, testId }: { readonly org: string; readonly testId: string }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   // only the number is shown: the smallest page the hub answers names it as well
   const { total } = useDeployEntries(org, NO_NAME, 1);
+  const number = useDeployNumber();
   if (total === 0) return null;
-  const count =
-    total > DEPLOYS_COUNTED
-      ? t('calm.list.over', { count: formatNumber(DEPLOYS_COUNTED, locale) })
-      : formatNumber(total, locale);
+  const count = number(total);
   return (
     <Link
       className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"

@@ -21,7 +21,11 @@ one a day ago and one never. Each statement is timed by the hub's own measure (`
 duration under the test's owner), by the client and by the database server (`EXPLAIN ANALYZE`), each of `TRIES` single
 runs and a pass of `PASS` runs. At the volume like production's the read before the change and its counting in Python
 are measured the same way in the same run and printed as the figures before (they decide nothing), and the answers of
-both are compared."""
+both are compared.
+
+The bound is judged only by a measuring run (ADR-3753). What the statements read and send and the answers of both reads
+are judged in every test run as well, at `PLANS`
+(`test_the_placements_of_a_decision_are_counted_by_index_one_row_per_subscription`)."""
 
 from __future__ import annotations
 
@@ -49,8 +53,6 @@ from tests.platform.hub.models.test_access_placed import OLD_PLACED, new_answers
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.quiet import quiet
 
-pytestmark = pytest.mark.timing
-
 BOUND = 0.1
 """ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
 TRIES = 20
@@ -74,6 +76,9 @@ VOLUMES = {
     "production": Volume(18_895, 150, (755, 640, 520, 450, 400, 350, 300, 280, 250, 200, 150, 121), 7_000),
     "growth": Volume(100_000, 300, (8_500,) * 10, 0),
 }
+PLANS = Volume(20_000, 60, (1_700,) * 10, 0)
+"""The volume of the plans alone: `growth` with a fifth of its rows, enough that the planner reads the orders of the
+live sessions by key as it does there."""
 _SESSION = {
     "id": "md5(%(prefix)s || i)::uuid",
     "task_id": "md5(%(prefix)s || 'task' || i)::uuid",
@@ -193,6 +198,48 @@ class Measured:
     scanned: dict[str, list[str]] = field(default_factory=dict)
 
 
+def _statements(session: str, records: list[str], now: datetime) -> dict[str, tuple[str, tuple[Any, ...]]]:
+    """The two statements that count, by label, with the values of the decision."""
+    since = [(key, at) for key, at in zip(records, _readings(now, len(records)), strict=True) if at is not None]
+    probation = _probation(records, now)
+    return {
+        "after: access.PLACED": (access.PLACED, (records, [probation.get(key) for key in records], records, session)),
+        "after: access.PLACED_SINCE": (
+            access.PLACED_SINCE,
+            ([key for key, _at in since], [at for _key, at in since], session),
+        ),
+    }
+
+
+def _probation(records: list[str], now: datetime) -> dict[str, datetime]:
+    """One record on probation: its newest running placement."""
+    return {records[2]: now - timedelta(hours=2)}
+
+
+def _same_answers(connection: Any, session: str, records: list[str], now: datetime) -> None:
+    """The read before the change and the counts of the database give the same answers at the volume, for the readings
+    and the probation of the decision."""
+    readings, sinces = _readings(now, len(records)), [None, _probation(records, now)[records[2]]]
+    assert new_answers(connection, session, records, readings, sinces) == old_answers(
+        connection, session, records, readings, sinces
+    )
+
+
+def _judge_reads(
+    records: list[str], now: datetime, rows: dict[str, int], scanned: dict[str, list[str]], *, by_key: bool
+) -> None:
+    """One row per subscription goes to the hub, and what the two statements read whole: never `hub.session`, and with
+    `by_key` no table at all."""
+    assert rows["after: access.PLACED"] == len(records)
+    assert rows["after: access.PLACED_SINCE"] == len([at for at in _readings(now, len(records)) if at is not None])
+    # the live sessions always come from `session_live`; at the small volume like production's the planner may read the
+    # orders whole and hash them (a few milliseconds), at 100,000 sessions it reads them by key per live session
+    assert "session" not in scanned["after: access.PLACED"], scanned
+    if by_key:
+        assert scanned["after: access.PLACED"] == [], scanned
+    assert scanned["after: access.PLACED_SINCE"] == [], scanned
+
+
 def _measure(connection: Any, session: str, records: list[str], now: datetime, name: str) -> Measured:
     """The read before and after the change at the volume `name`. The read before is measured at the volume like
     production's only: at 100,000 sessions it is the statement this change repairs and may reach the bound on a slow
@@ -200,8 +247,7 @@ def _measure(connection: Any, session: str, records: list[str], now: datetime, n
     owner = f"access-placed-{name}"
     readings = _readings(now, len(records))
     wanted = list(zip(records, readings, strict=True))
-    since = [(key, at) for key, at in wanted if at is not None]
-    probation = {records[2]: now - timedelta(hours=2)}  # one record on probation: its newest running placement
+    probation = _probation(records, now)
     found = Measured()
 
     def before() -> None:
@@ -212,13 +258,9 @@ def _measure(connection: Any, session: str, records: list[str], now: datetime, n
         live = access.placements(connection, session, records, probation)
         access.counted(connection, session, live, wanted)
 
-    statements = {
+    statements: dict[str, tuple[str, tuple[Any, ...]]] = {
         "before: OLD_PLACED": (OLD_PLACED, (records, session)),
-        "after: access.PLACED": (access.PLACED, (records, [probation.get(key) for key in records], records, session)),
-        "after: access.PLACED_SINCE": (
-            access.PLACED_SINCE,
-            ([key for key, _at in since], [at for _key, at in since], session),
-        ),
+        **_statements(session, records, now),
     }
     if name == "production":
         with timing.attributed(owner + "-before"):
@@ -237,11 +279,7 @@ def _measure(connection: Any, session: str, records: list[str], now: datetime, n
         found.server[label], found.scanned[label] = _server(connection, statement, params)
         found.rows[label] = len(connection.execute(statement, params).fetchall())
     if name == "production":
-        # the same answers at the volume, for the readings and the probation of the decision
-        sinces = [None, probation[records[2]]]
-        assert new_answers(connection, session, records, readings, sinces) == old_answers(
-            connection, session, records, readings, sinces
-        )
+        _same_answers(connection, session, records, now)
     return found
 
 
@@ -268,6 +306,23 @@ def _report(name: str, records: list[str], found: Measured, decided: list[timing
     )
 
 
+def test_the_placements_of_a_decision_are_counted_by_index_one_row_per_subscription(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """What the decision's two counts read and send at `PLANS`, and the answers of the read before the change."""
+    session, records, now = _load(keys, owner, migrated_db, PLANS)
+    rows: dict[str, int] = {}
+    scanned: dict[str, list[str]] = {}
+    with keys.hub.pool.connection() as connection:
+        connection.execute(access.NO_JIT)  # as `counted` runs them
+        for label, (statement, params) in _statements(session, records, now).items():
+            _seconds, scanned[label] = _server(connection, statement, params)
+            rows[label] = len(connection.execute(statement, params).fetchall())
+        _same_answers(connection, session, records, now)
+    _judge_reads(records, now, rows, scanned, by_key=True)
+
+
+@pytest.mark.timing
 def test_the_placements_of_a_decision_are_counted_within_100_ms(
     keys: Keys, estate: tuple[str, list[str], datetime, str]
 ) -> None:
@@ -280,15 +335,8 @@ def test_the_placements_of_a_decision_are_counted_within_100_ms(
         found.figures["access.decide (start)"] = _timed(lambda: _decide(keys, session, now))
     decided = [item for item in timing.TIMINGS.snapshot().statements if item.owner.endswith(owner)]
     _report(name, records, found, decided)
-    figures, hub, server, rows, scanned = found.figures, found.hub, found.server, found.rows, found.scanned
-    assert rows["after: access.PLACED"] == len(records)
-    assert rows["after: access.PLACED_SINCE"] == len([at for at in _readings(now, len(records)) if at is not None])
-    # the live sessions always come from `session_live`; at the small volume like production's the planner may read the
-    # orders whole and hash them (a few milliseconds), at 100,000 sessions it reads them by key per live session
-    assert "session" not in scanned["after: access.PLACED"], scanned
-    if name == "growth":
-        assert scanned["after: access.PLACED"] == [], scanned
-    assert scanned["after: access.PLACED_SINCE"] == [], scanned
+    figures, hub, server = found.figures, found.hub, found.server
+    _judge_reads(records, now, found.rows, found.scanned, by_key=name == "growth")
     assert max(figures["after: PLACED and PLACED_SINCE"]) < BOUND, figures
     assert max(figures["access.decide (start)"]) < BOUND, figures
     assert hub["after: access.PLACED"] < BOUND, hub

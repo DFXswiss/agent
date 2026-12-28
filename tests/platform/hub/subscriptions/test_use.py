@@ -128,6 +128,32 @@ def test_the_first_record_of_a_person_gets_its_use_like_every_other_one(desk: De
 
 
 @both_programs
+def test_the_repeat_of_a_stored_write_ends_no_mark(desk: Desk, kind: str) -> None:
+    """The stored bytes of a primary record, sent again by its ID with a use, seal no use: nothing changes. The repeat
+    of the write that did end the mark is answered like any repeat."""
+    writer, org = desk.scene.writer, desk.scene.org
+    first = desk.record(writer, kind)
+    record_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    path, stored = f"/v1/subscriptions/{record_id}", "SELECT version, is_primary FROM hub.credential WHERE id = %s"
+    for more in ({}, {"expected_sig": "A" * 86}):
+        body = {"record": first, "expected_version": 0, "use": {"pool": False, "orgs": []}, **more}
+        refused = writer.browser.put(path, json=body)
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"error": "version_conflict", "detail": {"expected": 1}},
+        )
+        assert desk.world.rows(stored, record_id) == [(1, True)]
+    second = desk.record(writer, kind, record_id=record_id, version=2)
+    body = {"record": second, "expected_version": 1, "use": {"pool": False, "orgs": [org]}}
+    for _ in range(2):
+        answer = writer.browser.put(path, json=body)
+        assert (answer.status_code, answer.json()) == (200, {"version": 2})
+        assert desk.world.rows(stored, record_id) == [(2, False)]
+        assert _mirror(desk, record_id) == [(False, [org])]
+
+
+@both_programs
 def test_a_use_waits_for_a_renewal_of_the_first_record(desk: Desk, kind: str) -> None:
     """The device writes the renewed login of a primary record without its ID, so the mark stays while a claim on the
     stored version runs; the claim of a renewal that arrived names an older version."""
