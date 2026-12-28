@@ -2829,13 +2829,16 @@ the look of Claude Code started locally.
   it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
   lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
   again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does).
-  While it is away, the first line in view stays in its place: a further page and lines above the view that the
-  browser draws only later at their real height move nothing the person sees.
+  While it is away, the first line that begins in view stays in its place: a further page and lines that begin above the
+  view and that the browser draws only later at their real height move none of the lines from there on.
+  Where no line begins in view, the line that fills it stays.
+  When the line that begins above the view and reaches into it changes itself (the person opens a part of it, or its
+  text grows), that line stays instead until the next scroll, so what is opened comes in below the control.
   The browser's scroll anchoring holds
   them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
-  changed by the same pull request), and `useFollowEnd` notes that line and its place on every scroll and scrolls it
-  back when the content changes or changes its size.
+  changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
+  scroll and scrolls it back when the content changes or changes its size.
   While a part of the header is still in view, both hold the first line that begins below it as soon as older lines come
   in between the two.
   In full screen the status line says "esc to exit full screen" /
@@ -5139,7 +5142,7 @@ Its actions are one group: one primary button "Log in now" where a login is need
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
 The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-The Claude one is changed there only, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
+Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
@@ -5172,7 +5175,9 @@ At its turn it leaves nothing out and reads no row, because the row it was sent 
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
 Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
-A choice of the form "Use" whose save got no answer is in doubt until a later read, and one whose save still runs or waits when the form opens is in doubt as well.
+A choice of the form "Use" whose save got no answer is in doubt until a later read.
+In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
+The form follows this while it is open and keeps every choice as it is shown and what the person toggled.
 The form names it, with its check box also when the person is no member of the organization or no operator any more, as long as the person did not toggle it there.
 An access is given or withdrawn only by a choice the person toggled in the open form, or by "Only measure" when that is the choice saved.
 So a choice in doubt that was toggled is written as the form shows it, and a release that was stored without an answer is withdrawn when the person takes it back.
@@ -5184,6 +5189,8 @@ After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before, each failed write in a line of its own.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
+Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen, says that the own sessions use the subscription now and only in the chosen organizations afterwards, and saves nothing before a choice is made.
+After that save it is a subscription like any other.
 Saving it writes only what the person changed there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.
@@ -5392,7 +5399,7 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
-A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; a further one offers "Use" like one of the first provider.
+A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 A login by hand of a record that holds its own mailbox, or that does not open here, goes only to a device that keeps the mailbox (`can` `program_parallel`), else it is refused with `no_device_available` and nothing is sent.
 The primary login of the credentials section offers and preselects such a device then (`primaryProgramDevices`).
 A record or a key that cannot be read ends the login with that error, never with `no_device_available`.

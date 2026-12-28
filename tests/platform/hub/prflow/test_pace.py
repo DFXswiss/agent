@@ -48,6 +48,8 @@ class Hub:
         """When the last text of a head that was claimed had been recorded."""
         self.newest: dict[int, str] = {}
         self.entries: dict[int, Entry] = {}
+        self.settled: set[int] = set()
+        """The heads whose page shows their entry already."""
         self.noted: dict[int, tuple[Any, ...]] = {}
         """The tries, the next time and the failure stored of a head (`cistatus._FAILED`, `cistatus._POSTED`)."""
         self.sent: list[tuple[datetime, str, int]] = []
@@ -192,7 +194,9 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     monkeypatch.setattr(cistatus, "_read", made.heads)
     monkeypatch.setattr(cistatus, "_keep", lambda *_, **_kwargs: None)
     monkeypatch.setattr(cistatus, "_DUE", {})
-    monkeypatch.setattr(cistatus, "desired", lambda head, *_: made.entries[head.number])
+    monkeypatch.setattr(
+        cistatus, "desired", lambda head, *_: None if head.number in made.settled else made.entries[head.number]
+    )
     return made
 
 
@@ -332,14 +336,44 @@ def test_the_results_go_first_then_the_runs_then_the_waits_and_of_each_the_one_d
     # what a head shows may change while it waits: it stays due since the same pass
     assert passed((8, "success", 908)) == {"later": 8}
     assert len(cistatus._DUE) == 8
-    del hub.entries[6]
+    hub.settled.add(6)
     passed()
     assert (REPO_ID, f"{6:040x}") not in cistatus._DUE  # due no more, so forgotten
+    hub.settled.clear()
     passed((6, "pending", 906))
     hub.now += timedelta(minutes=5)
     assert hub.run_status() == {"done": 8}
     assert [number for _, _, number in hub.sent] == [8, 5, 3, 2, 6, 9, 4, 1]
     assert cistatus._DUE == {}
+
+
+def test_a_head_that_not_every_pass_reads_keeps_its_place(hub: Hub) -> None:
+    """Review 2 of #3766: a scan of more rows than one pass reads goes on in the next one (`_AFTER`). A result it read
+    only now and then was the newest one each time, so those found meanwhile went before it for good."""
+    hub.pace.hold(BEGIN + timedelta(minutes=5))
+    hub.entry(9, "success", 909)
+    for number in (None, 5, 6):
+        waits = hub.entries.pop(9) if number else None
+        if number:
+            hub.entry(number, "success", 900 + number)
+        assert set(hub.run_status()) == {"later"}
+        if waits is not None:
+            hub.entries[9] = waits
+        hub.now += timedelta(seconds=15)
+    hub.now = BEGIN + timedelta(minutes=5)
+    assert hub.run_status() == {"done": 3}
+    assert [number for _, _, number in hub.sent] == [9, 5, 6]
+
+
+def test_a_head_no_pass_reads_any_more_is_forgotten_after_a_day(hub: Hub) -> None:
+    hub.pace.hold(BEGIN + timedelta(days=9))
+    hub.entry(9, "success", 909)
+    hub.run_status()
+    hub.entries.clear()
+    for within, kept in ((timedelta(seconds=1), 1), (timedelta(), 0)):
+        hub.now = BEGIN + cistatus.FOLLOW - within
+        assert hub.run_status() == {}
+        assert len(cistatus._DUE) == kept
 
 
 @pytest.mark.parametrize("an_hour", [90, 120])

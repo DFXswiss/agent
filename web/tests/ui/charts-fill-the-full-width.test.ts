@@ -280,12 +280,25 @@ function plainValues(node: ts.Expression, consts: Consts, depth = 0): (number | 
  *  side of `cond && {…}` - and of a spread the check cannot read (a call, a prop). */
 const EMPTY_OBJECT: ts.ObjectLiteralExpression = ts.factory.createObjectLiteralExpression([]);
 
+/** Whether the left side of `a || b` or `a ?? b` never is the value, so that the right side always is: literally `null`,
+ *  `undefined` or `void 0`, and `false` before `||` only (`false ?? b` is `false`). */
+function neverLeft(left: ts.Expression, operator: ts.SyntaxKind): boolean {
+  const plain = unwrap(left);
+  return (
+    plain.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(plain) && plain.text === 'undefined') ||
+    ts.isVoidExpression(plain) ||
+    (operator === ts.SyntaxKind.BarBarToken && plain.kind === ts.SyntaxKind.FalseKeyword)
+  );
+}
+
 /** The object literals an expression may stand for in its file, one per alternative, never none: the literal itself,
  *  both sides of a condition (`wide ? { display: 'grid', … } : {}`), the empty object and the right side of
- *  `cond && {…}`, either side of `a || b` and `a ?? b`, also through a constant; the empty object for anything else -
- *  a value that spreads nothing (`wide ? { className: 'w-full' } : null`, `undefined`, `false`, `void 0`) and what the
- *  check cannot read (a call, a prop) -, so no branch is dropped: in it the earlier value of the attribute or property
- *  stays (`override`). */
+ *  `cond && {…}`, either side of `a || b` and `a ?? b` (only the right side when the left one never is the value,
+ *  `null ?? {…}`, see `neverLeft`), also through a constant; the empty object for anything else - a value that spreads
+ *  nothing (`wide ? { className: 'w-full' } : null`, `undefined`, `false`, `void 0`), what the check cannot read (a
+ *  call, a prop) and a constant that leads further than `DEPTH` -, so no branch is dropped: in it the earlier value of
+ *  the attribute or property stays (`override`). */
 function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLiteralExpression[] {
   const plain = unwrap(node);
   if (ts.isObjectLiteralExpression(plain)) return [plain];
@@ -297,7 +310,10 @@ function objectsOf(node: ts.Expression, consts: Consts, depth = 0): ts.ObjectLit
     if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
       return [EMPTY_OBJECT, ...objectsOf(plain.right, consts, depth + 1)];
     if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken)
-      return [...objectsOf(plain.left, consts, depth + 1), ...objectsOf(plain.right, consts, depth + 1)];
+      return [
+        ...(neverLeft(plain.left, operator) ? [] : objectsOf(plain.left, consts, depth + 1)),
+        ...objectsOf(plain.right, consts, depth + 1),
+      ];
   }
   if (ts.isIdentifier(plain)) {
     const init = consts.get(plain);
@@ -1405,6 +1421,24 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : void 0)}><Chart id="a" {...props} /></div>',
         'a fractional width (w-1/2)',
       ],
+      // a constant that leads further than `DEPTH` is not read: its branch keeps the earlier value, the other is full
+      [
+        'const c0 = { className: \'w-full\' };\nconst c1 = c0;\nconst c2 = c1;\nconst c3 = c2;\nconst c4 = c3;\nconst c5 = c4;\nconst c6 = c5;\nconst c7 = c6;\nconst c8 = c7;\nconst c9 = c8;\n<div className="w-1/2" {...(wide ? c9 : { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      // an unknown left side of `||` and `??` keeps the earlier value, and so does `false ?? …`, which is `false`
+      [
+        '<div className="w-1/2" {...(opts || { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      [
+        '<div className="w-1/2" {...(opts ?? { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
+      [
+        '<div className="w-1/2" {...(false ?? { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+        'a fractional width (w-1/2)',
+      ],
       // a later spread replaces the earlier literal in one alternative
       [
         '<div className="flex flex-col" {...(row ? { className: \'flex\' } : {})}><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
@@ -1558,6 +1592,14 @@ describe('every chart fills the full width (ADR-3757)', () => {
       // a conditional spread whose every branch replaces the earlier fraction with the full width, as class and style
       '<div className="w-1/2" {...(wide ? { className: \'w-full\' } : { className: \'w-[100%]\' })}><Chart id="a" {...props} /></div>',
       "<div style={{ width: '50%', ...(wide ? { width: '100%' } : { width: '100%' }) }}><Chart id=\"a\" {...props} /></div>",
+      // a constant within `DEPTH` is read; a full width before an unknown left side stays full; a left side that never
+      // is the value (`null`, `undefined`, `void 0`, `false` before `||`) leaves only the full width of the right side
+      'const c0 = { className: \'w-full\' };\nconst c1 = c0;\n<div className="w-1/2" {...(wide ? c1 : { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+      '<div className="w-full" {...(opts ?? { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+      '<div className="w-1/2" {...(null ?? { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+      '<div className="w-1/2" {...(undefined ?? { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+      '<div className="w-1/2" {...((void 0) || { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
+      '<div className="w-1/2" {...(false || { className: \'w-full\' })}><Chart id="a" {...props} /></div>',
       // a literal after a spread replaces it: a column in every alternative
       '<div {...(row ? { className: \'flex\' } : {})} className="flex flex-col"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       // a child of a wrapping row that keeps the whole line at every width

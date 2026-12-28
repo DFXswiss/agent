@@ -14,7 +14,8 @@ file), so the scene still measures everything after the first overrun."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import contextlib
+from collections.abc import Iterable, Iterator
 
 import pytest
 
@@ -43,3 +44,12 @@ def judge() -> None:
     FOUND.clear()
     if found:
         pytest.fail(f"{len(found)} {JUDGED}:\n" + "\n".join(found), pytrace=False)
+
+
+@contextlib.contextmanager
+def judged() -> Iterator[None]:
+    """One test: it starts without an overrun of an earlier one, and its own are judged after it (`judge`); the
+    autouse fixture of `conftest.py` beside this file runs every test of the scenes inside it."""
+    FOUND.clear()
+    yield
+    judge()
