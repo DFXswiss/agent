@@ -255,6 +255,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
     One for the topics of an organization by their ID (ADR-1191, #2893, migration `20261226201844_event_topics`, built concurrently): (`scope_id`,`ref`) WHERE `kind` = `topic.profile`.
+    One for the runs of the platform's own CI of a task (ADR-691, LISTS-CI-RUNS, migration `20261227055624_event_ci_runs`, built concurrently): (`task_id`,`scope_id`,`ref`,`scope_seq`) WHERE `kind` = `ci.check`.
+    One for the history of a task by time (LISTS-HUB-PARTS, migration `20261227094623_task_history_indexes`, built concurrently): `event_task_history` (`task_id`,`scope_id`,`received_at` DESC,`scope_seq` DESC) WHERE `kind` is `task.meta` or `task.fields`.
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
   - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser`, `hub.prune_event_contents` and `hub.prune_expired_events`;
@@ -377,6 +379,8 @@ Size limits from `04-crypto.md` E8.
     The trigger `session_active_at` sets it before every insert from the transitions the session has; the transition writer (`agent_hub.sessions.transitions._UPDATE_ALL`) sets it with the session's new state.
     The constraint trigger `session_transition_active_at` (deferred to the commit) moves it to the newest added transition for every other writer; both triggers are enabled always, and a restore (`agent_hub.restoring`) writes it as exported.
   - Partial indexes `session_wg_active` (`wg_id`,`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (the newest open sessions of a workgroup) and `session_wg_ended` (`wg_id`,`ended_at`) WHERE `ended_at` IS NOT NULL (the sessions of a workgroup that ended since a time), the same migration.
+  - Partial index `session_wg_vm_active` (`wg_id`,COALESCE(`vm_id`,''),`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (ADR-1191, V57, #2854, built concurrently, hub migration `20261227062147_session_wg_vm_active`).
+    It finds the newest open sessions of a workgroup on one VM, or without one, for the unassigned entries of `GET /v1/monitoring/overview`.
   - Partial index `session_origin_first` (`origin_operation_id`) WHERE `origin_operation_id` IS NOT NULL AND `retry_of` IS NULL (ADR-1191, #2307, built concurrently, hub migration `20261223174512_session_origin_first`).
     It replaces `session_origin_operation` of `20261223114939_session_origin_operation`, which the later migration `20261223174513_session_origin_operation_drop` drops once the new index exists.
     It finds the first child of a repeated registration of an accepted `subagent.request` (`agent_hub.operations.children.child_of`), at most one entry instead of a read of every session.
@@ -1056,7 +1060,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
 - Table: `pr_involvement`
   - Columns: `id` uuid PK, `wg_id`, `epoch`, `tag` (43 b64u), `task_id` → `task` on delete cascade, `session_id` uuid NULL, `user_id` uuid NULL, `role` text (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `commented`, `reviewed`, `updated`, `merged`, `read`, `asked`), `sealed` text (379 b64u), `at`, `created_at`;
-    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`) and (`task_id`)
+    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`), (`task_id`) and, for one page of its tasks (LISTS-TOOK-PART, migration `20261227055625_pr_involvement_part`, built concurrently), (`wg_id`, `epoch`, `tag`, `task_id`, `at`) INCLUDE (`id`, `role`)
   - Notes: who took part in a pull request (ADR-650, migration `0081_pr_involvement`): one row per succeeded operation that touched it - `id` the operation, `session_id` the acting session (a subagent's too), `at` the hub's end of the operation - or per person who asked a task to work on it (`asked`, `id` of the client).
     The tag and the sealed body are those of a link (`04-crypto.md` §4.11, §4.11a, bound to the row's task and origin); no foreign key to `pr_link`, so a pull request without a link is involved too.
     Read with its link and the tasks' sessions by `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
@@ -2135,7 +2139,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `github_budget_count`
   - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`), `share_min` double precision NULL (0 to 1), `limit_live` boolean NULL; index (`minute`)
   - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the limit and remaining of the word with the most used win (the lowest remaining while the limit stays; class `additive`); the rates and holds of the hub's view and textfile; not exported.
-    `share_min` is the lowest share of the limit left of the words whose window had not ended when they came, `limit_live` whether there was one (NULL: a row from before hub migration `20261227150750_github_quota_shares`, also after a later word reached it, whose share then counts beside the row's own limit and remaining); an idle executor's word of an ended window names no share
+    `share_min` is the lowest share of the limit left of the words whose window had not ended when they came, `limit_live` whether there was one; an idle executor's word of an ended window names no share.
+    `limit_live` is NULL in a row from before hub migration `20261227150750_github_quota_shares`, also after a later word reached it: the row then keeps its own limit and remaining, and the later word's share counts beside them
 - Table: `github_hub_word`
   - Columns: (`identity`, `resource`) PK, `rate_limit`, `remaining`, `reset_at`, `written_at`
   - Notes: the newest word of GitHub to the hub's own clients (`hub_meter`, ADR-1914 section 2a, hub migration `20261227150750_github_quota_shares`), only of a window that has not ended, replaced when that window ends or a word shows more used (`store.HUB_WORD_UPSERT`; class `cursor`);
@@ -2683,10 +2688,12 @@ The backup exports none of them: a restored hub projects its audit again.
     the placement judges the free room of the session VMs by the same figures (`agent_hub.scheduler.sessionvms.STATEMENT`, ADR-3028);
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
 - Table: `fleet_answer`
-  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `form` smallint (0)
+  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `pages` bytea NULL, `pages_of` bigint NULL (both or none), `form` smallint (0)
   - Notes: the newest answer of `GET /v1/platform/fleet` the hub built outside the request (ADR-1191 §4, hub migration `20261226085904_fleet_answer`, `agent_hub.platform.fleet_store`):
     its number (`seq`, one more with every answer stored), the hub time it was built for (`built_at`), the answer as the hub writes it without the reader's own parts, the orgs' own parts of the CI checks and what each listed device held in the build's snapshot of its state, pause and class;
     `seq` and `built_at` name the answer together, as `seq` starts again when the row is written anew: a hub process that holds the bytes of that answer reads only the two with the right;
+    `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
+    `pages_of` the `seq` of the answer the index belongs to: a hub of an earlier release stores an answer without one, and its reader makes it then;
     `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`
@@ -3086,6 +3093,8 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261226220601_audit_account_total` builds them concurrently and drops `audit_agent_at` of migration `0084_audit_time_window`.
     The partial index `audit_account_credential` (`actor_id`, `target_id`, `(- seq)`) WHERE `org_id IS NULL` and `action = 'credential.put'` serves the filter `credential` of `GET /v1/me/audit`: the versions of one own credential record, newest first; migration `20261226100841_audit_account_credential` builds it concurrently.
     The creation of a document of the shared mission reads it once, so the ID of a deleted record is never used again (`agent_hub.credentials.records.written_before`).
+    The partial index `audit_task_history` (`task_id`, `at` DESC, `seq` DESC) holds exactly the rows the history of a task lists (`agent_hub.tasks.history`: `task.create`, `task.close`, `task.link`, `task.unlink` and the `task.fields` that name a field of the list), in its order; built concurrently (LISTS-HUB-PARTS, migration `20261227094623_task_history_indexes`).
+    The history leaves out the link rows whose other task the reader does not read.
     The action `pr.parity` (ADR-1661 section 6 step 3, `agent_hub.prflow.parity_store`) holds the daily comparison of a core repository's recorded pull request intents with what happened.
     Its target is the row of `core_repo`, its workgroup the organization's default one; the last row of a day (`event` `compared`) names the totals, a row `begun` keeps the first day due until it is compared, and the job finds the next day through `audit_org_target_action_newest`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.

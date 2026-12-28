@@ -221,12 +221,35 @@
         "subscriptions"
       ],
       "additionalProperties": false
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "program_records_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `program_records`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "program_records"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "subscriptions",
-    "rotation_due"
-  ],
   "anyOf": [
     {
       "description": "with list=one: the one shape, never program_records",
@@ -245,7 +268,9 @@
         "unchecked": {}
       },
       "required": [
+        "subscriptions",
         "kas",
+        "rotation_due",
         "owner_requests",
         "unchecked"
       ],
@@ -265,9 +290,13 @@
         "addresses": {},
         "rotation_due": {},
         "owner_requests": {},
-        "unchecked": {}
+        "unchecked": {},
+        "subscriptions_total": {},
+        "program_records_total": {}
       },
       "required": [
+        "subscriptions",
+        "rotation_due",
         "owner_requests"
       ],
       "additionalProperties": false
@@ -285,8 +314,63 @@
         "records": {},
         "addresses": {},
         "rotation_due": {},
-        "owner_requests": {}
+        "owner_requests": {},
+        "subscriptions_total": {},
+        "program_records_total": {}
       },
+      "additionalProperties": false,
+      "required": [
+        "subscriptions",
+        "rotation_due"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
+      "properties": {
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          }
+        },
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {},
+        "records": {},
+        "addresses": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part program_records, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
+      "properties": {
+        "program_records": {},
+        "part": {
+          "type": "string",
+          "const": "program_records"
+        },
+        "next_before": {},
+        "total": {},
+        "records": {},
+        "addresses": {}
+      },
+      "required": [
+        "part",
+        "program_records",
+        "next_before",
+        "total"
+      ],
       "additionalProperties": false
     }
   ],

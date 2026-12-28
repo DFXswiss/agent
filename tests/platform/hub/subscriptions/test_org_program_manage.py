@@ -52,6 +52,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import (
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _unnamed_login
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
+from tests.platform.hub.walking import walk
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -1195,6 +1196,20 @@ def test_the_history_of_the_unnamed_record_pages_over_both_keys(desk: Any, monke
         seen += [item["id"] for item in page["limits"]]
         cursor = page["next_cursor"]
     assert (seen, cursor) == (made, None)
+    # with `limit` the total counts both keys, and a limit the migration copied to the record once
+    copied = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " SELECT %s, %s, kind, at, until, org_id, session_id, device_id, created_at FROM hub.access_limit"
+        " WHERE id = %s",
+        copied,
+        unnamed,
+        made[1],
+    )
+    path = f"/v1/subscriptions/{unnamed}/limits"
+    reader = studio.scene.admin.browser
+    rows, totals = walk(reader, path, "limits", limit=2, cursor="cursor", following="next_cursor")
+    assert ([row["id"] for row in rows], totals) == ([made[0], copied, *made[2:]], {5})
 
 
 def test_the_rotation_takes_every_record_of_the_second_program(desk: Any) -> None:

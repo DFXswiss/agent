@@ -66,6 +66,7 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import Known, observed_limits, own_usage
@@ -125,6 +126,20 @@ def owner_records(connection: Connection, owner: UUID, kind: str = SUBSCRIPTION)
         (owner, kind),
     ).fetchall()
     return [identity_of(row) for row in rows]
+
+
+def place(identity: Identity) -> tuple[int, int]:
+    """The place of a record in the order of `owner_records` (`agent_hub.events.ordered`)."""
+    return ordered.newest(identity.updated_at, identity.id)
+
+
+def placed(identity: Identity) -> tuple[int, int, int]:
+    """`place` in the form of a chosen list (`agent_hub.subscriptions.choice.PLACE`)."""
+    return (0, *place(identity))
+
+
+PLACE = (int, int)
+"""The types of `place`, for the cursor of a page."""
 
 
 FURTHER_READINGS = (

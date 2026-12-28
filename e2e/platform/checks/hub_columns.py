@@ -732,7 +732,7 @@ early_stop_event: tasks | id:uuid case_id:uuid org_id:uuid wg_id:uuid task_id:uu
 event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid
   author_id:uuid kind:code ts:time size:number received_at:time reason:code removed_at:time
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
-  marks:clear form:number
+  marks:clear form:number pages:bytes pages_of:number
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
   defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code

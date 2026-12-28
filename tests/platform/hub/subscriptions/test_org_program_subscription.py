@@ -136,7 +136,7 @@ def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key
     """`agent-platform program login --org` asks `GET /v1/me/devices?purpose=program_login&org=` (`devicereq.
     org_serving_device`): an active admin - one admitted without consent and one without own access to the
     organization's workgroups - gets every device that holds the organization's key (`purposes.ORG_KEY_PURPOSES`,
-    `eligibility.org_key_holders`), as for the login of its first-program subscriptions, with the device that runs the
+    `eligibility.HOLDERS`), as for the login of its first-program subscriptions, with the device that runs the
     program's login preferred, and its `program.login` to that device is admitted; the admitted admin's own `CK` names
     no device of the organization."""
     studio = Studio(desk)

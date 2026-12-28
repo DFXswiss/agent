@@ -53,7 +53,7 @@
       },
       "minItems": 0,
       "maxItems": 10000,
-      "description": "the consumption per person (ADR-083 section 2), largest amount first"
+      "description": "the consumption per person (ADR-083 section 2), largest amount first; with `people` at most that many, the row without a person last"
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
@@ -61,6 +61,18 @@
     "truncated": {
       "type": "boolean",
       "const": true
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "on a page: the sessions with charges, the same on every page; counted up to 10001 (LISTS-HUB-PARTS); absent from an older hub"
+    },
+    "people_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "on a page: the rows of the whole `people` (LISTS-HUB-PARTS); absent from an older hub"
     }
   },
   "required": [

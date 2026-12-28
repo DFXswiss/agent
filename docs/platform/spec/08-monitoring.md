@@ -862,7 +862,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
-  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
+  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs
+  (`GET /v1/platform/fleet?part=queue`, `03-api.md` §4.11);
   the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
 - The queue is display only: the scheduler no longer reads it (ADR-819 §4, `03-api.md` §4.6.2).
   A device whose work

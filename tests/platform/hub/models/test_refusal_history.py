@@ -27,6 +27,7 @@ from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _current, _further, _session
 from tests.platform.hub.models.test_limits import _now, _placed, _wait
 from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.walking import refused, walk
 
 NOON = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
 
@@ -710,3 +711,19 @@ def test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused(monkeyp
     monkeypatch.setattr(refusals, "CURSOR_MAX", len(deep))
     with pytest.raises(HubError):
         refusals.checked(deep)
+
+
+def test_a_page_of_the_size_asked_for_names_the_number_of_the_limits(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`limit` sets the size of the page and adds `total`; without it the answer stays as before."""
+    record, _at = _deferrals(keys, 5)
+    whole = _history(keys, record)
+    assert "total" not in whole
+    reader = keys.bill.scene.writer.browser
+    for limit in (1, 2, 5):
+        found = walk(reader, _path(record), "limits", limit=limit, cursor="cursor", following="next_cursor")
+        assert found == (whole["limits"], {5})
+    monkeypatch.setattr(refusals, "TOTAL_MAX", 3)
+    assert reader.get(_path(record), params={"limit": "1"}).json()["total"] == 4  # more than 3
+    assert refused(reader, _path(record), limit="0") == ["/limit"]

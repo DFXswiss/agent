@@ -2,8 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-quotas.request.json",
   "title": "GET /v1/orgs/{org}/quotas request",
-  "description": "query parameters (ADR-081 section 6, KOR-50)",
+  "description": "query parameters (ADR-081 section 6, KOR-50). `limit` (1 to 200) at most that many of the own windows and of the operator's subscriptions with their totals; `part=subscriptions` with `before` and `limit` one page of the operator's subscriptions (LISTS-ADMIN)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions"
+      ],
+      "description": "query parameter text: the list to read page by page"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

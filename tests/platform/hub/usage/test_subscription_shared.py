@@ -25,6 +25,7 @@ from tests.platform.hub.models.test_subscription_summary import _record as seale
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
+from tests.platform.hub.walking import walk
 
 TOKENS = sum(COUNTS.values())
 
@@ -166,6 +167,10 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
         # the operator's pool stays without owner (ADR-754)
         pooled: ({"pool": True, "orgs": []}, None),
     }
+    page = {"part": "shared", "via": "pool"}
+    through = writer.browser.get("/v1/me/subscriptions", params=page).json()
+    assert ([row["id"] for row in through["shared"]], through["total"]) == ([pooled], 1)
+    assert through["groups"] == [{"via": org, "total": 2}, {"via": "pool", "total": 1}]
     # the owner lists it among the own subscriptions only
     assert pooled not in {row["id"] for row in _shared(admin)}
 
@@ -680,8 +685,40 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     assert set(named["subscriptions"]) == {refused, primary, checked}
     assert named["subscriptions"] == [key for key in rows if key in named["subscriptions"]]
     assert named["count"] == len(named["subscriptions"]) == tile == 3
+    # the page of the list: every one of them once, the longest waiting first
+    listed, totals = walk(writer.browser, "/v1/me/subscriptions/summary", "entries", limit=1, part="owner_requests")
+    own = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    since = {row["id"]: row["need"]["since"] for row in own if row["need"] is not None}
+    assert listed == sorted(named["subscriptions"], key=lambda key: (since[key], key))
+    assert totals == {3}
+    first = writer.browser.get("/v1/me/subscriptions/summary", params={"limit": "1"}).json()["owner_requests"]
+    assert first == {"count": 3, "subscriptions": listed[:1]}
+    nothing = meter.scene.stranger.browser.get("/v1/me/subscriptions/summary", params={"part": "owner_requests"}).json()
+    assert (nothing["entries"], nothing["total"]) == ([], 0)
     # every other row is listed and asks nothing: the renewing, the fine, the forged and the shared refused one
     assert {renewing, fine, forged, shared} <= set(rows) - set(named["subscriptions"])
     # the shared one asks only its owner, in the owner's own figure and tile
     assert _asking(reader)[0] == {"count": 1, "subscriptions": [shared]}
     assert _asking(reader)[2] == 1
+
+
+def test_the_shared_subscriptions_are_read_by_pages(meter: Meter) -> None:
+    """Every row once by its ID, as in the whole answer; the first ones and their number come with `limit`."""
+    writer, reader, path = meter.scene.writer, meter.scene.reader, "/v1/me/subscriptions"
+    for _ in range(3):
+        _use(meter, _record(meter, reader, primary=False), reader, orgs=[meter.desk.org])
+    listed = sorted(_shared(writer), key=lambda row: str(row["id"]))
+    assert len(listed) == 3
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, path, "shared", limit=limit, part="shared") == (listed, {3})
+    cut = writer.browser.get(path, params={"limit": "2"}).json()
+    assert (cut["shared"], cut["shared_total"], cut["subscriptions_total"]) == (listed[:2], 3, 0)
+    org = meter.desk.org
+    groups = [{"via": org, "total": 3}]
+    assert cut["groups"] == groups
+    for asked, rows in (({"via": org, "provider": "claude"}, listed), ({"via": "pool"}, []), ({"via": new_id()}, [])):
+        found = writer.browser.get(path, params={"part": "shared", **asked}).json()
+        # the groups say what is there, whatever `via` leaves
+        assert (found["shared"], found["total"], found["groups"]) == (rows, len(rows), groups)
+    other = writer.browser.get(path, params={"part": "shared", "provider": "openai"}).json()
+    assert (other["shared"], other["total"], other["groups"]) == ([], 0, [])

@@ -26,9 +26,9 @@ reasons alone (`state_of`): one pure function, whose every combination
 `tests/platform/hub/monitoring/test_fleet_state.py` checks against its table.
 
 The state is computed from the fields the device row of the answer carries already (`status_of`), in the build of the
-answer and again for a device whose pause or state an operator changed since (`agent_hub.platform.fleet.marked`), so the
-answer never shows a state that contradicts its own fields. The existing fields `online`, `pause`, `summary.online` and
-`summary.paused` stay for older clients.
+answer and again for a device whose pause or state an operator changed since (`agent_hub.platform.fleet_pages.View`), so
+the answer never shows a state that contradicts its own fields. The existing fields `online`, `pause`,
+`summary.online` and `summary.paused` stay for older clients.
 """
 
 from __future__ import annotations

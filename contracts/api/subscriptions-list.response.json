@@ -35,18 +35,135 @@
       "minItems": 0,
       "maxItems": 5000
     },
+    "groups": {
+      "type": "array",
+      "description": "only with `limit` or `part=shared`: how many subscriptions of `shared` (of the asked `provider`, whatever `via` says) are usable through each organization, by its ID, and through the operator's pool, last; one usable through several counts in each; exact",
+      "items": {
+        "type": "object",
+        "properties": {
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "string",
+                "const": "pool"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "via",
+          "total"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 5001
+    },
     "own_addresses": {
       "type": "array",
-      "description": "ADR-1892 section 6c: every subscription record of the caller, also the logins of the second agent program, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub",
+      "description": "ADR-1892 section 6c: every subscription record of the caller, also the logins of the second agent program, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub; on a page of `part=subscriptions` the records of its rows alone",
       "items": {
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
       "minItems": 0,
       "maxItems": 401
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "shared_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `shared`, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "shared"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "subscriptions"
-  ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "subscriptions": {},
+        "shared": {},
+        "own_addresses": {},
+        "subscriptions_total": {},
+        "shared_total": {},
+        "groups": {}
+      },
+      "required": [
+        "subscriptions"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures",
+      "properties": {
+        "subscriptions": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {},
+        "own_addresses": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total",
+        "own_addresses"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part shared, without the other lists and figures",
+      "properties": {
+        "shared": {},
+        "part": {
+          "type": "string",
+          "const": "shared"
+        },
+        "next_before": {},
+        "total": {},
+        "groups": {}
+      },
+      "required": [
+        "part",
+        "shared",
+        "next_before",
+        "total",
+        "groups"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

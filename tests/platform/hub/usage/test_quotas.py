@@ -23,6 +23,7 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused, walk
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -320,3 +321,16 @@ def test_an_unavailable_quota_drops_the_older_windows_of_the_record(meter: Meter
         response = meter.push("quota", body, meter.low, extensions={"contract": False})
         assert response.json()["results"][0]["error"] == "request_invalid", body
     assert meter.reading(record) == ([("five_hour", 20)], meter.low.id)
+
+
+def test_the_own_quotas_are_read_by_pages(meter: Meter) -> None:
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    windows = [window("five_hour", 5), window("seven_day", 50), window("weekly:opus", 90)]
+    assert meter.quota(writer.id, *windows) == ("ok", None)
+    whole = writer.browser.get("/v1/me/quotas").json()
+    assert (len(whole["quotas"]), sorted(whole)) == (3, ["quotas", "unreadable"])
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, "/v1/me/quotas", "quotas", limit=limit) == (whole["quotas"], {3})
+    assert walk(meter.scene.admin.browser, "/v1/me/quotas", "quotas", limit=1) == ([], {0})
+    assert refused(writer.browser, "/v1/me/quotas", before="x") == ["/before"]

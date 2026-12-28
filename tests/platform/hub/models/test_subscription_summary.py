@@ -38,6 +38,7 @@ from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused, walk
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
@@ -320,6 +321,9 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     limit(PRIMARY, "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
+    # a page names the first `limit` of them, with the number of all
+    page = _summary(writer, **query, limit="1").json()["general"]["preview"]["lines"][0]
+    assert page["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL]}]
     # the others recover to 100 % within the week
     assert found["values"][-1] == 100.0
 
@@ -615,3 +619,98 @@ def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(
     assert len(line["values"]) == 360
     page = response.json()["history_page"]
     assert page == {"next": None, "counted": 200, "total": 200, "restarted": False, "prepared": True}
+
+
+def _by_figure(parts: list[Json]) -> list[Json]:
+    """The parts of a total as a page lists them: the least free first, then what is left out, each by its key."""
+    return sorted(parts, key=lambda item: (item["free_percent"] is None, item["free_percent"] or 0, item["key"]))
+
+
+@pytest.mark.parametrize("sort", ["least_free", "usable_again"])
+def test_the_subscriptions_of_a_variant_are_read_by_pages(keys: Keys, sort: str) -> None:
+    """Every subscription once in the order asked for, with its rank and in its section as in the whole answer; the
+    figures stay those of all of them."""
+    query = {**_scene(keys), "variant": "fable"}
+    writer = keys.bill.scene.writer
+    whole = _summary(writer, **query).json()["fable"]
+    ranks = {item["key"]: item["rank"] for item in whole["orders"][sort]}
+    by_key = {item["key"]: item for item in whole["subscriptions"]}
+    seen: list[str] = []
+    page: Json = {"next_before": ""}
+    while page["next_before"] is not None:
+        after = {"before": page["next_before"]} if page["next_before"] else {}
+        response = _summary(writer, **query, sort=sort, limit="2", **after)
+        assert response.status_code == 200, response.text
+        page = response.json()["fable"]
+        found = [item["key"] for item in page["subscriptions"]]
+        assert page["subscriptions"] == [by_key[key] for key in found]
+        assert {item["key"]: item["rank"] for item in page["orders"][sort]} == {key: ranks[key] for key in found}
+        for mine, all_of in zip(page["sections"], whole["sections"], strict=True):
+            for part, every in zip([mine, *mine["groups"]], [all_of, *all_of["groups"]], strict=True):
+                assert part["subscriptions"] == _by_figure(every["subscriptions"])[:2]
+                assert part["total"] == len(every["subscriptions"])
+            assert (mine["usable"], mine["counted"], mine["headline"]) == (
+                all_of["usable"],
+                all_of["counted"],
+                all_of["headline"],
+            )
+        assert (page["total"], page["preview"]) == (len(ranks), whole["preview"])
+        seen += found
+        assert len(seen) <= len(ranks)
+    assert sorted(seen) == sorted(ranks)
+    assert [ranks[key] for key in seen] == sorted(ranks.values())
+
+
+def test_a_page_of_the_summary_names_its_variant_and_an_order(keys: Keys) -> None:
+    writer, path = keys.bill.scene.writer, "/v1/me/subscriptions/summary"
+    assert refused(writer.browser, path, sort="name") == ["/sort"]
+    assert refused(writer.browser, path, before="x") == ["/before"]
+    assert refused(writer.browser, path, before="x", variant="general") == ["/before"]
+    assert refused(writer.browser, path, limit="0") == ["/limit"]
+
+
+SUMMARY = "/v1/me/subscriptions/summary"
+
+
+def test_the_lists_of_the_summary_are_read_by_pages(keys: Keys) -> None:
+    """`part`: the subscriptions of a variant and the parts of each total, as the whole answer names them."""
+    query, writer = _scene(keys), keys.bill.scene.writer
+    names = {"names": query["names"]} if "names" in query else {}
+    whole = _summary(writer, **names).json()["fable"]
+    by_key = {item["key"]: item for item in whole["subscriptions"]}
+    asked = {**names, "variant": "fable"}
+    for sort in ("least_free", "usable_again"):
+        ranks = {item["key"]: item["rank"] for item in whole["orders"][sort]}
+        rows, totals = walk(writer.browser, SUMMARY, "entries", limit=2, part="subscriptions", sort=sort, **asked)
+        assert totals == {len(by_key)}
+        assert rows == [by_key[row["key"]] for row in rows]
+        assert [row["key"] for row in rows] == sorted(ranks, key=lambda key: (ranks[key], key))
+    for section in whole["sections"]:
+        own = {**asked, "part": "parts", "section": section["category"]}
+        parts = _by_figure(section["subscriptions"])
+        assert walk(writer.browser, SUMMARY, "entries", limit=1, **own) == (parts, {len(parts)})
+        for group in section["groups"]:
+            parts = _by_figure(group["subscriptions"])
+            found = walk(writer.browser, SUMMARY, "entries", limit=2, provider=group["provider"], **own)
+            assert found == (parts, {len(parts)})
+    answer = _summary(writer, part="subscriptions", variant="fable", provider="google").json()
+    assert (answer["general"], answer["fable"]) == (None, None)
+    assert (answer["entries"], answer["total"], answer["next_before"]) == ([], 0, None)
+
+
+def test_a_page_of_one_list_of_the_summary_names_its_wrong_parameter(keys: Keys) -> None:
+    browser = keys.bill.scene.writer.browser
+    span = format_time(keys.hub.clock() - timedelta(days=1))
+    for asked, pointer in (
+        ({"part": "orders"}, "/part"),
+        ({"part": "owner_requests", "since": span, "step": "3600"}, "/since"),
+        ({"part": "parts", "section": "view"}, "/variant"),
+        ({"part": "parts", "variant": "general"}, "/section"),
+        ({"part": "subscriptions", "variant": "general", "section": "view"}, "/section"),
+        ({"section": "view"}, "/section"),
+        ({"provider": "claude"}, "/provider"),
+        ({"part": "urgency_holds", "provider": "claude"}, "/provider"),
+        ({"part": "owner_requests", "sort": "least_free"}, "/sort"),
+        ({"part": "owner_requests", "before": "x"}, "/before"),
+    ):
+        assert refused(browser, SUMMARY, **asked) == [pointer], asked

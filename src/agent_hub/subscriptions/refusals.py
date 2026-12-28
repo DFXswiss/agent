@@ -41,6 +41,7 @@ from agent_hub.credentials.records import Identity
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.models import limits
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import ownuse
@@ -49,7 +50,9 @@ from agent_hub.subscriptions.store import KIND_FAMILIES, access_keys
 Connection = psycopg.Connection[Any]
 
 PAGE = 50
-"""The most limits of one answer; `next_cursor` asks for the older ones."""
+"""The limits of an answer without `limit`; `next_cursor` asks for the older ones."""
+TOTAL_MAX = paging.CAP_LARGE
+"""The most limits `total` counts exactly; the contract's `maximum` is one more."""
 CURSOR_MAX = 256
 """The longest cursor (`maxLength` of `next_cursor` and of the request's `cursor` in the contract)."""
 UNTIL, VERSION, READING, OTHER_VERSION = "until", "version", "reading", "other_version"
@@ -77,6 +80,14 @@ _LIMITS = (
 page of each key by its index, then the page of them all. `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`,
 `limits.renewed` and `limits.renewed_marks`) set."""
+_TOTAL = (
+    "SELECT count(*) FROM (SELECT 1 FROM unnest(%(keys)s::text[]) AS k(key) JOIN hub.access_limit a"
+    " ON a.access_key = k.key WHERE k.key = %(record)s OR NOT EXISTS (SELECT 1 FROM hub.access_limit c"
+    " WHERE c.access_key = %(record)s AND c.kind = a.kind AND c.at = a.at AND c.session_id = a.session_id"
+    " AND c.model IS NOT DISTINCT FROM a.model) LIMIT %(bound)s) AS c"
+)
+"""The number of a record's limits over the keys and by the rule of `_LIMITS` (a limit the migration copied to the
+record counts once), from the index `access_limit_key` and at most the bound (`TOTAL_MAX` + 1)."""
 
 
 def keys_of(connection: Connection, identity: Identity) -> list[str]:
@@ -201,18 +212,27 @@ def _item(identity: Identity, row: tuple[Any, ...], now: datetime, readable: boo
 
 
 def answer(
-    connection: Connection, identity: Identity, caller: UUID, cursor: Cursor | None, now: datetime
+    connection: Connection,
+    identity: Identity,
+    caller: UUID,
+    cursor: Cursor | None,
+    now: datetime,
+    *,
+    size: int | None = None,
 ) -> dict[str, Any]:
-    """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring)."""
+    """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring). `size`: the
+    `limit` of the request; the answer then also names `total`, every limit of the record whatever the cursor, which
+    the caller reads in the same snapshot as the page (`agent_hub.db.snapshot`)."""
+    limit = PAGE if size is None else size
+    shown = {"keys": keys_of(connection, identity), "record": str(identity.id)}
     values = {
-        "keys": keys_of(connection, identity),
-        "record": str(identity.id),
+        **shown,
         "at": None if cursor is None else cursor.at,
         "id": None if cursor is None else cursor.id,
-        "limit": PAGE + 1,
+        "limit": limit + 1,
     }
     rows = connection.execute(_LIMITS, values).fetchall()
-    page = rows[:PAGE]
+    page = rows[:limit]
     seen: dict[UUID, bool] = {}
     items = []
     for row in page:
@@ -220,7 +240,12 @@ def answer(
         if wg is not None and wg not in seen:
             seen[wg] = rights.wg_access(connection, wg, caller) is not None
         items.append(_item(identity, row, now, wg is not None and seen[wg]))
-    last = page[-1] if len(rows) > PAGE else None
+    last = page[-1] if len(rows) > limit else None
+    total = {}
+    if size is not None:
+        counted = connection.execute(_TOTAL, {**shown, "bound": TOTAL_MAX + 1}).fetchone()
+        assert counted is not None  # an aggregate always answers one row
+        total = {"total": int(counted[0])}
     return {
         "subscription_id": str(identity.id),
         "primary": identity.primary,
@@ -228,4 +253,5 @@ def answer(
         "at": format_time(now),
         "limits": items,
         "next_cursor": None if last is None else cursor_text(last[2], last[0]),
+        **total,
     }

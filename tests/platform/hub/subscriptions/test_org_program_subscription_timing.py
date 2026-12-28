@@ -8,8 +8,8 @@ record of the second program; `RECORDS` records of other owners (`hub.credential
 records of the same kind, so the reads of one owner's records run among many rows of the kind);
 `HOLDERS` more devices of the organization assigned to its workgroup, online and holding its key, and
 `OTHER_WRAPS` key wraps of other owners (`hub.key_wrap`, the read of `ORG_KEY_HOLDER` in `eligible_owners_of` and
-`org_key_holders`); `LIMITS` limits of other accesses (`hub.access_limit`). No production row was read: the figures of
-devices and wraps are those of `test_org_owned_timing.py` (V43), the rest an estimate above production's.
+`eligibility.HOLDERS`); `LIMITS` limits of other accesses (`hub.access_limit`). No production row was read: the figures
+of devices and wraps are those of `test_org_owned_timing.py` (V43), the rest an estimate above production's.
 
 Each route is measured through the hub's application from the request to the last byte of its answer (`slowest`,
 every single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call

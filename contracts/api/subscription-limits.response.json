@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-limits.response.json",
   "title": "GET /v1/subscriptions/{id}/limits response",
-  "description": "The history of the limits the hub made of one own subscription record (03-api.md section 4.8, SUB-LIMITS; ADR-818 section 6): newest first, at most 50, `next_cursor` for the older ones (null on the last page). Each limit names its kind, its time, the status of the observation that made it (null for a refusal of the runner's own check), the model of a refused model, the reason of the runner or of a provider's wait, the record version it was made for, the session and its task, and what ended it (null while it holds). `readable` tells whether the caller reads the session's workgroup; the workgroup, the organization and the device are named only then.",
+  "description": "The history of the limits the hub made of one own subscription record (03-api.md section 4.8, SUB-LIMITS; ADR-818 section 6): newest first, at most 50 or `limit`, `next_cursor` for the older ones (null on the last page). Each limit names its kind, its time, the status of the observation that made it (null for a refusal of the runner's own check), the model of a refused model, the reason of the runner or of a provider's wait, the record version it was made for, the session and its task, and what ended it (null while it holds). `readable` tells whether the caller reads the session's workgroup; the workgroup, the organization and the device are named only then.",
   "type": "object",
   "properties": {
     "subscription_id": {
@@ -25,7 +25,7 @@
       "items": {
         "$ref": "#/$defs/limit"
       },
-      "maxItems": 50
+      "maxItems": 200
     },
     "next_cursor": {
       "oneOf": [
@@ -39,6 +39,12 @@
           "type": "null"
         }
       ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "only with `limit`: every limit of the record, whatever the cursor; counted up to 10001, which means that many or more"
     }
   },
   "required": ["subscription_id", "primary", "version", "at", "limits", "next_cursor"],

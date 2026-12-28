@@ -35,7 +35,7 @@ another user's record.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -48,8 +48,9 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import ownuse
+from agent_hub.subscriptions import choice, ownuse
 from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
@@ -142,6 +143,56 @@ def program_rows(
         sealed = records.record_json(identity.header_text, identity.ct, identity.sig)
         second.append({"kind": identity.kind, "record": sealed, **shown})
     return first, second
+
+
+PARTS = ("subscriptions", "program_records")
+"""The lists of `GET /v1/orgs/{org}/subscriptions` a request with `part` reads page by page."""
+
+
+def limited(
+    held: Sequence[records.Identity],
+    kas: Sequence[dict[str, Any]],
+    wanted: ordered.Wanted,
+    rows_of: Callable[[list[records.Identity]], list[dict[str, Any]]],
+    asked: choice.Choice = choice.EVERY,
+) -> dict[str, Any]:
+    """The two lists of an answer with `limit` or `part`: `held` every record (`org_records`), `kas` the KAS login after
+    them, `rows_of` the rows of the records of a page (`store.rows_for`), so only a page's rows are read - unless the
+    request filters or sorts by what the hub judges (`asked`), which needs the row of every record once."""
+    answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
+    judged = {record.id: row for record, row in asked.chosen(held, rows_of)} if asked.judges else None
+
+    def place(item: records.Identity | dict[str, Any]) -> tuple[int, int, int]:
+        if asked.sort is None or not isinstance(item, records.Identity):
+            return _listed(item)
+        return asked.place(item, (judged or {})[item.id])
+
+    for part in PARTS if wanted.part is None else (wanted.part,):
+        items: list[records.Identity | dict[str, Any]] = [
+            identity
+            for identity in held
+            if (identity.kind == KIND) == (part == "subscriptions") and (judged is None or identity.id in judged)
+        ]
+        if part == "program_records" and not asked.filters:
+            items += kas
+        page = ordered.page(items, place, LISTED, before=wanted.before, limit=wanted.limit)
+        kept = [item for item in page.rows if isinstance(item, records.Identity)]
+        rows, program = program_rows(kept, rows_of(kept) if judged is None else [judged[item.id] for item in kept])
+        logins = [item for item in page.rows if not isinstance(item, records.Identity)]
+        answer[part] = [*rows, *program, *logins]
+        answer |= {f"{part}_total": page.total} if wanted.part is None else page.extra()
+    return answer
+
+
+LISTED = (int, int, int)
+"""The types of `_listed`, for the cursor of a page."""
+
+
+def _listed(item: records.Identity | dict[str, Any]) -> tuple[int, int, int]:
+    """The place of a row in its list: as `org_records` orders the records, the KAS login after them."""
+    if not isinstance(item, records.Identity):
+        return (3, 0, 0)  # after every rank of `choice.Choice.place` as well
+    return (int(not item.primary), *ordered.newest(item.updated_at, item.id))
 
 
 # --- transfer -----------------------------------------------------------------------------------------------------
