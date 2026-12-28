@@ -4875,13 +4875,14 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
-In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
 "Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
 A name that was written stays written when the note could not be saved; the form then compares with that name.
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
 The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
-The form "Use" closes when the record cannot be read again and does not come back by itself; the row, "Not checked yet" until then, has its actions again once the record is read.
+A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
+The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -7355,6 +7356,7 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
+While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.

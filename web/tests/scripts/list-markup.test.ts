@@ -725,6 +725,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
       '(a closed list, each with its number)',
   },
+  'src/ui/subscriptions/SubscriptionCard.tsx': {
+    count: 1,
+    reason:
+      'the writes of one subscription that failed since the last one was started: at most one per form that waited for ' +
+      'an earlier write (a handful, as a rule one), each a sentence below its card',
+  },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,
     reason:

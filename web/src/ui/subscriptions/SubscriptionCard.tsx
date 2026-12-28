@@ -37,7 +37,7 @@ import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { failureCode, useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
-import { SubscriptionMailbox } from './SubscriptionMailbox';
+import { type MailboxWrite, SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
 import { UseEditor } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
@@ -54,10 +54,11 @@ interface Labels {
  *  also one with spaces around it, and neither is a change that is stored as `seen` (it is stored trimmed). */
 const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
 
-/** A write of the card that failed: `what` was to be done, of a save the labels that are not stored. */
+/** A write of the card that failed: `what` was to be done, of a save the labels that are not stored; one of the mailbox
+ *  only when its form was closed before (`SubscriptionMailbox`). */
 interface Failure {
   readonly code: string;
-  readonly what: 'logout' | 'remove' | Partial<Labels>;
+  readonly what: 'logout' | 'remove' | MailboxWrite | Partial<Labels>;
 }
 
 /** What failed and why, so a late failure below a form opened after it says which write it was. */
@@ -65,8 +66,7 @@ function CardFailure({ code, what }: Failure) {
   const { t } = useI18n();
   const reason = useRefusal()(code);
   const text = () => {
-    if (what === 'logout') return t('subscription-login.logout-failed', { reason });
-    if (what === 'remove') return t('subscription-login.remove-failed', { reason });
+    if (typeof what === 'string') return t(`subscription-login.${what}-failed`, { reason });
     const labels = [
       ...(what.name === undefined ? [] : [t('subscription-login.save-failed.name', { value: what.name })]),
       ...(what.note === undefined
@@ -223,9 +223,10 @@ export function SubscriptionCard({
     if (shown) setSeen((before) => ({ ...before, ...labels }));
     setWritten((before) => ({ over, labels: { ...(before?.over === over && before.labels), ...labels } }));
   };
-  // a record that could not be read again has no use to change: the form goes, and does not come back by itself; the
-  // card has its actions again once the record is read
-  if (open === 'use' && item.use === null) setOpen('none');
+  // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
+  // person chose there
+  const [lastUse, setLastUse] = useState(item.use);
+  if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
   const edit = () => {
     setForm(form + 1);
     const labels = { name: item.name ?? '', note: item.note ?? '', ...(written?.over === item && written.labels) };
@@ -236,6 +237,10 @@ export function SubscriptionCard({
   };
   // the ones since the last write was started: a save that waited for another one leaves that one's failure
   const [failures, setFailures] = useState<readonly Failure[]>([]);
+  const failed = (what: Failure['what'], error: unknown) => {
+    const failure = { code: failureCode(error), what };
+    setFailures((before) => [...before, failure]);
+  };
   const [revoke, setRevoke] = useState(false);
   const run = async (
     what: () => Failure['what'],
@@ -248,8 +253,7 @@ export function SubscriptionCard({
       after();
       onChanged();
     } catch (error) {
-      const failed = { code: failureCode(error), what: what() };
-      setFailures((before) => [...before, failed]);
+      failed(what(), error);
     }
   };
   // the saves of the card run one after the other, in the order they were sent: an older one never writes over a later
@@ -480,9 +484,9 @@ export function SubscriptionCard({
           </button>
         </form>
       )}
-      {open === 'use' && item.use !== null && (
+      {open === 'use' && lastUse !== null && (
         <>
-          <UseEditor id={item.id} use={item.use} onSaved={onChanged} />
+          <UseEditor id={item.id} use={lastUse} onSaved={onChanged} />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>
@@ -493,6 +497,8 @@ export function SubscriptionCard({
           id={item.id}
           email={item.mailbox}
           {...(owned !== undefined && { org: owned.org })}
+          onWrite={() => setFailures([])}
+          onLateFailure={failed}
           onChanged={onChanged}
           onClose={() => setOpen('none')}
         />

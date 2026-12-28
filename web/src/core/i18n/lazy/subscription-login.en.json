@@ -19,6 +19,8 @@
   "save-failed.no-note": "the removal of the note",
   "logout-failed": "The logout failed: {reason}",
   "remove-failed": "The removal failed: {reason}",
+  "mailbox-failed": "The mailbox was not saved: {reason}",
+  "mailbox-remove-failed": "The mailbox was not removed: {reason}",
   "loading": "Loading the subscriptions…",
   "load-failed": "The subscriptions could not be loaded: {reason}",
   "load-failed.some": "Not all subscriptions could be loaded: {reason}",

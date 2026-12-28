@@ -132,6 +132,8 @@ export interface FullListPageProps<T> extends ShellProps {
   /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
   readonly page?: number;
   readonly maxRows?: number;
+  /** Every row is rendered (`WindowedList`), while a person works in one of them. */
+  readonly every?: boolean;
   /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
    *  states no number of results, and where none of them is shown it says so of the loaded ones only (never `empty`)
    *  and reads on. */
@@ -352,6 +354,7 @@ function Listed<T>(
           newest="start"
           page={props.page ?? 25}
           maxRows={props.maxRows ?? 200}
+          {...(props.every !== undefined && { every: props.every })}
           testId={`${testId}.rows`}
           className={
             props.tableHead === undefined

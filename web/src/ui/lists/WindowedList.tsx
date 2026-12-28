@@ -20,6 +20,8 @@
 //   (`tests/scripts/ten-entries/`, kind `form`), and the form goes with the last of them.
 // - The window holds at most `maxRows` rows. A move never drops a row in or near the visible part: on a screen that
 //   shows more than `maxRows` rows the window grows instead, so its two ends never take turns.
+// - `every` shows every row for as long as the caller says so (a person works in a row, which no read may take away). The
+//   window keeps its place meanwhile and has it again afterwards.
 // - Focus is never moved or lost by a move: a focused row (or a row whose dialog has the focus, such as an (i) sheet)
 //   that the window leaves stays in the document at the window's edge, with its own position. Live inflow that would
 //   drop it anchors the window (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus
@@ -133,6 +135,8 @@ export type WindowedListProps<T> = Content<T> & {
   readonly page: number;
   /** The most rows rendered (more only where the screen shows more at once; and a focused row the window left). */
   readonly maxRows: number;
+  /** Every row is rendered, wherever the window stands (module comment); only while a person works in one of them. */
+  readonly every?: boolean;
   /** Test id of the list; its parts are `<testId>.older` and so on unless `testIds` names them. */
   readonly testId: string;
   readonly testIds?: Partial<Record<ListPart, string>>;
@@ -257,9 +261,11 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const { t, locale } = useI18n();
   /** Rows beyond `maxRows` the window holds because the screen shows that many (module comment). */
   const [extra, setExtra] = useState(0);
+  /** The number of rows while every one is shown, else null. */
+  const every = props.every === true ? items.length : null;
   const config = useMemo(
-    () => windowConfig({ size: props.size ?? page * 2, page, maxRows: maxRows + extra, newest }),
-    [props.size, page, maxRows, extra, newest],
+    () => windowConfig({ size: every ?? props.size ?? page * 2, page, maxRows: every ?? maxRows + extra, newest }),
+    [every, props.size, page, maxRows, extra, newest],
   );
   const keys = useMemo(() => items.map(getKey), [items, getKey]);
   const MemoRow = useMemo(
@@ -297,9 +303,12 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
   const holding = focused !== null && keys.includes(focused) ? focused : null;
   // the anchor follows the rows actually shown (state derived during render, no effect); a follow window keeps the
-  // focused row
-  const settled = keepRow(keys, state, settleWindow(keys, state, config), config, holding);
-  if (!sameWindow(settled, state)) setState(settled);
+  // focused row. While every row is shown no anchor counts, and the state stays as it is for afterwards
+  const settled =
+    every === null
+      ? keepRow(keys, state, settleWindow(keys, state, config), config, holding)
+      : settleWindow(keys, initialWindow(config), config);
+  if (every === null && !sameWindow(settled, state)) setState(settled);
   const range = windowRange(keys, settled, config);
   const n = keys.length;
   const loaded = props.loaded ?? n;

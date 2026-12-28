@@ -93,24 +93,16 @@ function useOpenForms(): { readonly open: ReadonlySet<string>; readonly onOpen: 
 
 type Matches = (entry: Managed, values: Readonly<Record<string, string>>) => boolean;
 
-/** The rows a full list shows of one answer at first, and at most (the defaults of `FullListPage`). */
-const FIRST_ROWS = 50;
-const MOST_ROWS = 200;
-
-/** What a full list of `count` rows does for a card with an open form: a read that changes the name, the state or the
- *  use of the subscription, or its place in the order, never takes the card away. It passes the search (`held`) and the
- *  filters of state and use (`matches`, a stable function, says the rest: a read never changes the provider), and while
- *  a form is open the list shows every row, so the card is never behind the first ones (`rows`, for `FullListPage`). */
-export function useFullList(
-  matches: Matches,
-  count: number,
-): {
+/** What a full list does for a card with an open form: a read that changes the name, the state or the use of the
+ *  subscription, or its place in the order, never takes the card away. It passes the search (`held`) and the filters of
+ *  state and use (`matches`, a stable function, says the rest: a read never changes the provider), and while a form is
+ *  open the list shows every row (`every`), so no window leaves the card out (`rows`, for `FullListPage`). */
+export function useFullList(matches: Matches): {
   readonly onOpen: OnOpen;
   readonly rows: {
     readonly held: (entry: Managed) => boolean;
     readonly matches: Matches;
-    readonly page?: number;
-    readonly maxRows?: number;
+    readonly every: boolean;
   };
 } {
   const { open, onOpen } = useOpenForms();
@@ -119,10 +111,7 @@ export function useFullList(
     (entry, values) => matches(entry, held(entry) ? { ...values, use: '', state: '' } : values),
     [matches, held],
   );
-  const every = open.size > 0 && count > FIRST_ROWS;
-  // the first rows are two pages
-  const size = every ? { page: Math.ceil(count / 2), maxRows: Math.max(MOST_ROWS, count) } : {};
-  return { onOpen, rows: { held, matches: passes, ...size } };
+  return { onOpen, rows: { held, matches: passes, every: open.size > 0 } };
 }
 
 /** The short list of `items` on the landing page: the ones that need attention first, as many as there is `room` for.

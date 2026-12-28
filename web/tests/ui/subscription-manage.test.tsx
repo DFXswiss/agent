@@ -413,22 +413,33 @@ describe('Manage subscriptions: while the list is read', () => {
     await waitFor(() => expect(number()).toMatch(/2/));
   });
 
-  it.each(PROVIDERS)('closes the form "Use" when the record cannot be read again ($provider)', async ({ provider }) => {
-    const { hub } = await page('/subscriptions/manage', further(provider));
-    await screen.findByTestId('submanage.list');
-    await counted(2);
-    const card = choose(0, 'use');
-    expect(card.getByTestId('subuse')).toBeVisible();
-    hub.failGet.set(id(0), new HubError('unavailable', 503));
-    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
-    await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
-    expect(card.queryByTestId('subuse')).toBeNull();
-    hub.failGet.clear();
-    fireEvent.click(await screen.findByTestId('submanage.retry'));
-    // its actions are there, and the form does not come back by itself
-    expect(await card.findByTestId('subcard.actions')).toBeVisible();
-    expect(card.queryByTestId('subuse')).toBeNull();
-  });
+  it.each(PROVIDERS)(
+    'keeps the form "Use" and its choices when the record cannot be read again ($provider)',
+    async ({ provider }) => {
+      const { t, hub } = await page('/subscriptions/manage', further(provider));
+      await screen.findByTestId('submanage.list');
+      await counted(2);
+      const card = choose(0, 'use');
+      fireEvent.click(card.getByTestId('subuse.shared'));
+      fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+      const chosen = () => {
+        expect(card.getByTestId('subuse.shared')).toBeChecked();
+        expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+      };
+      chosen();
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+      fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+      chosen();
+      hub.failGet.clear();
+      fireEvent.click(await screen.findByTestId('submanage.retry'));
+      await counted(2);
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+      chosen();
+      fireEvent.click(card.getByTestId('subcard.use.close'));
+      expect(card.getByTestId('subcard.actions')).toBeVisible();
+    },
+  );
 
   it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));

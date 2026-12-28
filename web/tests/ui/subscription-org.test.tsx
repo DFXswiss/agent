@@ -37,6 +37,7 @@ import { putVerified } from '../core/records/fixtures';
 import { SUMMARY } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 import { device } from './device-requests';
+import { readOn } from './reach';
 
 const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
 const PAGES = [
@@ -415,6 +416,52 @@ describe('while the list of the organization is read again', () => {
     expect(rows('orgmanage.all.rows')).toHaveLength(52);
     expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
   });
+
+  it.each([
+    { provider: 'ChatGPT', content: programBody({ name: 'Open' }), program: true },
+    { provider: 'Claude', content: body({ name: 'Open' }), program: false },
+  ])(
+    'keeps an open $provider card that falls below a window the reader moved in more than 200 rows',
+    async ({ content, program }) => {
+      const open = '0190f000-0000-7000-8000-000000000001';
+      const seat = (index: number) => `0190f000-0000-7000-8000-000000001${index}`;
+      const need = { cause: 'token_refused', blocker: 'manual', since: '2026-01-01T00:00:00.000Z' };
+      const w = await page(
+        {},
+        (org) => `/subscriptions/manage/all?org=${org}`,
+        async (world) => {
+          for (let index = 100; index < 329; index += 1) {
+            await world.put(seat(index), body({ name: `Seat ${index}` }));
+            if (index >= 300) world.needs.set(seat(index), need);
+          }
+          await world.put(open, content, { program });
+          world.needs.set(open, need);
+        },
+      );
+      const list = await screen.findByTestId('orgmanage.all.rows');
+      expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^230 entries$/);
+      // the reader scrolls on until the window has left the first rows; it ends before the last ones
+      for (let step = 0; step < 7; step += 1) readOn('orgmanage.all.rows');
+      expect(list).toHaveAttribute('data-mode', 'anchored');
+      const before = rows('orgmanage.all.rows');
+      expect(before).toHaveLength(200);
+      expect(before).toContain(open);
+      expect(before).not.toContain(seat(100));
+      const card = await act(open, 'edit');
+      fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+      expect(rows('orgmanage.all.rows')).toHaveLength(230);
+      // it needs no login any more: the next read puts it last, below that window
+      w.needs.delete(open);
+      fireEvent.click((await act(seat(250), 'edit')).getByTestId('subcard.save'));
+      await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open));
+      expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
+      // closed, the window is where it was
+      fireEvent.click(card.getByTestId('subcard.cancel'));
+      await waitFor(() => expect(rows('orgmanage.all.rows')).toHaveLength(200));
+      expect(list).toHaveAttribute('data-mode', 'anchored');
+    },
+    30_000,
+  );
 });
 
 describe('the full list of the organization', () => {
@@ -1009,6 +1056,60 @@ describe("the actions of the organization's subscriptions", () => {
     await act(id, 'remove');
     fireEvent.click(found.getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(found.getByTestId('subcard.failed')).toHaveTextContent(/^The removal failed: /));
+  });
+
+  const MAILBOX = {
+    imap_host: 'imap.example.com',
+    imap_port: 993,
+    imap_user: 'box',
+    imap_password: 'not-real',
+    email: 'box@example.com',
+  };
+  // the second provider has no mailbox form until #3379: an own one and an organization's one of the first provider
+  it.each([
+    { whose: 'own', id: SEAT, write: 'save', locale: 'en', words: /^The mailbox was not saved: / },
+    { whose: 'own', id: SEAT, write: 'remove', locale: 'de', words: /^Das Postfach wurde nicht entfernt: / },
+    { whose: 'organization', id: A, write: 'save', locale: 'de', words: /^Das Postfach wurde nicht gespeichert: / },
+    { whose: 'organization', id: A, write: 'remove', locale: 'en', words: /^The mailbox was not removed: / },
+  ] as const)('says a mailbox write that failed after its form was closed ($whose, $write)', async (row) => {
+    const { whose, id, write, locale, words } = row;
+    const w = await page(
+      {},
+      undefined,
+      async (world) => {
+        await fill(world);
+        await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), whose === 'own' ? { own: true } : {});
+      },
+      locale,
+    );
+    const found = await act(id, 'mailbox.open');
+    let release: () => void = () => undefined;
+    w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
+    w.hub.failPut = [new HubError('forbidden', 403)];
+    for (const [field, value] of [
+      ['host', 'imap.example.org'],
+      ['user', 'other'],
+      ['password', 'not-real'],
+      ['email', 'other@example.org'],
+    ] as const)
+      fireEvent.change(found.getByTestId(`submailbox.fields.${field}`), { target: { value } });
+    fireEvent.click(found.getByTestId(`submailbox.${write}`));
+    fireEvent.click(found.getByTestId('submailbox.close'));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    release();
+    const failed = await found.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent(words);
+    expect(await w.opened(id)).toMatchObject({ mailbox: MAILBOX });
+    // the later form stays as it is, and the next write of the mailbox takes the failure away
+    expect(found.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'mailbox.open');
+    fireEvent.click(found.getByTestId('submailbox.remove'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    expect(await w.opened(id)).not.toHaveProperty('mailbox');
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
   });
 
   it.each(LABELLED)('leaves a label with spaces as it is unless the person edits it ($provider)', async (seat) => {

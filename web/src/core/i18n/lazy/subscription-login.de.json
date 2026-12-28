@@ -19,6 +19,8 @@
   "save-failed.no-note": "das Entfernen der Notiz",
   "logout-failed": "Das Abmelden ist fehlgeschlagen: {reason}",
   "remove-failed": "Das Entfernen ist fehlgeschlagen: {reason}",
+  "mailbox-failed": "Das Postfach wurde nicht gespeichert: {reason}",
+  "mailbox-remove-failed": "Das Postfach wurde nicht entfernt: {reason}",
   "loading": "Die Abos werden geladen…",
   "load-failed": "Die Abos konnten nicht geladen werden: {reason}",
   "load-failed.some": "Nicht alle Abos konnten geladen werden: {reason}",

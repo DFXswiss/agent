@@ -184,7 +184,7 @@ function OwnAll() {
   const whole = state.kind === 'ready' && state.found.whole;
   // a row that could not be read stands in the list with its number; the way to try again stands above it
   const unread = own !== null && unreadCode(own) !== null;
-  const { onOpen, rows: shownRows } = useFullList(matchesManaged, items?.length ?? 0);
+  const { onOpen, rows: shownRows } = useFullList(matchesManaged);
   const rows = useMemo(
     () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
     [items, reload, onOpen],
@@ -281,7 +281,7 @@ function OrgAllList({ org }: { readonly org: string }) {
   const { found } = state;
   // no number of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
-  const { onOpen, rows: shownRows } = useFullList(matchesOrg, found?.items.length ?? 0);
+  const { onOpen, rows: shownRows } = useFullList(matchesOrg);
   const rows = useMemo(
     () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
     [found, reload, onOpen],
