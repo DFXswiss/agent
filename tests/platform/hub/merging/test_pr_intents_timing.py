@@ -29,6 +29,7 @@ takes every test of this file for a measurement of the route at this volume."""
 
 from __future__ import annotations
 
+import itertools
 import os
 import time
 from collections.abc import Callable
@@ -186,7 +187,8 @@ def _report(kind: str, measured: tuple[float, float]) -> None:
 
 def assert_plan(connect: Connect, org: str, state: str, *, ordered: bool) -> None:
     """The plan of the statement as the route sends it reads the intents and their runs by their indexes, and `ordered`
-    in the order of the index."""
+    in the order of the index. It enters each index by the statement's own condition (`Index Cond`), the intents' by the
+    organization and the runs' by the organization and the key: a read that walks the whole index names it too."""
     found = plan(connect, org)
     print(f"plan {state}\n{found}")
     lower = found.lower()
@@ -195,6 +197,12 @@ def assert_plan(connect: Connect, org: str, state: str, *, ordered: bool) -> Non
     assert "seq scan on core_pull_intent " not in lower, (state, found)
     assert "seq scan on core_pull_intent_run" not in lower, (state, found)
     assert "using core_pull_intent_run_" in lower, (state, found)
+    for line, below in itertools.pairwise([*lower.splitlines(), ""]):
+        if "core_pull_intent_org_recorded" in line:
+            assert f"index cond: (org_id = '{org}'::uuid)" in below, (state, found)
+        if "using core_pull_intent_run_" in line:
+            entry = "index cond: ((org_id = core_pull_intent.org_id) and (key = core_pull_intent.key))"
+            assert entry in below, (state, found)
     if ordered:  # the newest rows in the index's order: no read of the organization's older intents
         assert "index scan using core_pull_intent_org_recorded on core_pull_intent" in lower, (state, found)
 
