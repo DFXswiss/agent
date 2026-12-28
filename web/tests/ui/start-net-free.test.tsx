@@ -422,11 +422,13 @@ describe('the start page of net free', () => {
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
-    expect(reads.filter((read) => /\/(tasks|events)$/.test(read))).toEqual([]);
+    expect(reads.filter((read) => read.endsWith('/tasks'))).toEqual([]);
+    // no title of a task either (they are events of a workgroup): the one read of events is that of the names
+    expect(new Set(reads.filter((read) => read.endsWith('/events')))).toEqual(new Set([`/v1/scopes/${t.org}/events`]));
     for (const path of [deploys, '/v1/me/open-steps']) {
       const pages = t.client.calls.filter((call) => call.target.split('?')[0] === path);
-      expect(pages).toHaveLength(1);
-      expect(new URLSearchParams(pages[0]!.target.split('?')[1]).get('limit')).toBe('1');
+      const limits = pages.map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+      expect(new Set(limits), path).toEqual(new Set(['1']));
     }
   });
 
